@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { awningMesh, canopyValance, gableMesh, roofShell } from './architectureMesh';
+import { rockMaterial, rockMesh, rockSurface } from './rockMeshes';
+import type { RockShape } from './rockMeshes';
 import { paintBark, paintFoliage, paintPlaster, paintRoofTiles } from './scenePaint';
 import { barkTrunk, broadleafCrown, pineBough } from './treeMeshes';
 
@@ -10,7 +12,7 @@ const LOD_MARGIN = 4;
 
 type Vec3 = [number, number, number];
 type Shape = 'box' | 'wood' | 'stone' | 'plaster' | 'gable' | 'roof' | 'awning' | 'valance' | 'glass'
-  | 'trunk' | 'bark' | 'pine' | 'leaves' | 'rock' | 'grass' | 'fern' | 'bloom' | 'contact';
+  | 'trunk' | 'bark' | 'pine' | 'leaves' | 'produce' | 'grass' | 'fern' | 'bloom' | 'contact' | RockShape;
 
 interface Placement {
   yaw?: number;
@@ -54,8 +56,12 @@ export class Scenery {
       map: paintFoliage(needles), roughness: 0.93, vertexColors: true, emissive: 0x101b10, side: THREE.DoubleSide,
     });
     const blades = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, vertexColors: true });
+    const mineral = rockSurface();
+    const weatheredRock = rockMaterial(mineral, false);
+    const distantRock = rockMaterial(mineral, true);
     const materials: Record<Shape, THREE.Material> = {
-      box: plain, rock: plain, wood: grain, trunk: grain, stone: masonryMaterial(dust), plaster: wall, gable: wall,
+      box: plain, produce: plain, wood: grain, trunk: grain, stone: masonryMaterial(dust), plaster: wall, gable: wall,
+      rock: weatheredRock, slab: weatheredRock, pebble: distantRock,
       roof: new THREE.MeshStandardMaterial({ map: paintRoofTiles(), roughness: 0.80 }), awning: fabric, valance: fabric,
       glass: new THREE.MeshStandardMaterial({ roughness: 0.44, emissive: 0x9a581d, emissiveIntensity: 0.42 }),
       bark: new THREE.MeshStandardMaterial({ map: paintBark(), roughness: 0.95 }), pine: leaves(true), leaves: leaves(false),
@@ -78,9 +84,11 @@ export class Scenery {
     for (const { shape, detail, entries } of this.parts.values()) {
       const plant = shape === 'grass' || shape === 'fern' || shape === 'bloom';
       const tree = shape === 'pine' || shape === 'leaves';
+      const boulder = shape === 'rock' || shape === 'slab';
       const material = materials[shape];
       const mesh: Batch = new THREE.InstancedMesh(geometry(shape), material, entries.length);
-      mesh.castShadow = shape !== 'contact' && shape !== 'glass' && shape !== 'gable' && shape !== 'valance' && !plant && !detail;
+      mesh.castShadow = shape !== 'contact' && shape !== 'glass' && shape !== 'gable' && shape !== 'valance'
+        && shape !== 'pebble' && !plant && !detail;
       mesh.receiveShadow = shape !== 'contact' && shape !== 'glass';
       entries.forEach(({ position, size, color: tone, yaw = 0, pitch = 0, roll = 0 }, index) => {
         transform.position.set(...position);
@@ -93,8 +101,8 @@ export class Scenery {
       mesh.computeBoundingSphere();
       this.group.add(mesh);
       if (detail) this.ornaments.push(mesh);
-      if (!detail && (tree || shape === 'bark' || shape === 'stone' || shape === 'grass' || shape === 'roof')) {
-        const far: Batch = new THREE.InstancedMesh(geometry(shape, true), material, entries.length);
+      if (!detail && (tree || boulder || shape === 'bark' || shape === 'stone' || shape === 'grass' || shape === 'roof')) {
+        const far: Batch = new THREE.InstancedMesh(geometry(shape, true), boulder ? distantRock : material, entries.length);
         far.instanceMatrix = mesh.instanceMatrix;
         far.instanceColor = mesh.instanceColor;
         far.computeBoundingSphere();
@@ -137,7 +145,10 @@ function partGeometry(shape: Shape, low: boolean): THREE.BufferGeometry {
     case 'bark': return barkTrunk(low);
     case 'pine': return pineBough(low);
     case 'leaves': return broadleafCrown(low);
-    case 'rock': return new THREE.DodecahedronGeometry(0.5, 0);
+    case 'rock':
+    case 'slab':
+    case 'pebble': return rockMesh(shape, low);
+    case 'produce': return new THREE.DodecahedronGeometry(0.5, 0);
     case 'grass': return bladeGeometry(low ? 4 : 7, 0.075, low);
     case 'fern': return bladeGeometry(7, 0.18, false);
     case 'bloom': return bloomGeometry();

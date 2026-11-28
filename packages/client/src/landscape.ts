@@ -29,7 +29,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures) {
   for (const obstacle of map.obstacles) {
     switch (obstacle.kind) {
       case 'tree': addTree(scenery, obstacle, random); break;
-      case 'rock': addRock(scenery, obstacle, random); break;
+      case 'rock': addRock(scenery, obstacle, map.terrain[obstacle.z * map.size + obstacle.x] as Terrain, random); break;
       case 'wall': addWall(scenery, obstacle, random); break;
       case 'house': addCottage(scenery, obstacle, random); break;
       case 'fence': addFence(scenery, obstacle); break;
@@ -105,16 +105,29 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
   }
 }
 
-function addRock(scenery: Scenery, { x, z, w, d, h }: Obstacle, random: () => number): void {
+function addRock(scenery: Scenery, { x, z, w, d, h }: Obstacle, ground: Terrain, random: () => number): void {
   const cx = x + w * 0.5;
   const cz = z + d * 0.5;
-  scenery.add('contact', [cx, 0.012, cz], [w * 1.45, 1, d * 1.36], 0xffffff);
-  scenery.add('rock', [cx, h * 0.34, cz], [w * 0.97, h, d * 0.97],
-    pick([0x8b8f7c, 0x707e77, 0x939284], random), { yaw: (random() - 0.5) * 0.3, roll: -0.07 });
-  scenery.add('rock', [x + w * 0.27, h * 0.13, z + d * 0.68], [w * 0.41, h * 0.48, d * 0.46], 0x899179);
-  if (h > 1.0) {
-    scenery.add('rock', [cx - w * 0.12, h * 0.75, cz + d * 0.11],
-      [w * 0.40, h * 0.17, d * 0.39], 0x788453, FINE);
+  const palette = ground === Terrain.Meadow ? [0x9e8e78, 0x958777, 0xa09885]
+    : ground === Terrain.Forest ? [0x818779, 0x787e77, 0x868b80]
+    : [0x93988e, 0x808a89, 0x9b998f];
+  const color = pick(palette, random);
+  const shape = random();
+  const detail = mulberry32((shape * 0x100000000) >>> 0);
+  const split = shape < (ground === Terrain.Meadow ? 0.69 : 0.46);
+  const height = h * (split ? 0.77 : 0.92);
+  const yaw = (detail() - 0.5) * 0.21;
+  scenery.add('contact', [cx, 0.012, cz], [w * 1.55, 1, d * 1.42], 0xffffff);
+  scenery.add(split ? 'slab' : 'rock', [cx, height * 0.43, cz], [w * 0.94, height, d * 0.94],
+    color, { yaw, roll: (detail() - 0.5) * 0.12 });
+
+  const side = detail() < 0.5 ? -1 : 1;
+  scenery.add('pebble', [cx + side * w * 0.26, height * 0.13, cz + d * 0.24],
+    [w * 0.43, height * 0.32, d * 0.42], pick(palette, detail), { yaw: yaw + side * 0.19, roll: side * 0.12 });
+  for (let i = 0; i < 2; i++) {
+    const chip = Math.min(w, d) * (0.14 + detail() * 0.13);
+    scenery.add('pebble', [cx - side * w * (0.26 + i * 0.08), chip * 0.16, cz + d * (0.37 - i * 0.16)],
+      [chip * 1.25, chip * 0.52, chip], pick(palette, detail), { yaw: detail() * FULL_TURN, detail: true });
   }
 }
 
@@ -150,7 +163,7 @@ function addWall(scenery: Scenery, { x, z, w, d, h }: Obstacle, random: () => nu
   for (let i = 0; i < columns + 2; i++) {
     const edge = (i % 2 ? 1 : -1) * (width / 2 + random() * 0.33);
     const grain = 0.13 + random() * 0.22;
-    scenery.add('rock', at(random() * length, grain * 0.25, edge), [grain * 1.3, grain * 0.54, grain],
+    scenery.add('pebble', at(random() * length, grain * 0.23, edge), [grain * 1.3, grain * 0.54, grain],
       pick([0xa09e8a, 0x849080, 0x858674], random), { yaw: random() * FULL_TURN, detail: true });
   }
 }
@@ -195,7 +208,7 @@ function addStall(scenery: Scenery, { x, z, w, d, h }: Obstacle, random: () => n
     scenery.add('wood', [px, 1.23, cz - 0.19], [0.63, 0.38, 0.58], OAK, { yaw: side * 0.08 });
     scenery.add('wood', [px, 1.22, cz + 0.105], [0.61, 0.12, 0.07], DARK_OAK, { roll: -side * 0.35, detail: true });
     for (const fruit of [-0.17, 0.0, 0.16]) {
-      scenery.add('rock', [px + fruit, 1.47, cz - 0.09 + random() * 0.17], [0.16, 0.14, 0.17],
+      scenery.add('produce', [px + fruit, 1.47, cz - 0.09 + random() * 0.17], [0.16, 0.14, 0.17],
         pick([0xbb6851, 0xd49a56, 0x858e48], random), FINE);
     }
   }
@@ -246,9 +259,9 @@ function addShoreDetails(scenery: Scenery, { size, terrain, blocked }: GameMap, 
       const edge = col + (towardWater > 0 ? 0.87 : 0.13);
       const z = row + 0.2 + random() * 0.6;
       for (let i = 0; i < 3; i++) {
-        const stone = 0.12 + random() * 0.22;
-        scenery.add('rock', [edge - towardWater * random() * 0.26, stone * 0.18, z + (i - 1) * 0.21],
-          [stone * 1.06, stone * 0.46, stone], pick([0x9a9c88, 0x788f84, 0xaba48b, 0x868c78], random),
+        const stone = (i === 0 ? 0.20 : 0.11) + random() * 0.24;
+        scenery.add('pebble', [edge - towardWater * random() * 0.26, stone * 0.15, z + (i - 1) * 0.23],
+          [stone * 1.22, stone * 0.43, stone], pick([0x969e91, 0x718580, 0xa6a495, 0x878e80], random),
           { yaw: random() * FULL_TURN, detail: i > 0 });
       }
       if (random() < 0.57) {
