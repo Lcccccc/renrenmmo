@@ -26,6 +26,7 @@ import { SoundPlayer } from './sound';
 import { loadSettings, saveSettings, SETTINGS_KEY } from './settings';
 import type { GameSettings } from './settings';
 import { loadLandscapeTextures } from './terrain';
+import { WebGLContextError } from './renderer';
 
 type View = 'login' | 'resume' | 'creation' | 'ended';
 const PRIMARY_LABELS: Record<View, string> = { login: '登录', resume: '进入世界', creation: '确认并进入', ended: '重新进入' };
@@ -188,9 +189,17 @@ function enterWorld(): void {
   message.textContent = '正在连接服务器…';
   const net = new Net();
   connection = net;
-  let webglFailed = false;
+  let startupFailed = false;
   let loading = false;
   const buffered: ServerMsg[] = [];
+
+  function failStartup(error: unknown, explanation: string): void {
+    if (connection !== net) return;
+    console.error(explanation, error);
+    startupFailed = true;
+    net.close();
+    show('ended', explanation);
+  }
 
   net.onMessage = (msg) => {
     if (connection !== net) return;
@@ -201,8 +210,7 @@ function enterWorld(): void {
         show('creation');
         creator.open(session?.name ?? '冒险者');
       }).catch((err: unknown) => {
-        console.error(err);
-        net.close();
+        failStartup(err, '角色界面加载失败，请检查网络后重新进入。');
       });
       return;
     }
@@ -219,20 +227,21 @@ function enterWorld(): void {
     if (!creationRoot.hidden) creator?.close();
     loading = true;
     message.textContent = '正在加载场景…';
-    assetsPromise ??= loadAssets();
+    assetsPromise ??= loadAssets().catch((err: unknown) => {
+      assetsPromise = null;
+      throw err;
+    });
     void assetsPromise.then((assets) => {
       if (connection !== net) return;
-      game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed, settings.quality);
-      for (const entry of buffered) game.handleMessage(entry);
-      buffered.length = 0;
-      overlay.hidden = true;
-    }).catch((err: unknown) => {
-      if (connection !== net) return;
-      console.error(err);
-      webglFailed = true;
-      net.close();
-      show('ended', '无法加载场景，请重新进入并确认浏览器支持 WebGL 2。');
-    });
+      try {
+        game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed, settings.quality);
+        for (const entry of buffered) game.handleMessage(entry);
+        buffered.length = 0;
+        overlay.hidden = true;
+      } catch (err) {
+        failStartup(err, err instanceof WebGLContextError ? err.message : '游戏场景初始化失败，请重新进入。');
+      }
+    }, (err: unknown) => failStartup(err, '场景文件加载失败，请检查网络后点「重新进入」加载最新版本。'));
   };
 
   net.onClose = (code) => {
@@ -242,7 +251,7 @@ function enterWorld(): void {
     const entered = game !== null;
     game?.stop();
     game = null;
-    if (webglFailed) return;
+    if (startupFailed) return;
     if (code === CLOSE_AUTH_FAILED) {
       forgetSession();
       if (entered) show('ended', '登录已失效，请重新进入后再登录。');

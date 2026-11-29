@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
-import { createDaylightReflection, WorldReflections } from '../src/daylight';
+import { WorldReflections } from '../src/daylight';
 
 it('同种装备共享地图反射，预览和素材原件有独立的生命周期', () => {
-  const world = new WorldReflections(), preview = createDaylightReflection();
-  expect(world.texture).not.toBe(preview);
-  expect(world.texture.image.data).toBe(preview.image.data);
-  const pixels = world.texture.image.data!;
+  const world = new WorldReflections({ has: name => name === 'EXT_color_buffer_float' });
+  const preview = new WorldReflections({ has: name => name === 'EXT_color_buffer_half_float' });
+  expect(world.texture).not.toBe(preview.texture);
+  expect(world.texture!.image.data).toBe(preview.texture!.image.data);
+  const pixels = world.texture!.image.data!;
   expect(pixels.some(value => THREE.DataUtils.fromHalfFloat(value) > 4)).toBe(true);
   const source = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
   const held = source.clone(), ground = source.clone();
@@ -18,11 +19,33 @@ it('同种装备共享地图反射，预览和素材原件有独立的生命周�
   expect(source.material.envMap).toBeNull();
   const release = vi.fn(), previewRelease = vi.fn();
   held.material.addEventListener('dispose', release);
-  preview.addEventListener('dispose', previewRelease);
+  preview.texture!.addEventListener('dispose', previewRelease);
   world.dispose();
   expect(release).toHaveBeenCalledOnce();
   expect(previewRelease).not.toHaveBeenCalled();
   preview.dispose();
   source.geometry.dispose();
   source.material.dispose();
+});
+
+it('不支持浮点颜色缓冲的上下文直接用场景灯光，保留背光处的装备颜色', () => {
+  const lighting = new WorldReflections({ has: () => false });
+  expect(lighting.texture).toBeNull();
+  const source = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ metalness: 1 }));
+  const worn = source.clone(), dropped = source.clone();
+  lighting.lightItem(worn);
+  lighting.lightItem(worn);
+  lighting.lightItem(dropped);
+  expect(worn.material.envMap).toBeNull();
+  expect(worn.material.metalness).toBeGreaterThan(0);
+  expect(worn.material.metalness).toBeLessThan(1);
+  expect(dropped.material).toBe(worn.material);
+  expect(source.material.metalness).toBe(1);
+  const cloth = new THREE.MeshStandardMaterial({ metalness: 0 });
+  lighting.light(cloth);
+  expect(cloth.metalness).toBe(0);
+  lighting.dispose();
+  cloth.dispose();
+  source.material.dispose();
+  source.geometry.dispose();
 });

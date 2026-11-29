@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 const WIDTH = 128;
 const HEIGHT = 64;
+const DIRECT_LIGHT_METALNESS = 0.45;
 let pixels: Uint16Array<ArrayBuffer> | undefined;
 
 /** 一张带天光、地面和两片亮部的全景，只用于反射。明暗交界在转动的剑面上形成移动的高光。 */
@@ -30,8 +31,9 @@ function skyPixels(): Uint16Array<ArrayBuffer> {
   return data;
 }
 
-/** 世界和试穿窗口分别持有纹理，由各自的渲染器按粗糙度预过滤一次。 */
-export function createDaylightReflection(): THREE.DataTexture {
+/** Three.js 预过滤反射时需要能写入半精度浮点缓冲区，这并非所有 WebGL 2 设备都有。 */
+function createDaylightReflection(extensions: Pick<THREE.WebGLRenderer['extensions'], 'has'>): THREE.DataTexture | null {
+  if (!extensions.has('EXT_color_buffer_float') && !extensions.has('EXT_color_buffer_half_float')) return null;
   pixels ??= skyPixels();
   const texture = new THREE.DataTexture(pixels, WIDTH, HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
   texture.mapping = THREE.EquirectangularReflectionMapping;
@@ -44,10 +46,19 @@ export function createDaylightReflection(): THREE.DataTexture {
 
 /** 地图只给角色和道具采样反射。装备和掉落物共用材质副本，试穿窗口仍能独立使用同一套素材。 */
 export class WorldReflections {
-  readonly texture = createDaylightReflection();
+  readonly texture: THREE.DataTexture | null;
   private readonly items = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
 
+  constructor(extensions: Pick<THREE.WebGLRenderer['extensions'], 'has'>) {
+    this.texture = createDaylightReflection(extensions);
+  }
+
   light(material: THREE.MeshStandardMaterial): void {
+    if (!this.texture) {
+      // 只有直射光时保留一部分漫反射，让背光的刀身和甲片仍能看清。
+      material.metalness = Math.min(material.metalness, DIRECT_LIGHT_METALNESS);
+      return;
+    }
     material.envMap = this.texture;
     material.envMapIntensity = 0.95;
   }
@@ -56,7 +67,8 @@ export class WorldReflections {
     object.traverse(child => {
       const mesh = child as THREE.Mesh;
       const source = mesh.material as THREE.MeshStandardMaterial | undefined;
-      if (!mesh.isMesh || !source?.isMeshStandardMaterial || source.envMap === this.texture) return;
+      if (!mesh.isMesh || !source?.isMeshStandardMaterial) return;
+      if (this.texture ? source.envMap === this.texture : source.metalness <= DIRECT_LIGHT_METALNESS) return;
       let material = this.items.get(source);
       if (!material) {
         material = source.clone();
@@ -70,6 +82,6 @@ export class WorldReflections {
   dispose(): void {
     for (const material of this.items.values()) material.dispose();
     this.items.clear();
-    this.texture.dispose();
+    this.texture?.dispose();
   }
 }

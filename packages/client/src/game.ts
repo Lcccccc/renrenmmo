@@ -40,6 +40,7 @@ import { DropView } from './drops';
 import type { ItemAssets } from './drops';
 import { FloatingTexts, TargetRing } from './effects';
 import { HitSparks } from './meleeEffects';
+import { createGameRenderer } from './renderer';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import { ExpeditionView } from './expeditionView';
@@ -168,7 +169,8 @@ export class Game {
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
     this.targeting = new Targeting((ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
-    this.world = new WorldScene(map, landscape);
+    this.renderer = createGameRenderer(false);
+    this.world = new WorldScene(map, landscape, this.renderer);
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
@@ -183,8 +185,6 @@ export class Game {
       return { id, at, view };
     });
 
-    // WebGL 不可用时这里会抛出异常，由调用方提示用户。
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;

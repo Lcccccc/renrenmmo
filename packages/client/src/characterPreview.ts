@@ -3,7 +3,8 @@ import type { Appearance, Equipment } from '@mmo/shared';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
-import { createDaylightReflection } from './daylight';
+import { WorldReflections } from './daylight';
+import { createGameRenderer } from './renderer';
 
 /** 选角和装备窗口共用地图上的人物渲染。关闭时释放绘图上下文，模型仍可从资源缓存取回。 */
 export class CharacterPreview {
@@ -14,6 +15,7 @@ export class CharacterPreview {
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
   private readonly resize = new ResizeObserver(() => this.fit());
   private renderer: THREE.WebGLRenderer | null = null;
+  private reflections: WorldReflections | null = null;
   private view: EntityView | null = null;
   private request = 0;
   private gear: Equipment = {};
@@ -64,9 +66,10 @@ export class CharacterPreview {
   show(name: string, appearance: Appearance, assets: CharacterAssets, items: ItemAssets): void {
     if (!this.renderer) {
       try {
-        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+        const renderer = createGameRenderer(true);
         this.renderer = renderer;
-        this.scene.environment = createDaylightReflection();
+        this.reflections = new WorldReflections(renderer.extensions);
+        this.scene.environment = this.reflections.texture;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         const canvas = renderer.domElement;
@@ -78,6 +81,7 @@ export class CharacterPreview {
         this.last = performance.now();
         renderer.setAnimationLoop(this.frame);
       } catch {
+        this.hide();
         this.status.textContent = '当前浏览器无法显示人物预览';
         return;
       }
@@ -96,6 +100,7 @@ export class CharacterPreview {
         true,
         assets,
         items,
+        this.reflections ?? undefined,
       );
       this.view.setEquipment(this.gear);
       this.stage.add(this.view.root);
@@ -114,8 +119,9 @@ export class CharacterPreview {
     this.view = null;
     if (!this.renderer) return;
     this.renderer.setAnimationLoop(null);
-    this.scene.environment?.dispose();
     this.scene.environment = null;
+    this.reflections?.dispose();
+    this.reflections = null;
     this.renderer.domElement.remove();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

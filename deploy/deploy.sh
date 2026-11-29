@@ -111,6 +111,8 @@ say "安装依赖、检查、构建…"
   quiet pnpm build || die "客户端构建失败。"
 )
 [ -f "$release/packages/client/dist/index.html" ] || die "构建没有产出 index.html。"
+previous="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
+bash "$REPO_DIR/deploy/retain-client-assets.sh" "$release" "$KEEP_RELEASES" "$previous"
 
 # ---- systemd 服务 ----
 
@@ -155,7 +157,6 @@ rm -f "$unit_tmp"
 
 # ---- 切换并重启 ----
 
-previous="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
 switch_to() {
   ln -s "$1" "$APP_DIR/current.new"
   mv -T "$APP_DIR/current.new" "$APP_DIR/current"

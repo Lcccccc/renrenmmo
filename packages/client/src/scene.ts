@@ -17,12 +17,13 @@ const MERCHANT_RUG_RADIUS = 1.3;
 /** 3D 场景：地面、障碍物、安全区边界、商人的地毯、光照和雾。 */
 export class WorldScene {
   readonly scene = new THREE.Scene();
-  readonly reflections = new WorldReflections();
+  readonly reflections: WorldReflections;
   private readonly sun: THREE.DirectionalLight;
   private readonly landscape: ReturnType<typeof createLandscape>;
   private readonly fog = new THREE.Fog(SKY_COLOR, FOG_NEAR, FOG_FAR);
 
-  constructor(map: GameMap, textures: LandscapeTextures) {
+  constructor(map: GameMap, textures: LandscapeTextures, renderer: THREE.WebGLRenderer) {
+    this.reflections = new WorldReflections(renderer.extensions);
     const scene = this.scene;
     scene.background = new THREE.Color(SKY_COLOR);
     scene.fog = this.fog;
