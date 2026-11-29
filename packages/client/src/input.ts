@@ -4,6 +4,8 @@ import { PointerGestures } from './gestures';
 /** 按住不放时，每隔这么久重新发一次移动目标。 */
 const HOLD_REPEAT_MS = 150;
 const MARKER_SECONDS = 0.6;
+const YAW_PIXELS_PER_DEGREE = 4;
+const PITCH_PIXELS_PER_DEGREE = 8;
 
 /**
  * 鼠标和触摸输入。按下时先问一下有没有点中怪物（onPick），
@@ -16,6 +18,7 @@ export class Input {
   private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly hit = new THREE.Vector3();
   private readonly gestures: PointerGestures;
+  private rotation: { id: number; x: number; y: number } | null = null;
   private pressed = false;
   private lastFireAt = 0;
   private active = true;
@@ -31,6 +34,7 @@ export class Input {
     private readonly onMove: (x: number, z: number) => void,
     private readonly onPick: (px: number, py: number) => boolean = () => false,
     onZoom: (factor: number) => void = () => {},
+    onRotate: (yawDegrees: number, pitchDegrees: number) => void = () => {},
   ) {
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
@@ -48,7 +52,17 @@ export class Input {
       onZoom,
     });
 
+    const startRotation = (ev: PointerEvent) => {
+      ev.preventDefault();
+      dom.setPointerCapture(ev.pointerId);
+      this.rotation = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+      dom.classList.add('rotating');
+    };
     dom.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'mouse' && ev.button === 2) {
+        startRotation(ev);
+        return;
+      }
       const touch = ev.pointerType === 'touch';
       if (!touch && ev.button !== 0) return;
       // 手指滑到画布外面（比如状态栏上）时，后面的事件还是发给画布。
@@ -57,19 +71,51 @@ export class Input {
       this.gestures.down(ev.pointerId, touch, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
     });
     dom.addEventListener('pointermove', (ev) => {
+      const drag = this.rotation;
+      if (drag?.id === ev.pointerId) {
+        if ((ev.buttons & 2) === 0) {
+          this.cancelRotation();
+          return;
+        }
+        onRotate((ev.clientX - drag.x) / YAW_PIXELS_PER_DEGREE, (drag.y - ev.clientY) / PITCH_PIXELS_PER_DEGREE);
+        drag.x = ev.clientX;
+        drag.y = ev.clientY;
+        return;
+      }
+      // 按着左键再按右键时只会收到 pointermove。已有捕获可能把 HUD 上的事件也送到画布。
+      if (ev.pointerType === 'mouse' && (ev.buttons & 2) !== 0) {
+        this.gestures.cancel(ev.pointerId);
+        if (ev.button === 2 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) startRotation(ev);
+        return;
+      }
       if (!this.gestures.has(ev.pointerId)) return;
       const rect = dom.getBoundingClientRect();
       this.gestures.move(ev.pointerId, ev.clientX - rect.left, ev.clientY - rect.top);
     });
-    dom.addEventListener('pointerup', (ev) => this.gestures.up(ev.pointerId));
-    dom.addEventListener('pointercancel', (ev) => this.gestures.cancel(ev.pointerId));
+    dom.addEventListener('pointerup', (ev) => {
+      if (this.rotation?.id === ev.pointerId) this.cancelRotation();
+      this.gestures.up(ev.pointerId);
+    });
+    const cancel = (ev: PointerEvent) => {
+      if (this.rotation?.id === ev.pointerId) this.cancelRotation();
+      this.gestures.cancel(ev.pointerId);
+    };
+    dom.addEventListener('pointercancel', cancel);
     // 正常情况下它跟在抬起、打断之后，那时已经没东西可清。这里是兜底：万一抬起的事件没送到，
     // 那根手指会一直被当成按着，之后每次单指点击都会被当成“第二根手指”，再也走不了路。
-    dom.addEventListener('lostpointercapture', (ev) => this.gestures.cancel(ev.pointerId));
+    dom.addEventListener('lostpointercapture', cancel);
     // 画布已经用指针事件处理轻点。阻止抬指后补发的兼容点击落到刚打开的商店商品上。
     dom.addEventListener('touchend', (ev) => ev.preventDefault(), { passive: false });
     dom.addEventListener('contextmenu', (ev) => ev.preventDefault());
   }
+
+  readonly cancelRotation = (): void => {
+    if (!this.rotation) return;
+    const { id } = this.rotation;
+    this.rotation = null;
+    this.dom.classList.remove('rotating');
+    if (this.dom.hasPointerCapture(id)) this.dom.releasePointerCapture(id);
+  };
 
   /** 是否接受点击和移动。角色死亡时关掉，缩放不受影响。 */
   get enabled(): boolean {

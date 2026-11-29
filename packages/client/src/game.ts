@@ -203,6 +203,7 @@ export class Game {
       (x, z) => this.onMoveInput(x, z),
       (px, py) => this.onPick(px, py),
       (factor) => { if (!this.hud.menuOpen) this.rig.zoomBy(factor); },
+      (yaw, pitch) => this.rig.rotateBy(yaw, pitch),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -210,9 +211,11 @@ export class Game {
     this.hud.setMap(map);
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
-    this.hud.onMenuVisibility = (open) => {
+    this.hud.setCamera(this.rig);
+    this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
-      if (open) this.headingToShop = null;
+      if (open) this.input.cancelRotation();
+      if (this.hud.menuOpen) this.headingToShop = null;
     };
     this.hud.onEquip = (item, index) => {
       if (!this.selfDead) this.net.send({ t: 'equip', item, index });
@@ -230,6 +233,7 @@ export class Game {
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('blur', this.input.cancelRotation);
     this.resize();
     this.renderer.setAnimationLoop(this.frame);
   }
@@ -316,8 +320,11 @@ export class Game {
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('blur', this.input.cancelRotation);
+    this.input.cancelRotation();
     this.input.enabled = false;
-    this.hud.onMenuVisibility = null;
+    this.hud.onPanelVisibility = null;
+    this.hud.setCamera(null);
     this.hud.onSort = null;
     this.hud.onUsePotion = null;
     this.hud.onEquip = null;
@@ -416,7 +423,7 @@ export class Game {
     if (dead !== this.selfDead) {
       this.selfDead = dead;
       this.selfView?.setDead(dead, respawnAt !== undefined);
-      this.input.enabled = !dead && !this.hud.menuOpen;
+      this.input.enabled = !dead && !this.hud.panelOpen;
       if (dead) {
         // 倒在服务器说的位置，放下手头的一切。
         this.local.place(x, z);

@@ -40,6 +40,16 @@
               <input id="menu-volume" type="range" name="volume" min="0" max="100" step="1" />
               <output for="menu-volume"></output>
             </div>
+            <div class="menu-camera" role="group" aria-labelledby="menu-camera-label">
+              <span id="menu-camera-label">镜头</span>
+              <div class="menu-camera-actions">
+                <button type="button" id="camera-left" class="menu-action">左转</button>
+                <button type="button" id="camera-right" class="menu-action">右转</button>
+                <button type="button" id="camera-up" class="menu-action">抬高</button>
+                <button type="button" id="camera-down" class="menu-action">降低</button>
+                <button type="button" id="camera-reset" class="menu-action">回正</button>
+              </div>
+            </div>
           </div>
           <div class="menu-pref">
             <fieldset><legend>场景画质</legend><div class="menu-segments">
@@ -96,7 +106,8 @@
           <details id="controls-guide">
             <summary>操作指南</summary>
             <p>点击或按住地面移动，点击怪物攻击。靠近掉落物会自动拾取，点击商人可以前往交易。</p>
-            <p>滚轮或双指捏合调节镜头。快捷键 1 使用药水、B 打开背包、M 开关音效。</p>
+            <p>按住右键左右拖动可绕角色转动镜头，上下拖动调俯角。滚轮或双指捏合调远近，也可以在系统设置里调整镜头或回正。</p>
+            <p>快捷键 1 使用药水、B 打开背包、M 开关音效。</p>
           </details>
         </form>
       </div>

@@ -3,6 +3,7 @@ import type { Appearance, Bag, Equipment, EquipSlot, GameMap, ItemId } from '@mm
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
+import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
 import type { GameSettings } from './settings';
 import { Minimap } from './minimap';
@@ -77,7 +78,7 @@ export class Hud {
   onSell: ((item: ItemId, count: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
   onPanelSound: (() => void) | null = null;
-  onMenuVisibility: ((open: boolean) => void) | null = null;
+  onPanelVisibility: ((open: boolean) => void) | null = null;
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
   private readonly minimap = new Minimap();
@@ -226,12 +227,22 @@ export class Hud {
 
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
   private syncPanels(): void {
-    this.el.classList.toggle('panel-open', this.bag.open || this.shop.open || this.menuOpen);
+    const open = this.panelOpen;
+    this.el.classList.toggle('panel-open', open);
     this.menuButton.classList.toggle('open', this.menuOpen);
     this.menuButton.setAttribute('aria-expanded', String(this.menuOpen));
     this.bagButton.classList.toggle('open', this.bag.open);
     this.bagButton.classList.toggle('notice', this.hasIdleWeapon && !this.bag.open);
     this.bagButton.setAttribute('aria-expanded', String(this.bag.open));
+    this.onPanelVisibility?.(open);
+  }
+
+  get panelOpen(): boolean {
+    return this.bag.open || this.shop.open || this.menuOpen;
+  }
+
+  setCamera(camera: CameraRig | null): void {
+    this.menu.camera = camera;
   }
 
   show(): void {
@@ -350,14 +361,12 @@ export class Hud {
     if (this.shop.open) this.shop.hide();
     this.menu.show();
     this.syncPanels();
-    this.onMenuVisibility?.(true);
     this.onPanelSound?.();
   }
 
   private closeMenu(): void {
     this.menu.element.close();
     this.syncPanels();
-    this.onMenuVisibility?.(false);
     this.menuButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }

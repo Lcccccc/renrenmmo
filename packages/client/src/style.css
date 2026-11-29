@@ -1478,6 +1478,7 @@ button.bag-cell { cursor: pointer; }
 .hud-weapon, .hud-weapon-info { min-width: 0; }
 .hud-weapon-name { overflow: hidden; text-overflow: ellipsis; }
 .hud-actions { flex: none; }
+#app canvas.rotating { cursor: grabbing; }
 
 .game-menu {
   position: fixed; inset: 0; margin: auto; width: min(440px, calc(100vw - 24px));
@@ -1528,6 +1529,9 @@ button.bag-cell { cursor: pointer; }
 .menu-toggle input { width: 21px; height: 21px; margin: 0; accent-color: #c5a56a; cursor: pointer; }
 .menu-volume input { flex: 1; min-width: 0; accent-color: #d4b476; cursor: pointer; }
 .menu-volume output { min-width: 4ch; color: #ebd19d; text-align: right; font-variant-numeric: tabular-nums; }
+.menu-camera { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px 0; font-size: 14px; }
+.menu-camera-actions { display: grid; flex: 1 1 205px; grid-template-columns: repeat(5, 1fr); gap: 3px; }
+.menu-camera-actions .menu-action { padding-inline: 2px; }
 .menu-pref fieldset { position: relative; margin: 0; padding: 8px 0; min-width: 0; border: 0; }
 .menu-pref fieldset legend { float: left; display: flex; align-items: center; height: 32px; font-size: 14px; }
 .menu-segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; width: 66%; margin-left: auto; }
@@ -1554,6 +1558,7 @@ button.bag-cell { cursor: pointer; }
   .game-menu :is(.panel-close, .menu-action, .menu-tabs button, .menu-toggle, .menu-volume input, .menu-segments label) { min-height: 44px; }
   .game-menu .panel-close { min-width: 44px; }
   .menu-pref fieldset legend { height: 44px; }
+  .menu-camera-actions { flex-basis: 232px; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   #hud { --dock-max-width: 380px; }
@@ -1569,6 +1574,7 @@ button.bag-cell { cursor: pointer; }
   .menu-pages > :is(#menu-account, #menu-system):not([hidden]) {
     display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px;
   }
+  .menu-pages > #menu-system:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .menu-profile, .menu-pref + .menu-pref { margin: 0; }
   .menu-identity { gap: 9px; padding: 10px; }
   .menu-identity strong { font-size: 18px; }

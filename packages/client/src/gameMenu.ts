@@ -1,10 +1,14 @@
 import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, PVP_DISCONNECT_MS, VILLAGE_NAMES } from '@mmo/shared';
 import type { Appearance } from '@mmo/shared';
+import type { CameraRig } from './camera';
 import { DEFAULT_SETTINGS } from './settings';
 import type { GameSettings, HudScale, QualityMode } from './settings';
 import { uiIcon } from './ui';
 
+const CAMERA_STEP = 5;
+
 export class GameMenu {
+  camera: Pick<CameraRig, 'rotateBy' | 'resetAngles'> | null = null;
   onClose?: () => void;
   onLogout?: () => void;
   onChange?: (change: Partial<GameSettings>) => void;
@@ -61,6 +65,11 @@ export class GameMenu {
     this.showStats.onchange = () => this.onChange?.({ showStats: this.showStats.checked });
     for (const radio of this.quality) radio.onchange = () => this.onChange?.({ quality: radio.value as QualityMode });
     for (const radio of this.scales) radio.onchange = () => this.onChange?.({ hudScale: Number(radio.value) as HudScale });
+    this.button('#camera-left').onclick = () => this.camera?.rotateBy(-CAMERA_STEP, 0);
+    this.button('#camera-right').onclick = () => this.camera?.rotateBy(CAMERA_STEP, 0);
+    this.button('#camera-up').onclick = () => this.camera?.rotateBy(0, CAMERA_STEP);
+    this.button('#camera-down').onclick = () => this.camera?.rotateBy(0, -CAMERA_STEP);
+    this.button('#camera-reset').onclick = () => this.camera?.resetAngles();
     this.button('#menu-defaults').onclick = () => this.onChange?.(DEFAULT_SETTINGS);
   }
 

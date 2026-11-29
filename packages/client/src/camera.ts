@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
 const FOV = 35;
-/** 水平方向固定朝向（绕 Y 轴）。 */
-const YAW = THREE.MathUtils.degToRad(45);
-/** 俯角：镜头和地面的夹角。 */
-const PITCH = THREE.MathUtils.degToRad(55);
+const DEFAULT_YAW = 45;
+const YAW_LIMIT = 45;
+const DEFAULT_PITCH = 55;
+const PITCH_LIMIT = 10;
 const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 60;
 const DEFAULT_DISTANCE = 34;
@@ -29,17 +29,14 @@ export function narrowScreenScale(aspect: number): number {
 }
 
 /**
- * 2.5D 镜头：角度固定的斜俯视角，只跟随玩家平移，滚轮或双指调节远近。
+ * 2.5D 镜头围绕跟随点旋转，玩家转身或移动时仍保留选定的视角。
  * 用窄视角的透视相机，既保留一点近大远小，又接近等距视图的观感。
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   private readonly target = new THREE.Vector3();
-  private readonly direction = new THREE.Vector3(
-    Math.sin(YAW) * Math.cos(PITCH),
-    Math.sin(PITCH),
-    Math.cos(YAW) * Math.cos(PITCH),
-  );
+  private yaw = DEFAULT_YAW;
+  private pitch = DEFAULT_PITCH;
   /** 玩家调的远近。实际的距离还要乘上 scale。 */
   private distance = DEFAULT_DISTANCE;
   private targetDistance = DEFAULT_DISTANCE;
@@ -62,6 +59,20 @@ export class CameraRig {
   /** 因为画面太窄而把镜头拉远的倍数，宽屏时是 1。雾要跟着它一起变远。 */
   get viewScale(): number {
     return this.scale;
+  }
+
+  /** 以度为单位。每次只累加本次位移，拖到边界后反向一拖就能转回来。 */
+  rotateBy(yawDegrees: number, pitchDegrees: number): void {
+    if (!Number.isFinite(yawDegrees) || !Number.isFinite(pitchDegrees)) return;
+    this.yaw = THREE.MathUtils.clamp(this.yaw + yawDegrees, DEFAULT_YAW - YAW_LIMIT, DEFAULT_YAW + YAW_LIMIT);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + pitchDegrees, DEFAULT_PITCH - PITCH_LIMIT, DEFAULT_PITCH + PITCH_LIMIT);
+    this.apply();
+  }
+
+  resetAngles(): void {
+    this.yaw = DEFAULT_YAW;
+    this.pitch = DEFAULT_PITCH;
+    this.apply();
   }
 
   /** 把镜头距离乘上 factor：小于 1 拉近，大于 1 拉远，超出范围时停在边界上。 */
@@ -99,7 +110,10 @@ export class CameraRig {
   }
 
   private apply(): void {
-    this.camera.position.copy(this.target).addScaledVector(this.direction, this.distance * this.scale);
+    // Three.js 的极角从正上方起算，游戏里的俯角从地平线起算。
+    this.camera.position.setFromSphericalCoords(
+      this.distance * this.scale, THREE.MathUtils.degToRad(90 - this.pitch), THREE.MathUtils.degToRad(this.yaw),
+    ).add(this.target);
     this.camera.lookAt(this.target);
   }
 }

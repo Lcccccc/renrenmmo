@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MathUtils, Vector3 } from 'three';
 import { CameraRig, narrowScreenScale } from '../src/camera';
 
 /** CameraRig 只用它来监听滚轮，测试里用不到。 */
@@ -13,6 +14,14 @@ function distanceOf(rig: CameraRig): number {
 /** 让镜头的平滑过渡走完。 */
 function settle(rig: CameraRig): void {
   for (let i = 0; i < 200; i++) rig.update(0, 0, 0.05);
+}
+
+function expectAngles(rig: CameraRig, yaw: number, pitch: number, target = new Vector3()): void {
+  const offset = rig.camera.position.clone().sub(target);
+  expect(MathUtils.radToDeg(Math.atan2(offset.x, offset.z))).toBeCloseTo(yaw);
+  expect(MathUtils.radToDeg(Math.atan2(offset.y, Math.hypot(offset.x, offset.z)))).toBeCloseTo(pitch);
+  const forward = rig.camera.getWorldDirection(new Vector3());
+  expect(forward.dot(offset.normalize())).toBeCloseTo(-1);
 }
 
 describe('narrowScreenScale', () => {
@@ -36,6 +45,45 @@ describe('narrowScreenScale', () => {
 });
 
 describe('CameraRig', () => {
+  it('水平和俯仰都有边界，越界后反向旋转立即生效', () => {
+    const rig = new CameraRig(dom, 1);
+    expectAngles(rig, 45, 55);
+    rig.rotateBy(200, 100);
+    expectAngles(rig, 90, 65);
+    rig.rotateBy(-1, -1);
+    expectAngles(rig, 89, 64);
+    rig.rotateBy(-400, -150);
+    expectAngles(rig, 0, 45);
+    rig.rotateBy(1, 1);
+    expectAngles(rig, 1, 46);
+    rig.rotateBy(NaN, 4);
+    rig.rotateBy(4, Infinity);
+    expectAngles(rig, 1, 46);
+  });
+
+  it('松开后跟随移动、复活和改变画幅都保留视角', () => {
+    const rig = new CameraRig(dom, 1);
+    rig.rotateBy(-30, 7);
+    for (let i = 0; i < 200; i++) rig.update(9, 18, 0.05);
+    expectAngles(rig, 15, 62, new Vector3(9, 0, 18));
+    rig.snapTo(24, 16);
+    rig.resize(390 / 844);
+    expectAngles(rig, 15, 62, new Vector3(24, 0, 16));
+  });
+
+  it('回正只恢复角度，保留当前距离和正在进行的缩放', () => {
+    const rig = new CameraRig(dom, 1);
+    rig.rotateBy(40, -8);
+    rig.zoomBy(0.5);
+    rig.update(0, 0, 0.02);
+    const distance = rig.camera.position.length();
+    rig.resetAngles();
+    expectAngles(rig, 45, 55);
+    expect(rig.camera.position.length()).toBeCloseTo(distance);
+    settle(rig);
+    expect(distanceOf(rig)).toBeCloseTo(distanceOf(new CameraRig(dom, 1)) / 2);
+  });
+
   it('竖屏时镜头比横屏远，转回横屏后恢复', () => {
     const rig = new CameraRig(dom, 16 / 9);
     const wide = distanceOf(rig);
