@@ -55,7 +55,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, BagSlots, Equipment, EquipSlot,
+  CharacterProfile, BagSlots, Equipment, EquipSlot,
   CharacterInfo,
   EntityInfo,
   EntityState,
@@ -117,11 +117,10 @@ export interface PlayerState {
   expedition?: ExpeditionProgress;
 }
 
-interface PlayerProfile {
+interface PlayerProfile extends CharacterProfile {
   slots?: BagSlots;
   equipment?: Equipment;
   characterId: number;
-  appearance: Appearance;
   expedition?: ExpeditionProgress;
 }
 
@@ -202,7 +201,7 @@ export class World {
     this.lootRandom = lootRandom;
     this.villages = villagePositions(map.size);
     this.merchants = this.villages.map(({ faction }) => merchantPosition(map.size, faction));
-    this.fireSites = { male: expeditionSites(map, 'male'), female: expeditionSites(map, 'female') };
+    this.fireSites = { stonewatch: expeditionSites(map, 'stonewatch'), tidebound: expeditionSites(map, 'tidebound') };
     this.pathfinder = new Pathfinder(map);
     this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
@@ -261,7 +260,7 @@ export class World {
           slots: cloneSlots(p.bag.slots),
           equipment: { ...p.equipment },
           weapon: p.equipment.mainHand ?? null,
-          ...(p.appearance ? { expedition: { ...p.expedition } } : {}),
+          ...(p.faction ? { expedition: { ...p.expedition } } : {}),
         }
       : undefined;
   }
@@ -294,7 +293,7 @@ export class World {
     profile?: PlayerProfile,
   ): number {
     const id = this.nextId++;
-    const pos = spawn ?? this.randomSpawn(profile?.appearance.faction);
+    const pos = spawn ?? this.randomSpawn(profile?.faction);
     const expedition = readExpedition(profile?.expedition);
     const equipment = readEquipment(profile?.equipment, weapon);
     const player: Player = {
@@ -303,6 +302,7 @@ export class World {
       name: sanitizeName(name, `玩家${id}`),
       conn,
       characterId: profile?.characterId ?? id,
+      faction: profile?.faction,
       appearance: profile?.appearance,
       disconnectedUntil: null,
       lastPvpAt: -Infinity,
@@ -383,7 +383,7 @@ export class World {
   private sendWelcome(p: Player, now: number): void {
     p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION, serverTime: now });
     this.sendInventory(p);
-    if (p.appearance) this.sendExpedition(p);
+    if (p.faction) this.sendExpedition(p);
   }
 
   leave(id: number): void {
@@ -440,8 +440,8 @@ export class World {
 
   explore(id: number, action: ExpeditionAction): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || !p.appearance) return false;
-    const faction = p.appearance.faction;
+    if (!p || p.dead || !p.faction) return false;
+    const faction = p.faction;
     const point = action.action === 'collect'
       ? this.fireSites[faction].find((site) => site.id === action.site)
       : guideLampPosition(this.map.size, faction);
@@ -715,7 +715,7 @@ export class World {
     const target = this.entities.get(targetId);
     if (!target || target.kind === 'drop' || target.dead) return undefined;
     if (target.kind === 'monster') return target.inWorld ? target : undefined;
-    if (!p.appearance || !target.appearance || p.appearance.faction === target.appearance.faction) return undefined;
+    if (!p.faction || !target.faction || p.faction === target.faction) return undefined;
     if (this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z)) return undefined;
     return target;
   }
@@ -763,7 +763,7 @@ export class World {
    */
   private respawn(p: Player, now: number): void {
     this.removeFromView(p, true);
-    const pos = this.randomSpawn(p.appearance?.faction);
+    const pos = this.randomSpawn(p.faction);
     p.x = pos.x;
     p.z = pos.z;
     p.hp = p.maxHp;
@@ -1057,7 +1057,7 @@ export class World {
     }
   }
 
-  private randomSpawn(faction: Faction = 'male'): Point {
+  private randomSpawn(faction: Faction = 'stonewatch'): Point {
     const center = villagePosition(this.map.size, faction);
     for (let i = 0; i < 50; i++) {
       const angle = Math.random() * Math.PI * 2;
@@ -1109,6 +1109,7 @@ function info(e: Entity): EntityInfo {
   };
   if (e.kind === 'player') {
     if (Object.keys(e.equipment).length) out.equipment = { ...e.equipment };
+    if (e.faction) out.faction = e.faction;
     if (e.appearance) out.appearance = e.appearance;
     if (e.dead) out.respawnAt = e.respawnAt;
   }

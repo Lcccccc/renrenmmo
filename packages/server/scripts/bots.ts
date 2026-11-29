@@ -226,7 +226,7 @@ class Bot {
     if (!msg) return;
     switch (msg.t) {
       case 'createCharacter':
-        this.send({ t: 'chooseAppearance', appearance: defaultAppearance('male') });
+        this.send({ t: 'chooseCharacter', faction: 'stonewatch', appearance: defaultAppearance('male') });
         break;
       case 'welcome':
         if (msg.mapVersion !== MAP_LAYOUT_VERSION) {

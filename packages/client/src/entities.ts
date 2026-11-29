@@ -3,10 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS } from '@mmo/shared';
-import type { Appearance, ArmorMaterial, CharacterKind, Equipment, EquipSlot, Faction, ItemId, WeaponKind } from '@mmo/shared';
+import type { Appearance, ArmorMaterial, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction, ItemId, WeaponKind } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
-import type { PlayerPortrait } from './ui';
+import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import type { WorldReflections } from './daylight';
 
@@ -21,7 +21,7 @@ export interface CharacterModel {
 interface Outfit {
   model: CharacterModel;
   hair: CharacterModel | null;
-  anchor: Faction;
+  anchor: AvatarModel;
 }
 
 /** 创建一个角色的显示对象需要的信息。 */
@@ -32,6 +32,7 @@ export interface EntityViewInfo {
   name: string;
   hp: number;
   maxHp: number;
+  faction?: Faction;
   appearance?: Appearance;
 }
 
@@ -73,7 +74,7 @@ type TintSlot = 'Skin' | 'Shirt' | 'Pants' | 'Boots' | 'Hair';
 
 /** 一个角色的外观：用哪个模型、各部分什么颜色。 */
 interface Look {
-  model: PlayerPortrait;
+  model: AvatarModel;
   size: number;
   colors: Partial<Record<TintSlot, number>>;
   /** 没有模型时胶囊体的颜色。 */
@@ -113,13 +114,13 @@ const MERCHANT_LOOK: Look = {
 };
 
 /** 玩家的外观由名字决定：同一个人每次上线、在每个人眼里都是同一个样子。 */
-function playerLook(name: string, faction?: Faction): Look {
+function playerLook(name: string, model?: AvatarModel): Look {
   let hash = 2166136261;
   for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 16777619);
   hash >>>= 0;
   const shirt = new THREE.Color().setHSL(((hash >>> 8) % 360) / 360, 0.6, 0.5).getHex();
   return {
-    model: faction ?? (hash & 1 ? 'female' : 'male'),
+    model: model ?? (hash & 1 ? 'female' : 'male'),
     size: 1,
     colors: {
       Skin: SKIN_TONES[(hash >>> 1) % SKIN_TONES.length],
@@ -168,15 +169,15 @@ export class CharacterAssets {
     return model && (bald || style) ? { model, hair: style, anchor } : null;
   }
 
-  private files(appearance: Appearance): { body: string; hair: string; anchor: Faction } {
-    const { faction } = appearance;
-    const body = bodyAvailable(faction, appearance.body) ? appearance.body : 'superhero';
-    const anchors: Partial<Record<string, Faction>> = AVATAR_HAIR_ANCHORS;
-    const hair = Object.hasOwn(anchors, appearance.hair) ? appearance.hair : defaultAppearance(faction).hair;
+  private files(appearance: Appearance): { body: string; hair: string; anchor: AvatarModel } {
+    const { model } = appearance;
+    const body = bodyAvailable(model, appearance.body) ? appearance.body : 'superhero';
+    const anchors: Partial<Record<string, AvatarModel>> = AVATAR_HAIR_ANCHORS;
+    const hair = Object.hasOwn(anchors, appearance.hair) ? appearance.hair : defaultAppearance(model).hair;
     return {
-      body: body === 'superhero' ? `human_${faction}.glb` : `human_${faction}_${body}.glb`,
+      body: body === 'superhero' ? `human_${model}.glb` : `human_${model}_${body}.glb`,
       hair: `hair/${hair}.glb`,
-      anchor: anchors[hair] ?? faction,
+      anchor: anchors[hair] ?? model,
     };
   }
 
@@ -214,7 +215,7 @@ let noseGeometry: THREE.BoxGeometry | undefined;
  */
 export class EntityView {
   readonly root = new THREE.Group();
-  readonly portrait: PlayerPortrait;
+  readonly portrait: AvatarModel;
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
   private readonly label: CSS2DObject;
@@ -267,7 +268,7 @@ export class EntityView {
   ) {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
-    const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance?.faction);
+    const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance?.model);
     this.look = look;
     this.portrait = look.model;
     this.maxHp = info.maxHp;
@@ -277,12 +278,9 @@ export class EntityView {
     element.classList.toggle('hostile', hostile);
     const nameText = document.createElement('div');
     nameText.className = 'name-text';
-    if (info.appearance) {
-      const badge = document.createElement('span');
-      const faction = info.appearance.faction;
-      badge.className = `faction-badge ${faction}`;
-      badge.textContent = faction === 'male' ? '♂' : '♀';
-      badge.title = FACTION_NAMES[faction];
+    if (info.faction) {
+      const badge = factionCrest(info.faction);
+      badge.alt = badge.title = FACTION_NAMES[info.faction];
       nameText.append(badge);
     }
     nameText.append(info.name);

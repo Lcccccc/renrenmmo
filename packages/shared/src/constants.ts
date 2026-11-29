@@ -1,7 +1,7 @@
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
-/** 改动地图生成后递增，避免新旧客户端在不同的地图上预测移动。 */
-export const MAP_LAYOUT_VERSION = 4;
+/** 地图布局或入场协议不兼容时递增，让旧页面在建角和预测移动前刷新。 */
+export const MAP_LAYOUT_VERSION = 5;
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */

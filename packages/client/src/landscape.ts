@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { mulberry32, Terrain } from '@mmo/shared';
-import type { Bridge, GameMap, Obstacle, Point } from '@mmo/shared';
+import { mulberry32, Terrain, villagePositions } from '@mmo/shared';
+import type { Bridge, GameMap, Obstacle, Point, Village } from '@mmo/shared';
+import { FACTION_CRESTS } from './ui';
 import { addCottage } from './cottages';
 import { Scenery } from './scenery';
 import { createTerrain } from './terrain';
@@ -41,10 +42,19 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures) {
   addPlants(scenery, map, mulberry32(map.seed ^ 0x78a27b51));
   for (const site of map.landmarks) if (site.kind === 'village') addPlazaRim(scenery, site, random);
   addSigns(scenery, group, map);
+  const standards = villagePositions(map.size).map((village) => villageStandard(scenery, village));
+  group.add(...standards);
   scenery.build(textures.wood, textures.dirt);
 
   return {
     group,
+    dispose() {
+      for (const standard of standards) {
+        standard.material.map?.dispose();
+        standard.material.dispose();
+        standard.geometry.dispose();
+      }
+    },
     update(camera: THREE.Camera, seconds: number) {
       surface.time.value = seconds;
       scenery.update(camera);
@@ -319,6 +329,31 @@ function addPlazaRim(scenery: Scenery, { x, z }: Point, random: () => number): v
     scenery.add('stone', [x + Math.cos(angle) * radius, 0.003, z + Math.sin(angle) * radius], [0.27, 0.031, 0.69],
       pick([0xaaa68f, 0xb6ad95, 0xa39d83], random), { yaw: -angle, detail: true });
   }
+}
+
+/** 旗杆立在通往河岸的路肩上；两面共用选角卡上的纹章。 */
+function villageStandard(scenery: Scenery, village: Village) {
+  const x = village.x + (village.faction === 'stonewatch' ? 9 : -9);
+  const z = village.z - 2.8;
+  scenery.add('stone', [x, 0.24, z], [0.68, 0.48, 0.65], 0x999781);
+  scenery.add('wood', [x, 1.95, z], [0.15, 3.9, 0.15], DARK_OAK);
+  scenery.add('wood', [x, 3.62, z + 0.09], [1.96, 0.10, 0.13], OAK);
+  scenery.add('box', [x, 3.97, z], [0.19, 0.22, 0.19], 0xc8af75);
+
+  const cloth = new THREE.PlaneGeometry(1.78, 2.08, 12, 3);
+  const points = cloth.getAttribute('position');
+  for (let i = 0; i < points.count; i++) {
+    const fold = Math.sin(points.getX(i) * 8) * (1.1 - points.getY(i));
+    points.setZ(i, fold * 0.045);
+  }
+  cloth.computeVertexNormals();
+  const map = new THREE.TextureLoader().load(FACTION_CRESTS[village.faction]);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const standard = new THREE.Mesh(cloth,
+    new THREE.MeshStandardMaterial({ map, side: THREE.DoubleSide, alphaTest: 0.5, roughness: 0.95 }));
+  standard.position.set(x, 2.64, z + 0.17);
+  standard.castShadow = true;
+  return standard;
 }
 
 function addSigns(scenery: Scenery, group: THREE.Group, map: GameMap): void {

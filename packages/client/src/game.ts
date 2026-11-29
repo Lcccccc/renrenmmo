@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
-  AOI_CELL_SIZE, bagTotals, carriedItems, defaultAppearance,
+  AOI_CELL_SIZE, bagTotals, carriedItems,
   CLIENT_EXPEDITION_RANGE,
   CLIENT_SHOP_RANGE,
   EMPTY_EXPEDITION,
@@ -116,6 +116,8 @@ export class Game {
   private readonly input: Input;
   private readonly local: LocalPlayer;
   private readonly targeting: Targeting;
+  /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
+  private selectedId = 0;
   private targetSeq = 0;
   private readonly marker = new MoveMarker();
   private readonly ring = new TargetRing();
@@ -246,12 +248,13 @@ export class Game {
     switch (msg.t) {
       case 'enter':
         for (const info of msg.entities) {
-          if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.appearance?.faction;
+          if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.faction;
         }
         for (const info of msg.entities) this.onEnter(info);
         break;
       case 'leave':
         for (const id of msg.ids) {
+          if (id === this.selectedId) this.clearTarget(true);
           const remote = this.remotes.get(id);
           if (remote) {
             remote.view.dispose();
@@ -279,7 +282,7 @@ export class Game {
           // 血量和死亡不做插值，收到就生效。
           remote.hp = hp;
           remote.view.setHp(hp);
-          if (id === this.targeting.targetId) this.hud.setTargetHp(hp, remote.maxHp);
+          if (id === this.selectedId) this.hud.setTargetHp(hp, remote.maxHp);
           if (this.setRemoteDead(remote, state === STATE_DEAD) && remote.dead) {
             const cue = remote.kind === 'monster' ? 'monsterDeath' : 'playerDeath';
             // 自己正在打的那只倒下时，声音不按距离减小。
@@ -361,13 +364,12 @@ export class Game {
       // 进入世界，或者死亡后在出生点复活（服务端按“离开再进入”处理）。
       this.local.place(info.x, info.z);
       if (!this.selfView) {
-        this.selfFaction = info.appearance?.faction;
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
         this.world.scene.add(this.selfView.root);
         this.hud.setPlayer(info.name, this.selfView.portrait);
-        this.hud.setCharacter(info.name, info.appearance ?? defaultAppearance(this.selfView.portrait), this.assets, this.itemAssets);
-        if (this.selfFaction) {
-          this.expedition = new ExpeditionView(this.map, this.selfFaction, this.hud, this.world.scene,
+        if (info.faction && info.appearance) {
+          this.hud.setCharacter(info.name, { faction: info.faction, appearance: info.appearance }, this.assets, this.itemAssets);
+          this.expedition = new ExpeditionView(this.map, info.faction, this.hud, this.world.scene,
             (action) => this.net.send({ t: 'expedition', ...action }),
             (x, z, point) => this.pathfinder.lineOfSight(x, z, point.x, point.z));
           this.expedition.setProgress(this.expeditionProgress);
@@ -385,14 +387,14 @@ export class Game {
     if (!remote) {
       remote = {
         view: new EntityView(info, false, this.assets, this.itemAssets, this.world.reflections,
-          Boolean(this.selfFaction && info.appearance && this.selfFaction !== info.appearance.faction)),
+          Boolean(this.selfFaction && info.faction && this.selfFaction !== info.faction)),
         buffer: new SnapshotBuffer(),
         kind: info.kind,
         name: info.name,
         hp: info.hp,
         maxHp: info.maxHp,
         dead: false,
-        faction: info.appearance?.faction,
+        faction: info.faction,
         x: info.x,
         z: info.z,
       };
@@ -599,7 +601,7 @@ export class Game {
       if (candidate) candidates.push(candidate);
     };
     for (const [id, remote] of this.remotes) {
-      if (!this.canTarget(remote)) continue;
+      if (remote.dead) continue;
       const pos = remote.view.root.position;
       add(id, pos.x, pos.z, remote.view.height);
     }
@@ -639,13 +641,24 @@ export class Game {
       this.onMoveInput(drop.x, drop.z);
       return true;
     }
-    if (id !== this.targeting.targetId) {
-      const remote = this.remotes.get(id);
-      if (!remote) return false;
-      this.targeting.set(id);
-      this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.faction);
-      this.net.send({ t: 'target', id, seq: ++this.targetSeq });
+    const remote = this.remotes.get(id);
+    if (!remote) return false;
+    const attackId = this.canAttack(remote) ? id : 0;
+    if (this.targeting.targetId !== attackId) {
+      this.targeting.set(attackId);
+      this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq });
+      if (!attackId) {
+        // 转去查看队友时，停下上一次追击已下达的移动。
+        this.ring.hide();
+        const { x, z, moving } = this.local;
+        if (moving && this.local.requestMove(x, z)) this.net.send({ t: 'moveTo', x, z });
+      }
     }
+    if (this.selectedId === id) return true;
+    this.selectedId = id;
+    this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.faction ? {
+      faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
+    } : undefined);
     return true;
   }
 
@@ -694,7 +707,7 @@ export class Game {
     }
   }
 
-  private canTarget(remote: Remote): boolean {
+  private canAttack(remote: Remote): boolean {
     if (remote.dead) return false;
     if (remote.kind === 'monster') return true;
     return Boolean(this.selfFaction && remote.faction && this.selfFaction !== remote.faction &&
@@ -703,11 +716,12 @@ export class Game {
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
   private clearTarget(notify: boolean): void {
-    if (this.targeting.targetId === 0) return;
+    if (!this.selectedId) return;
+    if (notify && this.targeting.targetId) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
+    this.selectedId = 0;
     this.targeting.clear();
     this.ring.hide();
     this.hud.hideTarget();
-    if (notify) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
   }
 
   /**
@@ -715,13 +729,14 @@ export class Game {
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
    */
   private chaseTarget(now: number): void {
-    if (this.targeting.targetId === 0) return;
-    const remote = this.remotes.get(this.targeting.targetId);
-    if (!remote || !this.canTarget(remote)) {
+    if (!this.selectedId) return;
+    const remote = this.remotes.get(this.selectedId);
+    if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
       // 目标死了、离开视野，或者双方中有人进入了安全区。
       this.clearTarget(true);
       return;
     }
+    if (!this.targeting.targetId) return;
     const order = this.targeting.update(now, this.local, remote);
     if (order && this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
     const pos = remote.view.root.position;

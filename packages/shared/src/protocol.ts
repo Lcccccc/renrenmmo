@@ -1,6 +1,8 @@
 import { MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT } from './constants';
 import { appearanceAvailable, readAppearance } from './appearance';
-import type { Appearance } from './appearance';
+import type { Appearance, CharacterProfile } from './appearance';
+import { isFaction } from './villages';
+import type { Faction } from './villages';
 import type { ExpeditionAction, ExpeditionProgress } from './expedition';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
 import type { Equipment, EquipSlot, ItemId } from './items';
@@ -29,6 +31,7 @@ export interface CharacterInfo {
   hp: number;
   maxHp: number;
   /** 玩家建角时确认的阵营和造型。 */
+  faction?: Faction;
   appearance?: Appearance;
   /** 倒地后重连接回原实体时，用服务器时钟显示剩余复活时间。 */
   respawnAt?: number;
@@ -57,7 +60,7 @@ export type SnapEntity = [id: number, x: number, z: number, state: EntityState, 
 export type ClientMsg =
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
   | { t: 'join'; token: string; mapVersion: number }
-  | { t: 'chooseAppearance'; appearance: Appearance }
+  | ({ t: 'chooseCharacter' } & CharacterProfile)
   | ({ t: 'expedition' } & ExpeditionAction)
   | { t: 'moveTo'; x: number; z: number }
   /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
@@ -118,9 +121,11 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t: 'join', token: m.token, mapVersion: m.mapVersion };
     case 'moveTo':
       return isFiniteNumber(m.x) && isFiniteNumber(m.z) ? { t: 'moveTo', x: m.x, z: m.z } : null;
-    case 'chooseAppearance': {
+    case 'chooseCharacter': {
       const appearance = readAppearance(m.appearance);
-      return appearance && appearanceAvailable(appearance) ? { t: 'chooseAppearance', appearance } : null;
+      return isFaction(m.faction) && appearance && appearanceAvailable(appearance)
+        ? { t: 'chooseCharacter', faction: m.faction, appearance }
+        : null;
     }
     case 'expedition':
       if (m.action === 'start' || m.action === 'turnIn') return { t: 'expedition', action: m.action };

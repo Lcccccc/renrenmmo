@@ -10,13 +10,13 @@ describe('双村寻火', () => {
   it.each(FACTIONS)('%s 阵营独立取火、结算和解锁，重连恢复已取状态', (faction) => {
     const map = generateMap(20261127);
     const home = guideLampPosition(map.size, faction);
-    const otherHome = guideLampPosition(map.size, faction === 'male' ? 'female' : 'male');
+    const otherHome = guideLampPosition(map.size, faction === 'stonewatch' ? 'tidebound' : 'stonewatch');
     const [outer, inner, north] = expeditionSites(map, faction);
     let world = new World(map);
     let id: number;
     const conn = { send(_msg: ServerMsg) {} };
     const join = (point: Point, expedition: ExpeditionProgress) =>
-      world.join('旅人', conn, 0, point, 100, {}, null, { characterId: 4, appearance: defaultAppearance(faction), expedition });
+      world.join('旅人', conn, 0, point, 100, {}, null, { characterId: 4, faction, appearance: defaultAppearance('male'), expedition });
     const moveTestPlayer = (point: Point) => {
       const progress = world.getPlayer(id)!.expedition!;
       world.leave(id);
@@ -52,9 +52,9 @@ describe('双村寻火', () => {
 
   it('携带火种改变发现范围，倒地清空当趟火种', () => {
     const world = new World(generateMap(20261127), () => 0.5);
-    const outer = expeditionSites(world.map, 'male')[0];
+    const outer = expeditionSites(world.map, 'stonewatch')[0];
     const player = world.join('旅人', { send() {} }, 0, outer, 8, {}, null,
-      { characterId: 1, appearance: defaultAppearance('male'), expedition: { banked: 5, routes: 4, taken: 1 } });
+      { characterId: 1, faction: 'stonewatch', appearance: defaultAppearance('female'), expedition: { banked: 5, routes: 4, taken: 1 } });
     expect([0, 1, 2, 3, 7].map(fireAggroRadius)).toEqual([8, 10, 12, 14, 14]);
     world.spawnMonster(outer.x, outer.z);
     world.tick(0);

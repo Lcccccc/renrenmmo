@@ -58,6 +58,7 @@ export class WorldScene {
   }
 
   dispose(): void {
+    this.landscape.dispose();
     this.reflections.dispose();
   }
 

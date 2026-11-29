@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AVATAR_BODIES,
+  AVATAR_HAIRSTYLES,
+  AVATAR_MODELS,
+  BODY_TYPES,
   decodeClientMsg,
   decodeServerMsg,
   defaultAppearance,
   encode,
+  FACTIONS,
   MAP_LAYOUT_VERSION,
   MAX_NAME_LENGTH,
   MAX_TOKEN_LENGTH,
@@ -95,11 +100,31 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"buy","item":"potion","count":2,"price":0}')).toEqual({ t: 'buy', item: 'potion', count: 2 });
   });
 
-  it('建角使用实际可选的造型，寻火只接收已定义的行动', () => {
+  it.each(FACTIONS)('%s 可以使用全部已导出的模型、体型和发型', (faction) => {
+    for (const model of AVATAR_MODELS) {
+      for (const body of BODY_TYPES) {
+        for (const hair of Object.keys(AVATAR_HAIRSTYLES)) {
+          const msg = { t: 'chooseCharacter', faction, appearance: { model, body, hair } } as const;
+          const available = AVATAR_BODIES.some(id => id === `${model}-${body}`);
+          expect(decodeClientMsg(encode(msg))).toEqual(available ? msg : null);
+        }
+      }
+    }
+  });
+
+  it('建角分别校验阵营和外观，拒绝旧阵营和未知模型', () => {
     const appearance = defaultAppearance('female');
-    expect(decodeClientMsg(encode({ t: 'chooseAppearance', appearance }))).toEqual({ t: 'chooseAppearance', appearance });
-    expect(decodeClientMsg(JSON.stringify({ t: 'chooseAppearance', appearance: { ...appearance, hair: 'unknown' } }))).toBeNull();
-    expect(decodeClientMsg(JSON.stringify({ t: 'chooseAppearance', appearance: { ...appearance, faction: 'other' } }))).toBeNull();
+    for (const faction of [undefined, null, 'male', 'female', 'other', 'toString']) {
+      expect(decodeClientMsg(JSON.stringify({ t: 'chooseCharacter', faction, appearance }))).toBeNull();
+    }
+    for (const invalid of [null, { ...appearance, model: undefined }, { ...appearance, model: 'stonewatch' },
+      { ...appearance, hair: 'unknown' }, { faction: 'female', body: 'superhero', hair: 'long' }]) {
+      expect(decodeClientMsg(JSON.stringify({ t: 'chooseCharacter', faction: 'stonewatch', appearance: invalid }))).toBeNull();
+    }
+    expect(decodeClientMsg(JSON.stringify({ t: 'chooseAppearance', appearance }))).toBeNull();
+  });
+
+  it('寻火只接收已定义的行动', () => {
     expect(decodeClientMsg('{"t":"expedition","action":"collect","site":"outer","count":100}'))
       .toEqual({ t: 'expedition', action: 'collect', site: 'outer' });
     expect(decodeClientMsg('{"t":"expedition","action":"collect","site":1}')).toBeNull();

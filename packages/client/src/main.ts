@@ -99,7 +99,7 @@ form.addEventListener('submit', (ev) => {
     if (!creator || !connection) return;
     setBusy(true);
     message.textContent = '正在确认角色…';
-    connection.send({ t: 'chooseAppearance', appearance: creator.selection });
+    connection.send({ t: 'chooseCharacter', ...creator.selection });
   } else void authenticate('login');
 });
 
@@ -259,7 +259,7 @@ function enterWorld(): void {
     } else if (code === CLOSE_REPLACED) {
       show('ended', '这个账号在别处进入了游戏，这里的连接已断开。');
     } else if (code === CLOSE_MAP_MISMATCH) {
-      show('ended', '地图已更新，请刷新页面后进入游戏。');
+      show('ended', '游戏已更新，请刷新页面后进入游戏。');
     } else if (entered) {
       show('ended', '和服务器的连接断开了。');
     } else if (code === CLOSE_SERVER_FULL) {

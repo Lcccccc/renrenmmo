@@ -1,5 +1,5 @@
-import { attackDamage, bagTotals, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
-import type { Appearance, Bag, Equipment, EquipSlot, GameMap, ItemId } from '@mmo/shared';
+import { attackDamage, bagTotals, FACTION_NAMES, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
+import type { AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
@@ -9,8 +9,7 @@ import type { GameSettings } from './settings';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
 import { ShopPanel } from './shop';
-import { itemIcon, uiIcon, uiText } from './ui';
-import type { PlayerPortrait } from './ui';
+import { factionCrest, itemIcon, uiIcon, uiText } from './ui';
 
 export interface HudData {
   rtt: number;
@@ -81,6 +80,7 @@ export class Hud {
   onPanelVisibility: ((open: boolean) => void) | null = null;
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
+  private readonly targetFaction = uiText('target-faction', '');
   private readonly minimap = new Minimap();
   private readonly bag = new BagPanel();
   private readonly shop = new ShopPanel();
@@ -124,6 +124,7 @@ export class Hud {
     gold.append(itemIcon('gold'), this.gold);
     this.player.details.append(gold);
     this.target.portrait.dataset.portrait = 'monster';
+    this.target.details.append(this.targetFaction);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
@@ -261,7 +262,7 @@ export class Hud {
     this.minimap.setQuestMarkers(markers);
   }
 
-  setPlayer(name: string, portrait: PlayerPortrait): void {
+  setPlayer(name: string, portrait: AvatarModel): void {
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
   }
@@ -272,10 +273,14 @@ export class Hud {
     this.player.setHp(hp, maxHp);
   }
 
-  showTarget(name: string, hp: number, maxHp: number, faction?: PlayerPortrait): void {
+  showTarget(name: string, hp: number, maxHp: number, player?: { portrait: AvatarModel; faction: Faction; hostile: boolean }): void {
     this.target.name.textContent = name;
-    this.target.portrait.dataset.portrait = faction ?? 'monster';
-    this.target.element.classList.toggle('pvp-target', Boolean(faction));
+    this.target.portrait.dataset.portrait = player?.portrait ?? 'monster';
+    this.target.element.classList.toggle('pvp-target', player?.hostile === true);
+    this.target.element.classList.toggle('friendly', player?.hostile === false);
+    this.targetFaction.hidden = !player;
+    if (player) this.targetFaction.replaceChildren(factionCrest(player.faction),
+      `${player.hostile ? '敌对' : '友方'} · ${FACTION_NAMES[player.faction]}`);
     this.setTargetHp(hp, maxHp);
     this.target.element.hidden = false;
   }
@@ -288,9 +293,9 @@ export class Hud {
     this.target.element.hidden = true;
   }
 
-  setCharacter(name: string, appearance: Appearance, assets: CharacterAssets, items: ItemAssets): void {
-    this.bag.setCharacter(name, appearance, assets, items);
-    this.menu.setCharacter(name, appearance);
+  setCharacter(name: string, profile: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
+    this.bag.setCharacter(name, profile, assets, items);
+    this.menu.setCharacter(name, profile);
   }
 
   setInventory(bag: Bag, gear: Equipment): void {

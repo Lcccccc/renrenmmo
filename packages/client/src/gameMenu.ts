@@ -1,9 +1,9 @@
-import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, PVP_DISCONNECT_MS, VILLAGE_NAMES } from '@mmo/shared';
-import type { Appearance } from '@mmo/shared';
+import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, MODEL_NAMES, PVP_DISCONNECT_MS, VILLAGE_NAMES } from '@mmo/shared';
+import type { CharacterProfile } from '@mmo/shared';
 import type { CameraRig } from './camera';
 import { DEFAULT_SETTINGS } from './settings';
 import type { GameSettings, HudScale, QualityMode } from './settings';
-import { uiIcon } from './ui';
+import { factionCrest, uiIcon } from './ui';
 
 const CAMERA_STEP = 5;
 
@@ -73,12 +73,12 @@ export class GameMenu {
     this.button('#menu-defaults').onclick = () => this.onChange?.(DEFAULT_SETTINGS);
   }
 
-  setCharacter(name: string, { faction, body, hair }: Appearance): void {
+  setCharacter(name: string, { faction, appearance: { model, body, hair } }: CharacterProfile): void {
     this.element.querySelector('#menu-name')!.textContent = name;
-    this.element.querySelector<HTMLElement>('.unit-portrait')!.dataset.portrait = faction;
-    this.element.querySelector('#menu-faction')!.textContent = FACTION_NAMES[faction];
+    this.element.querySelector<HTMLElement>('.unit-portrait')!.dataset.portrait = model;
+    this.element.querySelector('#menu-faction')!.replaceChildren(factionCrest(faction), FACTION_NAMES[faction]);
     this.element.querySelector('#menu-village')!.textContent = VILLAGE_NAMES[faction];
-    this.element.querySelector('#menu-body')!.textContent = BODY_TYPE_NAMES[body];
+    this.element.querySelector('#menu-body')!.textContent = `${MODEL_NAMES[model]} · ${BODY_TYPE_NAMES[body]}`;
     const styles: Readonly<Record<string, string>> = AVATAR_HAIRSTYLES;
     this.element.querySelector('#menu-hair')!.textContent = Object.hasOwn(styles, hair) ? styles[hair] : '旧版发型';
   }

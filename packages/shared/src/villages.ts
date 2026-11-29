@@ -1,11 +1,15 @@
 import { MAP_SIZE, SAFE_ZONE_RADIUS } from './constants';
 import type { Point } from './pathfinding';
 
-export const FACTIONS = ['male', 'female'] as const;
+export const FACTIONS = ['stonewatch', 'tidebound'] as const;
 export type Faction = typeof FACTIONS[number];
 
-export const FACTION_NAMES: Record<Faction, string> = { male: '男阵营', female: '女阵营' };
-export const VILLAGE_NAMES: Record<Faction, string> = { male: '石溪村', female: '晨渡村' };
+export const FACTION_NAMES: Record<Faction, string> = { stonewatch: '石溪守望', tidebound: '晨潮同盟' };
+export const VILLAGE_NAMES: Record<Faction, string> = { stonewatch: '石溪村', tidebound: '晨渡村' };
+
+export function isFaction(value: unknown): value is Faction {
+  return typeof value === 'string' && Object.hasOwn(FACTION_NAMES, value);
+}
 
 export interface Village extends Point {
   faction: Faction;
@@ -14,7 +18,7 @@ export interface Village extends Point {
 
 export function villagePosition(size: number, faction: Faction): Village {
   const center = Math.floor(size / 2);
-  return { faction, name: VILLAGE_NAMES[faction], x: faction === 'female' && size >= MAP_SIZE ? size - 17 : center, z: center };
+  return { faction, name: VILLAGE_NAMES[faction], x: faction === 'tidebound' && size >= MAP_SIZE ? size - 17 : center, z: center };
 }
 
 export function villagePositions(size: number): Village[] {

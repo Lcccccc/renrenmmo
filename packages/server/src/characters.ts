@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { bagTotals, cloneSlots, DROP_LIFETIME_MS, readBag, readEquipment, readAppearance, readExpedition, sanitizeInventory } from '@mmo/shared';
-import type { Appearance, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
+import { bagTotals, cloneSlots, DROP_LIFETIME_MS, isFaction, readBag, readEquipment, readAppearance, readExpedition, sanitizeInventory } from '@mmo/shared';
+import type { CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
 import { writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
 
@@ -26,7 +26,7 @@ export interface SavedCharacter {
   weapon: ItemId | null;
   slots?: BagSlots;
   equipment?: Equipment;
-  appearance?: Appearance;
+  profile?: CharacterProfile;
   expedition?: ExpeditionProgress;
 }
 
@@ -126,11 +126,11 @@ export class CharacterStore {
   }
 
   /** 两处同时确认也只有第一处能写入，出生位置与造型一起生效。 */
-  async chooseAppearance(characterId: number, appearance: Appearance, spawn: Point): Promise<void> {
+  async chooseCharacter(characterId: number, { faction, appearance }: CharacterProfile, spawn: Point): Promise<void> {
     await this.db.query(
-      `UPDATE characters SET appearance = $2::jsonb, x = $3, z = $4, hp = NULL, updated_at = now()
-       WHERE id = $1 AND appearance IS NULL`,
-      [characterId, JSON.stringify(appearance), spawn.x, spawn.z],
+      `UPDATE characters SET faction = $2, appearance = $3::jsonb, x = $4, z = $5, hp = NULL, updated_at = now()
+       WHERE id = $1 AND faction IS NULL AND appearance IS NULL`,
+      [characterId, faction, JSON.stringify(appearance), spawn.x, spawn.z],
     );
   }
 
@@ -141,11 +141,13 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, items, weapon, appearance, expedition, bag_slots, equipment FROM characters WHERE id = $1', [characterId]);
+      const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
       const appearance = readAppearance(row?.appearance);
+      const profile = appearance && isFaction(row?.faction) ? { faction: row.faction, appearance } : undefined;
+      if (row?.appearance != null && !profile) throw new Error('角色阵营或造型存档无效');
       const pending = this.dirty.get(characterId) ?? this.latestLootSave.get(characterId)?.state ?? this.flushing?.get(characterId);
-      if (pending) return { ...copyState(pending), ...(appearance ? { appearance } : {}) };
+      if (pending) return { ...copyState(pending), ...(profile ? { profile } : {}) };
       // 查询期间有一批写入刚完成，这次读到的可能是写入之前的值，重读一次。
       if (flushCount !== this.flushCount) continue;
       if (!row) return undefined;
@@ -169,7 +171,7 @@ export class CharacterStore {
         weapon: equipment.mainHand ?? null,
         ...(!legacy ? { slots: bag.slots } : {}),
         ...(row.equipment ? { equipment } : {}),
-        ...(appearance ? { appearance, expedition: readExpedition(row.expedition) } : {}),
+        ...(profile ? { profile, expedition: readExpedition(row.expedition) } : {}),
       };
     }
   }

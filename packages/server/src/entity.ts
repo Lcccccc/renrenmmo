@@ -1,4 +1,4 @@
-import type { Appearance, Bag, Equipment, ExpeditionProgress, ItemId, combatStats, Mover, Point, ServerMsg } from '@mmo/shared';
+import type { Appearance, Bag, Equipment, ExpeditionProgress, Faction, ItemId, combatStats, Mover, Point, ServerMsg } from '@mmo/shared';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
 export interface Connection {
@@ -23,6 +23,7 @@ export interface Player extends EntityBase {
   readonly kind: 'player';
   conn: Connection;
   readonly characterId: number;
+  readonly faction?: Faction;
   readonly appearance?: Appearance;
   /** null 表示有连接。断线后的截止时间固定，后续命中不延长留场。 */
   disconnectedUntil: number | null;

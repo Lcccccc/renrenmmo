@@ -18,7 +18,7 @@ import {
   villagePosition,
   WS_PATH,
 } from '@mmo/shared';
-import type { Appearance, ServerMsg } from '@mmo/shared';
+import type { CharacterProfile, ServerMsg } from '@mmo/shared';
 import { Auth } from './auth';
 import type { Session } from './auth';
 import { CharacterStore, spawnFromSave } from './characters';
@@ -221,25 +221,25 @@ async function main(): Promise<void> {
       return;
     }
     if (shuttingDown || client.ws.readyState !== WebSocket.OPEN) return;
-    if (!saved?.appearance) {
+    if (!saved?.profile) {
       client.creation = session;
       client.conn.send({ t: 'createCharacter' });
       return;
     }
-    attach(client, session, saved, saved.appearance);
+    attach(client, session, saved, saved.profile);
   }
 
-  async function chooseAppearance(client: Client, appearance: Appearance): Promise<void> {
+  async function chooseCharacter(client: Client, profile: CharacterProfile): Promise<void> {
     const session = client.creation;
     if (!session || client.choosing) return;
     client.choosing = true;
     try {
-      const home = villagePosition(map.size, appearance.faction);
-      await characters.chooseAppearance(session.characterId, appearance, { x: home.x + 0.5, z: home.z + 0.5 });
+      const home = villagePosition(map.size, profile.faction);
+      await characters.chooseCharacter(session.characterId, profile, { x: home.x + 0.5, z: home.z + 0.5 });
       const saved = await characters.load(session.characterId);
-      if (!saved?.appearance) throw new Error('读取不到已确认的角色造型');
+      if (!saved?.profile) throw new Error('读取不到已确认的阵营和造型');
       client.creation = null;
-      attach(client, session, saved, saved.appearance);
+      attach(client, session, saved, saved.profile);
     } catch (err) {
       console.error(`[join] 保存角色造型失败：${errorText(err)}`);
       client.conn.send({ t: 'creationError' });
@@ -248,7 +248,7 @@ async function main(): Promise<void> {
     }
   }
 
-  function attach(client: Client, session: Session, saved: SavedCharacter, appearance: Appearance): void {
+  function attach(client: Client, session: Session, saved: SavedCharacter, profile: CharacterProfile): void {
     // 从这里开始没有 await：检查在线状态和进入世界是一个整体，
     // 同一个账号的两个连接不会在中间交错。
     if (shuttingDown || client.ws.readyState !== WebSocket.OPEN) return;
@@ -273,7 +273,7 @@ async function main(): Promise<void> {
     const { spawn, hp } = spawnFromSave(saved, (x, z) => isWalkable(map, x, z));
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
-      { characterId: session.characterId, appearance, slots: saved.slots, equipment: saved.equipment, expedition: saved.expedition });
+      { characterId: session.characterId, ...profile, slots: saved.slots, equipment: saved.equipment, expedition: saved.expedition });
     const state = world.getPlayer(playerId);
     const entered = state ? toSave(state) : null;
     const player: OnlinePlayer = {
@@ -354,13 +354,13 @@ async function main(): Promise<void> {
           if (client.joining) return;
           client.joining = true;
           if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
-            ws.close(CLOSE_MAP_MISMATCH, '地图版本不一致，请刷新页面');
+            ws.close(CLOSE_MAP_MISMATCH, '游戏版本不一致，请刷新页面');
             break;
           }
           void enter(client, msg.token);
           break;
-        case 'chooseAppearance':
-          void chooseAppearance(client, msg.appearance);
+        case 'chooseCharacter':
+          void chooseCharacter(client, msg);
           break;
         case 'expedition':
           if (client.player) world.explore(client.player.playerId, msg);

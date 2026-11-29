@@ -1,10 +1,16 @@
 import { CharacterPreview } from './characterPreview';
 import {
-  AVATAR_HAIRSTYLES, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable, defaultAppearance,
-  FACTIONS, FACTION_NAMES, VILLAGE_NAMES,
+  AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable, defaultAppearance,
+  FACTIONS, FACTION_NAMES, MODEL_NAMES, VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Appearance, BodyType, Faction } from '@mmo/shared';
+import type { AvatarModel, CharacterProfile, Faction } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
+import { factionCrest, uiText } from './ui';
+
+const OATHS: Record<Faction, string> = {
+  stonewatch: '我们守着山口，也守着身后的家园。',
+  tidebound: '渡口连接群村，潮帆之下皆是同盟。',
+};
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -24,9 +30,11 @@ function labeled(text: string, select: HTMLSelectElement): HTMLElement {
 /** 选角和游戏共用同一个模型缓存，预览只绘制当前选择。 */
 export class CharacterEditor {
   private readonly factionButtons = new Map<Faction, HTMLButtonElement>();
+  private readonly model = element('select');
   private readonly body = element('select');
   private readonly hair = element('select');
   private readonly preview = new CharacterPreview();
+  private faction: Faction = 'stonewatch';
   private appearance = defaultAppearance('male');
   private name = '';
 
@@ -39,39 +47,52 @@ export class CharacterEditor {
     for (const faction of FACTIONS) {
       const button = element('button');
       button.type = 'button';
+      button.dataset.faction = faction;
       const title = element('strong');
       title.textContent = FACTION_NAMES[faction];
-      const village = element('span');
-      village.textContent = VILLAGE_NAMES[faction];
-      button.append(title, village);
+      const identity = element('span', 'faction-identity');
+      identity.append(title, uiText('faction-village', VILLAGE_NAMES[faction]));
+      button.append(factionCrest(faction), identity, uiText('faction-oath', OATHS[faction]));
       button.addEventListener('click', () => this.selectFaction(faction));
       this.factionButtons.set(faction, button);
       factions.append(button);
     }
+    for (const model of AVATAR_MODELS) {
+      if (BODY_TYPES.some((body) => bodyAvailable(model, body))) this.model.add(new Option(MODEL_NAMES[model], model));
+    }
     for (const [id, label] of Object.entries(AVATAR_HAIRSTYLES)) this.hair.add(new Option(label, id));
-    this.body.addEventListener('change', () => {
-      const value = BODY_TYPES.find((type) => type === this.body.value);
-      if (value) this.updateChoice(value, this.hair.value);
+    this.model.addEventListener('change', () => {
+      const model = AVATAR_MODELS.find((id) => id === this.model.value);
+      if (model) this.selectModel(model);
     });
-    this.hair.addEventListener('change', () => this.updateChoice(this.appearance.body, this.hair.value));
+    this.body.addEventListener('change', () => {
+      const body = BODY_TYPES.find((type) => type === this.body.value);
+      if (body) this.appearance.body = body;
+      this.updatePreview();
+    });
+    this.hair.addEventListener('change', () => {
+      this.appearance.hair = this.hair.value;
+      this.updatePreview();
+    });
 
     const options = element('div', 'avatar-options');
     const fields = element('div', 'avatar-fields');
     const note = element('p', 'avatar-note');
-    note.textContent = '确认后，阵营、体型与发型将随角色保存。';
-    fields.append(factions, labeled('体型', this.body), labeled('发型', this.hair), note);
+    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。确认后阵营与造型固定。';
+    fields.append(labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair));
     options.append(this.preview.surface, fields);
-    this.root.append(heading, options);
+    this.root.append(heading, factions, note, options);
   }
 
-  get selection(): Appearance {
-    return { ...this.appearance };
+  get selection(): CharacterProfile {
+    return { faction: this.faction, appearance: { ...this.appearance } };
   }
 
   open(name: string): void {
     this.name = name;
     this.root.hidden = false;
-    this.selectFaction(this.appearance.faction);
+    this.selectFaction(this.faction);
+    this.selectModel(this.appearance.model);
   }
 
   close(): void {
@@ -81,22 +102,26 @@ export class CharacterEditor {
 
   setBusy(busy: boolean): void {
     for (const button of this.factionButtons.values()) button.disabled = busy;
-    this.body.disabled = this.hair.disabled = busy;
+    this.model.disabled = this.body.disabled = this.hair.disabled = busy;
   }
 
   private selectFaction(faction: Faction): void {
-    if (this.appearance.faction !== faction) this.appearance = defaultAppearance(faction);
-    const choices = BODY_TYPES.filter((body) => bodyAvailable(faction, body));
-    this.body.replaceChildren(...choices.map((body) => new Option(BODY_TYPE_NAMES[body], body)));
+    this.faction = faction;
     for (const [id, button] of this.factionButtons) button.setAttribute('aria-pressed', String(id === faction));
-    this.updateChoice(this.appearance.body, this.appearance.hair);
   }
 
-  private updateChoice(body: BodyType, hair: string): void {
-    const appearance = { ...this.appearance, body, hair };
-    this.appearance = appearance;
+  private selectModel(model: AvatarModel): void {
+    const choices = BODY_TYPES.filter((body) => bodyAvailable(model, body));
+    const body = choices.includes(this.appearance.body) ? this.appearance.body : choices[0];
+    this.appearance = { ...this.appearance, model, body };
+    this.model.value = model;
+    this.body.replaceChildren(...choices.map((id) => new Option(BODY_TYPE_NAMES[id], id)));
     this.body.value = body;
-    this.hair.value = hair;
-    this.preview.show(this.name, appearance, this.assets, {});
+    this.hair.value = this.appearance.hair;
+    this.updatePreview();
+  }
+
+  private updatePreview(): void {
+    this.preview.show(this.name, { ...this.appearance }, this.assets, {});
   }
 }

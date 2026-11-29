@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLIENT_SHOP_RANGE,
+  defaultAppearance,
   emptyMap,
+  FACTIONS,
   ITEMS,
   MAX_TRADE_COUNT,
   merchantPosition,
@@ -44,6 +46,15 @@ function shopper(items: Inventory, distance = 1.5, weapon: 'sword' | null = null
 }
 
 describe('向商人买东西', () => {
+  it.each(FACTIONS)('%s 村里的商人可以正常买卖', (faction) => {
+    const world = new World(emptyMap(SIZE));
+    const id = world.join('旅人', new FakeConn(), 0, merchantPosition(SIZE, faction), 100, { gold: POTION_BUY }, null,
+      { characterId: 1, faction, appearance: defaultAppearance('female') });
+    expect(world.buy(id, 'potion', 1)).toBe(true);
+    expect(world.sell(id, 'potion', 1)).toBe(true);
+    expect(world.getPlayer(id)?.items).toEqual({ gold: POTION_SELL });
+  });
+
   it('买一瓶药水：金币减少，药水增加，自己收到新的背包', () => {
     const { world, conn, id } = shopper({ gold: POTION_BUY + 7 });
     expect(world.buy(id, 'potion', 1)).toBe(true);

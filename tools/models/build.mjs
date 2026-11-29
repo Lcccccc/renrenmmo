@@ -37,7 +37,7 @@ const CLIPS = ['Idle_Loop', 'Jog_Fwd_Loop', 'Punch_Jab', 'Punch_Cross', 'Sword_I
 /** 这些骨头保留位移，其余骨头只保留旋转，骨头的长短以人物自己的为准。 */
 const TRANSLATED_BONES = new Set(['root', 'pelvis']);
 
-const FACTIONS = ['male', 'female'];
+const AVATAR_MODELS = ['male', 'female'];
 const BODY_TYPES = ['superhero', 'regular', 'teen'];
 const HAIR_NAMES = {
   beard: '络腮胡',
@@ -85,15 +85,15 @@ function matchingTexture(model, pattern) {
 
 function bodySpecs() {
   const specs = [];
-  for (const faction of FACTIONS) {
+  for (const modelSeries of AVATAR_MODELS) {
     for (const body of BODY_TYPES) {
-      const exact = new RegExp(`^(?:${body}[_ -]${faction}|${faction}[_ -]${body})(?:[_ -]?full[_ -]?body)?\\.gltf$`, 'i');
+      const exact = new RegExp(`^(?:${body}[_ -]${modelSeries}|${modelSeries}[_ -]${body})(?:[_ -]?full[_ -]?body)?\\.gltf$`, 'i');
       const file = gltfs.find((candidate) => exact.test(path.basename(candidate)));
       if (!file) continue;
-      const skin = matchingTexture(file, new RegExp(`^(?:t_)?(?:${body}_${faction}|${faction}_${body})_(?:ligh|light)(?:_basecolor)?\\.png$`, 'i'));
+      const skin = matchingTexture(file, new RegExp(`^(?:t_)?(?:${body}_${modelSeries}|${modelSeries}_${body})_(?:ligh|light)(?:_basecolor)?\\.png$`, 'i'));
       if (!skin) throw new Error(`找不到 ${path.basename(file)} 的皮肤贴图`);
-      const out = body === 'superhero' ? `human_${faction}.glb` : `human_${faction}_${body}.glb`;
-      specs.push({ id: `${faction}-${body}`, faction, body, file, skin, out });
+      const out = body === 'superhero' ? `human_${modelSeries}.glb` : `human_${modelSeries}_${body}.glb`;
+      specs.push({ id: `${modelSeries}-${body}`, modelSeries, body, file, skin, out });
     }
   }
   return specs;
@@ -267,10 +267,10 @@ function addHairSockets(doc, referenceHeads, target) {
   const head = nodeByName(doc, 'Head');
   if (head.getWorldScale().some((s) => Math.abs(s - 1) > 1e-4)) throw new Error('头部骨头带缩放，没法直接挂头发');
   const inverse = conjugate(head.getWorldRotation());
-  for (const faction of FACTIONS) {
-    const source = referenceHeads[faction];
+  for (const modelSeries of AVATAR_MODELS) {
+    const source = referenceHeads[modelSeries];
     const ratio = target.height / source.height;
-    head.addChild(doc.createNode(`Hair_${faction}`)
+    head.addChild(doc.createNode(`Hair_${modelSeries}`)
       .setRotation(inverse)
       .setScale([ratio, ratio, ratio])
       .setTranslation(rotate(inverse, scale(source.position, -ratio))));
@@ -493,10 +493,10 @@ if (complete && (bodies.length !== 6 || hairs.length !== 20)) {
   throw new Error(`完整素材应含 6 个体型和 20 款发型，当前找到 ${bodies.length} 个体型和 ${hairs.length} 款发型`);
 }
 const referenceHeads = {};
-for (const faction of FACTIONS) {
-  const reference = bodies.find((body) => body.faction === faction && body.body === 'superhero');
-  if (!reference) throw new Error(`找不到 ${faction} 的健壮型参考模型`);
-  referenceHeads[faction] = headMeasurements(await readWithoutTextures(reference.file));
+for (const modelSeries of AVATAR_MODELS) {
+  const reference = bodies.find((body) => body.modelSeries === modelSeries && body.body === 'superhero');
+  if (!reference) throw new Error(`找不到 ${modelSeries} 的健壮型参考模型`);
+  referenceHeads[modelSeries] = headMeasurements(await readWithoutTextures(reference.file));
 }
 const animationSource = await io.read(ANIMATIONS);
 for (const spec of bodies) await buildCharacter(spec, animationSource, referenceHeads);

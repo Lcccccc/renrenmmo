@@ -3,16 +3,17 @@ import {
   bagRoom,
   combatStats,
   EQUIP_SLOTS,
+  FACTION_NAMES,
   ITEMS,
   QUALITY_NAMES,
   SLOT_NAMES,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Appearance, Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
+import type { Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
-import { itemIcon, itemNote, uiIcon, uiText } from './ui';
+import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给' } as const;
 type Filter = keyof typeof FILTERS;
@@ -134,10 +135,10 @@ export class BagPanel {
     return !this.element.hidden;
   }
 
-  setCharacter(name: string, appearance: Appearance, assets: CharacterAssets, items: ItemAssets): void {
+  setCharacter(name: string, { faction, appearance }: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
     this.portrait = { name, appearance, assets, items };
     this.name.textContent = name;
-    this.home.textContent = VILLAGE_NAMES[appearance.faction];
+    this.home.replaceChildren(factionCrest(faction), `${FACTION_NAMES[faction]} · ${VILLAGE_NAMES[faction]}`);
     if (this.open) this.showPreview();
   }
   show(): void {

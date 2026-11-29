@@ -156,6 +156,16 @@ describe('spawnFromSave', () => {
 });
 
 describe('CharacterStore', () => {
+  it('未写回的状态仍从数据库取得已确认的阵营与造型，保留旧版发型', async () => {
+    const appearance = { model: 'female', body: 'superhero', hair: 'retired-hairstyle' };
+    const row = { ...state(5, 6, 100), faction: 'stonewatch', appearance };
+    const store = new CharacterStore({ async query() { return { rows: [row] }; } });
+    const profile = { faction: 'stonewatch', appearance };
+    expect(await store.load(1)).toMatchObject({ profile, hp: 100 });
+    store.markDirty(1, state(8, 9, 50, { gold: 7 }));
+    expect(await store.load(1)).toMatchObject({ profile, x: 8, z: 9, hp: 50, items: { gold: 7 } });
+  });
+
   it('清理过期战利品时保护尚待确认的拾取和交易凭据', async () => {
     const batches: unknown[][] = [];
     const confirmedIds: string[] = [];

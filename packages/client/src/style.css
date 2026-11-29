@@ -268,6 +268,15 @@ button, input, select, summary {
 }
 
 .unit-target .unit-name { color: #ffd3bc; }
+.unit-target .unit-name, .target-faction { grid-column: 1 / -1; }
+.target-faction {
+  grid-row: 3;
+  color: #ffc2a9;
+  font: 600 12px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+.unit-target.friendly { --health-light: #8ac964; --health-mid: #4b8b43; --health-deep: #315f31; }
+.unit-target.friendly :is(.unit-name, .target-faction) { color: #bde1c1; }
 
 .unit-health {
   position: relative;
@@ -390,20 +399,14 @@ button, input, select, summary {
   pointer-events: none;
 }
 
-.faction-badge {
-  display: inline-grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
+.faction-crest {
+  display: inline-block;
+  width: auto;
+  height: 1.2em;
   margin-inline-end: 4px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  font: 700 11px/1 var(--font-ui);
-  vertical-align: 1px;
+  vertical-align: -0.22em;
 }
 
-.faction-badge.male { color: #a6e4e2; }
-.faction-badge.female { color: #f5c0d9; }
 .name-label.hostile .name-text, .unit-target.pvp-target .unit-name { color: #ffb4a0; }
 .name-label.hostile .hp-fill { background: linear-gradient(#ec8766, #9c3a2a); }
 .expedition-landmark { color: #ffe3a1; }
@@ -1037,7 +1040,7 @@ button.bag-cell { cursor: pointer; }
 
 .avatar-options { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 14px; }
 .avatar-fields { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.avatar-factions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.avatar-factions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .avatar-factions button, .avatar-fields select, .avatar-rotate {
   border: 1px solid #96784e;
   border-radius: 3px;
@@ -1046,17 +1049,42 @@ button.bag-cell { cursor: pointer; }
   box-shadow: var(--inset);
 }
 
-.avatar-factions button { min-height: 57px; padding: 5px 2px; cursor: pointer; }
-.avatar-factions button strong, .avatar-factions button span { display: block; }
-.avatar-factions button span { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.avatar-factions button {
+  --faction-rim: #eac188;
+  --faction-field: #474842;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 11px;
+  padding: 10px 13px;
+  text-align: left;
+  background: linear-gradient(116deg, var(--faction-field), #16201d);
+  border-color: #676957;
+  cursor: pointer;
+}
+.avatar-factions button[data-faction='tidebound'] { --faction-rim: #bde4eb; --faction-field: #254857; }
+.avatar-factions .faction-crest { width: 38px; height: auto; margin: 0; filter: drop-shadow(0 2px 2px #080c0c); }
+.faction-identity { display: grid; gap: 2px; }
+.faction-identity strong { font: 700 19px/1.2 var(--font-display); color: var(--faction-rim); }
+.faction-village { color: #e0d7be; font-size: 12px; }
+.faction-oath { grid-column: 1 / -1; color: #ddd7c5; font: 12px/1.45 var(--font-ui); }
 .avatar-factions button[aria-pressed='true'] {
-  border-color: #e0bb78;
-  background: linear-gradient(#66533a, #3e3024);
-  color: #ffe5b1;
+  border-color: var(--faction-rim);
+  box-shadow: inset 0 0 0 1px var(--faction-rim), inset 0 0 18px #ffffff0c;
+}
+.avatar-factions button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border: 4px solid transparent;
+  border-top-color: var(--faction-rim);
+  border-right-color: var(--faction-rim);
 }
 
 .avatar-fields select { width: 100%; min-height: 40px; padding: 6px 10px; }
-.avatar-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.avatar-note { margin: 9px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .avatar-preview {
   position: relative;
   min-height: 264px;
@@ -1235,8 +1263,12 @@ button.bag-cell { cursor: pointer; }
   .auth-brand { margin-bottom: 13px; }
   .auth-emblem { width: 59px; height: 59px; }
   .avatar-options { grid-template-columns: 1fr; gap: 10px; }
-  .avatar-preview { min-height: clamp(178px, 32vh, 264px); }
-  .avatar-fields { gap: 8px; }
+  .avatar-preview { min-height: clamp(178px, 26vh, 240px); }
+  .avatar-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .avatar-fields label:last-child { grid-column: 1 / -1; }
+  .avatar-factions button { column-gap: 7px; padding: 9px 8px; }
+  .avatar-factions .faction-crest { width: 26px; }
+  .faction-identity strong { font-size: 16px; }
 }
 
 @media (pointer: coarse) {
@@ -1292,13 +1324,23 @@ button.bag-cell { cursor: pointer; }
   #overlay-message:empty { margin-top: -9px; }
   #login-fields { gap: 7px; }
   #controls-guide { padding-top: 3px; }
-  #overlay.creating .login-shell { display: block; width: min(100%, 560px); }
+  #overlay.creating .login-shell { display: block; width: min(100%, 780px); }
   #overlay.creating .auth-brand { display: none; }
   .avatar-options { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .avatar-preview { min-height: 185px; }
-  .avatar-fields { gap: 6px; }
+  .avatar-fields { gap: 6px; grid-template-columns: 1fr; }
   #character-creation h2 { margin-bottom: 7px; }
   .expedition-tracker { width: 185px; padding: 6px 8px; }
+}
+
+@media (orientation: landscape) and (max-height: 520px) and (min-width: 670px) {
+  #character-creation { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr); gap: 6px 14px; }
+  #character-creation h2 { margin-bottom: 0; }
+  .avatar-note { margin: 0; }
+  .avatar-options { grid-area: 1 / 2 / 4 / 3; gap: 8px; }
+  .avatar-factions button { padding: 8px; gap: 5px; }
+  .avatar-factions .faction-crest { width: 27px; }
+  .faction-identity strong { font-size: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1339,6 +1381,7 @@ button.bag-cell { cursor: pointer; }
 .armory-name, .pack-header h3 { margin: 0; font: bold 19px var(--font-display); text-shadow: 0 1px 2px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .armory-name { max-width: 74%; }
 .armory-home, .armory-capacity { margin-left: auto; color: #c3be9b; font-size: 12px; }
+.armory-home { flex: none; }
 .paperdoll {
   position: relative; isolation: isolate; flex: 1; min-height: 288px; overflow: hidden;
   background: radial-gradient(ellipse at 48% 29%,#74938773,transparent 44%), radial-gradient(ellipse at 55% 88%,#98814d61,transparent 47%),
@@ -1558,7 +1601,7 @@ button.bag-cell { cursor: pointer; }
   .hud-button { width: clamp(44px, 12vw, 54px); }
   .hud-dock { gap: 4px; }
   #hud:has(.unit-target:not([hidden])) .expedition-tracker {
-    top: max(calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px), calc(var(--hud-top) + 136px * var(--hud-scale)));
+    top: max(calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px), calc(var(--hud-top) + 153px * var(--hud-scale)));
   }
 }
 @media (pointer: coarse) {

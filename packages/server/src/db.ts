@@ -1,5 +1,4 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { errorText } from './errors';
 
@@ -14,40 +13,36 @@ export function createPool(databaseUrl: string): Pool {
   return pool;
 }
 
-/** 按文件名顺序执行 migrations/ 里还没执行过的 SQL，返回这次执行了哪些。 */
+/** 同一版本的待执行迁移一起提交，避免中途失败后旧服读到只转换了一半的存档。 */
 export async function migrate(pool: Pool): Promise<string[]> {
   const files = (await readdir(MIGRATIONS_DIR)).filter((f) => f.endsWith('.sql')).sort();
   const client = await pool.connect();
   try {
-    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
-    try {
-      await client.query(
-        `CREATE TABLE IF NOT EXISTS schema_migrations (
-           name       text PRIMARY KEY,
-           applied_at timestamptz NOT NULL DEFAULT now()
-         )`,
-      );
-      const done = await client.query<{ name: string }>('SELECT name FROM schema_migrations');
-      const applied = new Set(done.rows.map((r) => r.name));
-      const ran: string[] = [];
-      for (const file of files) {
-        if (applied.has(file)) continue;
-        const sql = await readFile(fileURLToPath(new URL(file, MIGRATIONS_DIR)), 'utf8');
-        await client.query('BEGIN');
-        try {
-          await client.query(sql);
-          await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
-          await client.query('COMMIT');
-        } catch (err) {
-          await client.query('ROLLBACK');
-          throw new Error(`迁移 ${file} 失败：${errorText(err)}`, { cause: err });
-        }
-        ran.push(file);
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_LOCK_ID]);
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS schema_migrations (
+         name       text PRIMARY KEY,
+         applied_at timestamptz NOT NULL DEFAULT now()
+       )`,
+    );
+    const done = await client.query<{ name: string }>('SELECT name FROM schema_migrations');
+    const applied = new Set(done.rows.map((r) => r.name));
+    const pending = files.filter((file) => !applied.has(file));
+    for (const file of pending) {
+      try {
+        const sql = await readFile(new URL(file, MIGRATIONS_DIR), 'utf8');
+        await client.query(sql);
+        await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
+      } catch (err) {
+        throw new Error(`迁移 ${file} 失败：${errorText(err)}`, { cause: err });
       }
-      return ran;
-    } finally {
-      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]);
     }
+    await client.query('COMMIT');
+    return pending;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
   } finally {
     client.release();
   }

@@ -92,7 +92,7 @@ export function expeditionSites(map: GameMap, faction: Faction): ExpeditionPoint
   const ruins = map.landmarks.find((landmark) => landmark.kind === 'ruins');
   const outpost = map.landmarks.find((landmark) => landmark.kind === 'outpost');
   if (!ruins || !outpost || map.bridges.length < 3) return [];
-  const east = faction === 'male';
+  const east = faction === 'stonewatch';
   const side = Math.round(map.size * (east ? 0.785 : 0.607)) + 0.5;
   return [
     { id: 'outer', name: east ? '遗迹西门' : '哨站外沿', x: east ? ruins.x - 7.5 : Math.floor(map.size * 0.64) + 0.5, z: ruins.z + 0.5 },

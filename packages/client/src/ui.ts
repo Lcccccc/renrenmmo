@@ -1,9 +1,19 @@
 import { ITEMS, ITEM_IDS } from '@mmo/shared';
-import type { ItemId } from '@mmo/shared';
+import type { Faction, ItemId } from '@mmo/shared';
+import stonewatch from './assets/stonewatch.svg';
+import tidebound from './assets/tidebound.svg';
 
 type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings';
 
-export type PlayerPortrait = 'male' | 'female';
+export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };
+
+export function factionCrest(faction: Faction): HTMLImageElement {
+  const image = document.createElement('img');
+  image.className = 'faction-crest';
+  image.src = FACTION_CRESTS[faction];
+  image.alt = '';
+  return image;
+}
 
 /** 创建一枚来自本地 SVG 精灵图的图标。 */
 export function uiIcon(name: UiIcon, extraClass = ''): SVGSVGElement {
