@@ -45,20 +45,22 @@ describe('narrowScreenScale', () => {
 });
 
 describe('CameraRig', () => {
-  it('水平和俯仰都有边界，越界后反向旋转立即生效', () => {
+  it('水平从默认方向左右各转 90°，水平和俯仰到达边界后都能立即回转', () => {
     const rig = new CameraRig(dom, 1);
     expectAngles(rig, 45, 55);
+    rig.rotateBy(75, 0);
+    expectAngles(rig, 120, 55);
     rig.rotateBy(200, 100);
-    expectAngles(rig, 90, 65);
+    expectAngles(rig, 135, 65);
     rig.rotateBy(-1, -1);
-    expectAngles(rig, 89, 64);
+    expectAngles(rig, 134, 64);
     rig.rotateBy(-400, -150);
-    expectAngles(rig, 0, 45);
+    expectAngles(rig, -45, 45);
     rig.rotateBy(1, 1);
-    expectAngles(rig, 1, 46);
+    expectAngles(rig, -44, 46);
     rig.rotateBy(NaN, 4);
     rig.rotateBy(4, Infinity);
-    expectAngles(rig, 1, 46);
+    expectAngles(rig, -44, 46);
   });
 
   it('松开后跟随移动、复活和改变画幅都保留视角', () => {

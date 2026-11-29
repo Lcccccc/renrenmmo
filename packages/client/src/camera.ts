@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const FOV = 35;
 const DEFAULT_YAW = 45;
-const YAW_LIMIT = 45;
+const YAW_LIMIT = 90;
 const DEFAULT_PITCH = 55;
 const PITCH_LIMIT = 10;
 const MIN_DISTANCE = 16;
