@@ -42,8 +42,10 @@ describe('商人的位置', () => {
 });
 
 describe('价格', () => {
-  it('商人卖药水和剑，不卖金币', () => {
-    expect(SHOP_GOODS).toEqual(['potion', 'sword']);
+  it('两村商人备有基础武器、护甲和补给，珍品由野外掉落', () => {
+    expect(SHOP_GOODS).toEqual(expect.arrayContaining(['potion', 'sword', 'axe_1', 'hammer_1', 'shield_1', 'bandage', 'cloth_chest_1', 'plate_legs_1']));
+    expect(SHOP_GOODS).not.toContain('gold');
+    expect(SHOP_GOODS).not.toContain('axe_5');
   });
 
   it('每种东西的回收价都比卖价低，倒手刷不出金币', () => {

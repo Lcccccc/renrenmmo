@@ -2,12 +2,14 @@ import {
   advanceExpedition,
   AOI_CELL_SIZE,
   ATTACK_RANGE,
-  attackDamage,
+  armoredDamage, bagRoom, bagTotals, carriedItems, cloneSlots, combatStats, equipFromBag, FIELD_LOOT,
+  putInBag, readBag, readEquipment, sortBag, takeFromBag, TREASURE_LOOT, unequipToBag,
   buyProblem,
   carriedFire,
   DROP_LIFETIME_MS,
   DROP_PICKUP_DELAY_MS,
   DROP_SCATTER_RADIUS,
+  FIELD_ITEM_CHANCE, FIRE_LOOT_RADIUS, FIRE_TREASURE_CHANCE, TREASURE_CHANCE,
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   EXPEDITION_RANGE,
@@ -27,22 +29,17 @@ import {
   merchantPosition,
   Pathfinder,
   PICKUP_RADIUS,
-  PLAYER_ATTACK_INTERVAL_MS,
   PLAYER_MAX_HP,
   PLAYER_RESPAWN_MS,
   POTION_COOLDOWN_MS,
   POTION_DROP_CHANCE,
-  POTION_HEAL,
   PVP_DISCONNECT_MS,
   PVP_LOOT_EXCLUSIVE_MS,
   readExpedition,
   REGEN_DELAY_MS,
-  REGEN_PER_SECOND,
   SAFE_ZONE_RADIUS,
   SHOP_RANGE,
-  sanitizeInventory,
   sanitizeName,
-  sanitizeWeapon,
   sellProblem,
   setPath,
   SNAPSHOT_EVERY_TICKS,
@@ -58,7 +55,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance,
+  Appearance, BagSlots, Equipment, EquipSlot,
   CharacterInfo,
   EntityInfo,
   EntityState,
@@ -113,12 +110,16 @@ export interface PlayerState {
   dead: boolean;
   /** 背包内容的一份拷贝。 */
   items: Inventory;
+  slots: BagSlots;
+  equipment: Equipment;
   /** 手里拿的武器，空手是 null。 */
   weapon: ItemId | null;
   expedition?: ExpeditionProgress;
 }
 
 interface PlayerProfile {
+  slots?: BagSlots;
+  equipment?: Equipment;
   characterId: number;
   appearance: Appearance;
   expedition?: ExpeditionProgress;
@@ -146,7 +147,6 @@ export interface MonsterState {
 }
 
 const DT = 1 / TICK_RATE;
-const REGEN_INTERVAL_MS = 1000 / REGEN_PER_SECOND;
 /** 生成怪物时，离安全区边缘至少这么远，怪物之间至少隔这么远。 */
 const MONSTER_SAFE_ZONE_MARGIN = 6;
 const MONSTER_SPACING = 8;
@@ -257,8 +257,10 @@ export class World {
           moving: p.moving,
           hp: p.hp,
           dead: p.dead,
-          items: { ...p.inventory },
-          weapon: p.weapon,
+          items: bagTotals(p.bag),
+          slots: cloneSlots(p.bag.slots),
+          equipment: { ...p.equipment },
+          weapon: p.equipment.mainHand ?? null,
           ...(p.appearance ? { expedition: { ...p.expedition } } : {}),
         }
       : undefined;
@@ -294,6 +296,7 @@ export class World {
     const id = this.nextId++;
     const pos = spawn ?? this.randomSpawn(profile?.appearance.faction);
     const expedition = readExpedition(profile?.expedition);
+    const equipment = readEquipment(profile?.equipment, weapon);
     const player: Player = {
       kind: 'player',
       id,
@@ -307,7 +310,7 @@ export class World {
       carriedFire: carriedFire(expedition),
       lootWrites: 0,
       diedInPvp: false,
-      weaponDropped: false,
+      gearDropped: false,
       x: pos.x,
       z: pos.z,
       path: null,
@@ -325,8 +328,9 @@ export class World {
       // 刚上线也要等一段时间才开始回血，不能靠重新登录跳过等待。
       lastCombatAt: now,
       nextRegenAt: 0,
-      inventory: sanitizeInventory(items),
-      weapon: sanitizeWeapon(weapon),
+      bag: readBag(items, profile?.slots),
+      equipment,
+      stats: combatStats(equipment),
       // 药水也一样，刚上线先走一轮冷却，不能靠重新登录连着喝。
       nextPotionAt: now + POTION_COOLDOWN_MS,
     };
@@ -464,49 +468,39 @@ export class World {
     this.persistence?.save(p.characterId, this.getPlayer(p.id)!);
   }
 
-  /**
-   * 玩家使用背包里的一个物品，返回是否用掉了。
-   * 现在只有治疗药水：活着、背包里有、冷却结束、没满血时才能喝。
-   */
-  useItem(id: number, item: ItemId, now: number): boolean {
+  useItem(id: number, item: ItemId, now: number, index?: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites > 0 || !ITEMS[item].usable) return false;
-    if ((p.inventory[item] ?? 0) < 1) return false;
-    if (now < p.nextPotionAt || p.hp >= p.maxHp) return false;
-    const amount = Math.min(POTION_HEAL, p.maxHp - p.hp);
+    const heal = ITEMS[item].heal;
+    if (!p || p.dead || p.lootWrites || !heal || now < p.nextPotionAt || p.hp >= p.maxHp) return false;
+    if (item === 'bandage' && (p.path || p.pendingTarget || p.moving || now - p.lastCombatAt < REGEN_DELAY_MS)) return false;
+    if (!takeFromBag(p.bag, item, 1, index)) return false;
+    const amount = Math.min(heal, p.maxHp - p.hp);
     p.hp += amount;
     p.nextPotionAt = now + POTION_COOLDOWN_MS;
-    addItem(p.inventory, item, -1);
     this.sendInventory(p);
-    this.broadcastNear(p.id, { t: 'heal', id: p.id, amount });
+    this.broadcastNear(id, { t: 'heal', id, amount });
     return true;
   }
 
-  /**
-   * 玩家把背包里的一件武器拿在手里，返回是否换成了。
-   * 手里原来有别的武器时，换下来的那件放回背包；背包里那种武器已经放满时换不了。
-   */
-  equip(id: number, item: ItemId): boolean {
+  equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites > 0 || !ITEMS[item].weapon) return false;
-    if ((p.inventory[item] ?? 0) < 1) return false;
-    const old = p.weapon;
-    if (old === item) return false;
-    if (old && (p.inventory[old] ?? 0) >= ITEMS[old].maxCount) return false;
-    addItem(p.inventory, item, -1);
-    if (old) addItem(p.inventory, old, 1);
-    this.setWeapon(p, item);
+    if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, item, index)) return false;
+    this.equipmentChanged(p);
     return true;
   }
 
-  /** 玩家把手里的武器收回背包，返回是否收起来了。背包里这种武器已经放满时收不回去。 */
-  unequip(id: number): boolean {
+  unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites > 0 || !p.weapon) return false;
-    if ((p.inventory[p.weapon] ?? 0) >= ITEMS[p.weapon].maxCount) return false;
-    addItem(p.inventory, p.weapon, 1);
-    this.setWeapon(p, null);
+    if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, slot, expected)) return false;
+    this.equipmentChanged(p);
     return true;
+  }
+
+  sortInventory(id: number): void {
+    const p = this.players.get(id);
+    if (!p || p.dead || p.lootWrites) return;
+    sortBag(p.bag);
+    this.sendInventory(p);
   }
 
   /**
@@ -515,9 +509,9 @@ export class World {
    */
   buy(id: number, item: ItemId, count: number): boolean {
     const p = this.players.get(id);
-    if (!p || !this.canTrade(p) || buyProblem(p.inventory, item, count) !== null) return false;
-    addItem(p.inventory, 'gold', -(ITEMS[item].buyPrice as number) * count);
-    addItem(p.inventory, item, count);
+    if (!p || !this.canTrade(p) || buyProblem(bagTotals(p.bag), item, count, p.bag.slots) !== null) return false;
+    p.bag.gold -= ITEMS[item].buyPrice! * count;
+    putInBag(p.bag, item, count);
     this.stats.bought += count;
     this.sendInventory(p);
     return true;
@@ -526,9 +520,9 @@ export class World {
   /** 玩家把背包里的 count 个 item 卖给商人，返回是否卖成了。拿在手里的武器不在背包里，要先收起来才能卖。 */
   sell(id: number, item: ItemId, count: number): boolean {
     const p = this.players.get(id);
-    if (!p || !this.canTrade(p) || sellProblem(p.inventory, item, count) !== null) return false;
-    addItem(p.inventory, item, -count);
-    addItem(p.inventory, 'gold', (ITEMS[item].sellPrice as number) * count);
+    if (!p || !this.canTrade(p) || sellProblem(bagTotals(p.bag), item, count) !== null) return false;
+    takeFromBag(p.bag, item, count);
+    p.bag.gold += ITEMS[item].sellPrice! * count;
     this.stats.sold += count;
     this.sendInventory(p);
     return true;
@@ -655,7 +649,8 @@ export class World {
       if (p.targetId !== 0) this.playerAttack(p, now);
       if (p.hp < p.maxHp && now - p.lastCombatAt >= REGEN_DELAY_MS && now >= p.nextRegenAt) {
         p.hp++;
-        p.nextRegenAt = now + REGEN_INTERVAL_MS;
+        const interval = 1000 / p.stats.regen;
+        p.nextRegenAt = Math.max(now - DT * 1000, p.nextRegenAt || now) + interval;
       }
     }
 
@@ -712,8 +707,8 @@ export class World {
     if (target.kind === 'monster' && target.ai === 'return') return;
     if (Math.hypot(target.x - p.x, target.z - p.z) > ATTACK_RANGE) return;
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
-    p.nextAttackAt = now + PLAYER_ATTACK_INTERVAL_MS;
-    this.dealDamage(p, target, attackDamage(p.weapon), now);
+    p.nextAttackAt = now + p.stats.interval;
+    this.dealDamage(p, target, p.stats.damage, now);
   }
 
   private attackTarget(p: Player, targetId: number): Character | undefined {
@@ -727,6 +722,7 @@ export class World {
 
   private dealDamage(attacker: Character, target: Character, amount: number, now: number): void {
     if (target.dead) return;
+    if (target.kind === 'player') amount = armoredDamage(amount, target.stats.armor);
     target.hp = Math.max(0, target.hp - amount);
     this.stats.hits++;
     if (attacker.kind === 'player') attacker.lastCombatAt = now;
@@ -788,6 +784,10 @@ export class World {
     this.scatterDrop('gold', gold, m, angle, now);
     if (this.lootRandom() < POTION_DROP_CHANCE) this.scatterDrop('potion', 1, m, angle + Math.PI, now);
     if (this.lootRandom() < SWORD_DROP_CHANCE) this.scatterDrop('sword', 1, m, angle + Math.PI / 2, now);
+    const nearFire = this.villages.some(({ faction }) => this.fireSites[faction].some(site => Math.hypot(site.x - m.x, site.z - m.z) <= FIRE_LOOT_RADIUS));
+    const roll = this.lootRandom();
+    const pool = roll < (nearFire ? FIRE_TREASURE_CHANCE : TREASURE_CHANCE) ? TREASURE_LOOT : roll < FIELD_ITEM_CHANCE ? FIELD_LOOT : null;
+    if (pool) this.scatterDrop(pool[Math.floor(this.lootRandom() * pool.length)]!, 1, m, angle - Math.PI / 2, now);
   }
 
   /** 把物品放在尸体旁边 angle 方向上。那里是墙或者被墙隔开时，就放在尸体的位置。 */
@@ -804,10 +804,11 @@ export class World {
 
   private dropPlayerLoot(victim: Player, ownerId: number, now: number): void {
     const stacks: LootStack[] = [];
+    const possessions = carriedItems(bagTotals(victim.bag), victim.equipment);
     for (const item of ITEM_IDS) {
-      const count = (victim.inventory[item] ?? 0) + (victim.weapon === item ? 1 : 0);
+      const count = possessions[item] ?? 0;
       if (count === 0) continue;
-      const angle = stacks.length * (2 * Math.PI / ITEM_IDS.length);
+      const angle = stacks.length * Math.PI * (3 - Math.sqrt(5));
       let x = round2(victim.x + Math.cos(angle) * DROP_SCATTER_MIN);
       let z = round2(victim.z + Math.sin(angle) * DROP_SCATTER_MIN);
       if (!isWalkable(this.map, x, z) || this.inSafeZone(x, z) ||
@@ -817,9 +818,10 @@ export class World {
       }
       stacks.push({ item, count, ownerId, x, z });
     }
-    victim.inventory = {};
-    victim.weaponDropped = victim.weapon !== null;
-    victim.weapon = null;
+    victim.bag = { gold: 0, slots: [] };
+    victim.gearDropped = Object.keys(victim.equipment).length > 0;
+    victim.equipment = {};
+    victim.stats = combatStats(victim.equipment);
     this.transferLoot(victim, { kind: 'death', stacks }, now, (id, settledAt) => {
       for (const stack of stacks) this.restoreLoot({ ...stack, key: lootKey(id, stack.item), settledAt });
     });
@@ -837,9 +839,9 @@ export class World {
       p.lootWrites--;
       if (p.lootWrites > 0) return;
       this.sendInventory(p);
-      if (p.weaponDropped) {
-        p.weaponDropped = false;
-        this.broadcastNear(p.id, { t: 'weapon', id: p.id, item: null });
+      if (p.gearDropped) {
+        p.gearDropped = false;
+        this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: {} });
       }
     };
     if (this.persistence) this.persistence.transfer(p.characterId, this.getPlayer(p.id)!, change, confirm);
@@ -856,8 +858,8 @@ export class World {
     for (const drop of near) {
       if (now < drop.pickableAt || now >= drop.expireAt) continue;
       if (Math.hypot(drop.x - p.x, drop.z - p.z) > PICKUP_RADIUS) continue;
-      const room = ITEMS[drop.item].maxCount - (p.inventory[drop.item] ?? 0);
-      if (room <= 0 || (!drop.pvp && room < drop.count)) continue;
+      const room = bagRoom(p.bag, drop.item);
+      if (room <= 0) continue;
       if (!this.pathfinder.lineOfSight(p.x, p.z, drop.x, drop.z)) continue;
       if (drop.pvp) {
         if (drop.pvp.reserved || (now < drop.pvp.publicAt && drop.pvp.ownerId !== p.characterId)) continue;
@@ -865,8 +867,7 @@ export class World {
         // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
         return;
       }
-      this.removeDrop(drop);
-      addItem(p.inventory, drop.item, drop.count);
+      this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count));
       this.stats.pickedUp++;
       changed = true;
     }
@@ -876,18 +877,22 @@ export class World {
   private pickUpPvp(p: Player, drop: Drop, count: number, now: number): void {
     const pvp = drop.pvp!;
     pvp.reserved = true;
-    addItem(p.inventory, drop.item, count);
+    putInBag(p.bag, drop.item, count);
     this.transferLoot(p, { kind: 'pickup', key: pvp.key, before: drop.count, count }, now, () => {
       pvp.reserved = false;
-      drop.count -= count;
       this.stats.pickedUp++;
       if (!this.pvpDrops.has(drop)) return;
-      if (drop.count === 0) this.removeDrop(drop);
-      else {
-        this.removeFromView(drop, false);
-        this.addToView(drop);
-      }
+      this.consumeDrop(drop, count);
     });
+  }
+
+  private consumeDrop(drop: Drop, count: number): void {
+    drop.count -= count;
+    if (drop.count === 0) this.removeDrop(drop);
+    else {
+      this.removeFromView(drop, false);
+      this.addToView(drop);
+    }
   }
 
   private expireDrops(now: number): void {
@@ -911,14 +916,13 @@ export class World {
 
   private sendInventory(p: Player): void {
     if (p.lootWrites > 0) return;
-    p.conn.send({ t: 'inv', items: { ...p.inventory }, weapon: p.weapon, ...(p.diedInPvp ? { lostInPvp: true } : {}) });
+    p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment }, ...(p.diedInPvp ? { lostInPvp: true } : {}) });
   }
 
-  /** 换掉玩家手里的武器。背包已经由调用方改好；这里通知玩家自己和看得到他的人。 */
-  private setWeapon(p: Player, weapon: ItemId | null): void {
-    p.weapon = weapon;
+  private equipmentChanged(p: Player): void {
+    p.stats = combatStats(p.equipment);
     this.sendInventory(p);
-    this.broadcastNear(p.id, { t: 'weapon', id: p.id, item: weapon });
+    this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment } });
   }
 
   // ---- 视野 ----
@@ -1088,13 +1092,6 @@ function stateOf(e: Character): EntityState {
   return e.dead ? STATE_DEAD : e.moving ? STATE_MOVING : STATE_IDLE;
 }
 
-/** 背包里某种物品的数量加上 delta；减到 0 就从背包里去掉。 */
-function addItem(inventory: Inventory, item: ItemId, delta: number): void {
-  const count = (inventory[item] ?? 0) + delta;
-  if (count > 0) inventory[item] = count;
-  else delete inventory[item];
-}
-
 function info(e: Entity): EntityInfo {
   if (e.kind === 'drop') {
     return { id: e.id, kind: 'drop', x: e.x, z: e.z, item: e.item, count: e.count,
@@ -1111,7 +1108,7 @@ function info(e: Entity): EntityInfo {
     maxHp: e.maxHp,
   };
   if (e.kind === 'player') {
-    if (e.weapon) out.weapon = e.weapon;
+    if (Object.keys(e.equipment).length) out.equipment = { ...e.equipment };
     if (e.appearance) out.appearance = e.appearance;
     if (e.dead) out.respawnAt = e.respawnAt;
   }

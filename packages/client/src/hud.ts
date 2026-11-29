@@ -1,5 +1,7 @@
-import { attackDamage, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
-import type { GameMap, Inventory, ItemId } from '@mmo/shared';
+import { attackDamage, bagTotals, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
+import type { Appearance, Bag, Equipment, EquipSlot, GameMap, ItemId } from '@mmo/shared';
+import type { CharacterAssets } from './entities';
+import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
@@ -65,9 +67,10 @@ class UnitFrame {
 /** 状态框、动作栏、小地图和窗口。所有操作同时提供屏幕按钮，输入仍由 Game 处理。 */
 export class Hud {
   readonly quest = document.createElement('section');
-  onUsePotion: (() => void) | null = null;
-  onEquip: ((item: ItemId) => void) | null = null;
-  onUnequip: (() => void) | null = null;
+  onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
+  onEquip: ((item: ItemId, index: number) => void) | null = null;
+  onSort: (() => void) | null = null;
+  onUnequip: ((slot: EquipSlot, item: ItemId) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
   onSell: ((item: ItemId, count: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
@@ -97,6 +100,8 @@ export class Hud {
   private readonly bannerText = uiText('banner-text', '');
   private frames = 0;
   private lastUpdate = 0;
+  private currentHp = 0;
+  private maxHp = PLAYER_MAX_HP;
   private potions = 0;
   private hasIdleWeapon = false;
   private potionReadyAt = 0;
@@ -177,11 +182,10 @@ export class Hud {
       status.append(stat);
     }
 
-    this.bag.onUse = (item) => {
-      if (item === 'potion') this.onUsePotion?.();
-    };
-    this.bag.onEquip = (item) => this.onEquip?.(item);
-    this.bag.onUnequip = () => this.onUnequip?.();
+    this.bag.onUse = (item, index) => this.onUsePotion?.(item, index);
+    this.bag.onEquip = (item, index) => this.onEquip?.(item, index);
+    this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
+    this.bag.onSort = () => this.onSort?.();
     this.bag.onClose = () => this.closeBag();
     this.shop.onBuy = (item, count) => this.onBuy?.(item, count);
     this.shop.onSell = (item, count) => this.onSell?.(item, count);
@@ -202,7 +206,7 @@ export class Hud {
     el.replaceChildren(frames, this.minimap.element, dock, this.quest, panelLayer, status);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
-    this.setInventory({}, null);
+    this.setInventory({ gold: 0, slots: [] }, {});
   }
 
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
@@ -235,6 +239,8 @@ export class Hud {
   }
 
   setHp(hp: number, maxHp: number): void {
+    this.currentHp = hp;
+    this.maxHp = maxHp;
     this.player.setHp(hp, maxHp);
   }
 
@@ -254,7 +260,12 @@ export class Hud {
     this.target.element.hidden = true;
   }
 
-  setInventory(items: Inventory, weapon: ItemId | null): void {
+  setCharacter(name: string, appearance: Appearance, assets: CharacterAssets, items: ItemAssets): void {
+    this.bag.setCharacter(name, appearance, assets, items);
+  }
+
+  setInventory(bag: Bag, gear: Equipment): void {
+    const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.gold.textContent = String(items.gold ?? 0);
     this.potions = items.potion ?? 0;
     this.potionCount.textContent = String(this.potions);
@@ -263,8 +274,8 @@ export class Hud {
     this.weaponIcon.replaceChildren(weapon ? itemIcon(weapon) : uiIcon('fist'));
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
     this.weaponPower.textContent = `攻击力 ${attackDamage(weapon)}`;
-    this.bag.setInventory(items, weapon);
-    this.shop.setInventory(items);
+    this.bag.setInventory(bag, gear);
+    this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
     this.hasIdleWeapon = weapon === null && ITEM_IDS.some((id) => ITEMS[id].weapon && (items[id] ?? 0) > 0);
     this.syncPanels();
@@ -338,6 +349,7 @@ export class Hud {
   }
 
   private updateCooldown(now: number): void {
+    this.bag.setUsability(this.currentHp > 0, this.currentHp < this.maxHp && now >= this.potionReadyAt);
     const left = this.potions > 0 ? Math.max(0, this.potionReadyAt - now) : 0;
     const percent = Math.min(100, Math.ceil((left / POTION_COOLDOWN_MS) * 100));
     if (percent !== this.cooldownShown) {

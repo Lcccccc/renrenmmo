@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, FACTION_NAMES } from '@mmo/shared';
-import type { Appearance, CharacterKind, Faction, ItemId } from '@mmo/shared';
-import { createHeldWeapon } from './drops';
+import { AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS } from '@mmo/shared';
+import type { Appearance, ArmorMaterial, CharacterKind, Equipment, EquipSlot, Faction, ItemId } from '@mmo/shared';
+import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
 import type { PlayerPortrait } from './ui';
 
@@ -193,6 +193,10 @@ export class CharacterAssets {
   }
 }
 
+// 护甲下的衣袖和长裤沿用角色的蒙皮，可随肘、膝自然弯曲。
+const UNDERLAY: Record<ArmorMaterial, readonly [number, number]> = {
+  cloth: [0x58617a, 0x414e71], leather: [0x584637, 0x3b4b3c], plate: [0x49575a, 0x3c4855],
+};
 let capsuleGeometry: THREE.CapsuleGeometry | undefined;
 let noseGeometry: THREE.BoxGeometry | undefined;
 
@@ -212,7 +216,7 @@ export class EntityView {
   private model: THREE.Object3D | null = null;
   private disposed = false;
   /** 这个角色自己的材质，以及各自平时的自发光颜色（受击闪烁之后要恢复）。 */
-  private readonly ownedMaterials: { material: THREE.MeshStandardMaterial; emissive: THREE.Color }[] = [];
+  private readonly ownedMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; emissive: THREE.Color }[] = [];
   /** 没有模型时用的胶囊体，倒地时整体放平。 */
   private fallback: THREE.Group | null = null;
   private mixer: THREE.AnimationMixer | null = null;
@@ -230,7 +234,10 @@ export class EntityView {
   private punch: THREE.AnimationAction | null = null;
   /** 右手上挂武器的节点。没有模型、用胶囊体代替时没有。 */
   private weaponSocket: THREE.Object3D | null = null;
-  private weapon: ItemId | null = null;
+  private equipment: Equipment = {};
+  private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
+  private bindPose: THREE.Object3D | null = null;
+  private readonly worn = new Map<EquipSlot, THREE.Object3D[]>();
   private weaponObject: THREE.Object3D | null = null;
   private death: THREE.AnimationAction | null = null;
   private current: THREE.AnimationAction | null = null;
@@ -313,14 +320,16 @@ export class EntityView {
           if (look.plainSkin && copy.name === 'Skin') copy.map = null;
           if (look.eyeGlow !== undefined && copy.name === 'Eyes') copy.emissive.setHex(look.eyeGlow);
           copies.set(mesh.material, copy);
-          this.ownedMaterials.push({ material: copy, emissive: copy.emissive.clone() });
+          this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
         }
         mesh.material = copy;
       });
       this.root.add(model);
       this.model = model;
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
-      this.attachWeapon();
+      this.bindPose = source.scene;
+      this.tintClothing();
+      for (const slot of EQUIP_SLOTS) if (this.equipment[slot]) this.attachItem(slot);
 
       const mixer = new THREE.AnimationMixer(model);
       this.mixer = mixer;
@@ -351,7 +360,7 @@ export class EntityView {
       capsuleGeometry ??= new THREE.CapsuleGeometry(0.4, FALLBACK_HEIGHT - 0.8, 4, 12);
       noseGeometry ??= new THREE.BoxGeometry(0.2, 0.2, 0.3);
       const material = new THREE.MeshStandardMaterial({ color: look.fallbackColor, roughness: 0.6 });
-      this.ownedMaterials.push({ material, emissive: material.emissive.clone() });
+      this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
       const body = new THREE.Mesh(capsuleGeometry, material);
       body.position.y = FALLBACK_HEIGHT / 2;
       body.castShadow = true;
@@ -419,21 +428,77 @@ export class EntityView {
     if (dead && instant && this.death) this.death.time = this.death.getClip().duration;
   }
 
-  /** 换手里的武器，null 是空手。武器挂在右手上，跟着手动；之后的攻击动作从出拳换成挥剑。 */
-  setWeapon(item: ItemId | null): void {
-    if (item === this.weapon) return;
-    this.weapon = item;
-    this.attachWeapon();
-    // 打到一半换武器：不把出拳的动作接着当挥剑播完，直接回到站立。
-    this.punching = false;
-    this.guardLeft = 0;
-    this.refreshAction();
+  /** 比较服务器确认的装备或面板试穿的副本，只重挂发生变化的部位。 */
+  setEquipment(gear: Equipment): void {
+    const before = this.equipment;
+    this.equipment = { ...gear };
+    if (before.chest !== gear.chest || before.legs !== gear.legs || before.feet !== gear.feet) this.tintClothing();
+    for (const slot of EQUIP_SLOTS) if (before[slot] !== gear[slot]) this.attachItem(slot);
+    if (before.mainHand !== gear.mainHand) {
+      this.punching = false;
+      this.guardLeft = 0;
+      this.refreshAction();
+    }
   }
 
-  private attachWeapon(): void {
-    this.weaponObject?.removeFromParent();
-    this.weaponObject = this.weapon && this.weaponSocket ? createHeldWeapon(this.weapon, this.itemAssets) : null;
-    if (this.weaponObject) this.weaponSocket?.add(this.weaponObject);
+  private tintClothing(): void {
+    const slots = { Shirt: 'chest', Pants: 'legs', Boots: 'feet' } as const;
+    for (const { material, color } of this.ownedMaterials) {
+      if (!Object.hasOwn(slots, material.name)) continue;
+      const id = this.equipment[slots[material.name as keyof typeof slots]];
+      const def = id && ITEMS[id];
+      if (def?.material) material.color.setHex(UNDERLAY[def.material][def.tier === 2 ? 1 : 0]);
+      else material.color.copy(color);
+    }
+  }
+
+  get equipmentCount(): number { return Object.keys(this.equipment).length; }
+
+  private attachItem(slot: EquipSlot): void {
+    for (const part of this.worn.get(slot) ?? []) part.removeFromParent();
+    this.worn.delete(slot);
+    const item = this.equipment[slot];
+    if (slot === 'mainHand') {
+      this.weaponObject?.removeFromParent();
+      this.weaponObject = item && this.weaponSocket ? createHeldWeapon(item, this.itemAssets) : null;
+      if (item && this.weaponObject) {
+        this.weaponObject.name = 'item_' + item;
+        this.weaponSocket?.add(this.weaponObject);
+      }
+    }
+    if (!item || !this.model || !this.bindPose) return;
+    const asset = this.itemAssets[item];
+    if (!asset) {
+      void loadItemModel(this.itemAssets, item).then(loaded => {
+        if (loaded && !this.disposed && this.equipment[slot] === item) this.attachItem(slot);
+      });
+      return;
+    }
+    if (slot === 'mainHand') return;
+    const parts: THREE.Object3D[] = [];
+    for (const piece of asset.source.children) {
+      const shield = slot === 'offHand';
+      const name = shield ? 'hand_l' : piece.name;
+      const bone = this.model.getObjectByName(name);
+      const rest = this.bindPose.getObjectByName(name);
+      if (!bone || !rest) continue;
+      const mount = new THREE.Group();
+      mount.name = 'item_' + item;
+      // 源骨架保持 T 姿。抵消绑定方向，使装备在奔跑、挥击和倒地时都跟随对应关节。
+      rest.getWorldQuaternion(mount.quaternion).invert();
+      const mesh = piece.clone();
+      mesh.position.set(0, 0, 0);
+      if (shield) {
+        mesh.position.set(0.048, 0.046, 0.045);
+        mesh.rotation.set(0.0, -0.35, Math.PI / 2);
+      } else if (this.portrait === 'female' && (slot === 'chest' || slot === 'head')) {
+        mesh.scale.set(slot === 'head' ? 0.97 : 0.86, 0.96, 1.01);
+      }
+      mount.add(mesh);
+      bone.add(mount);
+      parts.push(mount);
+    }
+    this.worn.set(slot, parts);
   }
 
   /** 朝 (x, z) 攻击一次：空手出拳，拿着武器就挥过去。 */
@@ -487,6 +552,8 @@ export class EntityView {
   }
 
   private clearOutfit(): void {
+    this.worn.clear();
+    this.bindPose = null;
     this.model?.removeFromParent();
     this.model = null;
     this.fallback?.removeFromParent();
@@ -510,8 +577,14 @@ export class EntityView {
     const standing = this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
     const next = this.dead ? this.death : this.punching ? this.punch : this.moving ? this.run : standing;
     if (next === this.current) return;
-    this.current?.fadeOut(FADE_SECONDS);
-    next?.reset().fadeIn(FADE_SECONDS).play();
+    if (this.current) {
+      this.current.fadeOut(FADE_SECONDS);
+      next?.reset().fadeIn(FADE_SECONDS).play();
+    } else {
+      // 首帧直接采用站姿，慢设备加载完模型时也不会先显示张臂的绑定姿势。
+      next?.reset().play();
+      this.mixer?.update(0);
+    }
     this.current = next;
   }
 }

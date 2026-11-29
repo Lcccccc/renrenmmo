@@ -45,7 +45,13 @@ describe('inventorySound', () => {
     expect(inventorySound({ sword: 2 }, 'sword', { gold: 50 }, 'sword')).toBe('trade');
   });
 
-  it('装备、卸下和没有变化时不响（装备的声音跟着 weapon 消息走）', () => {
+  it('装备盾甲和试穿后的交换不触发拾取；两种新补给共用治疗反馈', () => {
+    expect(inventorySound({ shield_3: 1 }, { offHand: 'shield_1' }, { shield_1: 1 }, { offHand: 'shield_3' })).toBeNull();
+    expect(inventorySound({ bandage: 2 }, {}, { bandage: 1 }, {})).toBe('drink');
+    expect(inventorySound({ greater_potion: 1 }, {}, { gold: 14 }, {})).toBe('trade');
+  });
+
+  it('装备、卸下和没有变化时不响（换装声跟随 equipment 消息）', () => {
     expect(inventorySound({ gold: 3, sword: 1 }, null, { gold: 3 }, 'sword')).toBeNull();
     expect(inventorySound({ gold: 3 }, 'sword', { gold: 3, sword: 1 }, null)).toBeNull();
     expect(inventorySound({ gold: 3, potion: 1 }, null, { gold: 3, potion: 1 }, null)).toBeNull();

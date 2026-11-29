@@ -1,4 +1,4 @@
-import type { Appearance, ExpeditionProgress, Inventory, ItemId, Mover, Point, ServerMsg } from '@mmo/shared';
+import type { Appearance, Bag, Equipment, ExpeditionProgress, ItemId, combatStats, Mover, Point, ServerMsg } from '@mmo/shared';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
 export interface Connection {
@@ -32,7 +32,7 @@ export interface Player extends EntityBase {
   lootWrites: number;
   /** 倒地时保留死因，重连的玩家也能收到这次全掉落的提示。 */
   diedInPvp: boolean;
-  weaponDropped: boolean;
+  gearDropped: boolean;
   targetSeq?: number;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */
   pendingTarget: Point | null;
@@ -41,10 +41,9 @@ export interface Player extends EntityBase {
   /** 最近一次打人或挨打的时间，用来判断是否脱离战斗。 */
   lastCombatAt: number;
   nextRegenAt: number;
-  /** 背包。数量为 0 的物品不留在里面。 */
-  inventory: Inventory;
-  /** 手里拿的武器，空手是 null。它不算在背包里。 */
-  weapon: ItemId | null;
+  bag: Bag;
+  equipment: Equipment;
+  stats: ReturnType<typeof combatStats>;
   /** 下一次能喝药水的时间。 */
   nextPotionAt: number;
 }

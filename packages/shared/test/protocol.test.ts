@@ -21,8 +21,8 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'target', id: 0 }))).toEqual({ t: 'target', id: 0 });
     expect(decodeClientMsg(encode({ t: 'target', id: 17, seq: 3 }))).toEqual({ t: 'target', id: 17, seq: 3 });
     expect(decodeClientMsg(encode({ t: 'use', item: 'potion' }))).toEqual({ t: 'use', item: 'potion' });
-    expect(decodeClientMsg(encode({ t: 'equip', item: 'sword' }))).toEqual({ t: 'equip', item: 'sword' });
-    expect(decodeClientMsg(encode({ t: 'unequip' }))).toEqual({ t: 'unequip' });
+    expect(decodeClientMsg(encode({ t: 'equip', item: 'sword', index: 0 }))).toEqual({ t: 'equip', item: 'sword', index: 0 });
+    expect(decodeClientMsg(encode({ t: 'unequip', slot: 'mainHand', item: 'sword' }))).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
     expect(decodeClientMsg(encode({ t: 'buy', item: 'potion', count: 2 }))).toEqual({ t: 'buy', item: 'potion', count: 2 });
     expect(decodeClientMsg(encode({ t: 'sell', item: 'sword', count: 1 }))).toEqual({ t: 'sell', item: 'sword', count: 1 });
   });
@@ -91,7 +91,7 @@ describe('protocol', () => {
 
   it('解码时丢掉多余的字段', () => {
     expect(decodeClientMsg('{"t":"moveTo","x":1,"z":2,"speed":999}')).toEqual({ t: 'moveTo', x: 1, z: 2 });
-    expect(decodeClientMsg('{"t":"unequip","item":"sword"}')).toEqual({ t: 'unequip' });
+    expect(decodeClientMsg('{"t":"unequip","slot":"mainHand","item":"sword","speed":999}')).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
     expect(decodeClientMsg('{"t":"buy","item":"potion","count":2,"price":0}')).toEqual({ t: 'buy', item: 'potion', count: 2 });
   });
 

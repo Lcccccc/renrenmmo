@@ -66,6 +66,8 @@ export class Input {
     // 正常情况下它跟在抬起、打断之后，那时已经没东西可清。这里是兜底：万一抬起的事件没送到，
     // 那根手指会一直被当成按着，之后每次单指点击都会被当成“第二根手指”，再也走不了路。
     dom.addEventListener('lostpointercapture', (ev) => this.gestures.cancel(ev.pointerId));
+    // 画布已经用指针事件处理轻点。阻止抬指后补发的兼容点击落到刚打开的商店商品上。
+    dom.addEventListener('touchend', (ev) => ev.preventDefault(), { passive: false });
     dom.addEventListener('contextmenu', (ev) => ev.preventDefault());
   }
 

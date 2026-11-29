@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DROP_LIFETIME_MS,
+  bagTotals, DROP_LIFETIME_MS,
   DROP_PICKUP_DELAY_MS,
   emptyMap,
   GOLD_DROP_MAX,
@@ -15,7 +15,7 @@ import {
   SWORD_DROP_CHANCE,
   TICK_MS,
 } from '@mmo/shared';
-import type { DropInfo, ServerMsg } from '@mmo/shared';
+import type { DropInfo, Inventory, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { Connection } from '../src/world';
 
@@ -69,8 +69,8 @@ function leftIds(msgs: ServerMsg[]): number[] {
   return msgs.flatMap((m) => (m.t === 'leave' ? m.ids : []));
 }
 
-function inventories(msgs: ServerMsg[]): Extract<ServerMsg, { t: 'inv' }>['items'][] {
-  return msgs.flatMap((m) => (m.t === 'inv' ? [m.items] : []));
+function inventories(msgs: ServerMsg[]): Inventory[] {
+  return msgs.flatMap((m) => (m.t === 'inv' ? [bagTotals(m)] : []));
 }
 
 function snapIds(msgs: ServerMsg[]): number[] {
@@ -141,7 +141,7 @@ describe('怪物掉落', () => {
   it('掉不掉剑和掉不掉药水互不影响；刚好等于概率时不掉', () => {
     const swordOnly = killMonster(sequence(0, 0.5, 0.5, 0.9, 0, 0.5));
     expect(enteredDrops(swordOnly.conn.take()).map((d) => d.item)).toEqual(['gold', 'sword']);
-    const unlucky = killMonster(sequence(0, 0.5, 0.5, 0.9, SWORD_DROP_CHANCE));
+    const unlucky = killMonster(sequence(0, 0.5, 0.5, 0.9, SWORD_DROP_CHANCE, 0.9));
     expect(enteredDrops(unlucky.conn.take()).map((d) => d.item)).toEqual(['gold']);
   });
 
@@ -154,8 +154,8 @@ describe('怪物掉落', () => {
   });
 
   it('怪物重生后再被打死，会再掉一次', () => {
-    // 每次死亡用掉五个数：金币数量、方向、距离、是否掉药水、是否掉剑。
-    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0, 0.5, 0.5, 0.9, 0.9));
+    // 每次死亡用掉六个数，最后一个决定额外装备掉落。
+    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0, 0.5, 0.5, 0.9, 0.9, 0.9));
     expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, 30000)).toBe(true);
     world.setTarget(playerId, monsterId);
     expect(sim.runUntil(() => world.getMonster(monsterId)!.dead, 10000)).toBe(true);
@@ -343,7 +343,7 @@ describe('背包和药水', () => {
     const id = world.join('a', conn, 0, { x: 40.5, z: 40.5 }, undefined, saved);
     expect(conn.take().slice(0, 2)).toEqual([
       { t: 'welcome', selfId: id, seed: 0, mapVersion: MAP_LAYOUT_VERSION, serverTime: 0 },
-      { t: 'inv', items: { gold: 12, potion: 2 }, weapon: null },
+      { t: 'inv', gold: 12, slots: [{ item: 'potion', count: 2 }], equipment: {} },
     ]);
 
     // 拿到的是拷贝，改它不影响世界里的背包；世界也不会改传进去的存档。
@@ -379,7 +379,7 @@ describe('背包和药水', () => {
     expect(world.useItem(id, 'potion', sim.now)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ hp: 30 + POTION_HEAL, items: { potion: 2 } });
     const heal: ServerMsg = { t: 'heal', id, amount: POTION_HEAL };
-    expect(a.take()).toEqual([{ t: 'inv', items: { potion: 2 }, weapon: null }, heal]);
+    expect(a.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'potion', count: 2 }], equipment: {} }, heal]);
     expect(b.take()).toEqual([heal]);
 
     // 冷却期间喝不了，也不消耗药水。

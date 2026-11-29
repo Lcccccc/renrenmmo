@@ -1,4 +1,4 @@
-import { DROP_LIFETIME_MS, isItemId } from '@mmo/shared';
+import { DROP_LIFETIME_MS, isItemId, readBag, readEquipment } from '@mmo/shared';
 import type { ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
 
@@ -49,7 +49,7 @@ export async function writeLootTransfer(
        ON CONFLICT (id) DO NOTHING RETURNING settled_at
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
-         expedition = $12::jsonb, updated_at = now()
+         expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb, updated_at = now()
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
      ), created AS (
@@ -67,6 +67,7 @@ export async function writeLootTransfer(
       id, characterId, state.x, state.z, state.hp, JSON.stringify(state.items), state.weapon,
       pickup?.key ?? null, pickup?.before ?? null, pickup ? pickup.before - pickup.count : null,
       JSON.stringify(stacks), JSON.stringify(state.expedition ?? {}),
+      JSON.stringify(state.slots ?? readBag(state.items).slots), JSON.stringify(readEquipment(state.equipment, state.weapon)),
     ],
   );
   const settledAt = result.rows[0]?.settled_at;

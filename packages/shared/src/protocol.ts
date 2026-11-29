@@ -2,8 +2,10 @@ import { MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT } from './constants'
 import { appearanceAvailable, readAppearance } from './appearance';
 import type { Appearance } from './appearance';
 import type { ExpeditionAction, ExpeditionProgress } from './expedition';
-import { isItemId } from './items';
-import type { Inventory, ItemId } from './items';
+import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
+import type { Equipment, EquipSlot, ItemId } from './items';
+
+import type { BagSlots } from './bag';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -30,8 +32,8 @@ export interface CharacterInfo {
   appearance?: Appearance;
   /** 倒地后重连接回原实体时，用服务器时钟显示剩余复活时间。 */
   respawnAt?: number;
-  /** 手里拿的武器。空手的玩家和怪物没有这一项。 */
-  weapon?: ItemId;
+  /** 玩家已穿戴的装备。空装玩家与怪物可以省略。 */
+  equipment?: Equipment;
 }
 
 /** 地上的物品进入视野时下发的信息。它不会动，所以不出现在快照里，消失时和其他实体一样收到 leave。 */
@@ -60,16 +62,13 @@ export type ClientMsg =
   | { t: 'moveTo'; x: number; z: number }
   /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
   | { t: 'target'; id: number; seq?: number }
-  /** 使用背包里的一个物品。 */
-  | { t: 'use'; item: ItemId }
-  /** 把背包里的一件武器拿在手里。手里原来有武器的话，换下来的放回背包。 */
-  | { t: 'equip'; item: ItemId }
-  /** 把手里的武器收回背包。 */
-  | { t: 'unequip' }
+  /** 快捷药水键可按种类使用，点击背包时携带选中的格子。 */
+  | { t: 'use'; item: ItemId; index?: number }
+  | { t: 'equip'; item: ItemId; index: number }
+  | { t: 'unequip'; slot: EquipSlot; item: ItemId }
+  | { t: 'sortBag' }
   /** 向商人买 count 个 item。要站在商人旁边。 */
-  | { t: 'buy'; item: ItemId; count: number }
-  /** 把背包里的 count 个 item 卖给商人。要站在商人旁边。 */
-  | { t: 'sell'; item: ItemId; count: number }
+  | { t: 'buy' | 'sell'; item: ItemId; count: number }
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
@@ -86,10 +85,10 @@ export type ServerMsg =
   | { t: 'hit'; from: number; to: number; damage: number }
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number }
-  /** 自己背包的全部内容和手里的武器（空手是 null）。进入世界时下发一次，之后每次变化再下发。 */
-  | { t: 'inv'; items: Inventory; weapon: ItemId | null; lostInPvp?: true }
-  /** 视野里的某个玩家（包括自己）换了手里的武器，item 为 null 表示空手。 */
-  | { t: 'weapon'; id: number; item: ItemId | null }
+  /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true }
+  /** 已穿戴的完整外观同步给视野内玩家，不随快照丢弃。 */
+  | { t: 'equipment'; id: number; equipment: Equipment }
   | { t: 'pong'; c: number; s: number };
 
 // 编解码都收在这里，以后换成二进制协议只需要改这个文件。
@@ -139,11 +138,17 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         ? { t: 'target', id: m.id as number, seq: m.seq as number }
         : null;
     case 'use':
-      return isItemId(m.item) ? { t: 'use', item: m.item } : null;
+      if (!isItemId(m.item) || !ITEMS[m.item].usable) return null;
+      if (m.index === undefined) return { t: 'use', item: m.item };
+      return isBagIndex(m.index) ? { t: 'use', item: m.item, index: m.index } : null;
     case 'equip':
-      return isItemId(m.item) ? { t: 'equip', item: m.item } : null;
+      return isItemId(m.item) && ITEMS[m.item].slot && isBagIndex(m.index)
+        ? { t: 'equip', item: m.item, index: m.index } : null;
     case 'unequip':
-      return { t: 'unequip' };
+      return isEquipSlot(m.slot) && isItemId(m.item) && ITEMS[m.item].slot === m.slot
+        ? { t: 'unequip', slot: m.slot, item: m.item } : null;
+    case 'sortBag':
+      return { t: m.t };
     case 'buy':
     case 'sell':
       return isItemId(m.item) && isTradeCount(m.count) ? { t: m.t, item: m.item, count: m.count } : null;
@@ -175,6 +180,10 @@ export function sanitizeName(name: string, fallback: string): string {
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isBagIndex(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < BAG_SIZE;
 }
 
 function isTradeCount(v: unknown): v is number {

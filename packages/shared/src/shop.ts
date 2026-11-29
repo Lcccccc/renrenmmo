@@ -1,4 +1,6 @@
 import { MAX_TRADE_COUNT, MERCHANT_OFFSET_X, MERCHANT_OFFSET_Z, SHOP_RANGE } from './constants';
+import { bagRoom, readBag } from './bag';
+import type { BagSlots } from './bag';
 import { ITEM_IDS, ITEMS } from './items';
 import type { Inventory, ItemId } from './items';
 import type { Point } from './pathfinding';
@@ -39,11 +41,11 @@ function validCount(count: number): boolean {
  * 背包是 items 的玩家现在最多能买几个 item（受金币、背包上限和单次上限的限制）。
  * 商人不卖这种东西时是 0。
  */
-export function maxBuy(items: Inventory, item: ItemId): number {
+export function maxBuy(items: Inventory, item: ItemId, slots?: BagSlots): number {
   const price = ITEMS[item].buyPrice;
   if (price === undefined) return 0;
   const affordable = Math.floor((items.gold ?? 0) / price);
-  const room = ITEMS[item].maxCount - (items[item] ?? 0);
+  const room = bagRoom(slots ? { gold: items.gold ?? 0, slots } : readBag(items), item);
   return Math.max(0, Math.min(affordable, room, MAX_TRADE_COUNT));
 }
 
@@ -51,10 +53,10 @@ export function maxBuy(items: Inventory, item: ItemId): number {
  * 背包是 items 的玩家想买 count 个 item，能买的话返回 null，否则返回原因。
  * 服务器靠它决定买卖成不成，客户端靠它决定按钮能不能点，两边用的是同一份规则。
  */
-export function buyProblem(items: Inventory, item: ItemId, count: number): TradeProblem | null {
+export function buyProblem(items: Inventory, item: ItemId, count: number, slots?: BagSlots): TradeProblem | null {
   const price = ITEMS[item].buyPrice;
   if (price === undefined || !validCount(count)) return 'invalid';
-  if ((items[item] ?? 0) + count > ITEMS[item].maxCount) return 'full';
+  if (bagRoom(slots ? { gold: items.gold ?? 0, slots } : readBag(items), item) < count) return 'full';
   if ((items.gold ?? 0) < price * count) return 'gold';
   return null;
 }

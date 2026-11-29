@@ -90,8 +90,8 @@ describe('装备武器', () => {
 
     expect(world.equip(id, 'sword')).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { gold: 5, sword: 1 }, weapon: 'sword' });
-    const changed: ServerMsg = { t: 'weapon', id, item: 'sword' };
-    expect(a.take()).toEqual([{ t: 'inv', items: { gold: 5, sword: 1 }, weapon: 'sword' }, changed]);
+    const changed: ServerMsg = { t: 'equipment', id, equipment: { mainHand: 'sword' } };
+    expect(a.take()).toEqual([{ t: 'inv', gold: 5, slots: [null, { item: 'sword', count: 1 }], equipment: { mainHand: 'sword' } }, changed]);
     expect(b.take()).toEqual([changed]);
     // 看不到他的人不会收到。
     expect(far.take()).toEqual([]);
@@ -108,8 +108,8 @@ describe('装备武器', () => {
 
     expect(world.unequip(id)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { sword: 2 }, weapon: null });
-    const changed: ServerMsg = { t: 'weapon', id, item: null };
-    expect(a.take()).toEqual([{ t: 'inv', items: { sword: 2 }, weapon: null }, changed]);
+    const changed: ServerMsg = { t: 'equipment', id, equipment: {} };
+    expect(a.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }, { item: 'sword', count: 1 }], equipment: {} }, changed]);
     expect(b.take()).toEqual([changed]);
 
     // 已经空手了，再收一次什么也不发生。
@@ -161,7 +161,7 @@ describe('装备武器', () => {
     world.spawnDrop('sword', 1, 40.5, 40.5, sim.now);
     sim.runMs(DROP_PICKUP_DELAY_MS);
     expect(world.getPlayer(id)).toMatchObject({ items: { sword: 1 }, weapon: null });
-    expect(events(conn.take()).at(-1)).toEqual({ t: 'inv', items: { sword: 1 }, weapon: null });
+    expect(events(conn.take()).at(-1)).toEqual({ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }], equipment: {} });
   });
 
   it('背包里的剑放满了，地上的剑捡不起来；手里的那把不占背包的位置', () => {
@@ -236,18 +236,18 @@ describe('武器和视野、存档', () => {
     const a = new FakeConn();
     const id = world.join('a', a, 0, { x: 40.5, z: 40.5 }, undefined, { sword: 1 }, 'sword');
     const first = a.take();
-    expect(first[1]).toEqual({ t: 'inv', items: { sword: 1 }, weapon: 'sword' });
-    expect(enteredCharacter(first, id)).toMatchObject({ kind: 'player', weapon: 'sword' });
+    expect(first[1]).toEqual({ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }], equipment: { mainHand: 'sword' } });
+    expect(enteredCharacter(first, id)).toMatchObject({ kind: 'player', equipment: { mainHand: 'sword' } });
     expect(world.getPlayer(id)!.weapon).toBe('sword');
 
     // 上线时就在旁边的人。
     const b = new FakeConn();
     const idB = world.join('b', b, 0, { x: 45.5, z: 40.5 });
-    expect(enteredCharacter(b.take(), id)).toMatchObject({ weapon: 'sword' });
+    expect(enteredCharacter(b.take(), id)).toMatchObject({ equipment: { mainHand: 'sword' } });
     // 空手的人和怪物的信息里没有这一项。
-    expect(enteredCharacter(a.take(), idB)).not.toHaveProperty('weapon');
+    expect(enteredCharacter(a.take(), idB)).not.toHaveProperty('equipment');
     const monsterId = world.spawnMonster(60.5, 60.5);
-    expect(enteredCharacter(a.take(), monsterId)).not.toHaveProperty('weapon');
+    expect(enteredCharacter(a.take(), monsterId)).not.toHaveProperty('equipment');
 
     // 从远处走过来才看到他的人。
     const c = new FakeConn();
@@ -255,7 +255,7 @@ describe('武器和视野、存档', () => {
     expect(enteredCharacter(c.take(), id)).toBeUndefined();
     world.moveTo(idC, 90.5, 40.5);
     expect(sim.runUntil(() => enteredCharacter(c.messages, id) !== undefined, 3000)).toBe(true);
-    expect(enteredCharacter(c.take(), id)).toMatchObject({ weapon: 'sword' });
+    expect(enteredCharacter(c.take(), id)).toMatchObject({ equipment: { mainHand: 'sword' } });
   });
 
   it('存档里的武器不是物品表里的武器时，进入世界是空手', () => {
@@ -265,7 +265,7 @@ describe('武器和视野、存档', () => {
     expect(world.getPlayer(id)).toMatchObject({ items: { potion: 1 }, weapon: null });
     const other = world.join('b', new FakeConn(), 0, { x: 40.5, z: 40.5 }, undefined, {}, 'wand' as never);
     expect(world.getPlayer(other)!.weapon).toBeNull();
-    expect(enteredCharacter(conn.take(), other)).not.toHaveProperty('weapon');
+    expect(enteredCharacter(conn.take(), other)).not.toHaveProperty('equipment');
   });
 
   it('死了不掉武器，但死着的时候不能换；复活后剑还在手里', () => {
@@ -288,6 +288,6 @@ describe('武器和视野、存档', () => {
     sim.runMs(PLAYER_RESPAWN_MS);
     expect(world.getPlayer(id)).toMatchObject({ dead: false, items: { sword: 1 }, weapon: 'sword' });
     // 复活是“离开再进入”，重新进入时的信息里带着武器。
-    expect(enteredCharacter(conn.take(), id)).toMatchObject({ weapon: 'sword' });
+    expect(enteredCharacter(conn.take(), id)).toMatchObject({ equipment: { mainHand: 'sword' } });
   });
 });

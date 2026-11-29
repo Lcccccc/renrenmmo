@@ -1,5 +1,5 @@
 import { buyProblem, ITEM_IDS, ITEMS, maxBuy, MERCHANT_NAME, sellProblem, SHOP_GOODS } from '@mmo/shared';
-import type { Inventory, ItemId, TradeProblem } from '@mmo/shared';
+import type { BagSlots, Inventory, ItemId, TradeProblem } from '@mmo/shared';
 import { itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 /** 按住 Shift 点击、或者打开了“一次 5 个”时，一次买卖这么多个（不够就有多少算多少）。 */
@@ -36,6 +36,7 @@ export class ShopPanel {
   private readonly nothingToSell = uiText('bag-empty', '背包里没有可出售的物品');
   private readonly bulkButton = document.createElement('button');
   private items: Inventory = {};
+  private slots?: BagSlots;
   /** “一次 5 个”是不是亮着。 */
   private bulk = false;
 
@@ -71,8 +72,8 @@ export class ShopPanel {
     for (const id of SHOP_GOODS) {
       const row = this.createRow(id, 'buy', ITEMS[id].buyPrice as number, '买');
       row.button.addEventListener('click', (ev) => {
-        const count = ev.shiftKey || this.bulk ? Math.min(BULK_COUNT, maxBuy(this.items, id)) : 1;
-        if (count >= 1 && buyProblem(this.items, id, count) === null) this.onBuy?.(id, count);
+        const count = ev.shiftKey || this.bulk ? Math.min(BULK_COUNT, maxBuy(this.items, id, this.slots)) : 1;
+        if (count >= 1 && buyProblem(this.items, id, count, this.slots) === null) this.onBuy?.(id, count);
       });
       this.buyRows.set(id, row);
       buyList.append(row.button);
@@ -127,10 +128,11 @@ export class ShopPanel {
   }
 
   /** 背包变了：更新哪些买得起、哪些能卖、各有几个。 */
-  setInventory(items: Inventory): void {
+  setInventory(items: Inventory, slots?: BagSlots): void {
+    this.slots = slots;
     this.items = items;
     for (const [id, row] of this.buyRows) {
-      const problem = buyProblem(items, id, 1);
+      const problem = buyProblem(items, id, 1, slots);
       row.button.disabled = problem !== null;
       row.action.textContent = problem ? PROBLEM_TEXT[problem] : '买';
     }

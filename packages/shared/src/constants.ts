@@ -1,7 +1,7 @@
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
 /** 改动地图生成后递增，避免新旧客户端在不同的地图上预测移动。 */
-export const MAP_LAYOUT_VERSION = 3;
+export const MAP_LAYOUT_VERSION = 4;
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */
@@ -108,7 +108,12 @@ export const GOLD_DROP_MIN = 3;
 export const GOLD_DROP_MAX = 8;
 /** 怪物掉落治疗药水的概率。 */
 export const POTION_DROP_CHANCE = 0.25;
-/** 怪物掉落一把剑的概率。 */
+/** 额外物品的总掉率固定，火点附近更多掉落来自珍品池。 */
+export const FIELD_ITEM_CHANCE = 0.40;
+export const TREASURE_CHANCE = 0.07;
+export const FIRE_TREASURE_CHANCE = 0.22;
+export const FIRE_LOOT_RADIUS = 12;
+/** 怪物掉落一把青铜剑的概率。 */
 export const SWORD_DROP_CHANCE = 0.05;
 /** 一瓶治疗药水回复的血量，以及两次喝药之间的最短间隔。 */
 export const POTION_HEAL = 40;

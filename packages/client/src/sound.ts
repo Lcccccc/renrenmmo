@@ -1,5 +1,5 @@
-import { ITEM_IDS } from '@mmo/shared';
-import type { Inventory, ItemId } from '@mmo/shared';
+import { carriedItems, ITEM_IDS, ITEMS } from '@mmo/shared';
+import type { Equipment, Inventory, ItemId } from '@mmo/shared';
 import { renderSound, SOUND_IDS } from './synth';
 import type { SoundId } from './synth';
 
@@ -47,22 +47,26 @@ export function distanceVolume(distance: number): number {
  */
 export function inventorySound(
   before: Inventory,
-  weaponBefore: ItemId | null,
+  gearBefore: Equipment | ItemId | null,
   after: Inventory,
-  weaponAfter: ItemId | null,
+  gearAfter: Equipment | ItemId | null,
 ): SoundId | null {
   const gold = (after.gold ?? 0) - (before.gold ?? 0);
+  const previous = carriedItems(before, typeof gearBefore === 'string' ? { mainHand: gearBefore } : gearBefore ?? {});
+  const next = carriedItems(after, typeof gearAfter === 'string' ? { mainHand: gearAfter } : gearAfter ?? {});
+  let consumed = false;
   let gained = false;
   let lost = false;
   for (const id of ITEM_IDS) {
     if (id === 'gold') continue;
     // 手里的那一件也算进去，这样把武器拿起来、收回去不算多了或者少了一件。
-    const delta = (after[id] ?? 0) + (weaponAfter === id ? 1 : 0) - (before[id] ?? 0) - (weaponBefore === id ? 1 : 0);
+    const delta = (next[id] ?? 0) - (previous[id] ?? 0);
+    if (delta < 0 && ITEMS[id].usable) consumed = true;
     if (delta > 0) gained = true;
     else if (delta < 0) lost = true;
   }
   if ((gold < 0 && gained) || (gold > 0 && lost)) return 'trade';
-  if (lost && gold === 0 && (after.potion ?? 0) < (before.potion ?? 0)) return 'drink';
+  if (consumed && gold === 0) return 'drink';
   if (gold > 0) return 'coin';
   if (gained) return 'pickup';
   return null;

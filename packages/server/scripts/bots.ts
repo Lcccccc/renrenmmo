@@ -12,7 +12,7 @@
 import { parseArgs } from 'node:util';
 import { WebSocket } from 'ws';
 import {
-  API_PATH,
+  API_PATH, bagTotals,
   CLIENT_ATTACK_RANGE,
   CLIENT_MOVE_DISTANCE,
   CLIENT_SHOP_RANGE,
@@ -39,7 +39,7 @@ import {
 import type {
   ApiError,
   AuthRequest,
-  AuthSuccess,
+  AuthSuccess, BagSlots,
   CharacterKind,
   ClientMsg,
   EntityState,
@@ -173,6 +173,7 @@ class Bot {
   nextMoveAt = 0;
   private hp = PLAYER_MAX_HP;
   private inventory: Inventory | null = null;
+  private slots: BagSlots = [];
   /** 和商人做成的买、卖的次数。 */
   buys = 0;
   sells = 0;
@@ -278,9 +279,10 @@ class Bot {
         this.lastAttacker.set(msg.to, msg.from);
         break;
       case 'inv':
-        this.onInventory(msg.items, msg.weapon);
+        this.slots = msg.slots;
+        this.onInventory(bagTotals(msg), msg.equipment.mainHand ?? null);
         break;
-      case 'weapon':
+      case 'equipment':
       case 'creationError':
       case 'expedition':
       case 'targetCleared':
@@ -368,10 +370,11 @@ class Bot {
   /** 空着手、背包里有武器时，把它拿到手里。 */
   private arm(now: number): void {
     if (this.weapon || !this.inventory || now < this.nextEquipAt) return;
-    const item = ITEM_IDS.find((id) => ITEMS[id].weapon && (this.inventory?.[id] ?? 0) > 0);
+    const index = this.slots.findIndex(stack => stack && !!ITEMS[stack.item].weapon);
+    const item = this.slots[index]?.item;
     if (!item) return;
     this.nextEquipAt = now + 1000;
-    this.send({ t: 'equip', item });
+    this.send({ t: 'equip', item, index });
   }
 
   /**
@@ -386,10 +389,10 @@ class Bot {
       if (spare > 0 && sellProblem(items, id, spare) === null) return { t: 'sell', item: id, count: spare };
     }
     if (!this.weapon && !weapons.some((id) => (items[id] ?? 0) > 0)) {
-      const id = weapons.find((w) => maxBuy(items, w) >= 1);
+      const id = weapons.find((w) => maxBuy(items, w, this.slots) >= 1);
       if (id) return { t: 'buy', item: id, count: 1 };
     }
-    const potions = Math.min(POTIONS_WANTED - (items.potion ?? 0), maxBuy(items, 'potion'));
+    const potions = Math.min(POTIONS_WANTED - (items.potion ?? 0), maxBuy(items, 'potion', this.slots));
     if (potions > 0) return { t: 'buy', item: 'potion', count: potions };
     return null;
   }

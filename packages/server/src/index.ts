@@ -12,6 +12,7 @@ import {
   isWalkable,
   MAP_LAYOUT_VERSION,
   MONSTER_COUNT,
+  EQUIP_SLOTS,
   sameInventory,
   TICK_MS,
   villagePosition,
@@ -74,14 +75,18 @@ interface OnlinePlayer {
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
 function toSave(state: PlayerState): CharacterState {
-  return { x: state.x, z: state.z, hp: state.dead ? 0 : state.hp, items: state.items, weapon: state.weapon,
-    expedition: state.expedition };
+  const { x, z, items, weapon, slots, equipment, expedition } = state;
+  return { x, z, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, expedition };
 }
 
 function sameSave(a: CharacterState | SavedCharacter, b: CharacterState): boolean {
-  return a.x === b.x && a.z === b.z && a.hp === b.hp && a.weapon === b.weapon &&
+  const slots = b.slots;
+  if (!a.slots || !slots || a.slots.length !== slots.length) return false;
+  const sameSlots = a.slots.every((stack, i) => stack?.item === slots[i]?.item && stack?.count === slots[i]?.count);
+  return sameSlots && sameInventory(a.items, b.items) && EQUIP_SLOTS.every(slot => a.equipment?.[slot] === b.equipment?.[slot]) &&
+    a.x === b.x && a.z === b.z && a.hp === b.hp && a.weapon === b.weapon &&
     a.expedition?.banked === b.expedition?.banked && a.expedition?.routes === b.expedition?.routes &&
-    a.expedition?.taken === b.expedition?.taken && sameInventory(a.items, b.items);
+    a.expedition?.taken === b.expedition?.taken;
 }
 
 async function main(): Promise<void> {
@@ -268,7 +273,7 @@ async function main(): Promise<void> {
     const { spawn, hp } = spawnFromSave(saved, (x, z) => isWalkable(map, x, z));
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
-      { characterId: session.characterId, appearance, expedition: saved.expedition });
+      { characterId: session.characterId, appearance, slots: saved.slots, equipment: saved.equipment, expedition: saved.expedition });
     const state = world.getPlayer(playerId);
     const entered = state ? toSave(state) : null;
     const player: OnlinePlayer = {
@@ -367,13 +372,16 @@ async function main(): Promise<void> {
           if (client.player) world.setTarget(client.player.playerId, msg.id, msg.seq);
           break;
         case 'use':
-          if (client.player) world.useItem(client.player.playerId, msg.item, now);
+          if (client.player) world.useItem(client.player.playerId, msg.item, now, msg.index);
           break;
         case 'equip':
-          if (client.player) world.equip(client.player.playerId, msg.item);
+          if (client.player) world.equip(client.player.playerId, msg.item, msg.index);
           break;
         case 'unequip':
-          if (client.player) world.unequip(client.player.playerId);
+          if (client.player) world.unequip(client.player.playerId, msg.slot, msg.item);
+          break;
+        case 'sortBag':
+          if (client.player) world.sortInventory(client.player.playerId);
           break;
         case 'buy':
           if (client.player) world.buy(client.player.playerId, msg.item, msg.count);

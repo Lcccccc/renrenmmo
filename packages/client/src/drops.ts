@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { ITEM_IDS, ITEMS } from '@mmo/shared';
+import { ITEMS } from '@mmo/shared';
 import type { DropInfo, ItemId } from '@mmo/shared';
 
 /** 一种物品掉在地上时的样子。 */
@@ -24,11 +24,20 @@ interface ItemLook {
   held?: { grip: number; scale: number };
 }
 
-const ITEM_LOOKS: Record<ItemId, ItemLook> = {
+const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
   gold: { scale: 4, tint: [1.35, 2.1, 1], color: 0xffcf4a },
   potion: { scale: 3, tint: [3.2, 3.2, 3.2], color: 0xff5a5a },
   sword: { scale: 1.2, tint: [1.6, 2.2, 2.4], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
 };
+
+function itemLook(id: ItemId): ItemLook {
+  const original = ITEM_LOOKS[id];
+  if (original) return original;
+  const def = ITEMS[id];
+  return { scale: def.weapon ? 1.2 : def.slot === 'chest' || def.slot === 'offHand' ? 1.6 : 2.8,
+    tint: [1, 1, 1], color: { common: 0xc5bd95, fine: 0x89cd99, rare: 0x7dbdeb }[def.quality],
+    tilt: def.weapon ? 0.94 : 0.16, held: def.weapon ? { grip: 0, scale: 0.94 } : undefined };
+}
 
 /** 一种物品的模型。所有同种的掉落物共用它的几何体和材质。 */
 export interface ItemModel {
@@ -38,51 +47,57 @@ export interface ItemModel {
   height: number;
   /** 只有武器有：拿在手里时的样子，握柄的中点在原点，剑身沿 Y 轴。 */
   held?: THREE.Object3D;
+  source: THREE.Object3D;
 }
 
 /** 加载成功的物品模型。缺了哪个，哪种物品就用小方块代替。 */
 export type ItemAssets = Partial<Record<ItemId, ItemModel>>;
 
-/** 加载物品模型，文件是 tools/models/build-items.mjs 生成的。 */
+const loader = new GLTFLoader();
+const loads = new WeakMap<ItemAssets, Map<ItemId, Promise<ItemModel | null>>>();
+
+/** 新装备第一次进入视野或试穿时才下载，同种物品共享一次请求。 */
+export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel | null> {
+  if (assets[id]) return Promise.resolve(assets[id]!);
+  let pending = loads.get(assets);
+  if (!pending) loads.set(assets, pending = new Map());
+  const existing = pending.get(id);
+  if (existing) return existing;
+  const loading = loader.loadAsync(`${import.meta.env.BASE_URL}models/item_${id}.glb`).then(({ scene: source }) => {
+    const look = itemLook(id);
+    source.traverse(child => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      mesh.castShadow = true;
+      (mesh.material as THREE.MeshStandardMaterial).color.setRGB(...look.tint);
+    });
+    const placed = source.clone();
+    placed.scale.setScalar(look.scale);
+    placed.rotation.z = look.tilt ?? 0;
+    const box = new THREE.Box3().setFromObject(placed);
+    const height = box.max.y - box.min.y;
+    if (!(height > 0)) throw new Error('模型没有高度');
+    placed.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+    const model: ItemModel = { object: new THREE.Group().add(placed), height, source };
+    if (look.held) {
+      const held = source.clone();
+      held.scale.setScalar(look.held.scale);
+      held.position.y = -look.held.grip * look.held.scale;
+      model.held = new THREE.Group().add(held);
+    }
+    return assets[id] = model;
+  }).catch((err: unknown) => {
+    pending.delete(id);
+    console.warn('物品模型加载失败', id, err);
+    return null;
+  });
+  pending.set(id, loading);
+  return loading;
+}
+
 export async function loadItemAssets(): Promise<ItemAssets> {
-  const loader = new GLTFLoader();
   const assets: ItemAssets = {};
-  await Promise.all(
-    ITEM_IDS.map(async (id) => {
-      try {
-        const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/item_${id}.glb`);
-        const look = ITEM_LOOKS[id];
-        const source = gltf.scene;
-        source.traverse((child) => {
-          const mesh = child as THREE.Mesh;
-          if (!mesh.isMesh || Array.isArray(mesh.material)) return;
-          mesh.castShadow = true;
-          (mesh.material as THREE.MeshStandardMaterial).color.setRGB(...look.tint);
-        });
-
-        // 地上的样子：放大、倾斜，再挪到“底部贴地、水平居中”的位置，这样它绕着自己的中心转。
-        const placed = source.clone();
-        placed.scale.setScalar(look.scale);
-        placed.rotation.z = look.tilt ?? 0;
-        placed.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(placed);
-        const height = box.max.y - box.min.y;
-        if (!(height > 0)) throw new Error('模型没有高度');
-        placed.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
-        const model: ItemModel = { object: new THREE.Group().add(placed), height };
-
-        if (look.held) {
-          const held = source.clone();
-          held.scale.setScalar(look.held.scale);
-          held.position.y = -look.held.grip * look.held.scale;
-          model.held = new THREE.Group().add(held);
-        }
-        assets[id] = model;
-      } catch (err) {
-        console.warn(`物品模型 item_${id}.glb 加载失败，改用小方块显示。`, err);
-      }
-    }),
-  );
+  await Promise.all((['gold', 'potion', 'sword'] as const).map(id => loadItemModel(assets, id)));
   return assets;
 }
 
@@ -139,7 +154,7 @@ function glowMaterial(item: ItemId): THREE.MeshBasicMaterial {
   if (!material) {
     glowTexture ??= createGlowTexture();
     material = new THREE.MeshBasicMaterial({
-      color: ITEM_LOOKS[item].color,
+      color: itemLook(item).color,
       map: glowTexture,
       transparent: true,
       depthWrite: false,
@@ -152,7 +167,7 @@ function glowMaterial(item: ItemId): THREE.MeshBasicMaterial {
 function fallbackMaterial(item: ItemId): THREE.MeshStandardMaterial {
   let material = fallbackMaterials.get(item);
   if (!material) {
-    material = new THREE.MeshStandardMaterial({ color: ITEM_LOOKS[item].color, roughness: 0.4 });
+    material = new THREE.MeshStandardMaterial({ color: itemLook(item).color, roughness: 0.4 });
     fallbackMaterials.set(item, material);
   }
   return material;
@@ -173,13 +188,14 @@ export class DropView {
   readonly x: number;
   readonly z: number;
   /** 物品顶端离地的高度，点选时用它确定范围。 */
-  readonly height: number;
+  height: number;
   private readonly body = new THREE.Group();
   private readonly label: CSS2DObject;
   private readonly phase: number;
   private readonly publicAt?: number;
   private readonly text: string;
   private age = 0;
+  private disposed = false;
 
   constructor(info: DropInfo, assets: ItemAssets) {
     this.x = info.x;
@@ -200,6 +216,12 @@ export class DropView {
       mesh.castShadow = true;
       this.body.add(mesh);
       this.height = FALLBACK_SIZE + HOVER_HEIGHT;
+      void loadItemModel(assets, info.item).then(asset => {
+        if (!asset || this.disposed) return;
+        this.body.clear().add(asset.object.clone());
+        this.height = asset.height + HOVER_HEIGHT;
+        this.label.position.y = this.height + LABEL_GAP;
+      });
     }
     this.body.rotation.y = this.phase;
     this.body.scale.setScalar(0.01);
@@ -233,6 +255,7 @@ export class DropView {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.root.removeFromParent();
     this.label.element.remove();
   }

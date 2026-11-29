@@ -1,115 +1,332 @@
-import { attackDamage, ITEM_IDS, ITEMS } from '@mmo/shared';
-import type { Inventory, ItemId } from '@mmo/shared';
+import {
+  BAG_SIZE,
+  bagRoom,
+  combatStats,
+  EQUIP_SLOTS,
+  ITEMS,
+  QUALITY_NAMES,
+  SLOT_NAMES,
+  VILLAGE_NAMES,
+} from '@mmo/shared';
+import type { Appearance, Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
+import { CharacterPreview } from './characterPreview';
+import type { CharacterAssets } from './entities';
+import type { ItemAssets } from './drops';
 import { itemIcon, itemNote, uiIcon, uiText } from './ui';
 
-/**
- * 背包面板：上面是武器栏（手里拿着什么、现在的攻击力），下面列出背包里的东西。
- * 点背包里的武器是装备，点武器栏是卸下，点药水是喝掉。面板只负责显示和把点击告诉外面，
- * 能不能装备、能不能喝由服务器决定，结果通过下一次 setInventory 反映出来。
- */
+const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给' } as const;
+type Filter = keyof typeof FILTERS;
+type Choice = { item: ItemId; index: number };
+type Portrait = { name: string; appearance: Appearance; assets: CharacterAssets; items: ItemAssets };
+
+function block(className: string): HTMLDivElement {
+  const node = document.createElement('div');
+  node.className = className;
+  return node;
+}
+function button(className: string, label: string, click: () => void): HTMLButtonElement {
+  const node = document.createElement('button');
+  node.type = 'button';
+  node.className = className;
+  node.textContent = label;
+  node.onclick = click;
+  return node;
+}
+
 export class BagPanel {
-  readonly element = document.createElement('div');
-  onUse: ((item: ItemId) => void) | null = null;
-  onEquip: ((item: ItemId) => void) | null = null;
-  onUnequip: (() => void) | null = null;
-  onClose: (() => void) | null = null;
-  private readonly weaponSlot = document.createElement('button');
-  private readonly attack = document.createElement('div');
-  private readonly list = document.createElement('div');
+  readonly element = block('bag game-panel armory');
+  onUse?: (item: ItemId, index: number) => void;
+  onEquip?: (item: ItemId, index: number) => void;
+  onUnequip?: (slot: EquipSlot, item: ItemId) => void;
+  onSort?: () => void;
+  onClose?: () => void;
+  private readonly preview = new CharacterPreview();
+  private readonly name = uiText('armory-name', '');
+  private readonly home = uiText('armory-home', '');
+  private readonly wallet = uiText('armory-gold', '0');
+  private readonly capacity = uiText('armory-capacity', '');
+  private readonly grid = block('pack-grid');
+  private readonly stats = block('gear-stats');
+  private readonly detail = block('armory-detail');
+  private readonly filters = block('pack-filters');
+  private readonly mobileTabs = block('armory-tabs');
+  private readonly sockets = new Map<EquipSlot, HTMLButtonElement>();
+  private portrait?: Portrait;
+  private bag: Bag = { gold: 0, slots: [] };
+  private gear: Equipment = {};
+  private filter: Filter = 'all';
+  private slot?: EquipSlot;
+  private choice?: Choice;
+  private alive = true;
+  private canHeal = false;
 
   constructor() {
-    this.element.className = 'bag game-panel';
     this.element.id = 'bag-panel';
     this.element.hidden = true;
     this.element.setAttribute('role', 'dialog');
     this.element.setAttribute('aria-labelledby', 'bag-title');
-
-    const header = document.createElement('div');
-    header.className = 'panel-header';
-    const heading = document.createElement('h2');
-    heading.className = 'panel-title';
-    heading.id = 'bag-title';
-    heading.append(uiIcon('bag'), uiText('panel-title-text', '背包'));
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'panel-close';
-    close.title = '关上背包（B 键）';
-    close.setAttribute('aria-label', '关上背包');
+    const header = block('panel-header');
+    const title = document.createElement('h2');
+    title.className = 'panel-title';
+    title.id = 'bag-title';
+    title.append(uiIcon('crest'), uiText('panel-title-text', '角色装备'));
+    const coins = block('armory-wallet');
+    coins.title = '随身金币';
+    coins.append(itemIcon('gold'), this.wallet);
+    const close = button('panel-close', '', () => this.onClose?.());
+    close.ariaLabel = '关上背包';
     close.append(uiIcon('close'));
-    close.addEventListener('click', () => this.onClose?.());
-    header.append(heading, close);
+    header.append(title, coins, close);
+    for (const [id, text] of [
+      ['character', '人物'],
+      ['pack', '背包'],
+    ]) {
+      const tab = button('armory-tab', text, () => this.tab(id));
+      tab.dataset.tab = id;
+      this.mobileTabs.append(tab);
+    }
 
-    this.weaponSlot.type = 'button';
-    this.weaponSlot.addEventListener('click', () => this.onUnequip?.());
-    this.attack.className = 'bag-attack';
-    this.list.className = 'bag-grid';
+    const body = block('armory-body');
+    const character = block('armory-character');
+    const identity = block('armory-identity');
+    identity.append(this.name, this.home);
+    const stage = block('paperdoll');
+    const compass = block('doll-compass');
+    compass.ariaHidden = 'true';
+    stage.append(compass, this.preview.surface);
+    for (const slot of EQUIP_SLOTS) {
+      const socket = button('gear-socket', '', () => this.selectSlot(slot));
+      socket.dataset.slot = slot;
+      this.sockets.set(slot, socket);
+      stage.append(socket);
+    }
+    character.append(identity, stage, this.stats);
 
-    this.element.append(header, sectionTitle('武器栏', this.attack), this.weaponSlot, sectionTitle('随身物品'), this.list);
-    this.setInventory({}, null);
+    const pack = block('armory-pack');
+    const packHeader = block('pack-header');
+    const title2 = document.createElement('h3');
+    title2.textContent = '行囊';
+    const sort = button('armory-action sort-bag', '整理', () => {
+      this.choice = undefined;
+      this.render();
+      this.onSort?.();
+    });
+    packHeader.append(title2, this.capacity, sort);
+    for (const [id, label] of Object.entries(FILTERS)) {
+      const filter = button('pack-filter', label, () => {
+        this.filter = id as Filter;
+        this.slot = undefined;
+        this.choice = undefined;
+        this.render();
+      });
+      filter.dataset.filter = id;
+      this.filters.append(filter);
+    }
+    this.grid.ariaLabel = '背包格子';
+    pack.append(packHeader, this.filters, this.grid);
+    body.append(character, pack);
+    this.detail.setAttribute('aria-live', 'polite');
+    this.element.append(header, this.mobileTabs, body, this.detail);
+    this.tab('character');
   }
 
   get open(): boolean {
     return !this.element.hidden;
   }
 
+  setCharacter(name: string, appearance: Appearance, assets: CharacterAssets, items: ItemAssets): void {
+    this.portrait = { name, appearance, assets, items };
+    this.name.textContent = name;
+    this.home.textContent = VILLAGE_NAMES[appearance.faction];
+    if (this.open) this.showPreview();
+  }
   show(): void {
     this.element.hidden = false;
+    this.tab('character');
+    this.showPreview();
+    this.render();
   }
-
   hide(): void {
     this.element.hidden = true;
+    this.choice = this.slot = undefined;
+    this.filter = 'all';
+    this.preview.hide();
   }
-
-  setInventory(items: Inventory, weapon: ItemId | null): void {
-    this.weaponSlot.className = weapon ? 'weapon-slot' : 'weapon-slot empty';
-    this.weaponSlot.disabled = weapon === null;
-    this.weaponSlot.title = weapon ? '点击收回背包' : '';
-    this.weaponSlot.setAttribute('aria-label', weapon ? `卸下${ITEMS[weapon].name}` : '武器栏为空');
-    this.weaponSlot.replaceChildren(
-      weapon ? itemIcon(weapon) : uiIcon('fist', 'weapon-empty-icon'),
-      uiText('bag-name', weapon ? ITEMS[weapon].name : '空手'),
-    );
-    if (weapon) this.weaponSlot.append(uiText('bag-action', '卸下'));
-    this.attack.textContent = `攻击力 ${attackDamage(weapon)}`;
-
-    const cells: HTMLElement[] = [];
-    for (const id of ITEM_IDS) {
-      const count = items[id] ?? 0;
-      if (count > 0) cells.push(this.itemCell(id, count));
+  private showPreview(): void {
+    if (this.portrait) {
+      const { name, appearance, assets, items } = this.portrait;
+      this.preview.show(name, appearance, assets, items);
     }
-    if (cells.length === 0) cells.push(uiText('bag-empty', '背包是空的'));
-    this.list.replaceChildren(...cells);
+  }
+  setInventory(bag: Bag, gear: Equipment): void {
+    this.bag = bag;
+    this.gear = gear;
+    if (this.choice && this.bag.slots[this.choice.index]?.item !== this.choice.item) this.choice = undefined;
+    if (this.open) this.render();
+  }
+  setUsability(alive: boolean, canHeal: boolean): void {
+    if (alive === this.alive && canHeal === this.canHeal) return;
+    this.alive = alive;
+    this.canHeal = canHeal;
+    if (this.open) this.render();
   }
 
-  /** 武器和能用的物品是按钮，金币只显示数量。 */
-  private itemCell(id: ItemId, count: number): HTMLElement {
+  private tab(id: string): void {
+    this.element.dataset.tab = id;
+    for (const el of this.mobileTabs.querySelectorAll('button')) el.ariaPressed = String(el.dataset.tab === id);
+  }
+  private selectSlot(slot: EquipSlot): void {
+    this.slot = this.slot === slot ? undefined : slot;
+    this.filter = 'all';
+    this.choice = undefined;
+    this.tab('pack');
+    this.render();
+  }
+  private selectItem(item: ItemId, index: number): void {
+    this.choice = { item, index };
+    if (ITEMS[item].slot) this.tab('character');
+    this.render();
+  }
+
+  private render(): void {
+    const selected = this.choice?.item;
+    const def = selected && ITEMS[selected];
+    const preview = def?.slot ? { ...this.gear, [def.slot]: selected } : this.gear;
+    this.preview.setEquipment(preview);
+    this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
+    this.capacity.textContent = `${this.bag.slots.filter(Boolean).length} / ${BAG_SIZE} 格`;
+    for (const [slot, socket] of this.sockets) {
+      const id = preview[slot];
+      socket.dataset.quality = id ? ITEMS[id].quality : 'empty';
+      socket.ariaPressed = String(slot === this.slot || slot === def?.slot);
+      socket.classList.toggle('trying', slot === def?.slot && selected !== this.gear[slot]);
+      socket.ariaLabel = `${SLOT_NAMES[slot]}，${id ? ITEMS[id].name : '未装备'}`;
+      socket.title = socket.ariaLabel;
+      socket.replaceChildren(id ? itemIcon(id) : uiIcon(slot), uiText('socket-label', SLOT_NAMES[slot]));
+    }
+    for (const el of this.filters.querySelectorAll('button'))
+      el.ariaPressed = String(!this.slot && el.dataset.filter === this.filter);
+    this.renderGrid();
+    this.renderStats(preview);
+    this.renderDetail();
+  }
+
+  private matches(id: ItemId): boolean {
     const def = ITEMS[id];
-    const action = def.weapon ? '装备' : def.usable ? '使用' : null;
-    const cell = document.createElement(action ? 'button' : 'div');
-    const icon = itemIcon(id);
-    icon.append(uiText('bag-count', `×${count}`));
-    cell.className = `bag-cell ${id}`;
-    cell.append(icon, uiText('bag-name', def.name));
-    if (action) {
-      const button = cell as HTMLButtonElement;
-      const note = itemNote(id);
-      button.type = 'button';
-      button.setAttribute('aria-label', `${action}${def.name}，共 ${count} 件${note ? `，${note}` : ''}`);
-      button.title = note;
-      button.append(uiText('bag-cell-action', action));
-      button.addEventListener('click', () => {
-        if (def.weapon) this.onEquip?.(id);
-        else this.onUse?.(id);
-      });
-    }
-    return cell;
+    if (this.slot) return def.slot === this.slot;
+    return (
+      this.filter === 'all' ||
+      (this.filter === 'weapon' && !!def.weapon) ||
+      (this.filter === 'armor' && !!def.slot && !def.weapon) ||
+      (this.filter === 'supply' && def.usable)
+    );
   }
-}
 
-function sectionTitle(label: string, trailing?: HTMLElement): HTMLElement {
-  const title = document.createElement('div');
-  title.className = 'bag-title';
-  title.append(uiText('bag-title-text', label));
-  if (trailing) title.append(trailing);
-  return title;
+  private renderGrid(): void {
+    const filtered = !!this.slot || this.filter !== 'all';
+    const cells: HTMLElement[] = [];
+    for (let index = 0; index < BAG_SIZE; index++) {
+      const stack = this.bag.slots[index];
+      if (filtered && (!stack || !this.matches(stack.item))) continue;
+      if (!stack) {
+        const empty = block('pack-cell empty');
+        empty.ariaHidden = 'true';
+        cells.push(empty);
+        continue;
+      }
+      const { item, count } = stack;
+      const def = ITEMS[item];
+      const cell = button('pack-cell', '', () => this.selectItem(item, index));
+      cell.dataset.index = String(index);
+      cell.dataset.quality = def.quality;
+      cell.ariaPressed = String(index === this.choice?.index);
+      cell.ariaLabel = `${def.name}，${QUALITY_NAMES[def.quality]}，${count} 件`;
+      cell.title = def.name;
+      cell.append(itemIcon(item));
+      if (def.stackSize > 1) cell.append(uiText('stack-count', String(count)));
+      cells.push(cell);
+    }
+    if (!cells.length)
+      cells.push(uiText('pack-empty', this.slot ? '行囊中没有可穿戴在此处的装备' : '行囊中没有这类物品'));
+    const focus = (document.activeElement as HTMLElement)?.dataset.index;
+    this.grid.replaceChildren(...cells);
+    if (focus !== undefined)
+      this.grid.querySelector<HTMLElement>(`[data-index="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  private renderStats(preview: Equipment): void {
+    const before = combatStats(this.gear),
+      after = combatStats(preview);
+    const cells = [
+      ['攻击', after.damage, before.damage, '', 1],
+      ['间隔', after.interval / 1000, before.interval / 1000, '秒', -1],
+      ['减伤', (100 * after.armor) / (100 + after.armor), (100 * before.armor) / (100 + before.armor), '%', 1],
+      ['脱战回复', after.regen, before.regen, '/秒', 1],
+    ] as const;
+    this.stats.replaceChildren(
+      ...cells.map(([label, value, old, unit, direction]) => {
+        const cell = block('gear-stat');
+        cell.append(uiText('stat-caption', label), uiText('stat-number', `${+value.toFixed(1)}${unit}`));
+        const delta = +(value - old).toFixed(1);
+        if (delta)
+          cell.append(
+            uiText(delta * direction > 0 ? 'stat-up' : 'stat-down', `${delta > 0 ? '+' : ''}${delta}${unit}`),
+          );
+        return cell;
+      }),
+    );
+  }
+
+  private renderDetail(): void {
+    const choice = this.choice,
+      slot = this.slot;
+    const id = choice?.item ?? (slot && this.gear[slot]);
+    const title = block('item-detail-name');
+    const actions = block('armory-actions');
+    if (!id) {
+      title.append(
+        uiText('detail-title', slot ? SLOT_NAMES[slot] + ' · 未装备' : '选择一件物品'),
+        uiText(
+          'detail-note',
+          slot ? '可在行囊中查看此部位的装备' : '点选身上的部位可筛选装备，点选行囊物品可查看属性。',
+        ),
+      );
+      this.detail.replaceChildren(title);
+      return;
+    }
+    const def = ITEMS[id];
+    const trying = !!choice && !!def.slot && this.gear[def.slot] !== id;
+    title.dataset.quality = def.quality;
+    title.append(
+      uiText('detail-title', (trying ? '试穿 · ' : '') + def.name),
+      uiText(
+        'detail-note',
+        [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : '补给', itemNote(id)].join(' · '),
+      ),
+    );
+    if (choice) {
+      const action = button(
+        'armory-action primary',
+        def.slot ? (trying ? '确认装备' : '已装备同款') : '使用',
+        () => {
+          if (def.slot) this.onEquip?.(id, choice.index);
+          else this.onUse?.(id, choice.index);
+        },
+      );
+      action.disabled = !this.alive || (def.slot ? !trying : !this.canHeal);
+      actions.append(
+        action,
+        button('armory-action', '取消', () => {
+          this.choice = undefined;
+          this.render();
+        }),
+      );
+    } else if (slot) {
+      const room = bagRoom(this.bag, id);
+      const remove = button('armory-action', room ? '卸下' : '背包已满', () => this.onUnequip?.(slot, id));
+      remove.disabled = !this.alive || !room;
+      actions.append(remove);
+    }
+    this.detail.replaceChildren(itemIcon(id), title, actions);
+  }
 }

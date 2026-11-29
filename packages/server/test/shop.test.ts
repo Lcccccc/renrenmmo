@@ -48,7 +48,7 @@ describe('向商人买东西', () => {
     const { world, conn, id } = shopper({ gold: POTION_BUY + 7 });
     expect(world.buy(id, 'potion', 1)).toBe(true);
     expect(world.getPlayer(id)?.items).toEqual({ gold: 7, potion: 1 });
-    expect(conn.take()).toEqual([{ t: 'inv', items: { gold: 7, potion: 1 }, weapon: null }]);
+    expect(conn.take()).toEqual([{ t: 'inv', gold: 7, slots: [{ item: 'potion', count: 1 }], equipment: {} }]);
     expect(world.stats.bought).toBe(1);
   });
 
@@ -56,7 +56,7 @@ describe('向商人买东西', () => {
     const { world, conn, id } = shopper({ gold: POTION_BUY * 3, potion: 2 });
     expect(world.buy(id, 'potion', 3)).toBe(true);
     expect(world.getPlayer(id)?.items).toEqual({ potion: 5 });
-    expect(conn.take()).toEqual([{ t: 'inv', items: { potion: 5 }, weapon: null }]);
+    expect(conn.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'potion', count: 5 }], equipment: {} }]);
     expect(world.stats.bought).toBe(3);
   });
 
@@ -69,7 +69,7 @@ describe('向商人买东西', () => {
 
     expect(world.buy(id, 'sword', 1)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { sword: 1 }, weapon: null });
-    expect(conn.take()).toEqual([{ t: 'inv', items: { sword: 1 }, weapon: null }]);
+    expect(conn.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }], equipment: {} }]);
     expect(other.take()).toEqual([]);
     // 买来的剑和捡来的一样可以装备。
     expect(world.equip(id, 'sword')).toBe(true);
@@ -127,7 +127,7 @@ describe('把东西卖给商人', () => {
     const { world, conn, id } = shopper({ gold: 3, potion: 2 });
     expect(world.sell(id, 'potion', 1)).toBe(true);
     expect(world.getPlayer(id)?.items).toEqual({ gold: 3 + POTION_SELL, potion: 1 });
-    expect(conn.take()).toEqual([{ t: 'inv', items: { gold: 3 + POTION_SELL, potion: 1 }, weapon: null }]);
+    expect(conn.take()).toEqual([{ t: 'inv', gold: 3 + POTION_SELL, slots: [{ item: 'potion', count: 1 }], equipment: {} }]);
     expect(world.stats.sold).toBe(1);
   });
 

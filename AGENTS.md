@@ -38,7 +38,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 
 **服务器权威**
 
-- 客户端只发送意图（`moveTo`：想去哪，`target`：想打谁，`use`：想用哪种物品，`equip`、`unequip`：想拿起或收起哪件武器，`buy`、`sell`：想和商人买卖什么），位置、血量、背包、装备、金币等状态一律由服务器计算。不要加“客户端上报自己位置”“客户端上报造成了多少伤害”“客户端上报捡到了什么”这类消息。
+- 客户端只发送意图（`moveTo`：想去哪，`target`：想打谁，`use`：想用哪种物品，`equip`、`unequip`：想从哪个格子穿戴物品、卸下哪个部位，`buy`、`sell`：想和商人买卖什么），位置、血量、背包、装备、金币等状态一律由服务器计算。不要加“客户端上报自己位置”“客户端上报造成了多少伤害”“客户端上报捡到了什么”这类消息。
 - 每一种客户端消息都要在 `shared/src/protocol.ts` 的 `decodeClientMsg` 里严格校验字段类型和范围，校验不过就丢弃。
 
 **追击由客户端驱动，服务端只判定伤害**
@@ -66,18 +66,17 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - 地上的物品（`Drop`）是第三种实体，和玩家、怪物共用 id 空间、AOI、`enter` 和 `leave`，但它不会动，**不出现在快照里**。`EntityInfo` 是 `CharacterInfo | DropInfo`，用到 `name`、`hp`、`state` 之前先按 `kind` 区分。
 - 拾取没有客户端消息：`World.tick` 里每个活着的玩家检查脚边 `PICKUP_RADIUS` 内的物品（`server/src/drops.ts` 的小格子索引），捡到就移出视野。客户端点地上的物品只是发一次普通的 `moveTo`。
 - 背包只有服务器能改，每次变化都把整个背包用 `inv` 发给玩家自己。客户端拿前后两次的背包比较，得出“捡到了什么”“是不是刚喝了药水”，不要为这些再加消息。`heal` 和 `hit` 一样只用来飘字，积压时会被丢掉。
-- 加一种物品要改三处：`shared/src/items.ts` 的 `ITEMS`、`client/src/drops.ts` 的 `ITEM_LOOKS`，以及 `tools/models/build-items.mjs`（生成 `item_<物品名>.glb`；没有模型时客户端用小方块代替）。武器还要在 `ITEMS` 里写 `weapon`，在 `ITEM_LOOKS` 里写 `held`（拿在手里时的大小和握的位置）。想让商人卖它或者收它，在 `ITEMS` 里写价格，商店面板会自己多出一行。
-- 背包存在 `characters.items` 这一列（JSON，比如 `{"gold": 12, "potion": 2}`），和位置、血量一起由 `CharacterStore` 写库。读出来要经过 `sanitizeInventory`，所以从 `ITEMS` 里删掉一种物品时，存档里的这种物品会在下次上线后消失。
+- 物品定义和价格在 `shared/src/items.ts`。原创装备由 `tools/models/build-items.mjs --armory` 调用 `armory.mjs` 生成模型及图标，图集按目录顺序排布。客户端 `drops.ts` 根据装备类别设置握点、掉落姿态和尺寸，有特殊造型时可覆盖 `ITEM_LOOKS`。
+- `shared/src/bag.ts` 管理 40 个真实格子。金币单列计数，拾取优先补同种堆栈，装不下的余量留在地上并重新通知观察者。数据库的 `bag_slots` 保存格子顺序和空位，`items` 保留数量汇总与金币。旧档的格子为空值，首次读取时展开，后续随正常存档写回。
 - 掉什么、掉在哪用的是 `World` 构造函数的第二个参数（默认 `Math.random`）。单测里只要有怪物被打死，就传一个固定的函数进去，否则掉落的位置和拾取的时机每次都不一样。`dropLoot` 取随机数的顺序是固定的（金币数量、方向、金币的距离、药水、药水的距离、剑、剑的距离），单测按这个顺序给数；新增的掉落放在最后，否则已有的单测都要重排。
 
 **武器和装备**
 
-- 手里的武器不在背包里：`Player.weapon` 是单独的一个栏位，`World.equip` 把一件武器从背包挪到手上，`World.unequip` 挪回去（背包里这种武器已经放满时卸不下来）。数背包里的东西时不要把手里那件算进去，也不要漏掉它：客户端比较前后两次 `inv` 时是把手里的武器加回去再比的，这样装备、卸下不会被当成“捡到了一件”。
-- `inv` 同时带着背包和手里的武器，只发给玩家自己。别的玩家通过 `enter`（`CharacterInfo.weapon`，空手和怪物没有这个字段）和 `weapon` 消息知道一个人拿着什么。`weapon` 消息和 `enter`、`leave` 一样不能丢，不要把它加进积压时丢弃的那一类。
-- 攻击力只在 `shared/src/items.ts` 的 `attackDamage` 里算，服务器结算伤害和客户端显示攻击力用的是同一个函数。
-- 捡到武器不会自动装备；死亡不掉武器，倒地时不能装备和卸下。
-- 手里的武器存在 `characters.weapon` 这一列（空表示空手），读出来要经过 `sanitizeWeapon`。
-- 客户端把武器模型挂在人物模型的 `Weapon_R` 节点下面（`tools/models/build.mjs` 生成的，在右手手心）：节点的 +Y 是剑身的方向，原点是握的位置。武器模型要剑身朝 +Y，握柄的位置用 `ITEM_LOOKS` 的 `held.grip` 对准。
+- `Player.equipment` 的七个部位独立于行囊。装备请求带格子序号和物品，替换时旧装备回到原格。卸下请求带部位和原物品，行囊有空格时才执行。捡到的装备由玩家主动穿戴。
+- `inv` 把格子、金币和全部装备发给本人。`CharacterInfo.equipment` 随进入视野下发，`equipment` 可靠消息覆盖之后的换装。比较拾取与消耗时，使用 `carriedItems` 把所有穿戴件计入前后总数。
+- 攻击、间隔、护甲和脱战回复使用 `shared/src/items.ts` 的 `combatStats`。行尸和 PvP 对玩家的伤害共用 `armoredDamage`。
+- 倒地期间无法换装。行尸击杀保留装备，PvP 死亡将金币、格子和穿戴件按物品种类合堆。PvP 事务同时保存 `equipment` 和 `bag_slots`。老档 `weapon` 按主手读取，新存档同时维护该列。
+- 人形面板、自己和其他玩家共用 `EntityView`。右手使用 `Weapon_R`（握点为原点、武器朝 +Y），盾牌挂左手，其余穿戴部件按绑定姿势挂在同名骨骼。试穿使用面板的装备副本，确认后由服务器广播。
 
 **商人和买卖**
 
@@ -126,7 +125,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 **声效**
 
 - 声效是合成的，没有音频文件。`client/src/synth.ts` 只做计算（每个声音是几层波形和噪声，参数在 `RECIPES`），不碰浏览器的接口，有单测；`client/src/sound.ts` 的 `SoundPlayer` 负责播放。加一种声音要改三处：`synth.ts` 的 `SOUND_IDS` 和 `RECIPES`、`sound.ts` 的 `MIX`（音量和音高浮动），然后在 `game.ts` 里触发。
-- 不要为声音加消息。它们都从已有的消息和状态里推出来：攻击和挨打跟着 `hit`，自己喝药水、捡东西、买卖靠比较前后两次的背包（`inventorySound`），换武器跟着 `weapon`，倒下和复活看快照里的状态。`hit`、`heal` 积压时会被丢掉，那一下就没有声音，这是可以接受的。
+- 不要为声音加消息。它们都从已有的消息和状态里推出来：攻击和挨打跟着 `hit`，自己喝药水、捡东西、买卖靠比较前后两次的背包（`inventorySound`），换装跟着 `equipment`，倒下和复活看快照里的状态。`hit`、`heal` 积压时会被丢掉，那一下就没有声音，这是可以接受的。
 - 和自己直接有关的声音用原本的音量，别人的经过 `Game.playAt` 按距离变小（`distanceVolume`），超过 `HEARING_DISTANCE` 不响。别人和怪物的脚步不响。
 - 浏览器只允许在用户操作之后出声。`SoundPlayer` 在第一次点击或按键时才创建 `AudioContext`，静音时根本不创建；设备没在运行（还没操作过、页面在后台、被系统打断）时 `play` 直接返回，不要改成把声音排进去等恢复，那样它们会攒着一起响。
 - 声音的开关要有按钮（状态栏的“音效”），不能只有 M 键。

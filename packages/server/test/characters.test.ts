@@ -375,3 +375,35 @@ describe('CharacterStore 的武器', () => {
     for (const id of [5, 6, 7]) expect((await store.load(id))!.weapon).toBeNull();
   });
 });
+
+describe('格子、装备与旧角色', () => {
+  it('旧剑与已穿戴的主手各自保留，重试写入时冻结空格、堆叠与所有装备', async () => {
+    let writes: unknown[] | undefined;
+    let fail = true;
+    const legacy = { x: 4, z: 7, hp: 85, items: { gold: 28, potion: 20, sword: 5 }, weapon: 'sword' };
+    const db: Queryable = { async query(sql, args) {
+      if (sql.startsWith('SELECT')) return { rows: [legacy] };
+      if (fail) { fail = false; throw new Error('模拟掉线'); }
+      writes = args;
+      return { rows: [] };
+    } };
+    const store = new CharacterStore(db);
+    const saved = await store.load(9);
+    expect(saved).toMatchObject(legacy);
+    const world = new World(generateMap(20261127));
+    const id = world.join('旅人', { send() {} }, 0, { x: 4, z: 7 }, 85, saved!.items, saved!.weapon);
+    const current = world.getPlayer(id)!;
+    expect(current.slots.map(s => s?.count)).toEqual([20, 1, 1, 1, 1, 1]);
+    expect(current.equipment).toEqual({ mainHand: 'sword' });
+    current.slots[3] = null;
+    current.equipment.chest = 'leather_chest_2';
+    current.items.sword = 4;
+    store.markDirty(9, current);
+    current.slots[0]!.count = 4;
+    delete current.equipment.chest;
+    await expect(store.flush()).rejects.toThrow('模拟掉线');
+    await store.flush();
+    expect(JSON.parse((writes![7] as string[])[0]).map((s: {count:number}|null) => s?.count)).toEqual([20,1,1,undefined,1,1]);
+    expect(JSON.parse((writes![8] as string[])[0])).toEqual({ mainHand: 'sword', chest: 'leather_chest_2' });
+  });
+});

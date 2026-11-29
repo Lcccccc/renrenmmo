@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
-  AOI_CELL_SIZE,
+  AOI_CELL_SIZE, bagTotals, carriedItems, defaultAppearance,
   CLIENT_EXPEDITION_RANGE,
   CLIENT_SHOP_RANGE,
   EMPTY_EXPEDITION,
@@ -22,7 +22,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  CharacterKind,
+  Bag, Equipment, CharacterKind,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -139,7 +139,7 @@ export class Game {
   /** 服务器最近一次发来的背包。还没收到过时为 null。 */
   private inventory: Inventory | null = null;
   /** 服务器最近一次说的、自己手里的武器。 */
-  private weapon: ItemId | null = null;
+  private equipment: Equipment = {};
   /** 这个时间之前不发喝药水的请求。服务器有自己的冷却判定，这里只是不发注定失败的请求。 */
   private potionReadyAt: number;
   /** 再过多久响下一声脚步。 */
@@ -206,15 +206,14 @@ export class Game {
     this.potionReadyAt = performance.now() + POTION_COOLDOWN_MS;
     this.hud.setMap(map);
     this.hud.setPotionCooldown(this.potionReadyAt);
-    this.hud.onUsePotion = () => this.usePotion();
-    // 换武器由服务器判定，这里只把请求发出去；结果会随背包和 weapon 消息回来。
-    this.hud.onEquip = (item) => {
-      if (!this.selfDead) this.net.send({ t: 'equip', item });
+    this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
+    this.hud.onEquip = (item, index) => {
+      if (!this.selfDead) this.net.send({ t: 'equip', item, index });
     };
-    this.hud.onUnequip = () => {
-      if (!this.selfDead) this.net.send({ t: 'unequip' });
+    this.hud.onUnequip = (slot, item) => {
+      if (!this.selfDead) this.net.send({ t: 'unequip', slot, item });
     };
-    // 买卖也一样：服务器按它算的位置、金币和背包判定，成了就发来新的背包。
+    this.hud.onSort = () => { if (!this.selfDead) this.net.send({ t: 'sortBag' }); };
     this.hud.onBuy = (item, count) => {
       if (!this.selfDead) this.net.send({ t: 'buy', item, count });
     };
@@ -283,18 +282,19 @@ export class Game {
         this.onHeal(msg.id, msg.amount);
         break;
       case 'inv':
-        this.onInventory(msg.items, msg.weapon, msg.lostInPvp);
+        this.onInventory(msg, msg.equipment, msg.lostInPvp);
         break;
       case 'expedition':
         this.expeditionProgress = msg.progress;
         this.expedition?.setProgress(msg.progress);
         break;
-      case 'weapon': {
+      case 'equipment': {
         const view = this.viewOf(msg.id);
         if (!view) break;
-        view.setWeapon(msg.item);
+        const removing = Object.keys(msg.equipment).length < view.equipmentCount;
+        view.setEquipment(msg.equipment);
         const { x, z } = view.root.position;
-        if (msg.id !== this.selfId || !this.lostInPvp) this.playAt(msg.item ? 'equip' : 'unequip', x, z, msg.id === this.selfId);
+        if (msg.id !== this.selfId || !this.lostInPvp) this.playAt(removing ? 'unequip' : 'equip', x, z, msg.id === this.selfId);
         break;
       }
       case 'welcome':
@@ -310,6 +310,7 @@ export class Game {
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
     this.input.enabled = false;
+    this.hud.onSort = null;
     this.hud.onUsePotion = null;
     this.hud.onEquip = null;
     this.hud.onUnequip = null;
@@ -343,6 +344,7 @@ export class Game {
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets);
         this.world.scene.add(this.selfView.root);
         this.hud.setPlayer(info.name, this.selfView.portrait);
+        this.hud.setCharacter(info.name, info.appearance ?? defaultAppearance(this.selfView.portrait), this.assets, this.itemAssets);
         if (this.selfFaction) {
           this.expedition = new ExpeditionView(this.map, this.selfFaction, this.hud, this.world.scene,
             (action) => this.net.send({ t: 'expedition', ...action }),
@@ -350,7 +352,7 @@ export class Game {
           this.expedition.setProgress(this.expeditionProgress);
         }
       }
-      this.selfView.setWeapon(info.weapon ?? null);
+      this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
       this.hud.show();
@@ -381,7 +383,7 @@ export class Game {
     remote.hp = info.hp;
     remote.view.place(info.x, info.z);
     remote.view.setHp(info.hp);
-    remote.view.setWeapon(info.weapon ?? null);
+    remote.view.setEquipment(info.equipment ?? {});
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
     this.setRemoteDead(remote, info.state === STATE_DEAD, true);
     // 先放一个初始状态，之后的快照会接着它插值。
@@ -476,12 +478,13 @@ export class Game {
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
    * 药水少了说明刚喝了一瓶，开始冷却。
    */
-  private onInventory(items: Inventory, weapon: ItemId | null, lostInPvp = false): void {
+  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false): void {
+    const items = bagTotals(bag);
     const before = this.inventory;
-    const weaponBefore = this.weapon;
+    const gearBefore = this.equipment;
     this.inventory = items;
-    this.weapon = weapon;
-    this.hud.setInventory(items, weapon);
+    this.equipment = gear;
+    this.hud.setInventory(bag, gear);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;
@@ -489,19 +492,19 @@ export class Game {
     // 第一次是进入世界时的背包，不算捡到。
     if (!before) return;
 
-    const cue = inventorySound(before, weaponBefore, items, weapon);
+    const cue = inventorySound(before, gearBefore, items, gear);
     if (cue) this.sound.play(cue);
-    if ((items.potion ?? 0) < (before.potion ?? 0)) {
+    if (cue === 'drink') {
       this.potionReadyAt = performance.now() + POTION_COOLDOWN_MS;
       this.hud.setPotionCooldown(this.potionReadyAt);
     }
     if (!this.selfView) return;
     const { x, z } = this.selfView.root.position;
     let line = 0;
+    const oldTotal = carriedItems(before, gearBefore), newTotal = carriedItems(items, gear);
     for (const id of ITEM_IDS) {
       // 手里的那一件也算进去，这样把武器拿起来、收回去不会被当成丢了或者捡到一件。
-      const total = (items[id] ?? 0) + (weapon === id ? 1 : 0);
-      const gained = total - (before[id] ?? 0) - (weaponBefore === id ? 1 : 0);
+      const gained = (newTotal[id] ?? 0) - (oldTotal[id] ?? 0);
       if (gained <= 0) continue;
       // 从名字和血条的上方冒出来，不和它们叠在一起。
       const y = this.selfView.height + 0.9 + line++ * LOOT_TEXT_GAP;
@@ -510,12 +513,12 @@ export class Game {
   }
 
   /** 喝一瓶治疗药水。能不能喝由服务器判定，这里只拦掉明显喝不了的情况。 */
-  private usePotion(): void {
+  private usePotion(item: ItemId = 'potion', index?: number): void {
     const now = performance.now();
     if (!this.selfView || this.selfDead || now < this.potionReadyAt) return;
-    if ((this.inventory?.potion ?? 0) < 1 || this.selfHp >= PLAYER_MAX_HP) return;
+    if ((this.inventory?.[item] ?? 0) < 1 || this.selfHp >= PLAYER_MAX_HP) return;
     this.potionReadyAt = now + USE_RETRY_MS;
-    this.net.send({ t: 'use', item: 'potion' });
+    this.net.send({ t: 'use', item, index });
   }
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {

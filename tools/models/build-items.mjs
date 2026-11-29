@@ -2,12 +2,14 @@
 //
 // 用法：
 //   node build-items.mjs <素材目录> [输出目录]
+//   node build-items.mjs --armory [输出目录]
 //
 // <素材目录> 里要有这个解压后的文件夹（CC0 授权，来源见 README）：
 //   Fantasy Props MegaKit[Standard]/
 //
-// 输出 item_gold.glb、item_potion.glb 和 item_sword.glb。
+// 基础三件道具取自素材包，原创装备及行囊图集可单独重新生成。
 
+import { buildArmory } from './armory.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceDir = process.argv[2];
 const outDir = process.argv[3] ?? path.join(here, '../../packages/client/public/models');
 if (!sourceDir) {
-  console.error('用法：node build-items.mjs <素材目录> [输出目录]');
+  console.error('用法：node build-items.mjs <素材目录或 --armory> [输出目录]');
   process.exit(1);
 }
 
@@ -103,4 +105,5 @@ async function buildItem(spec) {
   console.log(`${spec.out}  ${(bytes.byteLength / 1024).toFixed(1)} KB，${triangles} 个三角形`);
 }
 
-for (const spec of ITEMS) await buildItem(spec);
+if (sourceDir !== '--armory') for (const spec of ITEMS) await buildItem(spec);
+await buildArmory(outDir);

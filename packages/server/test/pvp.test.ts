@@ -76,7 +76,7 @@ describe('野外阵营战斗', () => {
         pending.push({ state, change, confirm });
       },
     });
-    const winner = put(world, 11, 'male', 80.5, 80.5, 100, { sword: 4 });
+    const winner = put(world, 11, 'male', 80.5, 80.5, 100, { sword: 38, potion: 1 });
     const spectator = put(world, 12, 'female', 80.5, 80.5);
     const victim = put(world, 13, 'female', 80.5, 80.5, 12, { sword: 5, gold: 8, potion: 2 }, 'sword');
     world.setTarget(winner.id, victim.id);
@@ -109,7 +109,7 @@ describe('野外阵营战斗', () => {
     ]));
     last.confirm('third', 810);
     expect(dropCount(spectator.messages, 'sword')).toBe(5);
-    expect(world.getPlayer(winner.id)?.items).toEqual({ sword: 5, gold: 8, potion: 2 });
+    expect(world.getPlayer(winner.id)?.items).toEqual({ sword: 39, gold: 8, potion: 3 });
     expect(world.getPlayer(spectator.id)?.items).toEqual({});
 
     world.tick(20 + PVP_LOOT_EXCLUSIVE_MS);
@@ -153,9 +153,9 @@ describe('野外阵营战斗', () => {
       world.reconnect(victim.id, conn, now);
       return messages.find((msg) => msg.t === 'inv');
     };
-    expect(rejoin(100)).toEqual({ t: 'inv', items: {}, weapon: null, lostInPvp: true });
+    expect(rejoin(100)).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {}, lostInPvp: true });
     world.tick(PLAYER_RESPAWN_MS);
-    expect(rejoin(PLAYER_RESPAWN_MS + 100)).toEqual({ t: 'inv', items: {}, weapon: null });
+    expect(rejoin(PLAYER_RESPAWN_MS + 100)).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {} });
   });
 
   it('拾取结算未返回时被杀，已保留的物品随死亡交易落地', () => {
@@ -178,7 +178,7 @@ describe('野外阵营战斗', () => {
     expect(victim.messages.filter((msg) => msg.t === 'inv')).toHaveLength(1);
     expect(world.dropCount).toBe(0);
     pending[1].confirm('defeat', 680);
-    expect(victim.messages.at(-1)).toMatchObject({ t: 'inv', items: {}, lostInPvp: true });
+    expect(victim.messages.at(-1)).toMatchObject({ t: 'inv', gold: 0, slots: [], equipment: {}, lostInPvp: true });
     expect(world.dropCount).toBe(1);
   });
 
