@@ -16,10 +16,17 @@ function makeCanvas(): HTMLElement {
   }) as unknown as HTMLElement;
 }
 
-function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number, movementX = 0, movementY = 0): void {
-  canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number, movementX = 0, movementY = 0, at?: number): void {
+  const event = Object.assign(new Event(type, { cancelable: true }), {
     pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, button, buttons, movementX, movementY,
-  }));
+  });
+  if (at !== undefined) Object.defineProperty(event, 'timeStamp', { value: at });
+  canvas.dispatchEvent(event);
+}
+
+function rightClick(canvas: HTMLElement, x: number, y: number, at: number, duration = 25): void {
+  mouse(canvas, 'pointerdown', x, y, 2, 2, 0, 0, at);
+  mouse(canvas, 'pointerup', x, y, 2, 0, 0, 0, at + duration);
 }
 
 function mockPointerLock(canvas: HTMLElement) {
@@ -100,6 +107,98 @@ it('右键只旋转，之后左键按新视角命中同一个地面坐标', () =
   const [x, z] = move.mock.calls[0];
   expect(x).toBeCloseTo(12);
   expect(z).toBeCloseTo(19);
+});
+
+it('双击右键在第二次松开时回正，保留缩放和跟随位置，每对点击只回正一次', () => {
+  const canvas = makeCanvas();
+  const rig = new CameraRig(canvas, 1);
+  rig.zoomBy(0.65);
+  for (let i = 0; i < 100; i++) rig.update(11, 23, 0.05);
+  const home = rig.camera.position.clone();
+  rig.rotateBy(110, -10);
+  const turned = rig.camera.position.clone();
+  const reset = vi.fn(() => rig.resetAngles()), move = vi.fn(), pick = vi.fn(() => false);
+  const rotate = vi.fn((yaw: number, pitch: number) => rig.rotateBy(yaw, pitch));
+  new Input(canvas, rig.camera, move, pick, undefined, rotate, reset);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 100);
+  mouse(canvas, 'pointermove', 52, 49, -1, 2);
+  mouse(canvas, 'pointerup', 52, 49, 2, 0, 0, 0, 140);
+  mouse(canvas, 'lostpointercapture', 52, 49, -1, 0);
+  mouse(canvas, 'pointerdown', 54, 51, 2, 2, 0, 0, 300);
+  expect(rig.camera.position).toEqual(turned);
+  mouse(canvas, 'pointerup', 54, 51, 2, 0, 0, 0, 335);
+  expect(rig.camera.position).toEqual(home);
+  expect(reset).toHaveBeenCalledOnce();
+  rightClick(canvas, 54, 51, 380);
+  expect(reset).toHaveBeenCalledOnce();
+  rightClick(canvas, 54, 51, 430);
+  expect(reset).toHaveBeenCalledTimes(2);
+  expect(rotate).not.toHaveBeenCalled();
+  expect(move).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+});
+
+it('相隔太久、相距太远或中途长按的右击不会组成双击', () => {
+  const canvas = makeCanvas();
+  const reset = vi.fn();
+  new Input(canvas, new PerspectiveCamera(), vi.fn(), undefined, undefined, undefined, reset);
+  rightClick(canvas, 50, 50, 100);
+  rightClick(canvas, 50, 50, 800);
+  rightClick(canvas, 80, 50, 900);
+  rightClick(canvas, 80, 50, 1000, 700);
+  rightClick(canvas, 80, 50, 1800);
+  expect(reset).not.toHaveBeenCalled();
+  rightClick(canvas, 80, 50, 1900);
+  expect(reset).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('拖出容差再拖回原位，两边的右击也不会配对（指针锁定 %s）', (locked) => {
+  const canvas = makeCanvas();
+  const lock = mockPointerLock(canvas);
+  const reset = vi.fn(), rotate = vi.fn();
+  new Input(canvas, new PerspectiveCamera(), vi.fn(), undefined, undefined, rotate, reset);
+  rightClick(canvas, 50, 50, 100);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 150);
+  if (locked) lock.change(canvas);
+  mouse(canvas, 'pointermove', locked ? 50 : 53, locked ? 50 : 51, -1, 2, 3, 1);
+  expect(rotate).not.toHaveBeenCalled();
+  mouse(canvas, 'pointermove', locked ? 50 : 62, locked ? 50 : 58, -1, 2, 9, 7);
+  mouse(canvas, 'pointermove', 50, 50, -1, 2, -12, -8);
+  expect(rotate.mock.calls).toEqual([[3, -1], [-3, 1]]);
+  mouse(canvas, 'pointerup', 50, 50, 2, 0, 0, 0, 220);
+  rightClick(canvas, 50, 50, 260);
+  expect(reset).not.toHaveBeenCalled();
+  rightClick(canvas, 50, 50, 330);
+  expect(reset).toHaveBeenCalledOnce();
+});
+
+it.each(['左击', '组合键', '触摸', '失焦', '取消', '捕获中断'])('两次右击之间发生%s后需要重新双击', (reason) => {
+  const canvas = makeCanvas();
+  const reset = vi.fn();
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), () => true, undefined, undefined, reset);
+  rightClick(canvas, 50, 50, 100);
+  if (reason === '失焦') {
+    input.cancelRotation();
+  } else if (reason === '触摸') {
+    touchContact(canvas, 'start', 0, 50, 1);
+    touchContact(canvas, 'end', 0, 50, 0);
+  } else if (reason === '左击') {
+    mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+    mouse(canvas, 'pointerup', 50, 50, 0, 0);
+  } else {
+    mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 180);
+    if (reason === '组合键') {
+      mouse(canvas, 'pointermove', 50, 50, 0, 3);
+      mouse(canvas, 'pointermove', 50, 50, 0, 2);
+      mouse(canvas, 'pointerup', 50, 50, 2, 0, 0, 0, 205);
+    } else {
+      mouse(canvas, reason === '取消' ? 'pointercancel' : 'lostpointercapture', 50, 50, -1, 0);
+    }
+  }
+  rightClick(canvas, 50, 50, 250);
+  expect(reset).not.toHaveBeenCalled();
+  rightClick(canvas, 50, 50, 320);
+  expect(reset).toHaveBeenCalledOnce();
 });
 
 it('锁定后用相对位移连续绕圈，松开右键或退出指针锁定时停止旋转', () => {

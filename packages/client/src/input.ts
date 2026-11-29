@@ -6,6 +6,14 @@ const HOLD_REPEAT_MS = 150;
 const MARKER_SECONDS = 0.6;
 const YAW_PIXELS_PER_DEGREE = 4;
 const PITCH_PIXELS_PER_DEGREE = 8;
+const DOUBLE_CLICK_MS = 450;
+const CLICK_SLOP_PX = 6;
+
+interface RightClick {
+  x: number;
+  y: number;
+  at: number;
+}
 
 /**
  * 鼠标和触摸输入。按下时先问一下有没有点中怪物（onPick），
@@ -18,7 +26,14 @@ export class Input {
   private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly hit = new THREE.Vector3();
   private readonly gestures: PointerGestures;
-  private rotation: { id: number; x: number; y: number; locked: boolean } | null = null;
+  private rotation: {
+    id: number;
+    x: number;
+    y: number;
+    locked: boolean;
+    click: (RightClick & { dx: number; dy: number }) | null;
+  } | null = null;
+  private lastRightClick: RightClick | null = null;
   private pressed = false;
   private lastFireAt = 0;
   private active = true;
@@ -35,6 +50,7 @@ export class Input {
     private readonly onPick: (px: number, py: number) => boolean = () => false,
     onZoom: (factor: number) => void = () => {},
     onRotate: (yawDegrees: number, pitchDegrees: number) => void = () => {},
+    private readonly onResetAngles: () => void = () => {},
   ) {
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
@@ -68,7 +84,9 @@ export class Input {
     const startRotation = async (ev: PointerEvent) => {
       ev.preventDefault();
       const captured = capturePointer(ev.pointerId);
-      this.rotation = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, locked: false };
+      const x = ev.clientX, y = ev.clientY;
+      const click = ev.buttons === 2 && touchSource === 'idle' ? { x, y, at: ev.timeStamp, dx: 0, dy: 0 } : null;
+      this.rotation = { id: ev.pointerId, x, y, locked: false, click };
       dom.classList.add('rotating');
       // 已经开始的触摸要继续用同一套坐标，等下次右键拖动再锁定。
       if (!captured || touchSource === 'pointer') return;
@@ -84,6 +102,8 @@ export class Input {
         void startRotation(ev);
         return;
       }
+      this.lastRightClick = null;
+      if (this.rotation) this.rotation.click = null;
       const touch = ev.pointerType === 'touch';
       if (!touch && ev.button !== 0) return;
       if (touch && 'ontouchstart' in dom) {
@@ -109,11 +129,20 @@ export class Input {
           this.cancelRotation();
           return;
         }
-        const dx = locked ? ev.movementX : ev.clientX - drag.x;
-        const dy = locked ? ev.movementY : ev.clientY - drag.y;
-        onRotate(dx / YAW_PIXELS_PER_DEGREE, -dy / PITCH_PIXELS_PER_DEGREE);
+        let dx = locked ? ev.movementX : ev.clientX - drag.x;
+        let dy = locked ? ev.movementY : ev.clientY - drag.y;
         drag.x = ev.clientX;
         drag.y = ev.clientY;
+        if (drag.click) {
+          // 锁定后绝对坐标会冻结。先攒下轻微晃动，确认是拖动时把整段位移用于旋转。
+          drag.click.dx += dx;
+          drag.click.dy += dy;
+          if (ev.buttons === 2 && Math.hypot(drag.click.dx, drag.click.dy) <= CLICK_SLOP_PX) return;
+          dx = drag.click.dx;
+          dy = drag.click.dy;
+          drag.click = null;
+        }
+        if (dx || dy) onRotate(dx / YAW_PIXELS_PER_DEGREE, -dy / PITCH_PIXELS_PER_DEGREE);
         return;
       }
       // 按着左键再按右键时只会收到 pointermove。已有捕获可能把 HUD 上的事件也送到画布。
@@ -127,7 +156,7 @@ export class Input {
       this.gestures.move(ev.pointerId, ev.clientX - rect.left, ev.clientY - rect.top);
     });
     dom.addEventListener('pointerup', (ev) => {
-      if (this.rotation?.id === ev.pointerId) this.cancelRotation();
+      if (this.rotation?.id === ev.pointerId) this.finishRotation(ev);
       this.gestures.up(ev.pointerId);
     });
     const cancel = (ev: PointerEvent) => {
@@ -175,7 +204,23 @@ export class Input {
     }
   };
 
+  private finishRotation(ev: PointerEvent): void {
+    const click = this.rotation?.click;
+    const previous = this.lastRightClick;
+    this.cancelRotation();
+    if (!click || ev.button !== 2 || ev.buttons !== 0 || ev.timeStamp - click.at > DOUBLE_CLICK_MS ||
+        Math.hypot(ev.clientX - click.x, ev.clientY - click.y) > CLICK_SLOP_PX) return;
+
+    if (previous && ev.timeStamp - previous.at <= DOUBLE_CLICK_MS &&
+        Math.hypot(click.x - previous.x, click.y - previous.y) <= CLICK_SLOP_PX) {
+      this.onResetAngles();
+    } else {
+      this.lastRightClick = { x: ev.clientX, y: ev.clientY, at: ev.timeStamp };
+    }
+  }
+
   readonly cancelRotation = (): void => {
+    this.lastRightClick = null;
     if (!this.rotation) return;
     const { id } = this.rotation;
     this.rotation = null;
