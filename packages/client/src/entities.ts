@@ -283,6 +283,8 @@ export class EntityView {
     bar.appendChild(this.hpFill);
     element.append(nameText, bar);
     this.label = new CSS2DObject(element);
+    // 标签大小按屏幕像素计算，从底边向上排，拉远镜头时血条才不会盖住头部。
+    this.label.center.set(0.5, 1);
     this.root.add(this.label);
     this.setHp(info.hp);
 
