@@ -1,4 +1,4 @@
-import { merchantPosition, SAFE_ZONE_RADIUS, Terrain } from '@mmo/shared';
+import { merchantPosition, SAFE_ZONE_RADIUS, Terrain, villagePositions } from '@mmo/shared';
 import type { GameMap, Obstacle, Point } from '@mmo/shared';
 import { uiText } from './ui';
 
@@ -6,6 +6,10 @@ const RADIUS = 32;
 const SIDE = 256;
 const TERRAIN_SCALE = 3;
 const UPDATE_MS = 100;
+
+export interface QuestMarker extends Point {
+  home?: boolean;
+}
 const TERRAIN_COLORS: Record<Terrain, string> = {
   [Terrain.Grass]: '#596744',
   [Terrain.Forest]: '#3d5641',
@@ -34,7 +38,8 @@ export class Minimap {
   private readonly canvas = document.createElement('canvas');
   private readonly ctx = this.canvas.getContext('2d');
   private terrain: HTMLCanvasElement | null = null;
-  private merchant: Point = { x: 0, z: 0 };
+  private merchants: Point[] = [];
+  private questMarkers: readonly QuestMarker[] = [];
   private lastPaint = -Infinity;
   private lastX = -Infinity;
   private lastZ = -Infinity;
@@ -42,7 +47,7 @@ export class Minimap {
 
   constructor() {
     this.element.className = 'minimap';
-    this.element.setAttribute('aria-label', '附近地形，青色圆环是安全区，金色标记是商人，浅色圆点是地标');
+    this.element.setAttribute('aria-label', '附近地形。青色圆环是安全区，金色方块是商人，亮色三角是寻火目标');
     this.canvas.width = SIDE;
     this.canvas.height = SIDE;
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -51,8 +56,13 @@ export class Minimap {
 
   setMap(map: GameMap): void {
     this.terrain = terrainImage(map);
-    this.merchant = merchantPosition(map.size);
+    this.merchants = villagePositions(map.size).map(({ faction }) => merchantPosition(map.size, faction));
     this.lastPaint = this.lastX = this.lastZ = this.lastYaw = -Infinity;
+  }
+
+  setQuestMarkers(markers: readonly QuestMarker[]): void {
+    this.questMarkers = markers;
+    this.lastX = -Infinity;
   }
 
   update(now: number, x: number, z: number, yaw: number): void {
@@ -71,8 +81,9 @@ export class Minimap {
     ctx.fillRect(0, 0, SIDE, SIDE);
     ctx.drawImage(terrain, half - x * scale, half - z * scale, side, side);
 
-    const marker = minimapMarker(x, z, this.merchant);
-    if (marker) {
+    for (const merchant of this.merchants) {
+      const marker = minimapMarker(x, z, merchant);
+      if (!marker) continue;
       ctx.save();
       ctx.translate(half + marker.x * half, half + marker.z * half);
       ctx.rotate(Math.PI / 4);
@@ -82,6 +93,24 @@ export class Minimap {
       ctx.fillRect(-5, -5, 10, 10);
       ctx.strokeRect(-5, -5, 10, 10);
       ctx.restore();
+    }
+    for (const marker of this.questMarkers) {
+      const dx = marker.x - x;
+      const dz = marker.z - z;
+      const distance = Math.hypot(dx, dz);
+      const s = half / Math.max(RADIUS, distance / 0.86);
+      const mx = half + dx * s;
+      const mz = half + dz * s;
+      ctx.fillStyle = marker.home ? '#a9f5de' : '#ffb45d';
+      ctx.strokeStyle = '#33251b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(mx, mz - 6);
+      ctx.lineTo(mx + 6, mz + 4);
+      ctx.lineTo(mx - 6, mz + 4);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
     }
 
     // 人物模型朝 +Z，正北地图上 +Z 指向下方。
@@ -126,13 +155,15 @@ function terrainImage(map: GameMap): HTMLCanvasElement | null {
     ctx.fillRect(o.x, o.z, o.w, o.d);
   }
 
-  ctx.beginPath();
-  ctx.arc(map.size / 2, map.size / 2, SAFE_ZONE_RADIUS, 0, Math.PI * 2);
-  ctx.fillStyle = '#62cfa32c';
-  ctx.strokeStyle = '#9cdac69e';
-  ctx.lineWidth = 0.55;
-  ctx.fill();
-  ctx.stroke();
+  for (const village of villagePositions(map.size)) {
+    ctx.beginPath();
+    ctx.arc(village.x, village.z, SAFE_ZONE_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = '#62cfa32c';
+    ctx.strokeStyle = '#9cdac69e';
+    ctx.lineWidth = 0.55;
+    ctx.fill();
+    ctx.stroke();
+  }
   for (const landmark of map.landmarks) {
     ctx.beginPath();
     ctx.arc(landmark.x, landmark.z, 1.12, 0, Math.PI * 2);

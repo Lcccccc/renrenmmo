@@ -2,6 +2,7 @@ import { attackDamage, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from
 import type { GameMap, Inventory, ItemId } from '@mmo/shared';
 import { BagPanel } from './bag';
 import { Minimap } from './minimap';
+import type { QuestMarker } from './minimap';
 import { ShopPanel } from './shop';
 import { itemIcon, uiIcon, uiText } from './ui';
 import type { PlayerPortrait } from './ui';
@@ -63,6 +64,7 @@ class UnitFrame {
 
 /** 状态框、动作栏、小地图和窗口。所有操作同时提供屏幕按钮，输入仍由 Game 处理。 */
 export class Hud {
+  readonly quest = document.createElement('section');
   onUsePotion: (() => void) | null = null;
   onEquip: ((item: ItemId) => void) | null = null;
   onUnequip: (() => void) | null = null;
@@ -194,7 +196,10 @@ export class Hud {
 
     this.banner.setAttribute('role', 'status');
     this.banner.append(uiIcon('skull'), this.bannerText);
-    el.replaceChildren(frames, this.minimap.element, dock, panelLayer, status);
+    this.quest.className = 'expedition-tracker';
+    this.quest.setAttribute('aria-label', '寻火主线');
+    this.quest.hidden = true;
+    el.replaceChildren(frames, this.minimap.element, dock, this.quest, panelLayer, status);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
     this.setInventory({}, null);
@@ -220,6 +225,10 @@ export class Hud {
     this.minimap.setMap(map);
   }
 
+  setQuestMarkers(markers: readonly QuestMarker[]): void {
+    this.minimap.setQuestMarkers(markers);
+  }
+
   setPlayer(name: string, portrait: PlayerPortrait): void {
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
@@ -229,8 +238,10 @@ export class Hud {
     this.player.setHp(hp, maxHp);
   }
 
-  showTarget(name: string, hp: number, maxHp: number): void {
+  showTarget(name: string, hp: number, maxHp: number, faction?: PlayerPortrait): void {
     this.target.name.textContent = name;
+    this.target.portrait.dataset.portrait = faction ?? 'monster';
+    this.target.element.classList.toggle('pvp-target', Boolean(faction));
     this.setTargetHp(hp, maxHp);
     this.target.element.hidden = false;
   }

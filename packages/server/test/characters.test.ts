@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateMap, isWalkable, SPAWN_RADIUS, Terrain } from '@mmo/shared';
+import { DROP_LIFETIME_MS, generateMap, isWalkable, SPAWN_RADIUS, Terrain } from '@mmo/shared';
 import type { Inventory, ItemId } from '@mmo/shared';
 import { CharacterStore, spawnFromSave } from '../src/characters';
 import type { CharacterState, Queryable, SavedCharacter } from '../src/characters';
@@ -156,6 +156,54 @@ describe('spawnFromSave', () => {
 });
 
 describe('CharacterStore', () => {
+  it('清理过期战利品时保护尚待确认的拾取和交易凭据', async () => {
+    const batches: unknown[][] = [];
+    const confirmedIds: string[] = [];
+    const store = new CharacterStore({
+      async query(sql, params) {
+        if (sql.startsWith('WITH reserved')) return { rows: [{ settled_at: 20 }] };
+        batches.push(params);
+        return { rows: [] };
+      },
+    });
+    const confirm = (id: string) => { confirmedIds.push(id); };
+    store.queueLoot(1, state(7, 10, 72, { gold: 1 }), { kind: 'pickup', key: '旧掉落', before: 1, count: 1 }, confirm);
+    store.queueLoot(2, state(8, 10, 0), { kind: 'death', stacks: [] }, confirm);
+    await store.pruneExpiredLoot(DROP_LIFETIME_MS + 35);
+    await store.flush();
+    await store.pruneExpiredLoot(DROP_LIFETIME_MS + 40);
+    expect(confirmedIds).toHaveLength(2);
+    expect(batches).toEqual([[35, ['旧掉落'], confirmedIds], [40, [], []]]);
+  });
+
+  it('战利品交易结果丢失后，用同一标识重试，再写入较新的普通存档', async () => {
+    const transferIds: unknown[] = [];
+    const saves: unknown[] = [];
+    const store = new CharacterStore({
+      async query(sql, params) {
+        if (sql.startsWith('WITH reserved')) {
+          transferIds.push(params[0]);
+          if (transferIds.length === 1) throw new Error('提交后连接断开');
+          return { rows: [{ settled_at: 20 }] };
+        }
+        saves.push(params[1]);
+        return { rows: [] };
+      },
+    });
+    let confirmations = 0;
+    store.markDirty(1, state(6, 10, 72, { gold: 9 }, 'sword'));
+    store.queueLoot(1, state(7, 10, 0), { kind: 'death', stacks: [] }, () => { confirmations++; });
+    store.markDirty(1, state(9, 10, 100));
+    await expect(store.flush()).rejects.toThrow('提交后连接断开');
+    expect(saves).toEqual([]);
+    expect(confirmations).toBe(0);
+    await store.flush();
+    expect(transferIds).toEqual([transferIds[0], transferIds[0]]);
+    expect(saves).toEqual([[9]]);
+    expect(confirmations).toBe(1);
+    expect(store.pendingCount).toBe(0);
+  });
+
   it('区分没进过游戏的角色、有存档的角色和不存在的角色', async () => {
     const { store } = setup();
     expect(await store.load(1)).toBeNull();

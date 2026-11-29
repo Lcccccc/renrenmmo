@@ -1,7 +1,7 @@
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
 /** 改动地图生成后递增，避免新旧客户端在不同的地图上预测移动。 */
-export const MAP_LAYOUT_VERSION = 2;
+export const MAP_LAYOUT_VERSION = 3;
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */
@@ -48,6 +48,8 @@ export const ATTACK_RANGE = 2;
 export const CLIENT_ATTACK_RANGE = 1.5;
 /** 玩家倒地后过这么久在出生点复活。 */
 export const PLAYER_RESPAWN_MS = 5000;
+/** 交战中断线时，从最近一次 PvP 命中算起的留场时间。 */
+export const PVP_DISCONNECT_MS = 15000;
 /** 这么久没有打人也没有挨打，才开始回血。 */
 export const REGEN_DELAY_MS = 6000;
 /** 回血速度（点/秒）。 */
@@ -97,6 +99,8 @@ export const PICKUP_RADIUS = 1.2;
 export const DROP_PICKUP_DELAY_MS = 600;
 /** 地上的物品没人捡，过这么久消失。 */
 export const DROP_LIFETIME_MS = 60000;
+/** PvP 战利品落地后的击杀者独享时间。 */
+export const PVP_LOOT_EXCLUSIVE_MS = 30000;
 /** 物品落在怪物尸体周围这个半径内的随机位置。 */
 export const DROP_SCATTER_RADIUS = 1.2;
 /** 每只怪物必掉的金币数量范围（含两端）。 */

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { generateMap, isWalkable, MAP_SIZE, merchantPosition, Pathfinder, SHOP_RANGE, SPAWN_CLEAR_RADIUS, Terrain } from '../src/index';
+import {
+  expeditionSites, FACTIONS, generateMap, guideLampPosition, isWalkable, MAP_SIZE, merchantPosition, Pathfinder, SHOP_RANGE,
+  SPAWN_CLEAR_RADIUS, Terrain, villageAt, villagePositions,
+} from '../src/index';
 import type { GameMap } from '../src/index';
 
 function reachable({ size, blocked }: GameMap, start: number, canVisit = (i: number) => blocked[i] === 0): Set<number> {
@@ -51,7 +54,7 @@ describe('探索地图', () => {
     const map = generateMap(20261127);
     const c = map.size / 2;
     expect(map.size).toBe(MAP_SIZE);
-    expect(map.landmarks.map((site) => site.kind)).toEqual(['village', 'forest', 'ruins', 'meadow']);
+    expect(map.landmarks.map((site) => site.kind)).toEqual(['village', 'forest', 'ruins', 'meadow', 'village', 'outpost']);
     const roads = reachable(map, c * map.size + c, (i) =>
       map.blocked[i] === 0 && (map.terrain[i] === Terrain.Road || map.terrain[i] === Terrain.Bridge));
     for (const site of map.landmarks) expect(roads.has(site.z * map.size + site.x), site.name).toBe(true);
@@ -63,14 +66,31 @@ describe('探索地图', () => {
 
   it('出生区域和商人的交易范围留空', () => {
     const map = generateMap(20261127);
-    const c = map.size / 2;
-    const merchant = merchantPosition(map.size);
-    for (let z = c - SPAWN_CLEAR_RADIUS; z <= c + SPAWN_CLEAR_RADIUS; z++) {
-      for (let x = c - SPAWN_CLEAR_RADIUS; x <= c + SPAWN_CLEAR_RADIUS; x++) {
-        if (Math.hypot(x + 0.5 - c, z + 0.5 - c) <= SPAWN_CLEAR_RADIUS ||
-          Math.hypot(x + 0.5 - merchant.x, z + 0.5 - merchant.z) <= SHOP_RANGE) {
-          expect(isWalkable(map, x + 0.5, z + 0.5)).toBe(true);
+    for (const { x: cx, z: cz, faction } of villagePositions(map.size)) {
+      const merchant = merchantPosition(map.size, faction);
+      for (let z = cz - SPAWN_CLEAR_RADIUS; z <= cz + SPAWN_CLEAR_RADIUS; z++) {
+        for (let x = cx - SPAWN_CLEAR_RADIUS; x <= cx + SPAWN_CLEAR_RADIUS; x++) {
+          if (Math.hypot(x + 0.5 - cx, z + 0.5 - cz) <= SPAWN_CLEAR_RADIUS ||
+            Math.hypot(x + 0.5 - merchant.x, z + 0.5 - merchant.z) <= SHOP_RANGE) {
+            expect(isWalkable(map, x + 0.5, z + 0.5)).toBe(true);
+          }
         }
+      }
+    }
+  });
+
+  it.each([1, 99, 12345, 20261127])('种子 %i 的寻火点在两村之外，且都能步行到达', (seed) => {
+    const map = generateMap(seed);
+    const villages = villagePositions(map.size);
+    for (const faction of FACTIONS) {
+      const home = guideLampPosition(map.size, faction);
+      expect(villageAt(villages, home.x, home.z)?.faction).toBe(faction);
+      const land = reachable(map, Math.floor(home.z) * map.size + Math.floor(home.x));
+      const spots = expeditionSites(map, faction);
+      expect(spots).toHaveLength(4);
+      for (const { x, z, name } of spots) {
+        expect(villageAt(villages, x, z), name).toBeUndefined();
+        expect(land.has(Math.floor(z) * map.size + Math.floor(x)), name).toBe(true);
       }
     }
   });

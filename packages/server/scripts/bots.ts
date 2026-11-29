@@ -18,6 +18,7 @@ import {
   CLIENT_SHOP_RANGE,
   CLOSE_MAP_MISMATCH,
   decodeServerMsg,
+  defaultAppearance,
   encode,
   generateMap,
   isValidMoveTarget,
@@ -223,6 +224,9 @@ class Bot {
     const msg = decodeServerMsg(raw);
     if (!msg) return;
     switch (msg.t) {
+      case 'createCharacter':
+        this.send({ t: 'chooseAppearance', appearance: defaultAppearance('male') });
+        break;
       case 'welcome':
         if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
           this.ws.close(CLOSE_MAP_MISMATCH, '地图版本不一致');
@@ -277,6 +281,9 @@ class Bot {
         this.onInventory(msg.items, msg.weapon);
         break;
       case 'weapon':
+      case 'creationError':
+      case 'expedition':
+      case 'targetCleared':
       case 'heal':
       case 'pong':
         break;

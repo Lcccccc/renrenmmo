@@ -1,7 +1,7 @@
 import {
   ATTACK_RANGE,
   MAX_MONSTER_PATHFINDS_PER_TICK,
-  MONSTER_AGGRO_RADIUS,
+  fireAggroRadius,
   MONSTER_ATTACK_DAMAGE,
   MONSTER_ATTACK_INTERVAL_MS,
   MONSTER_CORPSE_MS,
@@ -116,10 +116,10 @@ export class MonsterAi {
 
   private findTarget(m: Monster): Player | null {
     let best: Player | null = null;
-    let bestDistance = MONSTER_AGGRO_RADIUS;
+    let bestDistance = Infinity;
     for (const p of this.host.playersNear(m)) {
       const d = distance(m.x, m.z, p.x, p.z);
-      if (d <= bestDistance && !this.host.inSafeZone(p.x, p.z)) {
+      if (d <= bestDistance && d <= fireAggroRadius(p.carriedFire) && !this.host.inSafeZone(p.x, p.z)) {
         best = p;
         bestDistance = d;
       }

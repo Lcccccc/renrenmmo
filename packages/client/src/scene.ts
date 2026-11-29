@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { merchantPosition, SAFE_ZONE_RADIUS } from '@mmo/shared';
-import type { GameMap } from '@mmo/shared';
+import { merchantPosition, SAFE_ZONE_RADIUS, villagePositions } from '@mmo/shared';
+import type { GameMap, Point } from '@mmo/shared';
 import { createLandscape } from './landscape';
 import type { LandscapeTextures } from './terrain';
 
@@ -43,12 +43,10 @@ export class WorldScene {
     this.sun = sun;
 
     this.landscape = createLandscape(map, textures);
-    scene.add(
-      this.landscape.group,
-      createSurroundings(map.size),
-      createSafeZoneRing(map.size),
-      createMerchantRug(map.size),
-    );
+    scene.add(this.landscape.group, createSurroundings(map.size));
+    for (const village of villagePositions(map.size)) {
+      scene.add(createSafeZoneRing(village), createMerchantRug(merchantPosition(map.size, village.faction)));
+    }
     this.followSun(map.size / 2, map.size / 2);
   }
 
@@ -93,14 +91,14 @@ function createSurroundings(size: number): THREE.Mesh {
 }
 
 /** 出生点周围安全区的边界：地上的一圈浅色线，怪物不会越过它。 */
-function createSafeZoneRing(size: number): THREE.Mesh {
+function createSafeZoneRing(village: Point): THREE.Mesh {
   const geometry = new THREE.RingGeometry(SAFE_ZONE_RADIUS - 0.12, SAFE_ZONE_RADIUS + 0.12, 128);
   geometry.rotateX(-Math.PI / 2);
   const ring = new THREE.Mesh(
     geometry,
     new THREE.MeshBasicMaterial({ color: 0xd8f6ff, transparent: true, opacity: 0.55, depthWrite: false }),
   );
-  ring.position.set(size / 2, 0.03, size / 2);
+  ring.position.set(village.x, 0.03, village.z);
   return ring;
 }
 
@@ -108,7 +106,7 @@ function createSafeZoneRing(size: number): THREE.Mesh {
  * 商人脚下的地毯：一块深红色的圆垫子，外面一圈金边。
  * 商人和玩家用的是同一种人物模型，靠这块地毯老远就能认出他站在哪。
  */
-function createMerchantRug(size: number): THREE.Group {
+function createMerchantRug(at: Point): THREE.Group {
   const rug = new THREE.Group();
   const mat = new THREE.Mesh(
     new THREE.CircleGeometry(MERCHANT_RUG_RADIUS, 48),
@@ -123,7 +121,6 @@ function createMerchantRug(size: number): THREE.Group {
   trim.receiveShadow = true;
   rug.add(mat, trim);
   rug.rotation.x = -Math.PI / 2;
-  const at = merchantPosition(size);
   rug.position.set(at.x, 0.02, at.z);
   return rug;
 }

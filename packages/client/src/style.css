@@ -33,12 +33,12 @@ html, body {
   font-family: var(--font-ui);
 }
 
-button, input, summary {
+button, input, select, summary {
   font: inherit;
   -webkit-tap-highlight-color: transparent;
 }
 
-:is(button, input, summary):focus-visible {
+:is(button, input, select, summary):focus-visible {
   outline: 2px solid #ffe092;
   outline-offset: 2px;
 }
@@ -387,6 +387,83 @@ button, input, summary {
   line-height: 1.3;
   white-space: nowrap;
   pointer-events: none;
+}
+
+.faction-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-inline-end: 4px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font: 700 11px/1 var(--font-ui);
+  vertical-align: 1px;
+}
+
+.faction-badge.male { color: #a6e4e2; }
+.faction-badge.female { color: #f5c0d9; }
+.name-label.hostile .name-text, .unit-target.pvp-target .unit-name { color: #ffb4a0; }
+.name-label.hostile .hp-fill { background: linear-gradient(#ec8766, #9c3a2a); }
+.expedition-landmark { color: #ffe3a1; }
+
+.expedition-tracker {
+  position: absolute;
+  top: calc(var(--hud-top) + var(--map-size) + 13px);
+  right: var(--hud-right);
+  width: min(250px, calc(100vw - 2 * var(--hud-right)));
+  padding: 9px 10px;
+  border: 1px solid #b193617a;
+  border-radius: 4px;
+  background: linear-gradient(136deg, #2a281eea, #13201af0);
+  box-shadow: var(--hud-shadow), var(--inset);
+  font-size: 12px;
+}
+
+.expedition-tracker > div:first-child {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.expedition-tracker strong { color: #f5d798; font: 700 15px var(--font-display); }
+.expedition-region { color: #a1dec3; white-space: nowrap; }
+.expedition-region.danger { color: #ffc1a6; }
+.expedition-counts { display: block; margin-top: 5px; color: #f4e9ce; }
+.expedition-instruction { margin: 4px 0 0; color: #c6c9af; line-height: 1.4; }
+.expedition-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.expedition-actions:has(button:not([hidden])) { margin-top: 7px; }
+.expedition-actions button {
+  min-height: 31px;
+  padding: 3px 8px;
+  border: 1px solid #a1804a;
+  border-radius: 3px;
+  background: linear-gradient(#594026, #2e281c);
+  color: #ffe2a4;
+  box-shadow: var(--inset);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#hud.panel-open .expedition-tracker { visibility: hidden; }
+.expedition-warning {
+  position: fixed;
+  top: 24%;
+  left: 50%;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #ad684f;
+  border-radius: 4px;
+  background: #331d18ed;
+  box-shadow: var(--hud-shadow);
+  color: #ffcfb6;
+  line-height: 1.5;
+  text-align: center;
+  transform: translateX(-50%);
 }
 
 /* 底部动作栏：高辨识度的物品图标，数量和键位分别锚在角上。 */
@@ -940,6 +1017,63 @@ button.bag-cell { cursor: pointer; }
 
 #login-fields { display: grid; gap: 12px; }
 
+#overlay.creating .login-shell { width: min(100%, 660px); margin: auto; }
+#overlay.creating .auth-brand { margin-bottom: 12px; }
+#overlay.creating .auth-emblem, #overlay.creating .auth-ornament { display: none; }
+#overlay.creating h1 { font-size: clamp(29px, 6vw, 42px); }
+#character-creation h2 {
+  margin: 0 0 12px;
+  color: #f4d69a;
+  font: 700 23px var(--font-display);
+}
+
+.avatar-options { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 14px; }
+.avatar-fields { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.avatar-factions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.avatar-factions button, .avatar-fields select, .avatar-rotate {
+  border: 1px solid #96784e;
+  border-radius: 3px;
+  background: var(--metal);
+  color: var(--cream);
+  box-shadow: var(--inset);
+}
+
+.avatar-factions button { min-height: 57px; padding: 5px 2px; cursor: pointer; }
+.avatar-factions button strong, .avatar-factions button span { display: block; }
+.avatar-factions button span { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.avatar-factions button[aria-pressed='true'] {
+  border-color: #e0bb78;
+  background: linear-gradient(#66533a, #3e3024);
+  color: #ffe5b1;
+}
+
+.avatar-fields select { width: 100%; min-height: 40px; padding: 6px 10px; }
+.avatar-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.avatar-preview {
+  position: relative;
+  min-height: 264px;
+  overflow: hidden;
+  border: 1px solid #a58a5a78;
+  border-radius: 4px;
+  background: radial-gradient(ellipse at 50% 72%, #867451 0%, #3d4535 40%, #202923 67%, #111918);
+  box-shadow: inset 0 0 35px #070c08a0;
+}
+
+.avatar-preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.avatar-preview canvas:active { cursor: grabbing; }
+.avatar-preview-status {
+  position: absolute;
+  inset: auto 44px 13px;
+  margin: 0;
+  color: #fff0c1;
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.avatar-rotate { position: absolute; bottom: 7px; left: 7px; min-width: 36px; min-height: 36px; font-size: 22px; cursor: pointer; }
+.avatar-rotate:last-child { right: 7px; left: auto; }
+
 .auth-field {
   display: grid;
   gap: 5px;
@@ -1079,6 +1213,8 @@ button.bag-cell { cursor: pointer; }
 
   .game-panel { width: 100%; max-height: none; overflow: visible; }
   #banner { top: 19%; font-size: 15px; }
+  .expedition-tracker { width: min(177px, calc(48vw - var(--hud-right))); padding: 6px 7px; font-size: 11px; }
+  .expedition-tracker strong { font-size: 14px; }
 
   #overlay {
     background:
@@ -1090,6 +1226,9 @@ button.bag-cell { cursor: pointer; }
   .login-shell { margin: auto; }
   .auth-brand { margin-bottom: 13px; }
   .auth-emblem { width: 59px; height: 59px; }
+  .avatar-options { grid-template-columns: 1fr; gap: 10px; }
+  .avatar-preview { min-height: clamp(178px, 32vh, 264px); }
+  .avatar-fields { gap: 8px; }
 }
 
 @media (pointer: coarse) {
@@ -1098,6 +1237,7 @@ button.bag-cell { cursor: pointer; }
   .panel-close, .shop-bulk { min-width: 44px; min-height: 44px; }
   .shop-row, .weapon-slot { min-height: 49px; }
   .auth-actions button, #controls-guide summary { min-height: 44px; }
+  .avatar-fields select, .avatar-rotate, .expedition-actions button { min-height: 44px; min-width: 44px; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
@@ -1144,6 +1284,13 @@ button.bag-cell { cursor: pointer; }
   #overlay-message:empty { margin-top: -9px; }
   #login-fields { gap: 7px; }
   #controls-guide { padding-top: 3px; }
+  #overlay.creating .login-shell { display: block; width: min(100%, 560px); }
+  #overlay.creating .auth-brand { display: none; }
+  .avatar-options { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .avatar-preview { min-height: 185px; }
+  .avatar-fields { gap: 6px; }
+  #character-creation h2 { margin-bottom: 7px; }
+  .expedition-tracker { width: 185px; padding: 6px 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

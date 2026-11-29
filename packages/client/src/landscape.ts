@@ -39,8 +39,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures) {
   for (const bridge of map.bridges) addBridge(scenery, map, bridge, random);
   addShoreDetails(scenery, map, mulberry32(map.seed ^ 0x45fcd711));
   addPlants(scenery, map, mulberry32(map.seed ^ 0x78a27b51));
-  const village = map.landmarks.find((site) => site.kind === 'village');
-  if (village) addPlazaRim(scenery, village, random);
+  for (const site of map.landmarks) if (site.kind === 'village') addPlazaRim(scenery, site, random);
   addSigns(scenery, group, map);
   scenery.build(textures.wood, textures.dirt);
 
@@ -274,6 +273,7 @@ function addShoreDetails(scenery: Scenery, { size, terrain, blocked }: GameMap, 
 
 function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks }: GameMap, random: () => number): void {
   const at = (x: number, z: number) => Math.floor(z) * size + Math.floor(x);
+  const villages = landmarks.filter(({ kind }) => kind === 'village');
   for (let i = 0; i < size * 19; i++) {
     const x = random() * size;
     const z = random() * size;
@@ -281,7 +281,7 @@ function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks }: Game
     if (blocked[index]) continue;
     const surface = terrain[index];
     const reeds = surface === Terrain.Bank;
-    const villageEdge = surface === Terrain.Village && Math.hypot(x - size / 2, z - size / 2) > 9.8;
+    const villageEdge = surface === Terrain.Village && villages.every((site) => Math.hypot(x - site.x, z - site.z) > 9.8);
     if (!reeds && !villageEdge && surface !== Terrain.Grass && surface !== Terrain.Meadow && surface !== Terrain.Forest) continue;
     const fern = surface === Terrain.Forest && random() < 0.24;
     const height = (reeds ? 0.47 : fern ? 0.42 : 0.30) * (0.72 + random() * 0.65);
@@ -334,14 +334,13 @@ function addSigns(scenery: Scenery, group: THREE.Group, map: GameMap): void {
     label.position.set(x, 1.98, z);
     group.add(label);
   };
-  const village = map.landmarks.find((site) => site.kind === 'village');
-  if (!village) return;
   const exits = { forest: [-12.6, -5.5], meadow: [-0.6, 12.1], ruins: [12.2, 3.1] } as const;
+  const westVillage = map.landmarks.find((site) => site.kind === 'village');
   for (const site of map.landmarks) {
     const dx = site.kind === 'village' ? -4.7 : -2.2;
     post({ x: site.x + dx, z: site.z - 2.9 }, site.name, 1.55);
-    if (site.kind === 'village') continue;
+    if (!westVillage || site.kind === 'village' || site.kind === 'outpost') continue;
     const [x, z] = exits[site.kind];
-    post({ x: village.x + x, z: village.z + z }, `往${site.name}`, 1.8);
+    post({ x: westVillage.x + x, z: westVillage.z + z }, `往${site.name}`, 1.8);
   }
 }

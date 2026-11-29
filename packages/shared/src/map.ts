@@ -1,5 +1,6 @@
 import { MAP_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
+import { villagePositions } from './villages';
 
 export const Terrain = {
   Grass: 0,
@@ -30,7 +31,7 @@ export interface Obstacle extends CellRect {
 export type Bridge = CellRect;
 
 export interface Landmark extends Point {
-  kind: 'village' | 'forest' | 'ruins' | 'meadow';
+  kind: 'village' | 'forest' | 'ruins' | 'meadow' | 'outpost';
   name: string;
 }
 
@@ -99,11 +100,16 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
   paintEllipse(reserved, size, center, center, SPAWN_CLEAR_RADIUS + 0.5, SPAWN_CLEAR_RADIUS + 0.5, 1);
 
   if (size >= 128) {
-    const village: Landmark = { kind: 'village', name: '石溪村', x: c, z: c };
+    const [westVillage, eastVillage] = villagePositions(size);
+    const village: Landmark = { ...westVillage, kind: 'village' };
     const forest: Landmark = { kind: 'forest', name: '松影林', x: Math.round(size * 0.25), z: Math.round(size * 0.26) };
     const ruins: Landmark = { kind: 'ruins', name: '东岸遗迹', x: Math.round(size * 0.84), z: c };
     const meadow: Landmark = { kind: 'meadow', name: '南风草甸', x: Math.round(size * 0.37), z: Math.round(size * 0.76) };
     landmarks.push(village, forest, ruins, meadow);
+    if (eastVillage) {
+      landmarks.push({ ...eastVillage, kind: 'village' }, { kind: 'outpost', name: '西岸旧哨站', x: c + 18, z: c });
+      paintEllipse(reserved, size, eastVillage.x, eastVillage.z, SPAWN_CLEAR_RADIUS + 0.5, SPAWN_CLEAR_RADIUS + 0.5, 1);
+    }
 
     paintEllipse(terrain, size, forest.x, forest.z, 47 * scale, 37 * scale, Terrain.Forest);
     paintEllipse(terrain, size, forest.x + 28 * scale, forest.z - 18 * scale, 33 * scale, 22 * scale, Terrain.Forest);
@@ -112,6 +118,7 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
     paintEllipse(terrain, size, meadow.x + 24 * scale, meadow.z + 14 * scale, 29 * scale, 22 * scale, Terrain.Meadow);
     paintEllipse(terrain, size, ruins.x, ruins.z, 17 * scale, 14 * scale, Terrain.Stone);
     paintEllipse(terrain, size, c, c, Math.max(16, 22 * scale), Math.max(15, 19 * scale), Terrain.Village);
+    if (eastVillage) paintEllipse(terrain, size, eastVillage.x, eastVillage.z, 16, 19, Terrain.Village);
     paintEllipse(reserved, size, forest.x, forest.z, 4, 4, 1);
     paintEllipse(reserved, size, meadow.x, meadow.z, 7 * scale, 5 * scale, 1);
     paintEllipse(reserved, size, ruins.x, ruins.z, 4 * scale, 4 * scale, 1);
@@ -124,6 +131,11 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
     const south = bridges[2].z + 2.5;
     const road = (width: number, ...points: Point[]) => paintRoad(terrain, reserved, size, width, points);
     road(2.35, { x: c, z: middle }, { x: ruins.x + 4 * scale, z: middle });
+    if (eastVillage) {
+      road(2.35, { x: ruins.x + 4 * scale, z: middle }, eastVillage);
+      road(1.45, { x: east, z: north }, { x: eastVillage.x, z: (north + middle) / 2 }, eastVillage);
+      road(1.45, { x: east, z: south }, { x: eastVillage.x, z: (middle + south) / 2 }, eastVillage);
+    }
     road(1.55, village, { x: c - 22 * scale, z: c - 6 * scale }, { x: forest.x + 22 * scale, z: forest.z + 13 * scale }, forest);
     road(1.65, village, { x: c - 7 * scale, z: c + 24 * scale }, { x: meadow.x + 10 * scale, z: meadow.z - 9 * scale }, meadow);
     road(1.45, forest, { x: forest.x + 28 * scale, z: north - 6 * scale }, { x: west, z: north });
@@ -144,6 +156,17 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
     place({ kind: 'fence', x: c - 18, z: c + 10, w: 1, d: 6, h: 0.95 });
     place({ kind: 'fence', x: c + 10, z: c + 18, w: 7, d: 1, h: 0.95 });
     place({ kind: 'fence', x: c - 15, z: c - 15, w: 1, d: 5, h: 0.95 });
+    if (eastVillage) {
+      const x = eastVillage.x;
+      place({ kind: 'house', x: x - 15, z: c - 16, w: 6, d: 4, h: 3.4 });
+      place({ kind: 'house', x: x + 4, z: c - 19, w: 7, d: 5, h: 3.2 });
+      place({ kind: 'house', x: x - 10, z: c + 15, w: 6, d: 5, h: 3.6 });
+      place({ kind: 'house', x: x + 10, z: c + 10, w: 5, d: 5, h: 3.2 });
+      place({ kind: 'stall', x: x - 13, z: c - 11, w: 4, d: 3, h: 2.3 });
+      place({ kind: 'fence', x: x + 7, z: c + 14, w: 6, d: 1, h: 0.95 });
+      place({ kind: 'wall', x: c + 15, z: c - 5, w: 7, d: 2, h: 2.5 });
+      place({ kind: 'wall', x: c + 15, z: c + 4, w: 7, d: 2, h: 2.1 });
+    }
     if (size >= 200) placeRuins(ruins, place);
     else {
       place({ kind: 'wall', x: ruins.x - 3, z: ruins.z - 5, w: 6, d: 1, h: 2.6 });

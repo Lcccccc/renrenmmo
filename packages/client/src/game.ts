@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
   AOI_CELL_SIZE,
+  CLIENT_EXPEDITION_RANGE,
   CLIENT_SHOP_RANGE,
+  EMPTY_EXPEDITION,
   generateMap,
   INTERP_DELAY_MS,
+  isWalkable,
   ITEM_IDS,
   ITEMS,
   MERCHANT_NAME,
@@ -15,16 +18,22 @@ import {
   POTION_COOLDOWN_MS,
   STATE_DEAD,
   STATE_MOVING,
+  villageAt,
+  villagePositions,
 } from '@mmo/shared';
 import type {
   CharacterKind,
   DropInfo,
   EntityInfo,
   EntityState,
+  ExpeditionProgress,
+  Faction,
+  GameMap,
   Inventory,
   ItemId,
   Point,
   ServerMsg,
+  Village,
 } from '@mmo/shared';
 import { CameraRig } from './camera';
 import { DropView } from './drops';
@@ -32,6 +41,7 @@ import type { ItemAssets } from './drops';
 import { FloatingTexts, TargetRing } from './effects';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
+import { ExpeditionView } from './expeditionView';
 import type { Hud } from './hud';
 import { Input, MoveMarker } from './input';
 import { SnapshotBuffer } from './interpolation';
@@ -57,9 +67,16 @@ interface Remote {
   hp: number;
   maxHp: number;
   dead: boolean;
+  faction?: Faction;
   /** 最新快照里的位置。画面上显示的是插值后稍早一点的位置，追击要用最新的。 */
   x: number;
   z: number;
+}
+
+interface Merchant {
+  id: number;
+  at: Point;
+  view: EntityView;
 }
 
 /** 点选怪物和物品时的最小半径（像素），保证离得远、看起来很小的目标也点得中。 */
@@ -68,10 +85,8 @@ const MIN_PICK_RADIUS = 22;
 const USE_RETRY_MS = 500;
 /** 同时捡到几样东西时，每一行提示文字之间的间隔。 */
 const LOOT_TEXT_GAP = 0.4;
-/** 点选时代表商人的 id。服务器下发的实体 id 都是正数，不会撞上。 */
-const MERCHANT_PICK_ID = -1;
-/** 点了商人之后，走到离他这么远的地方站住。 */
-const MERCHANT_STAND_DISTANCE = 1.6;
+/** 靠近商人或火台时停在前面，避免模型叠在一起。 */
+const INTERACT_STAND_DISTANCE = 1.6;
 /** 商店打开之后，走到比打开的距离再远这么多才关上，免得站在边上时开开关关。 */
 const SHOP_CLOSE_MARGIN = 0.6;
 /** 离商人超过这么远就不画他了。和服务器的视野差不多大，画面里本来也看不到那么远。 */
@@ -90,11 +105,15 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly labels: CSS2DRenderer;
   private readonly world: WorldScene;
+  private readonly map: GameMap;
+  private readonly pathfinder: Pathfinder;
+  private readonly villages: Village[];
   private readonly quality = new RenderQuality();
   private readonly rig: CameraRig;
   private readonly input: Input;
   private readonly local: LocalPlayer;
   private readonly targeting: Targeting;
+  private targetSeq = 0;
   private readonly marker = new MoveMarker();
   private readonly ring = new TargetRing();
   private readonly floating: FloatingTexts;
@@ -103,13 +122,17 @@ export class Game {
   private readonly drops = new Map<number, DropView>();
   private readonly sample: Sample = { x: 0, z: 0, moving: false };
   private readonly projected = new THREE.Vector3();
-  /** 安全区里的商人。他不会动，位置由地图大小决定，所以不是服务器下发的实体。 */
-  private readonly merchant: EntityView;
-  private readonly merchantAt: Point;
+  /** 安全区里的商人。他们的位置是共享规则的一部分。 */
+  private readonly merchants: Merchant[];
   /** 点了商人、正在朝他走过去；走到跟前就打开商店。中途点了别的就作罢。 */
-  private headingToShop = false;
+  private headingToShop: Merchant | null = null;
+  private activeShop: Merchant | null = null;
+  private selfFaction: Faction | undefined;
+  private expedition: ExpeditionView | null = null;
+  private expeditionProgress: ExpeditionProgress = EMPTY_EXPEDITION;
   private selfView: EntityView | null = null;
   private selfDead = false;
+  private lostInPvp = false;
   private selfHp = PLAYER_MAX_HP;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
@@ -128,7 +151,7 @@ export class Game {
     private readonly net: Net,
     private readonly hud: Hud,
     private readonly sound: SoundPlayer,
-    private readonly assets: CharacterAssets | null,
+    private readonly assets: CharacterAssets,
     private readonly itemAssets: ItemAssets,
     landscape: LandscapeTextures,
     private readonly selfId: number,
@@ -136,24 +159,24 @@ export class Game {
   ) {
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = generateMap(seed);
+    this.map = map;
+    this.villages = villagePositions(map.size);
     this.local = new LocalPlayer(map);
-    const pathfinder = new Pathfinder(map);
+    const pathfinder = this.pathfinder = new Pathfinder(map);
     this.targeting = new Targeting((ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
     this.world = new WorldScene(map, landscape);
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
 
-    this.merchantAt = merchantPosition(map.size);
-    this.merchant = new EntityView(
-      { id: MERCHANT_PICK_ID, kind: 'npc', name: MERCHANT_NAME, hp: 1, maxHp: 1 },
-      false,
-      assets,
-      itemAssets,
-    );
-    this.merchant.place(this.merchantAt.x, this.merchantAt.z);
-    // 平时面朝出生点的中心，有人来买东西时转向客人。
-    this.merchant.turnTo(map.size / 2, map.size / 2);
-    this.world.scene.add(this.merchant.root);
+    this.merchants = this.villages.map((village, index) => {
+      const id = -1 - index;
+      const at = merchantPosition(map.size, village.faction);
+      const view = new EntityView({ id, kind: 'npc', name: MERCHANT_NAME, hp: 1, maxHp: 1 }, false, assets, itemAssets);
+      view.place(at.x, at.z);
+      view.turnTo(village.x, village.z);
+      this.world.scene.add(view.root);
+      return { id, at, view };
+    });
 
     // WebGL 不可用时这里会抛出异常，由调用方提示用户。
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -208,6 +231,9 @@ export class Game {
   handleMessage(msg: ServerMsg): void {
     switch (msg.t) {
       case 'enter':
+        for (const info of msg.entities) {
+          if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.appearance?.faction;
+        }
         for (const info of msg.entities) this.onEnter(info);
         break;
       case 'leave':
@@ -247,6 +273,9 @@ export class Game {
           }
         }
         break;
+      case 'targetCleared':
+        if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) this.clearTarget(false);
+        break;
       case 'hit':
         this.onHit(msg.from, msg.to, msg.damage);
         break;
@@ -254,18 +283,24 @@ export class Game {
         this.onHeal(msg.id, msg.amount);
         break;
       case 'inv':
-        this.onInventory(msg.items, msg.weapon);
+        this.onInventory(msg.items, msg.weapon, msg.lostInPvp);
+        break;
+      case 'expedition':
+        this.expeditionProgress = msg.progress;
+        this.expedition?.setProgress(msg.progress);
         break;
       case 'weapon': {
         const view = this.viewOf(msg.id);
         if (!view) break;
         view.setWeapon(msg.item);
         const { x, z } = view.root.position;
-        this.playAt(msg.item ? 'equip' : 'unequip', x, z, msg.id === this.selfId);
+        if (msg.id !== this.selfId || !this.lostInPvp) this.playAt(msg.item ? 'equip' : 'unequip', x, z, msg.id === this.selfId);
         break;
       }
       case 'welcome':
       case 'pong':
+      case 'createCharacter':
+      case 'creationError':
         break;
     }
   }
@@ -284,6 +319,15 @@ export class Game {
     this.hud.setBanner(null);
     this.hud.hideTarget();
     this.hud.hide();
+    this.expedition?.dispose();
+    for (const remote of this.remotes.values()) remote.view.dispose();
+    for (const drop of this.drops.values()) drop.dispose();
+    for (const merchant of this.merchants) merchant.view.dispose();
+    this.selfView?.dispose();
+    this.labels.domElement.remove();
+    this.renderer.domElement.remove();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 
   private onEnter(info: EntityInfo): void {
@@ -295,28 +339,37 @@ export class Game {
       // 进入世界，或者死亡后在出生点复活（服务端按“离开再进入”处理）。
       this.local.place(info.x, info.z);
       if (!this.selfView) {
+        this.selfFaction = info.appearance?.faction;
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets);
         this.world.scene.add(this.selfView.root);
         this.hud.setPlayer(info.name, this.selfView.portrait);
+        if (this.selfFaction) {
+          this.expedition = new ExpeditionView(this.map, this.selfFaction, this.hud, this.world.scene,
+            (action) => this.net.send({ t: 'expedition', ...action }),
+            (x, z, point) => this.pathfinder.lineOfSight(x, z, point.x, point.z));
+          this.expedition.setProgress(this.expeditionProgress);
+        }
       }
       this.selfView.setWeapon(info.weapon ?? null);
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
       this.hud.show();
-      this.onSelfState(info.x, info.z, info.state, info.hp);
+      this.onSelfState(info.x, info.z, info.state, info.hp, info.respawnAt);
       return;
     }
 
     let remote = this.remotes.get(info.id);
     if (!remote) {
       remote = {
-        view: new EntityView(info, false, this.assets, this.itemAssets),
+        view: new EntityView(info, false, this.assets, this.itemAssets,
+          Boolean(this.selfFaction && info.appearance && this.selfFaction !== info.appearance.faction)),
         buffer: new SnapshotBuffer(),
         kind: info.kind,
         name: info.name,
         hp: info.hp,
         maxHp: info.maxHp,
         dead: false,
+        faction: info.appearance?.faction,
         x: info.x,
         z: info.z,
       };
@@ -343,23 +396,25 @@ export class Game {
   }
 
   /** 服务器发来的自己的权威状态。 */
-  private onSelfState(x: number, z: number, state: EntityState, hp: number): void {
+  private onSelfState(x: number, z: number, state: EntityState, hp: number, respawnAt?: number): void {
     this.selfHp = hp;
     this.selfView?.setHp(hp);
     this.hud.setHp(hp, PLAYER_MAX_HP);
 
     const dead = state === STATE_DEAD;
+    if (!dead) this.lostInPvp = false;
     if (dead !== this.selfDead) {
       this.selfDead = dead;
-      this.selfView?.setDead(dead);
+      this.selfView?.setDead(dead, respawnAt !== undefined);
       this.input.enabled = !dead;
       if (dead) {
         // 倒在服务器说的位置，放下手头的一切。
         this.local.place(x, z);
         this.clearTarget(false);
-        this.headingToShop = false;
+        this.headingToShop = null;
         this.hud.closeShop();
-        this.respawnAt = performance.now() + PLAYER_RESPAWN_MS;
+        this.respawnAt = performance.now() +
+          (respawnAt !== undefined ? Math.max(0, respawnAt - this.net.serverNow()) : PLAYER_RESPAWN_MS);
         this.sound.play('playerDeath');
       } else {
         this.hud.setBanner(null);
@@ -387,10 +442,11 @@ export class Game {
     const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
     this.floating.spawn(x, target.height + 0.3, z, `-${damage}`, className);
 
-    // 怪物只打玩家、玩家只打怪物，所以看挨打的是谁就知道是哪一种攻击；打人的不在视野里也没关系。
+    const playerAttack = from === this.selfId || this.remotes.get(from)?.kind === 'player' ||
+      this.remotes.get(to)?.kind === 'monster';
     let cue: SoundId;
     if (to === this.selfId) cue = 'hurt';
-    else if (this.remotes.get(to)?.kind !== 'monster') cue = 'claw';
+    else if (!playerAttack) cue = 'claw';
     else cue = attacker?.armed ? 'slash' : 'punch';
     this.playAt(cue, x, z, from === this.selfId || to === this.selfId);
   }
@@ -420,12 +476,16 @@ export class Game {
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
    * 药水少了说明刚喝了一瓶，开始冷却。
    */
-  private onInventory(items: Inventory, weapon: ItemId | null): void {
+  private onInventory(items: Inventory, weapon: ItemId | null, lostInPvp = false): void {
     const before = this.inventory;
     const weaponBefore = this.weapon;
     this.inventory = items;
     this.weapon = weapon;
     this.hud.setInventory(items, weapon);
+    if (lostInPvp) {
+      this.lostInPvp = true;
+      return;
+    }
     // 第一次是进入世界时的背包，不算捡到。
     if (!before) return;
 
@@ -467,7 +527,7 @@ export class Game {
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
-      this.headingToShop = false;
+      this.headingToShop = null;
       this.hud.closePanels();
     }
   };
@@ -482,7 +542,7 @@ export class Game {
     if (!this.selfView || this.selfDead) return;
     // 点地面就是放弃当前的目标，也不再去找商人。
     this.clearTarget(true);
-    this.headingToShop = false;
+    this.headingToShop = null;
     // 先在本地验证并开始走，再告诉服务器。服务器会用同样的规则重新算一遍。
     if (!this.local.requestMove(x, z)) return;
     this.net.send({ t: 'moveTo', x, z });
@@ -508,20 +568,40 @@ export class Game {
       if (candidate) candidates.push(candidate);
     };
     for (const [id, remote] of this.remotes) {
-      if (remote.kind !== 'monster' || remote.dead) continue;
+      if (!this.canTarget(remote)) continue;
       const pos = remote.view.root.position;
       add(id, pos.x, pos.z, remote.view.height);
     }
     for (const [id, drop] of this.drops) add(id, drop.x, drop.z, drop.height);
-    if (this.merchant.root.visible) add(MERCHANT_PICK_ID, this.merchantAt.x, this.merchantAt.z, this.merchant.height);
+    for (const { id, at, view } of this.merchants) {
+      if (view.root.visible) add(id, at.x, at.z, view.height);
+    }
+    for (const site of this.expedition?.landmarks ?? []) {
+      if (site.mesh.visible) add(site.pickId, site.x, site.z, 1.7);
+    }
 
     const id = pickEntity(candidates, px, py);
     if (id === 0) return false;
-    if (id === MERCHANT_PICK_ID) {
-      this.visitMerchant();
+    const merchant = this.merchants.find((shop) => shop.id === id);
+    if (merchant) {
+      this.visitMerchant(merchant);
       return true;
     }
-    this.headingToShop = false;
+    const site = this.expedition?.landmarks.find((point) => point.pickId === id);
+    if (site) {
+      const dx = this.local.x - site.x;
+      const dz = this.local.z - site.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance <= CLIENT_EXPEDITION_RANGE &&
+        this.pathfinder.lineOfSight(this.local.x, this.local.z, site.x, site.z)) return true;
+      const scale = INTERACT_STAND_DISTANCE / distance;
+      const x = site.x + dx * scale;
+      const z = site.z + dz * scale;
+      if (isWalkable(this.map, x, z) && this.pathfinder.lineOfSight(x, z, site.x, site.z)) this.onMoveInput(x, z);
+      else this.onMoveInput(site.x, site.z);
+      return true;
+    }
+    this.headingToShop = null;
     const drop = this.drops.get(id);
     if (drop) {
       // 点地上的物品就是走到它那里，走到跟前服务器会自动让角色捡起来。
@@ -532,8 +612,8 @@ export class Game {
       const remote = this.remotes.get(id);
       if (!remote) return false;
       this.targeting.set(id);
-      this.hud.showTarget(remote.name, remote.hp, remote.maxHp);
-      this.net.send({ t: 'target', id });
+      this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.faction);
+      this.net.send({ t: 'target', id, seq: ++this.targetSeq });
     }
     return true;
   }
@@ -542,42 +622,52 @@ export class Game {
    * 点了商人：已经在他跟前就直接打开商店，否则先走过去。
    * 走过去用的是普通的 moveTo，服务器不知道“去找商人”这回事，它只在买卖时检查离商人够不够近。
    */
-  private visitMerchant(): void {
+  private visitMerchant(merchant: Merchant): void {
     this.clearTarget(true);
-    const m = this.merchantAt;
+    const m = merchant.at;
     const dx = this.local.x - m.x;
     const dz = this.local.z - m.z;
     const distance = Math.hypot(dx, dz);
     if (distance <= CLIENT_SHOP_RANGE) {
-      this.headingToShop = false;
+      this.headingToShop = null;
+      this.activeShop = merchant;
       this.hud.openShop();
       return;
     }
     // 停在商人朝自己这一侧的面前，不站到他身上去。
-    const x = m.x + (dx / distance) * MERCHANT_STAND_DISTANCE;
-    const z = m.z + (dz / distance) * MERCHANT_STAND_DISTANCE;
+    const x = m.x + (dx / distance) * INTERACT_STAND_DISTANCE;
+    const z = m.z + (dz / distance) * INTERACT_STAND_DISTANCE;
     if (!this.local.requestMove(x, z)) return;
     this.net.send({ t: 'moveTo', x, z });
-    this.headingToShop = true;
+    this.headingToShop = merchant;
   }
 
   /** 每帧调用：走到商人跟前时打开商店，走远了关上；远得看不见时不画他。 */
   private updateMerchant(dt: number): void {
-    const m = this.merchantAt;
-    const distance = Math.hypot(this.local.x - m.x, this.local.z - m.z);
-    this.merchant.root.visible = distance <= MERCHANT_VISIBLE_DISTANCE;
-    if (!this.merchant.root.visible) return;
-    if (!this.selfDead) {
-      if (this.headingToShop && distance <= CLIENT_SHOP_RANGE) {
-        this.headingToShop = false;
-        this.hud.openShop();
+    for (const merchant of this.merchants) {
+      const { at, view } = merchant;
+      const distance = Math.hypot(this.local.x - at.x, this.local.z - at.z);
+      view.root.visible = distance <= MERCHANT_VISIBLE_DISTANCE;
+      if (!this.selfDead) {
+        if (this.headingToShop === merchant && distance <= CLIENT_SHOP_RANGE) {
+          this.headingToShop = null;
+          this.activeShop = merchant;
+          this.hud.openShop();
+        }
+        if (this.activeShop === merchant && this.hud.shopOpen) {
+          if (distance > CLIENT_SHOP_RANGE + SHOP_CLOSE_MARGIN) this.hud.closeShop();
+          else view.turnTo(this.local.x, this.local.z);
+        }
       }
-      if (this.hud.shopOpen) {
-        if (distance > CLIENT_SHOP_RANGE + SHOP_CLOSE_MARGIN) this.hud.closeShop();
-        else this.merchant.turnTo(this.local.x, this.local.z);
-      }
+      if (view.root.visible) view.update(dt);
     }
-    this.merchant.update(dt);
+  }
+
+  private canTarget(remote: Remote): boolean {
+    if (remote.dead) return false;
+    if (remote.kind === 'monster') return true;
+    return Boolean(this.selfFaction && remote.faction && this.selfFaction !== remote.faction &&
+      !villageAt(this.villages, this.local.x, this.local.z) && !villageAt(this.villages, remote.x, remote.z));
   }
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
@@ -586,7 +676,7 @@ export class Game {
     this.targeting.clear();
     this.ring.hide();
     this.hud.hideTarget();
-    if (notify) this.net.send({ t: 'target', id: 0 });
+    if (notify) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
   }
 
   /**
@@ -596,8 +686,8 @@ export class Game {
   private chaseTarget(now: number): void {
     if (this.targeting.targetId === 0) return;
     const remote = this.remotes.get(this.targeting.targetId);
-    if (!remote || remote.dead) {
-      // 目标死了或者离开了视野。
+    if (!remote || !this.canTarget(remote)) {
+      // 目标死了、离开视野，或者双方中有人进入了安全区。
       this.clearTarget(true);
       return;
     }
@@ -644,7 +734,8 @@ export class Game {
 
     if (this.selfDead) {
       const seconds = Math.ceil((this.respawnAt - now) / 1000);
-      this.hud.setBanner(seconds > 0 ? `你倒下了，${seconds} 秒后在出生点复活` : '正在复活…');
+      const status = this.lostInPvp ? '已掉落全部物品' : '你倒下了';
+      this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
     } else {
       this.chaseTarget(now);
       this.local.update(dt, now);
@@ -665,8 +756,9 @@ export class Game {
       }
       remote.view.update(dt);
     }
-    for (const drop of this.drops.values()) drop.update(dt);
+    for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
+    this.expedition?.update(this.local.x, this.local.z, now, this.selfDead);
 
     this.marker.update(dt);
     this.ring.update(dt);

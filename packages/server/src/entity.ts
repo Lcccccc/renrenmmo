@@ -1,4 +1,4 @@
-import type { Inventory, ItemId, Mover, Point, ServerMsg } from '@mmo/shared';
+import type { Appearance, ExpeditionProgress, Inventory, ItemId, Mover, Point, ServerMsg } from '@mmo/shared';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
 export interface Connection {
@@ -21,7 +21,19 @@ interface EntityBase extends Mover {
 
 export interface Player extends EntityBase {
   readonly kind: 'player';
-  readonly conn: Connection;
+  conn: Connection;
+  readonly characterId: number;
+  readonly appearance?: Appearance;
+  /** null 表示有连接。断线后的截止时间固定，后续命中不延长留场。 */
+  disconnectedUntil: number | null;
+  lastPvpAt: number;
+  expedition: ExpeditionProgress;
+  carriedFire: number;
+  lootWrites: number;
+  /** 倒地时保留死因，重连的玩家也能收到这次全掉落的提示。 */
+  diedInPvp: boolean;
+  weaponDropped: boolean;
+  targetSeq?: number;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */
   pendingTarget: Point | null;
   queued: boolean;
@@ -68,7 +80,8 @@ export interface Drop {
   readonly x: number;
   readonly z: number;
   readonly item: ItemId;
-  readonly count: number;
+  count: number;
+  pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean };
   /** 这个时间之前捡不起来，让客户端来得及把它显示出来。 */
   readonly pickableAt: number;
   /** 到这个时间还没人捡就消失。 */

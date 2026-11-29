@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import type { CharacterKind, ItemId } from '@mmo/shared';
+import { AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, FACTION_NAMES } from '@mmo/shared';
+import type { Appearance, CharacterKind, Faction, ItemId } from '@mmo/shared';
 import { createHeldWeapon } from './drops';
 import type { ItemAssets } from './drops';
 import type { PlayerPortrait } from './ui';
@@ -15,10 +16,10 @@ export interface CharacterModel {
   height: number;
 }
 
-/** 游戏用到的全部人物模型。 */
-export interface CharacterAssets {
-  male: CharacterModel;
-  female: CharacterModel;
+interface Outfit {
+  model: CharacterModel;
+  hair: CharacterModel | null;
+  anchor: Faction;
 }
 
 /** 创建一个角色的显示对象需要的信息。 */
@@ -29,6 +30,7 @@ export interface EntityViewInfo {
   name: string;
   hp: number;
   maxHp: number;
+  appearance?: Appearance;
 }
 
 /** 没有模型、用胶囊体代替时的身高。 */
@@ -108,13 +110,13 @@ const MERCHANT_LOOK: Look = {
 };
 
 /** 玩家的外观由名字决定：同一个人每次上线、在每个人眼里都是同一个样子。 */
-function playerLook(name: string): Look {
+function playerLook(name: string, faction?: Faction): Look {
   let hash = 2166136261;
   for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 16777619);
   hash >>>= 0;
   const shirt = new THREE.Color().setHSL(((hash >>> 8) % 360) / 360, 0.6, 0.5).getHex();
   return {
-    model: hash & 1 ? 'female' : 'male',
+    model: faction ?? (hash & 1 ? 'female' : 'male'),
     size: 1,
     colors: {
       Skin: SKIN_TONES[(hash >>> 1) % SKIN_TONES.length],
@@ -144,18 +146,50 @@ async function loadModel(loader: GLTFLoader, file: string): Promise<CharacterMod
   return { scene: gltf.scene, animations: gltf.animations, height };
 }
 
-/** 加载人物模型。失败时返回 null，角色改用胶囊体显示。 */
-export async function loadCharacterAssets(): Promise<CharacterAssets | null> {
-  try {
-    const loader = new GLTFLoader();
-    const [male, female] = await Promise.all([
-      loadModel(loader, 'human_male.glb'),
-      loadModel(loader, 'human_female.glb'),
-    ]);
-    return { male, female };
-  } catch (err) {
-    console.warn('人物模型加载失败，改用胶囊体显示。', err);
-    return null;
+/** 体型和发型独立缓存。一个发型可以在多个体型上共用几何体和贴图。 */
+export class CharacterAssets {
+  private readonly loader = new GLTFLoader();
+  private readonly pending = new Map<string, Promise<CharacterModel | null>>();
+  private readonly ready = new Map<string, CharacterModel>();
+
+  cached(appearance: Appearance, bald = false): Outfit | null {
+    const { body, hair, anchor } = this.files(appearance);
+    const model = this.ready.get(body);
+    const style = bald ? null : this.ready.get(hair);
+    return model && (bald || style) ? { model, hair: style ?? null, anchor } : null;
+  }
+
+  async load(appearance: Appearance, bald = false): Promise<Outfit | null> {
+    const { body, hair, anchor } = this.files(appearance);
+    const [model, style] = await Promise.all([this.loadFile(body), bald ? null : this.loadFile(hair)]);
+    return model && (bald || style) ? { model, hair: style, anchor } : null;
+  }
+
+  private files(appearance: Appearance): { body: string; hair: string; anchor: Faction } {
+    const { faction } = appearance;
+    const body = bodyAvailable(faction, appearance.body) ? appearance.body : 'superhero';
+    const anchors: Partial<Record<string, Faction>> = AVATAR_HAIR_ANCHORS;
+    const hair = Object.hasOwn(anchors, appearance.hair) ? appearance.hair : defaultAppearance(faction).hair;
+    return {
+      body: body === 'superhero' ? `human_${faction}.glb` : `human_${faction}_${body}.glb`,
+      hair: `hair/${hair}.glb`,
+      anchor: anchors[hair] ?? faction,
+    };
+  }
+
+  private loadFile(file: string): Promise<CharacterModel | null> {
+    const existing = this.pending.get(file);
+    if (existing) return existing;
+    const loading = loadModel(this.loader, file).then((model) => {
+      this.ready.set(file, model);
+      return model;
+    }).catch((err: unknown) => {
+      this.pending.delete(file);
+      console.warn('载入人物素材失败', file, err);
+      return null;
+    });
+    this.pending.set(file, loading);
+    return loading;
   }
 }
 
@@ -170,10 +204,13 @@ export class EntityView {
   readonly root = new THREE.Group();
   readonly portrait: PlayerPortrait;
   /** 角色的身高，点选和飘字用它确定位置。 */
-  readonly height: number;
+  height = FALLBACK_HEIGHT;
   private readonly label: CSS2DObject;
   private readonly hpFill: HTMLElement;
   private readonly maxHp: number;
+  private readonly look: Look;
+  private model: THREE.Object3D | null = null;
+  private disposed = false;
   /** 这个角色自己的材质，以及各自平时的自发光颜色（受击闪烁之后要恢复）。 */
   private readonly ownedMaterials: { material: THREE.MeshStandardMaterial; emissive: THREE.Color }[] = [];
   /** 没有模型时用的胶囊体，倒地时整体放平。 */
@@ -207,27 +244,67 @@ export class EntityView {
   constructor(
     info: EntityViewInfo,
     isSelf: boolean,
-    assets: CharacterAssets | null,
+    assets: CharacterAssets,
     private readonly itemAssets: ItemAssets,
+    hostile = false,
   ) {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
-    const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name);
+    const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance?.faction);
+    this.look = look;
     this.portrait = look.model;
-    const source = assets?.[look.model];
-    this.height = (source?.height ?? FALLBACK_HEIGHT) * look.size;
     this.maxHp = info.maxHp;
 
-    if (source) {
+    const element = document.createElement('div');
+    element.className = `name-label ${isMonster ? 'monster' : isNpc ? 'npc' : isSelf ? 'self' : 'player'}`;
+    element.classList.toggle('hostile', hostile);
+    const nameText = document.createElement('div');
+    nameText.className = 'name-text';
+    if (info.appearance) {
+      const badge = document.createElement('span');
+      const faction = info.appearance.faction;
+      badge.className = `faction-badge ${faction}`;
+      badge.textContent = faction === 'male' ? '♂' : '♀';
+      badge.title = FACTION_NAMES[faction];
+      nameText.append(badge);
+    }
+    nameText.append(info.name);
+    const bar = document.createElement('div');
+    bar.className = 'hp-bar';
+    this.hpFill = document.createElement('div');
+    this.hpFill.className = 'hp-fill';
+    bar.appendChild(this.hpFill);
+    element.append(nameText, bar);
+    this.label = new CSS2DObject(element);
+    this.root.add(this.label);
+    this.setHp(info.hp);
+
+    const appearance = info.appearance ?? defaultAppearance(look.model);
+    const cached = assets.cached(appearance, look.bald);
+    this.installOutfit(cached);
+    if (!cached) {
+      void assets.load(appearance, look.bald).then((outfit) => {
+        if (outfit && !this.disposed) this.installOutfit(outfit);
+      });
+    }
+  }
+
+  private installOutfit(outfit: Outfit | null): void {
+    this.clearOutfit();
+    const { look } = this;
+    const source = outfit?.model;
+    this.height = (source?.height ?? FALLBACK_HEIGHT) * look.size;
+    this.label.position.y = this.height + LABEL_GAP;
+    if (outfit && source) {
       const model = cloneSkinned(source.scene);
       model.scale.setScalar(look.size);
+      if (outfit.hair) model.getObjectByName(`Hair_${outfit.anchor}`)?.add(outfit.hair.scene.clone(true));
       // 每个角色用自己的一份材质，这样换色和受击闪烁互不影响；贴图仍然是共用的。
       const copies = new Map<THREE.Material, THREE.MeshStandardMaterial>();
       model.traverse((child) => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh || Array.isArray(mesh.material)) return;
         mesh.castShadow = true;
-        if (look.bald && mesh.name === 'Hair') mesh.visible = false;
         let copy = copies.get(mesh.material);
         if (!copy) {
           copy = (mesh.material as THREE.MeshStandardMaterial).clone();
@@ -241,7 +318,9 @@ export class EntityView {
         mesh.material = copy;
       });
       this.root.add(model);
+      this.model = model;
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
+      this.attachWeapon();
 
       const mixer = new THREE.AnimationMixer(model);
       this.mixer = mixer;
@@ -284,24 +363,8 @@ export class EntityView {
       this.fallback.scale.setScalar(look.size);
       this.root.add(this.fallback);
     }
-
-    const element = document.createElement('div');
-    element.className = `name-label ${isMonster ? 'monster' : isNpc ? 'npc' : isSelf ? 'self' : 'player'}`;
-    const nameText = document.createElement('div');
-    nameText.className = 'name-text';
-    nameText.textContent = info.name;
-    const bar = document.createElement('div');
-    bar.className = 'hp-bar';
-    this.hpFill = document.createElement('div');
-    this.hpFill.className = 'hp-fill';
-    bar.appendChild(this.hpFill);
-    element.append(nameText, bar);
-    this.label = new CSS2DObject(element);
-    this.label.position.set(0, this.height + LABEL_GAP, 0);
-    this.root.add(this.label);
-
-    this.setHp(info.hp);
     this.refreshAction();
+    if (this.dead && this.death) this.death.time = this.death.getClip().duration;
   }
 
   /** 手里有没有拿着武器。 */
@@ -360,16 +423,17 @@ export class EntityView {
   setWeapon(item: ItemId | null): void {
     if (item === this.weapon) return;
     this.weapon = item;
-    this.weaponObject?.removeFromParent();
-    this.weaponObject = null;
-    if (item && this.weaponSocket) {
-      this.weaponObject = createHeldWeapon(item, this.itemAssets);
-      this.weaponSocket.add(this.weaponObject);
-    }
+    this.attachWeapon();
     // 打到一半换武器：不把出拳的动作接着当挥剑播完，直接回到站立。
     this.punching = false;
     this.guardLeft = 0;
     this.refreshAction();
+  }
+
+  private attachWeapon(): void {
+    this.weaponObject?.removeFromParent();
+    this.weaponObject = this.weapon && this.weaponSocket ? createHeldWeapon(this.weapon, this.itemAssets) : null;
+    if (this.weaponObject) this.weaponSocket?.add(this.weaponObject);
   }
 
   /** 朝 (x, z) 攻击一次：空手出拳，拿着武器就挥过去。 */
@@ -416,13 +480,28 @@ export class EntityView {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.root.removeFromParent();
     this.label.element.remove();
+    this.clearOutfit();
+  }
+
+  private clearOutfit(): void {
+    this.model?.removeFromParent();
+    this.model = null;
+    this.fallback?.removeFromParent();
+    this.fallback = null;
     if (this.mixer) {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
     }
+    this.mixer = this.idle = this.run = this.guard = this.death = this.current = this.punch = null;
+    this.punches = [];
+    this.swings = [];
+    this.punching = false;
+    this.weaponSocket = this.weaponObject = null;
     for (const { material } of this.ownedMaterials) material.dispose();
+    this.ownedMaterials.length = 0;
   }
 
   /** 按当前状态选出应该播放的动作，和正在播放的不同时渐变过去。 */

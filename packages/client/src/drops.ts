@@ -177,11 +177,15 @@ export class DropView {
   private readonly body = new THREE.Group();
   private readonly label: CSS2DObject;
   private readonly phase: number;
+  private readonly publicAt?: number;
+  private readonly text: string;
   private age = 0;
 
   constructor(info: DropInfo, assets: ItemAssets) {
     this.x = info.x;
     this.z = info.z;
+    this.publicAt = info.publicAt;
+    this.text = labelText(info.item, info.count);
     // 按 id 错开，同时掉下来的几样东西不会整齐划一地浮动。
     this.phase = info.id * 1.7;
 
@@ -206,7 +210,7 @@ export class DropView {
 
     const element = document.createElement('div');
     element.className = `drop-label ${info.item}`;
-    element.textContent = labelText(info.item, info.count);
+    element.textContent = this.text;
     this.label = new CSS2DObject(element);
     this.label.position.set(0, this.height + LABEL_GAP, 0);
 
@@ -214,7 +218,7 @@ export class DropView {
     this.root.position.set(info.x, 0, info.z);
   }
 
-  update(dt: number): void {
+  update(dt: number, serverTime: number): void {
     this.age += dt;
     const t = Math.min(1, this.age / POP_SECONDS);
     // 先冲过头一点再收回来。
@@ -222,6 +226,10 @@ export class DropView {
     this.body.scale.setScalar(Math.max(0.01, pop));
     this.body.position.y = HOVER_HEIGHT + Math.sin(this.age * BOB_SPEED + this.phase) * BOB_HEIGHT;
     this.body.rotation.y += dt * SPIN_SPEED;
+    if (this.publicAt !== undefined) {
+      const text = serverTime < this.publicAt ? `${this.text} · 优先拾取` : this.text;
+      if (this.label.element.textContent !== text) this.label.element.textContent = text;
+    }
   }
 
   dispose(): void {

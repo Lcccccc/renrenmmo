@@ -66,6 +66,7 @@ export function terrainLayers({ size, terrain, seed, landmarks }: GameMap): { la
   const side = Math.ceil(size / step) + 1;
   const tones = Float32Array.from({ length: side * side }, random);
   const ruins = landmarks.find((site) => site.kind === 'ruins');
+  const villages = landmarks.filter(({ kind }) => kind === 'village');
 
   for (let z = 0; z < size; z++) {
     for (let x = 0; x < size; x++) {
@@ -90,7 +91,10 @@ export function terrainLayers({ size, terrain, seed, landmarks }: GameMap): { la
       const plaza = surface === Terrain.Village || surface === Terrain.Road;
       let stone = surface === Terrain.Stone ? 1 : 0;
       if (plaza) {
-        const fromCenter = Math.hypot(x + 0.5 - size / 2, z + 0.5 - size / 2);
+        let fromCenter = Math.hypot(x + 0.5 - size / 2, z + 0.5 - size / 2);
+        for (const village of villages) {
+          fromCenter = Math.min(fromCenter, Math.hypot(x + 0.5 - village.x, z + 0.5 - village.z));
+        }
         stone = 1 - THREE.MathUtils.smoothstep(fromCenter, 6.45, 7.4);
       }
       if (ruins && surface === Terrain.Road) {

@@ -1,15 +1,21 @@
 import {
+  advanceExpedition,
   AOI_CELL_SIZE,
   ATTACK_RANGE,
   attackDamage,
   buyProblem,
+  carriedFire,
   DROP_LIFETIME_MS,
   DROP_PICKUP_DELAY_MS,
   DROP_SCATTER_RADIUS,
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
+  EXPEDITION_RANGE,
+  expeditionSites,
+  guideLampPosition,
   isValidMoveTarget,
   isWalkable,
+  ITEM_IDS,
   ITEMS,
   MAP_LAYOUT_VERSION,
   MAX_PATHFINDS_PER_TICK,
@@ -18,7 +24,7 @@ import {
   MOVE_MIN_INTERVAL_MS,
   MOVE_SPEED,
   mulberry32,
-  nearMerchant,
+  merchantPosition,
   Pathfinder,
   PICKUP_RADIUS,
   PLAYER_ATTACK_INTERVAL_MS,
@@ -27,9 +33,13 @@ import {
   POTION_COOLDOWN_MS,
   POTION_DROP_CHANCE,
   POTION_HEAL,
+  PVP_DISCONNECT_MS,
+  PVP_LOOT_EXCLUSIVE_MS,
+  readExpedition,
   REGEN_DELAY_MS,
   REGEN_PER_SECOND,
   SAFE_ZONE_RADIUS,
+  SHOP_RANGE,
   sanitizeInventory,
   sanitizeName,
   sanitizeWeapon,
@@ -43,17 +53,26 @@ import {
   stepMover,
   SWORD_DROP_CHANCE,
   TICK_RATE,
+  villageAt,
+  villagePosition,
+  villagePositions,
 } from '@mmo/shared';
 import type {
+  Appearance,
   CharacterInfo,
   EntityInfo,
   EntityState,
+  ExpeditionAction,
+  ExpeditionPoint,
+  ExpeditionProgress,
+  Faction,
   GameMap,
   Inventory,
   ItemId,
   Point,
   ServerMsg,
   SnapEntity,
+  Village,
 } from '@mmo/shared';
 import { AoiGrid } from './aoi';
 import type { CellChange } from './aoi';
@@ -61,6 +80,9 @@ import { DropGrid } from './drops';
 import type { Character, Connection, Drop, Entity, Monster, MonsterAiState, Player } from './entity';
 import { MonsterAi } from './monsterAi';
 import type { AiHost } from './monsterAi';
+import type { CharacterState } from './characters';
+import { lootKey } from './pvpLoot';
+import type { LootStack, LootTransfer, SavedLootStack } from './pvpLoot';
 
 export type { Connection } from './entity';
 
@@ -93,6 +115,23 @@ export interface PlayerState {
   items: Inventory;
   /** 手里拿的武器，空手是 null。 */
   weapon: ItemId | null;
+  expedition?: ExpeditionProgress;
+}
+
+interface PlayerProfile {
+  characterId: number;
+  appearance: Appearance;
+  expedition?: ExpeditionProgress;
+}
+
+export interface WorldPersistence {
+  save(characterId: number, state: CharacterState): void;
+  transfer(
+    characterId: number,
+    state: CharacterState,
+    change: LootTransfer,
+    confirm: (id: string, settledAt: number) => void,
+  ): void;
 }
 
 export interface MonsterState {
@@ -115,6 +154,7 @@ const MONSTER_SPACING = 8;
 const DROP_CELL_SIZE = Math.max(2, PICKUP_RADIUS);
 /** 掉落物离尸体至少这么远，免得和尸体叠在一起看不清。 */
 const DROP_SCATTER_MIN = 0.5;
+const DISCONNECTED: Connection = { send() {} };
 
 /**
  * 权威的游戏世界：所有位置、血量、物品和金币都由这里计算，
@@ -135,14 +175,18 @@ export class World {
   private readonly pathfinder: Pathfinder;
   /** 怪物用的寻路器：安全区里的格子在它眼里也是障碍。 */
   private readonly monsterPathfinder: Pathfinder;
+  private readonly villages: Village[];
+  private readonly merchants: Point[];
+  private readonly fireSites: Record<Faction, ExpeditionPoint[]>;
   private readonly aoi: AoiGrid;
   /** 所有实体，包括玩家、怪物和地上的物品。AOI 里的 id 都能在这里找到。 */
   private readonly entities = new Map<number, Entity>();
   private readonly players = new Map<number, Player>();
   private readonly monsters: Monster[] = [];
   private readonly monstersById = new Map<number, Monster>();
-  /** 地上的物品，按掉落的先后排列。存在时间是固定的，所以排在最前面的总是最先过期。 */
+  /** 普通战利品按出现时间排列。PvP 战利品可能较晚从数据库确认，单独检查它们的时限。 */
   private readonly drops = new Map<number, Drop>();
+  private readonly pvpDrops = new Set<Drop>();
   private readonly dropGrid: DropGrid;
   private readonly ai: MonsterAi;
   private readonly lootRandom: () => number;
@@ -153,11 +197,14 @@ export class World {
   private tickCount = 0;
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
-  constructor(map: GameMap, lootRandom: () => number = Math.random) {
+  constructor(map: GameMap, lootRandom: () => number = Math.random, private readonly persistence?: WorldPersistence) {
     this.map = map;
     this.lootRandom = lootRandom;
+    this.villages = villagePositions(map.size);
+    this.merchants = this.villages.map(({ faction }) => merchantPosition(map.size, faction));
+    this.fireSites = { male: expeditionSites(map, 'male'), female: expeditionSites(map, 'female') };
     this.pathfinder = new Pathfinder(map);
-    this.monsterPathfinder = new Pathfinder(withSafeZoneBlocked(map));
+    this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.dropGrid = new DropGrid(map.size, DROP_CELL_SIZE);
     const host: AiHost = {
@@ -197,7 +244,7 @@ export class World {
 
   /** 现在地上的物品堆数。 */
   get dropCount(): number {
-    return this.drops.size;
+    return this.drops.size + this.pvpDrops.size;
   }
 
   getPlayer(id: number): PlayerState | undefined {
@@ -212,6 +259,7 @@ export class World {
           dead: p.dead,
           items: { ...p.inventory },
           weapon: p.weapon,
+          ...(p.appearance ? { expedition: { ...p.expedition } } : {}),
         }
       : undefined;
   }
@@ -226,7 +274,7 @@ export class World {
    * 按格子算（格子中心在安全区半径内），这样“玩家是否安全”和“怪物能不能走进去”用的是完全相同的边界。
    */
   inSafeZone(x: number, z: number): boolean {
-    return isSafeCell(this.map.size, Math.floor(x), Math.floor(z));
+    return Boolean(villageAt(this.villages, x, z));
   }
 
   /**
@@ -241,14 +289,25 @@ export class World {
     hp?: number,
     items?: Inventory,
     weapon?: ItemId | null,
+    profile?: PlayerProfile,
   ): number {
     const id = this.nextId++;
-    const pos = spawn ?? this.randomSpawn();
+    const pos = spawn ?? this.randomSpawn(profile?.appearance.faction);
+    const expedition = readExpedition(profile?.expedition);
     const player: Player = {
       kind: 'player',
       id,
       name: sanitizeName(name, `玩家${id}`),
       conn,
+      characterId: profile?.characterId ?? id,
+      appearance: profile?.appearance,
+      disconnectedUntil: null,
+      lastPvpAt: -Infinity,
+      expedition,
+      carriedFire: carriedFire(expedition),
+      lootWrites: 0,
+      diedInPvp: false,
+      weaponDropped: false,
       x: pos.x,
       z: pos.z,
       path: null,
@@ -273,10 +332,54 @@ export class World {
     };
     this.players.set(id, player);
     this.entities.set(id, player);
-    conn.send({ t: 'welcome', selfId: id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION, serverTime: now });
-    this.sendInventory(player);
+    this.sendWelcome(player, now);
     this.addToView(player);
     return id;
+  }
+
+  disconnect(id: number): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.conn = DISCONNECTED;
+    p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
+    this.stopPlayer(p);
+  }
+
+  canLeave(id: number, now: number): boolean {
+    const p = this.players.get(id);
+    return !p || (p.disconnectedUntil !== null && now >= p.disconnectedUntil && p.lootWrites === 0);
+  }
+
+  reconnect(id: number, conn: Connection, now: number): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.conn = conn;
+    p.disconnectedUntil = null;
+    this.stopPlayer(p);
+    this.sendWelcome(p, now);
+    const cell = this.aoi.cellOf(id);
+    if (cell === undefined) return;
+    const entities: EntityInfo[] = [];
+    for (const near of this.aoi.neighbors(cell)) {
+      for (const otherId of this.aoi.idsIn(near)) {
+        const entity = this.entities.get(otherId);
+        if (entity) entities.push(info(entity));
+      }
+    }
+    conn.send({ t: 'enter', entities });
+  }
+
+  private stopPlayer(p: Player): void {
+    p.pendingTarget = null;
+    p.path = null;
+    p.moving = false;
+    p.targetId = 0;
+  }
+
+  private sendWelcome(p: Player, now: number): void {
+    p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION, serverTime: now });
+    this.sendInventory(p);
+    if (p.appearance) this.sendExpedition(p);
   }
 
   leave(id: number): void {
@@ -307,20 +410,58 @@ export class World {
   }
 
   /**
-   * 玩家选择攻击目标，targetId 为 0 表示取消。目标必须是场上活着的怪物。
+   * 玩家选择攻击目标，targetId 为 0 表示取消。目标必须是活着的怪物或可交战的敌方玩家。
    * 这里只记下目标；能不能打到（距离、视线、是否站定）在 tick 里判定。
    */
-  setTarget(id: number, targetId: number): boolean {
+  setTarget(id: number, targetId: number, seq?: number): boolean {
     const p = this.players.get(id);
     if (!p || p.dead) return false;
+    p.targetSeq = seq;
     if (targetId === 0) {
       p.targetId = 0;
       return true;
     }
-    const m = this.monstersById.get(targetId);
-    if (!m || m.dead || !m.inWorld) return false;
+    if (!this.attackTarget(p, targetId)) {
+      this.rejectTarget(p, targetId);
+      return false;
+    }
     p.targetId = targetId;
     return true;
+  }
+
+  private rejectTarget(p: Player, id: number): void {
+    p.targetId = 0;
+    if (p.targetSeq !== undefined) p.conn.send({ t: 'targetCleared', id, seq: p.targetSeq });
+  }
+
+  explore(id: number, action: ExpeditionAction): boolean {
+    const p = this.players.get(id);
+    if (!p || p.dead || !p.appearance) return false;
+    const faction = p.appearance.faction;
+    const point = action.action === 'collect'
+      ? this.fireSites[faction].find((site) => site.id === action.site)
+      : guideLampPosition(this.map.size, faction);
+    if (!point || Math.hypot(point.x - p.x, point.z - p.z) > EXPEDITION_RANGE) return false;
+    if (!this.pathfinder.lineOfSight(p.x, p.z, point.x, point.z)) return false;
+    const next = advanceExpedition(p.expedition, action);
+    if (!next) return false;
+    this.setExpedition(p, next);
+    this.checkpoint(p);
+    return true;
+  }
+
+  private setExpedition(p: Player, progress: ExpeditionProgress): void {
+    p.expedition = progress;
+    p.carriedFire = carriedFire(progress);
+    this.sendExpedition(p);
+  }
+
+  private sendExpedition(p: Player): void {
+    p.conn.send({ t: 'expedition', progress: p.expedition });
+  }
+
+  private checkpoint(p: Player): void {
+    this.persistence?.save(p.characterId, this.getPlayer(p.id)!);
   }
 
   /**
@@ -329,7 +470,7 @@ export class World {
    */
   useItem(id: number, item: ItemId, now: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || !ITEMS[item].usable) return false;
+    if (!p || p.dead || p.lootWrites > 0 || !ITEMS[item].usable) return false;
     if ((p.inventory[item] ?? 0) < 1) return false;
     if (now < p.nextPotionAt || p.hp >= p.maxHp) return false;
     const amount = Math.min(POTION_HEAL, p.maxHp - p.hp);
@@ -347,7 +488,7 @@ export class World {
    */
   equip(id: number, item: ItemId): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || !ITEMS[item].weapon) return false;
+    if (!p || p.dead || p.lootWrites > 0 || !ITEMS[item].weapon) return false;
     if ((p.inventory[item] ?? 0) < 1) return false;
     const old = p.weapon;
     if (old === item) return false;
@@ -361,7 +502,7 @@ export class World {
   /** 玩家把手里的武器收回背包，返回是否收起来了。背包里这种武器已经放满时收不回去。 */
   unequip(id: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || !p.weapon) return false;
+    if (!p || p.dead || p.lootWrites > 0 || !p.weapon) return false;
     if ((p.inventory[p.weapon] ?? 0) >= ITEMS[p.weapon].maxCount) return false;
     addItem(p.inventory, p.weapon, 1);
     this.setWeapon(p, null);
@@ -398,7 +539,7 @@ export class World {
    * 现在商人周围都是安全区，没有人会倒在那里；判断死活是为了以后挪动商人或者改了安全区也不出错。
    */
   private canTrade(p: Player): boolean {
-    return !p.dead && nearMerchant(this.map.size, p.x, p.z);
+    return !p.dead && p.lootWrites === 0 && this.merchants.some((m) => Math.hypot(m.x - p.x, m.z - p.z) <= SHOP_RANGE);
   }
 
   /**
@@ -416,12 +557,27 @@ export class World {
       pickableAt: now + DROP_PICKUP_DELAY_MS,
       expireAt: now + DROP_LIFETIME_MS,
     };
-    this.drops.set(drop.id, drop);
+    this.addDrop(drop);
+    return drop.id;
+  }
+
+  restoreLoot(stack: SavedLootStack): void {
+    const { key, ownerId, item, count, x, z, settledAt } = stack;
+    this.addDrop({
+      kind: 'drop', id: this.nextId++, x, z, item, count,
+      pickableAt: settledAt + DROP_PICKUP_DELAY_MS,
+      expireAt: settledAt + DROP_LIFETIME_MS,
+      pvp: { key, ownerId, publicAt: settledAt + PVP_LOOT_EXCLUSIVE_MS, reserved: false },
+    });
+  }
+
+  private addDrop(drop: Drop): void {
+    if (drop.pvp) this.pvpDrops.add(drop);
+    else this.drops.set(drop.id, drop);
     this.dropGrid.add(drop);
     this.entities.set(drop.id, drop);
     this.stats.dropped++;
     this.addToView(drop);
-    return drop.id;
   }
 
   /** 在 (x, z) 放一只怪物，这里也是它的出生位置。返回它的 id。 */
@@ -466,13 +622,12 @@ export class World {
   spawnMonsters(count: number, seed: number = this.map.seed): number {
     const rand = mulberry32(seed ^ 0x9e3779b9);
     const size = this.map.size;
-    const center = size / 2;
     const placed: Point[] = [];
     for (let attempt = 0; attempt < count * 40 && placed.length < count; attempt++) {
       const x = Math.floor(2 + rand() * (size - 4)) + 0.5;
       const z = Math.floor(2 + rand() * (size - 4)) + 0.5;
       if (!isWalkable(this.map, x, z)) continue;
-      if (Math.hypot(x - center, z - center) < SAFE_ZONE_RADIUS + MONSTER_SAFE_ZONE_MARGIN) continue;
+      if (this.villages.some((v) => Math.hypot(x - v.x, z - v.z) < SAFE_ZONE_RADIUS + MONSTER_SAFE_ZONE_MARGIN)) continue;
       if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < MONSTER_SPACING)) continue;
       placed.push({ x, z });
       this.spawnMonster(x, z);
@@ -488,14 +643,15 @@ export class World {
 
     for (const p of this.players.values()) {
       if (p.dead) {
-        if (now >= p.respawnAt) this.respawn(p, now);
+        if (now >= p.respawnAt && p.lootWrites === 0) this.respawn(p, now);
         continue;
       }
+      if (p.disconnectedUntil !== null) continue;
       if (p.path) {
         p.moving = stepMover(p, MOVE_SPEED * DT);
         this.afterMove(p);
       }
-      if (this.drops.size > 0) this.pickUpNearby(p, now);
+      if (p.lootWrites === 0 && this.dropCount > 0) this.pickUpNearby(p, now);
       if (p.targetId !== 0) this.playerAttack(p, now);
       if (p.hp < p.maxHp && now - p.lastCombatAt >= REGEN_DELAY_MS && now >= p.nextRegenAt) {
         p.hp++;
@@ -546,18 +702,27 @@ export class World {
    * 这里只在“目标活着、玩家站定、距离够近、中间没有墙、冷却结束”时结算伤害。
    */
   private playerAttack(p: Player, now: number): void {
-    const m = this.monstersById.get(p.targetId);
-    if (!m || m.dead || !m.inWorld) {
-      p.targetId = 0;
+    const target = this.attackTarget(p, p.targetId);
+    if (!target) {
+      this.rejectTarget(p, p.targetId);
       return;
     }
     if (p.path || now < p.nextAttackAt) return;
     // 脱战回家的怪物不受伤害。
-    if (m.ai === 'return') return;
-    if (Math.hypot(m.x - p.x, m.z - p.z) > ATTACK_RANGE) return;
-    if (!this.pathfinder.lineOfSight(p.x, p.z, m.x, m.z)) return;
+    if (target.kind === 'monster' && target.ai === 'return') return;
+    if (Math.hypot(target.x - p.x, target.z - p.z) > ATTACK_RANGE) return;
+    if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
     p.nextAttackAt = now + PLAYER_ATTACK_INTERVAL_MS;
-    this.dealDamage(p, m, attackDamage(p.weapon), now);
+    this.dealDamage(p, target, attackDamage(p.weapon), now);
+  }
+
+  private attackTarget(p: Player, targetId: number): Character | undefined {
+    const target = this.entities.get(targetId);
+    if (!target || target.kind === 'drop' || target.dead) return undefined;
+    if (target.kind === 'monster') return target.inWorld ? target : undefined;
+    if (!p.appearance || !target.appearance || p.appearance.faction === target.appearance.faction) return undefined;
+    if (this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z)) return undefined;
+    return target;
   }
 
   private dealDamage(attacker: Character, target: Character, amount: number, now: number): void {
@@ -566,14 +731,17 @@ export class World {
     this.stats.hits++;
     if (attacker.kind === 'player') attacker.lastCombatAt = now;
     if (target.kind === 'player') target.lastCombatAt = now;
+    if (attacker.kind === 'player' && target.kind === 'player') {
+      attacker.lastPvpAt = target.lastPvpAt = now;
+    }
 
     this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: amount });
 
     if (target.kind === 'monster' && attacker.kind === 'player') this.ai.onDamaged(target, attacker);
-    if (target.hp === 0) this.kill(target, now);
+    if (target.hp === 0) this.kill(target, attacker, now);
   }
 
-  private kill(e: Character, now: number): void {
+  private kill(e: Character, attacker: Character, now: number): void {
     e.dead = true;
     e.path = null;
     e.moving = false;
@@ -581,6 +749,12 @@ export class World {
     if (e.kind === 'player') {
       e.pendingTarget = null;
       e.respawnAt = now + PLAYER_RESPAWN_MS;
+      e.diedInPvp = attacker.kind === 'player';
+      if (e.disconnectedUntil !== null) e.disconnectedUntil = e.respawnAt;
+      const hadExpedition = e.expedition.taken !== null;
+      if (hadExpedition) this.setExpedition(e, { ...e.expedition, taken: null });
+      if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
+      else if (hadExpedition) this.checkpoint(e);
     } else {
       this.ai.onDeath(e, now);
       this.dropLoot(e, now);
@@ -593,12 +767,14 @@ export class World {
    */
   private respawn(p: Player, now: number): void {
     this.removeFromView(p, true);
-    const pos = this.randomSpawn();
+    const pos = this.randomSpawn(p.appearance?.faction);
     p.x = pos.x;
     p.z = pos.z;
     p.hp = p.maxHp;
     p.dead = false;
+    p.diedInPvp = false;
     p.lastCombatAt = now;
+    p.lastPvpAt = -Infinity;
     this.addToView(p);
   }
 
@@ -626,6 +802,50 @@ export class World {
     this.spawnDrop(item, count, x, z, now);
   }
 
+  private dropPlayerLoot(victim: Player, ownerId: number, now: number): void {
+    const stacks: LootStack[] = [];
+    for (const item of ITEM_IDS) {
+      const count = (victim.inventory[item] ?? 0) + (victim.weapon === item ? 1 : 0);
+      if (count === 0) continue;
+      const angle = stacks.length * (2 * Math.PI / ITEM_IDS.length);
+      let x = round2(victim.x + Math.cos(angle) * DROP_SCATTER_MIN);
+      let z = round2(victim.z + Math.sin(angle) * DROP_SCATTER_MIN);
+      if (!isWalkable(this.map, x, z) || this.inSafeZone(x, z) ||
+        !this.pathfinder.lineOfSight(victim.x, victim.z, x, z)) {
+        x = victim.x;
+        z = victim.z;
+      }
+      stacks.push({ item, count, ownerId, x, z });
+    }
+    victim.inventory = {};
+    victim.weaponDropped = victim.weapon !== null;
+    victim.weapon = null;
+    this.transferLoot(victim, { kind: 'death', stacks }, now, (id, settledAt) => {
+      for (const stack of stacks) this.restoreLoot({ ...stack, key: lootKey(id, stack.item), settledAt });
+    });
+  }
+
+  private transferLoot(
+    p: Player,
+    change: LootTransfer,
+    now: number,
+    onCommit: (id: string, settledAt: number) => void,
+  ): void {
+    p.lootWrites++;
+    const confirm = (id: string, settledAt: number): void => {
+      onCommit(id, settledAt);
+      p.lootWrites--;
+      if (p.lootWrites > 0) return;
+      this.sendInventory(p);
+      if (p.weaponDropped) {
+        p.weaponDropped = false;
+        this.broadcastNear(p.id, { t: 'weapon', id: p.id, item: null });
+      }
+    };
+    if (this.persistence) this.persistence.transfer(p.characterId, this.getPlayer(p.id)!, change, confirm);
+    else confirm(String(this.nextId), now);
+  }
+
   /**
    * 活着的玩家自动捡起脚边的物品。
    * 这种物品带满了就留在地上；隔着墙也捡不到。
@@ -634,10 +854,17 @@ export class World {
     const near = this.dropGrid.near(p.x, p.z, this.nearbyDrops);
     let changed = false;
     for (const drop of near) {
-      if (now < drop.pickableAt) continue;
+      if (now < drop.pickableAt || now >= drop.expireAt) continue;
       if (Math.hypot(drop.x - p.x, drop.z - p.z) > PICKUP_RADIUS) continue;
-      if ((p.inventory[drop.item] ?? 0) + drop.count > ITEMS[drop.item].maxCount) continue;
+      const room = ITEMS[drop.item].maxCount - (p.inventory[drop.item] ?? 0);
+      if (room <= 0 || (!drop.pvp && room < drop.count)) continue;
       if (!this.pathfinder.lineOfSight(p.x, p.z, drop.x, drop.z)) continue;
+      if (drop.pvp) {
+        if (drop.pvp.reserved || (now < drop.pvp.publicAt && drop.pvp.ownerId !== p.characterId)) continue;
+        this.pickUpPvp(p, drop, Math.min(room, drop.count), now);
+        // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
+        return;
+      }
       this.removeDrop(drop);
       addItem(p.inventory, drop.item, drop.count);
       this.stats.pickedUp++;
@@ -646,10 +873,30 @@ export class World {
     if (changed) this.sendInventory(p);
   }
 
+  private pickUpPvp(p: Player, drop: Drop, count: number, now: number): void {
+    const pvp = drop.pvp!;
+    pvp.reserved = true;
+    addItem(p.inventory, drop.item, count);
+    this.transferLoot(p, { kind: 'pickup', key: pvp.key, before: drop.count, count }, now, () => {
+      pvp.reserved = false;
+      drop.count -= count;
+      this.stats.pickedUp++;
+      if (!this.pvpDrops.has(drop)) return;
+      if (drop.count === 0) this.removeDrop(drop);
+      else {
+        this.removeFromView(drop, false);
+        this.addToView(drop);
+      }
+    });
+  }
+
   private expireDrops(now: number): void {
     for (const drop of this.drops.values()) {
       if (drop.expireAt > now) break;
       this.removeDrop(drop);
+    }
+    for (const drop of this.pvpDrops) {
+      if (drop.expireAt <= now) this.removeDrop(drop);
     }
   }
 
@@ -657,12 +904,14 @@ export class World {
   private removeDrop(drop: Drop): void {
     this.removeFromView(drop, false);
     this.drops.delete(drop.id);
+    this.pvpDrops.delete(drop);
     this.dropGrid.remove(drop);
     this.entities.delete(drop.id);
   }
 
   private sendInventory(p: Player): void {
-    p.conn.send({ t: 'inv', items: { ...p.inventory }, weapon: p.weapon });
+    if (p.lootWrites > 0) return;
+    p.conn.send({ t: 'inv', items: { ...p.inventory }, weapon: p.weapon, ...(p.diedInPvp ? { lostInPvp: true } : {}) });
   }
 
   /** 换掉玩家手里的武器。背包已经由调用方改好；这里通知玩家自己和看得到他的人。 */
@@ -804,36 +1053,32 @@ export class World {
     }
   }
 
-  private randomSpawn(): Point {
-    const center = this.map.size / 2;
+  private randomSpawn(faction: Faction = 'male'): Point {
+    const center = villagePosition(this.map.size, faction);
     for (let i = 0; i < 50; i++) {
       const angle = Math.random() * Math.PI * 2;
       const r = SPAWN_RADIUS * Math.sqrt(Math.random());
-      const x = center + Math.cos(angle) * r;
-      const z = center + Math.sin(angle) * r;
+      const x = center.x + Math.cos(angle) * r;
+      const z = center.z + Math.sin(angle) * r;
       if (isWalkable(this.map, x, z)) return { x, z };
     }
-    return { x: center + 0.5, z: center + 0.5 };
+    return { x: center.x + 0.5, z: center.z + 0.5 };
   }
-}
-
-function isSafeCell(size: number, cx: number, cz: number): boolean {
-  const center = size / 2;
-  return Math.hypot(cx + 0.5 - center, cz + 0.5 - center) < SAFE_ZONE_RADIUS;
 }
 
 /**
  * 怪物眼里的地图：安全区里的格子也当作障碍。
  * 这样怪物的任何路线（追击、脱战回家）都不会穿过安全区，不需要在 AI 里到处单独判断。
  */
-function withSafeZoneBlocked(map: GameMap): GameMap {
+function withSafeZonesBlocked(map: GameMap, villages: readonly Village[]): GameMap {
   const size = map.size;
   const blocked = map.blocked.slice();
-  const center = Math.floor(size / 2);
   const reach = Math.ceil(SAFE_ZONE_RADIUS) + 1;
-  for (let cz = Math.max(0, center - reach); cz <= Math.min(size - 1, center + reach); cz++) {
-    for (let cx = Math.max(0, center - reach); cx <= Math.min(size - 1, center + reach); cx++) {
-      if (isSafeCell(size, cx, cz)) blocked[cz * size + cx] = 1;
+  for (const { x, z } of villages) {
+    for (let cz = Math.max(0, z - reach); cz <= Math.min(size - 1, z + reach); cz++) {
+      for (let cx = Math.max(0, x - reach); cx <= Math.min(size - 1, x + reach); cx++) {
+        if (villageAt(villages, cx, cz)) blocked[cz * size + cx] = 1;
+      }
     }
   }
   return { ...map, blocked };
@@ -851,7 +1096,10 @@ function addItem(inventory: Inventory, item: ItemId, delta: number): void {
 }
 
 function info(e: Entity): EntityInfo {
-  if (e.kind === 'drop') return { id: e.id, kind: 'drop', x: e.x, z: e.z, item: e.item, count: e.count };
+  if (e.kind === 'drop') {
+    return { id: e.id, kind: 'drop', x: e.x, z: e.z, item: e.item, count: e.count,
+      ...(e.pvp ? { publicAt: e.pvp.publicAt } : {}) };
+  }
   const out: CharacterInfo = {
     id: e.id,
     kind: e.kind,
@@ -862,7 +1110,11 @@ function info(e: Entity): EntityInfo {
     hp: e.hp,
     maxHp: e.maxHp,
   };
-  if (e.kind === 'player' && e.weapon) out.weapon = e.weapon;
+  if (e.kind === 'player') {
+    if (e.weapon) out.weapon = e.weapon;
+    if (e.appearance) out.appearance = e.appearance;
+    if (e.dead) out.respawnAt = e.respawnAt;
+  }
   return out;
 }
 

@@ -2,10 +2,13 @@ import { MAX_TRADE_COUNT, MERCHANT_OFFSET_X, MERCHANT_OFFSET_Z, SHOP_RANGE } fro
 import { ITEM_IDS, ITEMS } from './items';
 import type { Inventory, ItemId } from './items';
 import type { Point } from './pathfinding';
+import { villagePosition } from './villages';
+import type { Faction } from './villages';
 
 /** 商人站的位置。只和地图大小有关，客户端和服务器算出来的一样。 */
-export function merchantPosition(mapSize: number): Point {
-  return { x: mapSize / 2 + MERCHANT_OFFSET_X, z: mapSize / 2 + MERCHANT_OFFSET_Z };
+export function merchantPosition(mapSize: number, faction: Faction = 'male'): Point {
+  const center = villagePosition(mapSize, faction);
+  return { x: center.x + (faction === 'female' ? -MERCHANT_OFFSET_X : MERCHANT_OFFSET_X), z: center.z + MERCHANT_OFFSET_Z };
 }
 
 /** (x, z) 离商人是否不超过 range。服务器用默认的 SHOP_RANGE，客户端用更小的 CLIENT_SHOP_RANGE。 */

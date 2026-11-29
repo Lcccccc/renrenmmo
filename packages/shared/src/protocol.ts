@@ -1,4 +1,7 @@
 import { MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT } from './constants';
+import { appearanceAvailable, readAppearance } from './appearance';
+import type { Appearance } from './appearance';
+import type { ExpeditionAction, ExpeditionProgress } from './expedition';
 import { isItemId } from './items';
 import type { Inventory, ItemId } from './items';
 
@@ -23,6 +26,10 @@ export interface CharacterInfo {
   state: EntityState;
   hp: number;
   maxHp: number;
+  /** 玩家建角时确认的阵营和造型。 */
+  appearance?: Appearance;
+  /** 倒地后重连接回原实体时，用服务器时钟显示剩余复活时间。 */
+  respawnAt?: number;
   /** 手里拿的武器。空手的玩家和怪物没有这一项。 */
   weapon?: ItemId;
 }
@@ -35,6 +42,8 @@ export interface DropInfo {
   z: number;
   item: ItemId;
   count: number;
+  /** PvP 战利品何时开放给其他玩家，使用服务器时钟。 */
+  publicAt?: number;
 }
 
 /** 实体进入视野时下发的完整信息。 */
@@ -46,9 +55,11 @@ export type SnapEntity = [id: number, x: number, z: number, state: EntityState, 
 export type ClientMsg =
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
   | { t: 'join'; token: string; mapVersion: number }
+  | { t: 'chooseAppearance'; appearance: Appearance }
+  | ({ t: 'expedition' } & ExpeditionAction)
   | { t: 'moveTo'; x: number; z: number }
-  /** 选中一个怪物作为攻击目标。id 为 0 表示取消目标。 */
-  | { t: 'target'; id: number }
+  /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
+  | { t: 'target'; id: number; seq?: number }
   /** 使用背包里的一个物品。 */
   | { t: 'use'; item: ItemId }
   /** 把背包里的一件武器拿在手里。手里原来有武器的话，换下来的放回背包。 */
@@ -63,15 +74,20 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; serverTime: number }
+  | { t: 'createCharacter' }
+  | { t: 'creationError' }
+  | { t: 'expedition'; progress: ExpeditionProgress }
   | { t: 'enter'; entities: EntityInfo[] }
   | { t: 'leave'; ids: number[] }
   | { t: 'snap'; time: number; entities: SnapEntity[] }
+  /** 所选目标被拒绝或失效。客户端只清除对应这次点选的目标。 */
+  | { t: 'targetCleared'; id: number; seq: number }
   /** 一次命中。只用来播放动作和显示伤害数字，血量以快照为准。 */
   | { t: 'hit'; from: number; to: number; damage: number }
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number }
   /** 自己背包的全部内容和手里的武器（空手是 null）。进入世界时下发一次，之后每次变化再下发。 */
-  | { t: 'inv'; items: Inventory; weapon: ItemId | null }
+  | { t: 'inv'; items: Inventory; weapon: ItemId | null; lostInPvp?: true }
   /** 视野里的某个玩家（包括自己）换了手里的武器，item 为 null 表示空手。 */
   | { t: 'weapon'; id: number; item: ItemId | null }
   | { t: 'pong'; c: number; s: number };
@@ -103,8 +119,25 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t: 'join', token: m.token, mapVersion: m.mapVersion };
     case 'moveTo':
       return isFiniteNumber(m.x) && isFiniteNumber(m.z) ? { t: 'moveTo', x: m.x, z: m.z } : null;
+    case 'chooseAppearance': {
+      const appearance = readAppearance(m.appearance);
+      return appearance && appearanceAvailable(appearance) ? { t: 'chooseAppearance', appearance } : null;
+    }
+    case 'expedition':
+      if (m.action === 'start' || m.action === 'turnIn') return { t: 'expedition', action: m.action };
+      if (m.action === 'unlock' && (m.route === 'north' || m.route === 'south')) {
+        return { t: 'expedition', action: m.action, route: m.route };
+      }
+      if (m.action === 'collect' && (m.site === 'outer' || m.site === 'inner' || m.site === 'north' || m.site === 'south')) {
+        return { t: 'expedition', action: m.action, site: m.site };
+      }
+      return null;
     case 'target':
-      return Number.isSafeInteger(m.id) && (m.id as number) >= 0 ? { t: 'target', id: m.id as number } : null;
+      if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
+      if (m.seq === undefined) return { t: 'target', id: m.id as number };
+      return Number.isSafeInteger(m.seq) && (m.seq as number) > 0
+        ? { t: 'target', id: m.id as number, seq: m.seq as number }
+        : null;
     case 'use':
       return isItemId(m.item) ? { t: 'use', item: m.item } : null;
     case 'equip':

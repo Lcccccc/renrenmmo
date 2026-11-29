@@ -1,5 +1,8 @@
-import { sanitizeInventory, sanitizeWeapon } from '@mmo/shared';
-import type { Inventory, ItemId } from '@mmo/shared';
+import { randomUUID } from 'node:crypto';
+import { DROP_LIFETIME_MS, readAppearance, readExpedition, sanitizeInventory, sanitizeWeapon } from '@mmo/shared';
+import type { Appearance, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
+import { writeLootTransfer } from './pvpLoot';
+import type { LootTransfer } from './pvpLoot';
 
 /** 角色要存档的状态：位置、血量、背包和手里的武器。hp 为 0 表示下线时是死亡状态。 */
 export interface CharacterState {
@@ -9,6 +12,7 @@ export interface CharacterState {
   items: Inventory;
   /** 手里拿的武器，空手是 null。 */
   weapon: ItemId | null;
+  expedition?: ExpeditionProgress;
 }
 
 /** 从库里读出来的存档。hp 为 null 表示这个角色还没存过血量。 */
@@ -18,6 +22,8 @@ export interface SavedCharacter {
   hp: number | null;
   items: Inventory;
   weapon: ItemId | null;
+  appearance?: Appearance;
+  expedition?: ExpeditionProgress;
 }
 
 /**
@@ -45,6 +51,20 @@ export interface Queryable {
   query(text: string, params: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
 }
 
+interface QueuedLoot {
+  id: string;
+  characterId: number;
+  state: CharacterState;
+  transfer: LootTransfer;
+  confirm: (id: string, settledAt: number) => void;
+}
+
+function copyState(state: CharacterState): CharacterState {
+  const copy = { ...state, items: { ...state.items } };
+  if (state.expedition) copy.expedition = { ...state.expedition };
+  return copy;
+}
+
 /**
  * 角色存档（位置、血量、背包和手里的武器）的读取和延迟写回。
  *
@@ -59,16 +79,53 @@ export class CharacterStore {
   private flushPromise: Promise<void> | null = null;
   /** 成功完成的写入批次数，load 用它判断读到的数据是否可能过时。 */
   private flushCount = 0;
+  private readonly lootQueue: QueuedLoot[] = [];
+  private readonly latestLootSave = new Map<number, QueuedLoot>();
 
   constructor(private readonly db: Queryable) {}
 
   /** 还没写进库的角色数。 */
   get pendingCount(): number {
-    return this.dirty.size + (this.flushing?.size ?? 0);
+    return this.dirty.size + (this.flushing?.size ?? 0) + this.latestLootSave.size;
+  }
+
+  get pendingLootCount(): number {
+    return this.lootQueue.length;
   }
 
   markDirty(characterId: number, state: CharacterState): void {
-    this.dirty.set(characterId, { ...state, items: { ...state.items } });
+    this.dirty.set(characterId, copyState(state));
+  }
+
+  queueLoot(characterId: number, state: CharacterState, transfer: LootTransfer, confirm: QueuedLoot['confirm']): void {
+    const action = { id: randomUUID(), characterId, state: copyState(state), transfer, confirm };
+    this.dirty.delete(characterId);
+    this.lootQueue.push(action);
+    this.latestLootSave.set(characterId, action);
+  }
+
+  /** 已过期的掉落可以清理，仍在等待数据库确认的拾取和交易凭据必须留给重试。 */
+  async pruneExpiredLoot(now: number): Promise<void> {
+    const pendingIds = this.lootQueue.map(({ id }) => id);
+    const pendingDrops = this.lootQueue.flatMap(({ transfer }) => transfer.kind === 'pickup' ? [transfer.key] : []);
+    await this.db.query(
+      `WITH expired AS (
+         DELETE FROM pvp_drops
+         WHERE settled_at <= to_timestamp($1 / 1000.0) AND id <> ALL($2::text[])
+       )
+       DELETE FROM pvp_loot_transfers
+       WHERE settled_at <= to_timestamp($1 / 1000.0) AND id <> ALL($3::uuid[])`,
+      [now - DROP_LIFETIME_MS, pendingDrops, pendingIds],
+    );
+  }
+
+  /** 两处同时确认也只有第一处能写入，出生位置与造型一起生效。 */
+  async chooseAppearance(characterId: number, appearance: Appearance, spawn: Point): Promise<void> {
+    await this.db.query(
+      `UPDATE characters SET appearance = $2::jsonb, x = $3, z = $4, hp = NULL, updated_at = now()
+       WHERE id = $1 AND appearance IS NULL`,
+      [characterId, JSON.stringify(appearance), spawn.x, spawn.z],
+    );
   }
 
   /**
@@ -78,12 +135,13 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, items, weapon FROM characters WHERE id = $1', [characterId]);
-      const pending = this.dirty.get(characterId) ?? this.flushing?.get(characterId);
-      if (pending) return { ...pending, items: { ...pending.items } };
+      const res = await this.db.query('SELECT x, z, hp, items, weapon, appearance, expedition FROM characters WHERE id = $1', [characterId]);
+      const row = res.rows.at(0);
+      const appearance = readAppearance(row?.appearance);
+      const pending = this.dirty.get(characterId) ?? this.latestLootSave.get(characterId)?.state ?? this.flushing?.get(characterId);
+      if (pending) return { ...copyState(pending), ...(appearance ? { appearance } : {}) };
       // 查询期间有一批写入刚完成，这次读到的可能是写入之前的值，重读一次。
       if (flushCount !== this.flushCount) continue;
-      const row = res.rows.at(0);
       if (!row) return undefined;
       if (typeof row.x !== 'number' || typeof row.z !== 'number') return null;
       return {
@@ -94,6 +152,7 @@ export class CharacterStore {
         items: sanitizeInventory(row.items),
         // 物品表里已经没有这种武器（或者它不再是武器）时，当作空手。
         weapon: sanitizeWeapon(row.weapon),
+        ...(appearance ? { appearance, expedition: readExpedition(row.expedition) } : {}),
       };
     }
   }
@@ -101,13 +160,26 @@ export class CharacterStore {
   /** 把记下的状态写进库。同一时间只有一批在写；写失败时抛出错误，数据保留到下次。 */
   async flush(): Promise<void> {
     while (this.flushPromise) await this.flushPromise.catch(() => {});
-    if (this.dirty.size === 0) return;
-    this.flushPromise = this.writeBatch();
+    if (this.dirty.size === 0 && this.lootQueue.length === 0) return;
+    this.flushPromise = this.writePending();
     try {
       await this.flushPromise;
     } finally {
       this.flushPromise = null;
     }
+  }
+
+  private async writePending(): Promise<void> {
+    // 后到的普通快照可能已经包含交易结果，所以必须先落实这些交易再写快照。
+    for (let action = this.lootQueue[0]; action; action = this.lootQueue[0]) {
+      const { id, characterId, state, transfer, confirm } = action;
+      const result = await writeLootTransfer(this.db, id, characterId, state, transfer);
+      this.lootQueue.shift();
+      if (this.latestLootSave.get(characterId) === action) this.latestLootSave.delete(characterId);
+      this.flushCount++;
+      confirm(result.id, result.settledAt);
+    }
+    if (this.dirty.size > 0) await this.writeBatch();
   }
 
   private async writeBatch(): Promise<void> {
@@ -121,6 +193,7 @@ export class CharacterStore {
     // 背包按 JSON 文本传，到库里再转成 jsonb。
     const items: string[] = [];
     const weapons: (string | null)[] = [];
+    const expeditions: string[] = [];
     for (const [id, state] of batch) {
       ids.push(id);
       xs.push(state.x);
@@ -128,21 +201,23 @@ export class CharacterStore {
       hps.push(state.hp);
       items.push(JSON.stringify(state.items));
       weapons.push(state.weapon);
+      expeditions.push(JSON.stringify(state.expedition ?? {}));
     }
     try {
       await this.db.query(
         `UPDATE characters AS c
-         SET x = v.x, z = v.z, hp = v.hp, items = v.items::jsonb, weapon = v.weapon, updated_at = now()
-         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[])
-           AS v(id, x, z, hp, items, weapon)
+         SET x = v.x, z = v.z, hp = v.hp, items = v.items::jsonb, weapon = v.weapon,
+             expedition = v.expedition::jsonb, updated_at = now()
+         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[])
+           AS v(id, x, z, hp, items, weapon, expedition)
          WHERE c.id = v.id`,
-        [ids, xs, zs, hps, items, weapons],
+        [ids, xs, zs, hps, items, weapons, expeditions],
       );
       this.flushCount++;
     } catch (err) {
       // 放回去等下次再写；这期间有更新的状态就以更新的为准。
       for (const [id, state] of batch) {
-        if (!this.dirty.has(id)) this.dirty.set(id, state);
+        if (!this.dirty.has(id) && !this.latestLootSave.has(id)) this.dirty.set(id, state);
       }
       throw err;
     } finally {

@@ -4,6 +4,7 @@ import {
   CLOSE_MAP_MISMATCH,
   CLOSE_REPLACED,
   CLOSE_SERVER_FULL,
+  defaultAppearance,
   isValidPassword,
   isValidUsername,
   normalizeUsername,
@@ -12,23 +13,19 @@ import {
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
 } from '@mmo/shared';
-import type { AuthSuccess } from '@mmo/shared';
+import type { AuthSuccess, ServerMsg } from '@mmo/shared';
 import { clearSession, loadSession, login, logout, register, saveSession } from './api';
 import { loadItemAssets } from './drops';
-import { loadCharacterAssets } from './entities';
-import { Game } from './game';
+import type { CharacterEditor } from './characterEditor';
+import { CharacterAssets } from './entities';
+import type { Game } from './game';
 import { Hud } from './hud';
 import { Net } from './net';
 import { SoundPlayer } from './sound';
 import { loadLandscapeTextures } from './terrain';
 
-/**
- * 遮罩层的三种状态：
- * - login：没有登录，显示账号名和密码输入框；
- * - resume：浏览器里存着上次的登录，可以直接进入世界；
- * - ended：已经进过世界、之后断开了，只能刷新页面重新进入。
- */
-type View = 'login' | 'resume' | 'ended';
+type View = 'login' | 'resume' | 'creation' | 'ended';
+const PRIMARY_LABELS: Record<View, string> = { login: '登录', resume: '进入世界', creation: '确认并进入', ended: '重新进入' };
 
 const app = document.getElementById('app') as HTMLElement;
 const overlay = document.getElementById('overlay') as HTMLElement;
@@ -40,7 +37,10 @@ const welcomeBack = document.getElementById('welcome-back') as HTMLElement;
 const primaryButton = document.getElementById('primary-button') as HTMLButtonElement;
 const secondaryButton = document.getElementById('secondary-button') as HTMLButtonElement;
 const message = document.getElementById('overlay-message') as HTMLElement;
+const guide = document.getElementById('controls-guide') as HTMLElement;
+const creationRoot = document.getElementById('character-creation') as HTMLElement;
 const hud = new Hud(document.getElementById('hud') as HTMLElement, document.getElementById('banner') as HTMLElement);
+const characters = new CharacterAssets();
 // 声音从登录页就准备着：浏览器要等用户点过、按过键才让出声，登录的那一下正好算数。
 const sound = new SoundPlayer();
 hud.setSoundOn(!sound.muted);
@@ -54,11 +54,15 @@ let view: View = 'login';
 let busy = false;
 let session: AuthSuccess | null = loadSession();
 let assetsPromise: ReturnType<typeof loadAssets> | null = null;
+let creator: CharacterEditor | null = null;
+let creationNet: Net | null = null;
 
 /** 模型与场景材质一起加载，缺少一项时用对应的默认样式。 */
 async function loadAssets() {
-  const [characters, items, landscape] = await Promise.all([loadCharacterAssets(), loadItemAssets(), loadLandscapeTextures()]);
-  return { characters, items, landscape };
+  const [items, landscape, { Game }] = await Promise.all([
+    loadItemAssets(), loadLandscapeTextures(), import('./game'), characters.load(defaultAppearance('male')),
+  ]);
+  return { items, landscape, Game };
 }
 
 show(session ? 'resume' : 'login');
@@ -68,14 +72,24 @@ form.addEventListener('submit', (ev) => {
   if (busy) return;
   if (view === 'ended') location.reload();
   else if (view === 'resume') void enterWorld();
-  else void authenticate('login');
+  else if (view === 'creation') {
+    if (!creator || !creationNet) return;
+    setBusy(true);
+    message.textContent = '正在确认角色…';
+    creationNet.send({ t: 'chooseAppearance', appearance: creator.selection });
+  } else void authenticate('login');
 });
 
 secondaryButton.addEventListener('click', () => {
   if (busy) return;
   if (view === 'login') {
     void authenticate('register');
-  } else if (view === 'resume') {
+  } else if (view === 'resume' || view === 'creation') {
+    if (creationNet) {
+      creationNet.onClose = () => {};
+      creationNet.close();
+      creationNet = null;
+    }
     if (session) logout(session.token);
     forgetSession();
     show('login');
@@ -87,8 +101,11 @@ function show(next: View, text?: string): void {
   overlay.hidden = false;
   fields.hidden = next !== 'login';
   welcomeBack.hidden = next !== 'resume';
+  guide.hidden = next === 'creation';
+  overlay.classList.toggle('creating', next === 'creation');
+  if (next !== 'creation' && !creationRoot.hidden) creator?.close();
   welcomeBack.textContent = session ? `欢迎回来，${session.name}` : '';
-  primaryButton.textContent = next === 'login' ? '登录' : next === 'resume' ? '进入世界' : '重新进入';
+  primaryButton.textContent = PRIMARY_LABELS[next];
   secondaryButton.hidden = next === 'ended';
   secondaryButton.textContent = next === 'login' ? '注册新账号' : '换个账号';
   message.textContent = text ?? '';
@@ -98,6 +115,7 @@ function show(next: View, text?: string): void {
 function setBusy(value: boolean): void {
   busy = value;
   for (const el of [usernameInput, passwordInput, primaryButton, secondaryButton]) el.disabled = value;
+  if (view === 'creation') creator?.setBusy(value);
 }
 
 function forgetSession(): void {
@@ -131,39 +149,68 @@ async function authenticate(action: 'login' | 'register'): Promise<void> {
   passwordInput.value = '';
   session = { token: outcome.token, name: outcome.name };
   saveSession(session);
-  await enterWorld();
+  enterWorld();
 }
 
-async function enterWorld(): Promise<void> {
+function enterWorld(): void {
   if (!session) return;
   const token = session.token;
   setBusy(true);
-  message.textContent = '正在加载场景…';
-  assetsPromise ??= loadAssets();
-  const assets = await assetsPromise;
-
   message.textContent = '正在连接服务器…';
   const net = new Net();
   let game: Game | null = null;
   let webglFailed = false;
+  let closed = false;
+  let loading = false;
+  const buffered: ServerMsg[] = [];
 
   net.onMessage = (msg) => {
-    if (msg.t !== 'welcome') {
-      game?.handleMessage(msg);
+    if (msg.t === 'createCharacter') {
+      creationNet = net;
+      void import('./characterEditor').then(({ CharacterEditor }) => {
+        if (closed) return;
+        creator ??= new CharacterEditor(creationRoot, characters);
+        show('creation');
+        creator.open(session?.name ?? '冒险者');
+      }).catch((err: unknown) => {
+        console.error(err);
+        net.close();
+      });
       return;
     }
-    try {
-      game = new Game(app, net, hud, sound, assets.characters, assets.items, assets.landscape, msg.selfId, msg.seed);
+    if (msg.t === 'creationError') {
+      setBusy(false);
+      message.textContent = '角色暂时无法保存，请重试。';
+      return;
+    }
+    if (msg.t !== 'welcome') {
+      if (game) game.handleMessage(msg);
+      else if (loading && msg.t !== 'snap' && msg.t !== 'hit' && msg.t !== 'heal') buffered.push(msg);
+      return;
+    }
+    creationNet = null;
+    if (!creationRoot.hidden) creator?.close();
+    loading = true;
+    message.textContent = '正在加载场景…';
+    assetsPromise ??= loadAssets();
+    void assetsPromise.then((assets) => {
+      if (closed) return;
+      game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed);
+      for (const entry of buffered) game.handleMessage(entry);
+      buffered.length = 0;
       overlay.hidden = true;
-    } catch (err) {
+    }).catch((err: unknown) => {
+      if (closed) return;
       console.error(err);
       webglFailed = true;
       net.close();
-      show('ended', '无法初始化 WebGL，请换一个支持 WebGL 2 的浏览器，或者打开硬件加速。');
-    }
+      show('ended', '无法加载场景，请重新进入并确认浏览器支持 WebGL 2。');
+    });
   };
 
   net.onClose = (code) => {
+    closed = true;
+    if (creationNet === net) creationNet = null;
     if (webglFailed) return;
     game?.stop();
     if (code === CLOSE_AUTH_FAILED) {

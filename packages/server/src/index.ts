@@ -14,9 +14,10 @@ import {
   MONSTER_COUNT,
   sameInventory,
   TICK_MS,
+  villagePosition,
   WS_PATH,
 } from '@mmo/shared';
-import type { ServerMsg } from '@mmo/shared';
+import type { Appearance, ServerMsg } from '@mmo/shared';
 import { Auth } from './auth';
 import type { Session } from './auth';
 import { CharacterStore, spawnFromSave } from './characters';
@@ -25,6 +26,7 @@ import { loadConfig } from './config';
 import { createPool, migrate } from './db';
 import { errorText } from './errors';
 import { createHttpHandler } from './http';
+import { loadLootStacks } from './pvpLoot';
 import { connectRedis } from './redis';
 import { loadStaticFiles } from './static';
 import { World } from './world';
@@ -44,6 +46,7 @@ const STATS_WINDOW_MS = 5000;
 const HEARTBEAT_MS = 30000;
 /** 每隔这么久把在线玩家的位置、血量和背包写进数据库。 */
 const AUTOSAVE_MS = 30000;
+const LOOT_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
 /** 有玩家下线后，等这么久再写库，让短时间内的多次下线合成一批。 */
 const LEAVE_FLUSH_DELAY_MS = 1000;
 /** 关服时等待最后一次写库的最长时间。 */
@@ -54,12 +57,14 @@ interface Client {
   readonly ws: WebSocket;
   readonly conn: Connection;
   joining: boolean;
+  creation: Session | null;
+  choosing: boolean;
   player: OnlinePlayer | null;
 }
 
 /** 已经在世界里的玩家，把连接、账号和世界里的实体关联起来。 */
 interface OnlinePlayer {
-  readonly client: Client;
+  client: Client | null;
   readonly playerId: number;
   readonly accountId: number;
   readonly characterId: number;
@@ -69,11 +74,14 @@ interface OnlinePlayer {
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
 function toSave(state: PlayerState): CharacterState {
-  return { x: state.x, z: state.z, hp: state.dead ? 0 : state.hp, items: state.items, weapon: state.weapon };
+  return { x: state.x, z: state.z, hp: state.dead ? 0 : state.hp, items: state.items, weapon: state.weapon,
+    expedition: state.expedition };
 }
 
 function sameSave(a: CharacterState | SavedCharacter, b: CharacterState): boolean {
-  return a.x === b.x && a.z === b.z && a.hp === b.hp && a.weapon === b.weapon && sameInventory(a.items, b.items);
+  return a.x === b.x && a.z === b.z && a.hp === b.hp && a.weapon === b.weapon &&
+    a.expedition?.banked === b.expedition?.banked && a.expedition?.routes === b.expedition?.routes &&
+    a.expedition?.taken === b.expedition?.taken && sameInventory(a.items, b.items);
 }
 
 async function main(): Promise<void> {
@@ -89,13 +97,28 @@ async function main(): Promise<void> {
   const redis = await connectRedis(config.redisUrl);
 
   const map = generateMap(config.mapSeed);
-  const world = new World(map);
-  const monsters = world.spawnMonsters(MONSTER_COUNT);
   const auth = new Auth(pool, redis);
   const characters = new CharacterStore(pool);
   /** 在线玩家，按账号索引。同一个账号同一时间只能有一个连接在世界里。 */
   const online = new Map<number, OnlinePlayer>();
+  const detached = new Set<OnlinePlayer>();
   let shuttingDown = false;
+  const world = new World(map, Math.random, {
+    save(characterId, state) {
+      characters.markDirty(characterId, state);
+      scheduleSave(0);
+    },
+    transfer(characterId, state, change, confirm) {
+      characters.queueLoot(characterId, state, change, (id, settledAt) => {
+        confirm(id, settledAt - performance.timeOrigin);
+      });
+      scheduleSave(0);
+    },
+  });
+  const monsters = world.spawnMonsters(MONSTER_COUNT);
+  for (const stack of await loadLootStacks(pool, Date.now())) {
+    if (isWalkable(map, stack.x, stack.z)) world.restoreLoot({ ...stack, settledAt: stack.settledAt - performance.timeOrigin });
+  }
 
   // 同一个消息对象常常发给很多玩家（比如同一格的快照），只序列化一次。
   const encoded = new WeakMap<ServerMsg, string>();
@@ -124,12 +147,26 @@ async function main(): Promise<void> {
 
   // ---- 角色位置、血量和背包的保存 ----
 
-  let leaveFlushTimer: NodeJS.Timeout | undefined;
+  let saveTimer: NodeJS.Timeout | undefined;
+  let saveScheduledAt = Infinity;
 
   function flushCharacters(): Promise<void> {
     return characters.flush().catch((err: unknown) => {
       console.error(`[db] 保存角色失败，${characters.pendingCount} 个角色留到下次再写：${errorText(err)}`);
     });
+  }
+
+  function scheduleSave(delay: number): void {
+    const due = performance.now() + delay;
+    if (shuttingDown || due >= saveScheduledAt) return;
+    clearTimeout(saveTimer);
+    saveScheduledAt = due;
+    saveTimer = setTimeout(() => {
+      saveScheduledAt = Infinity;
+      void flushCharacters().finally(() => {
+        if (characters.pendingCount > 0) scheduleSave(LEAVE_FLUSH_DELAY_MS);
+      });
+    }, delay);
   }
 
   /** 把玩家移出世界，并记下位置、血量和背包等待写库。 */
@@ -138,13 +175,10 @@ async function main(): Promise<void> {
     world.leave(player.playerId);
     if (state) characters.markDirty(player.characterId, toSave(state));
     online.delete(player.accountId);
-    player.client.player = null;
-    if (!shuttingDown && leaveFlushTimer === undefined) {
-      leaveFlushTimer = setTimeout(() => {
-        leaveFlushTimer = undefined;
-        void flushCharacters();
-      }, LEAVE_FLUSH_DELAY_MS);
-    }
+    detached.delete(player);
+    if (player.client) player.client.player = null;
+    player.client = null;
+    scheduleSave(LEAVE_FLUSH_DELAY_MS);
   }
 
   const autosaveTimer = setInterval(() => {
@@ -181,19 +215,51 @@ async function main(): Promise<void> {
       client.ws.close(CLOSE_AUTH_FAILED, 'character not found');
       return;
     }
+    if (shuttingDown || client.ws.readyState !== WebSocket.OPEN) return;
+    if (!saved?.appearance) {
+      client.creation = session;
+      client.conn.send({ t: 'createCharacter' });
+      return;
+    }
+    attach(client, session, saved, saved.appearance);
+  }
 
+  async function chooseAppearance(client: Client, appearance: Appearance): Promise<void> {
+    const session = client.creation;
+    if (!session || client.choosing) return;
+    client.choosing = true;
+    try {
+      const home = villagePosition(map.size, appearance.faction);
+      await characters.chooseAppearance(session.characterId, appearance, { x: home.x + 0.5, z: home.z + 0.5 });
+      const saved = await characters.load(session.characterId);
+      if (!saved?.appearance) throw new Error('读取不到已确认的角色造型');
+      client.creation = null;
+      attach(client, session, saved, saved.appearance);
+    } catch (err) {
+      console.error(`[join] 保存角色造型失败：${errorText(err)}`);
+      client.conn.send({ t: 'creationError' });
+    } finally {
+      client.choosing = false;
+    }
+  }
+
+  function attach(client: Client, session: Session, saved: SavedCharacter, appearance: Appearance): void {
     // 从这里开始没有 await：检查在线状态和进入世界是一个整体，
     // 同一个账号的两个连接不会在中间交错。
     if (shuttingDown || client.ws.readyState !== WebSocket.OPEN) return;
 
     const existing = online.get(session.accountId);
     if (existing) {
-      // 顶号：新连接接着旧连接当前的位置、血量、背包和武器继续。
-      const state = world.getPlayer(existing.playerId);
-      if (state) saved = toSave(state);
-      const oldWs = existing.client.ws;
-      removeFromWorld(existing);
-      oldWs.close(CLOSE_REPLACED, 'logged in elsewhere');
+      const oldClient = existing.client;
+      if (oldClient) {
+        oldClient.player = null;
+        oldClient.ws.close(CLOSE_REPLACED, 'logged in elsewhere');
+      }
+      existing.client = client;
+      client.player = existing;
+      detached.delete(existing);
+      world.reconnect(existing.playerId, client.conn, performance.now());
+      return;
     }
     if (world.playerCount >= config.maxPlayers) {
       client.ws.close(CLOSE_SERVER_FULL, 'server full');
@@ -201,7 +267,8 @@ async function main(): Promise<void> {
     }
     const { spawn, hp } = spawnFromSave(saved, (x, z) => isWalkable(map, x, z));
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
-    const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved?.items, saved?.weapon);
+    const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
+      { characterId: session.characterId, appearance, expedition: saved.expedition });
     const state = world.getPlayer(playerId);
     const entered = state ? toSave(state) : null;
     const player: OnlinePlayer = {
@@ -210,7 +277,7 @@ async function main(): Promise<void> {
       accountId: session.accountId,
       characterId: session.characterId,
       // 存档和进入世界时的状态不一样（比如新角色、死亡后重新上线）时，下次自动保存会写一次。
-      lastMarked: saved && entered && sameSave(saved, entered) ? entered : null,
+      lastMarked: entered && sameSave(saved, entered) ? entered : null,
     };
     client.player = player;
     online.set(session.accountId, player);
@@ -242,6 +309,7 @@ async function main(): Promise<void> {
       },
       skippedTicks,
       unsavedCharacters: characters.pendingCount,
+      pendingPvpTransfers: characters.pendingLootCount,
       ...world.stats,
       monsterPathfinds: world.monsterPathfinds,
     };
@@ -254,7 +322,7 @@ async function main(): Promise<void> {
   const alive = new WeakMap<WebSocket, boolean>();
 
   wss.on('connection', (ws) => {
-    const client: Client = { ws, conn: createConnection(ws), joining: false, player: null };
+    const client: Client = { ws, conn: createConnection(ws), joining: false, creation: null, choosing: false, player: null };
     let tokens = MESSAGE_BURST;
     let lastMessageAt = performance.now();
     alive.set(ws, true);
@@ -286,11 +354,17 @@ async function main(): Promise<void> {
           }
           void enter(client, msg.token);
           break;
+        case 'chooseAppearance':
+          void chooseAppearance(client, msg.appearance);
+          break;
+        case 'expedition':
+          if (client.player) world.explore(client.player.playerId, msg);
+          break;
         case 'moveTo':
           if (client.player) world.moveTo(client.player.playerId, msg.x, msg.z);
           break;
         case 'target':
-          if (client.player) world.setTarget(client.player.playerId, msg.id);
+          if (client.player) world.setTarget(client.player.playerId, msg.id, msg.seq);
           break;
         case 'use':
           if (client.player) world.useItem(client.player.playerId, msg.item, now);
@@ -314,7 +388,13 @@ async function main(): Promise<void> {
     });
 
     ws.on('close', () => {
-      if (client.player) removeFromWorld(client.player);
+      const player = client.player;
+      if (!player) return;
+      client.player = null;
+      player.client = null;
+      world.disconnect(player.playerId);
+      if (world.canLeave(player.playerId, performance.now())) removeFromWorld(player);
+      else detached.add(player);
     });
 
     ws.on('error', () => ws.terminate());
@@ -338,13 +418,29 @@ async function main(): Promise<void> {
   let tickIndex = 0;
   let loopTimer: NodeJS.Timeout | undefined;
 
+  async function cleanExpiredLoot(): Promise<void> {
+    try {
+      // 用已经推进过的模拟时钟，避免清理掉下一帧尚能拾取的物品。
+      await characters.pruneExpiredLoot(performance.timeOrigin + startedAt + tickIndex * TICK_MS);
+    } catch (err) {
+      console.error(`[db] 清理过期战利品失败：${errorText(err)}`);
+    } finally {
+      if (!shuttingDown) lootCleanupTimer = setTimeout(cleanExpiredLoot, LOOT_CLEANUP_INTERVAL_MS);
+    }
+  }
+  let lootCleanupTimer = setTimeout(cleanExpiredLoot, LOOT_CLEANUP_INTERVAL_MS);
+
   function loop(): void {
     let ran = 0;
     // tick 的时间用计划时间而不是实际时间，这样快照的时间戳是均匀的。
     while (startedAt + (tickIndex + 1) * TICK_MS <= performance.now() && ran < MAX_CATCHUP_TICKS) {
       tickIndex++;
       const t0 = performance.now();
-      world.tick(startedAt + tickIndex * TICK_MS);
+      const now = startedAt + tickIndex * TICK_MS;
+      for (const player of detached) {
+        if (world.canLeave(player.playerId, now)) removeFromWorld(player);
+      }
+      world.tick(now);
       const elapsed = performance.now() - t0;
       currentWindow.ticks++;
       currentWindow.totalMs += elapsed;
@@ -385,7 +481,8 @@ async function main(): Promise<void> {
     // 兜底：数据库卡住时也要能退出。
     setTimeout(() => process.exit(1), SHUTDOWN_FLUSH_TIMEOUT_MS + 2000).unref();
     clearTimeout(loopTimer);
-    clearTimeout(leaveFlushTimer);
+    clearTimeout(lootCleanupTimer);
+    clearTimeout(saveTimer);
     clearInterval(statsTimer);
     clearInterval(heartbeat);
     clearInterval(autosaveTimer);

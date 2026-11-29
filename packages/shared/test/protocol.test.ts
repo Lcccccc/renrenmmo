@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeClientMsg,
   decodeServerMsg,
+  defaultAppearance,
   encode,
   MAP_LAYOUT_VERSION,
   MAX_NAME_LENGTH,
@@ -18,6 +19,7 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'ping', c: 42 }))).toEqual({ t: 'ping', c: 42 });
     expect(decodeClientMsg(encode({ t: 'target', id: 17 }))).toEqual({ t: 'target', id: 17 });
     expect(decodeClientMsg(encode({ t: 'target', id: 0 }))).toEqual({ t: 'target', id: 0 });
+    expect(decodeClientMsg(encode({ t: 'target', id: 17, seq: 3 }))).toEqual({ t: 'target', id: 17, seq: 3 });
     expect(decodeClientMsg(encode({ t: 'use', item: 'potion' }))).toEqual({ t: 'use', item: 'potion' });
     expect(decodeClientMsg(encode({ t: 'equip', item: 'sword' }))).toEqual({ t: 'equip', item: 'sword' });
     expect(decodeClientMsg(encode({ t: 'unequip' }))).toEqual({ t: 'unequip' });
@@ -57,6 +59,9 @@ describe('protocol', () => {
       '{"t":"target","id":-1}',
       '{"t":"target","id":1.5}',
       '{"t":"target","id":1e30}',
+      '{"t":"target","id":1,"seq":0}',
+      '{"t":"target","id":1,"seq":1.5}',
+      '{"t":"target","id":1,"seq":"3"}',
       '{"t":"use"}',
       '{"t":"use","item":"wand"}',
       '{"t":"use","item":"toString"}',
@@ -88,6 +93,17 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"moveTo","x":1,"z":2,"speed":999}')).toEqual({ t: 'moveTo', x: 1, z: 2 });
     expect(decodeClientMsg('{"t":"unequip","item":"sword"}')).toEqual({ t: 'unequip' });
     expect(decodeClientMsg('{"t":"buy","item":"potion","count":2,"price":0}')).toEqual({ t: 'buy', item: 'potion', count: 2 });
+  });
+
+  it('建角使用实际可选的造型，寻火只接收已定义的行动', () => {
+    const appearance = defaultAppearance('female');
+    expect(decodeClientMsg(encode({ t: 'chooseAppearance', appearance }))).toEqual({ t: 'chooseAppearance', appearance });
+    expect(decodeClientMsg(JSON.stringify({ t: 'chooseAppearance', appearance: { ...appearance, hair: 'unknown' } }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'chooseAppearance', appearance: { ...appearance, faction: 'other' } }))).toBeNull();
+    expect(decodeClientMsg('{"t":"expedition","action":"collect","site":"outer","count":100}'))
+      .toEqual({ t: 'expedition', action: 'collect', site: 'outer' });
+    expect(decodeClientMsg('{"t":"expedition","action":"collect","site":1}')).toBeNull();
+    expect(decodeClientMsg('{"t":"expedition","action":"unlock","route":"outer"}')).toBeNull();
   });
 
   it('买卖的数量在 1 到单次上限之间', () => {
