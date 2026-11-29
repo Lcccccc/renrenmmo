@@ -2,9 +2,13 @@ import * as THREE from 'three';
 
 const FOV = 35;
 const DEFAULT_YAW = 45;
-const YAW_LIMIT = 90;
 const DEFAULT_PITCH = 55;
-const PITCH_LIMIT = 10;
+/** 最低俯角大于一半的垂直视场角，让画面上沿仍朝向地面。 */
+const MIN_PITCH = 30;
+const MAX_PITCH = 80;
+/** 按 45° 俯角下的最远地面范围控制浅俯角，免得越过服务器同步的区域太多。 */
+const FULL_ZOOM_PITCH = 45;
+const FULL_ZOOM_TOP_SINE = Math.sin(THREE.MathUtils.degToRad(FULL_ZOOM_PITCH - FOV / 2));
 const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 60;
 const DEFAULT_DISTANCE = 34;
@@ -34,6 +38,8 @@ export function narrowScreenScale(aspect: number): number {
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
+  /** 屏幕上方在世界里的方向，供头顶标签留出间距。 */
+  readonly screenUp = new THREE.Vector3();
   private readonly target = new THREE.Vector3();
   private yaw = DEFAULT_YAW;
   private pitch = DEFAULT_PITCH;
@@ -61,11 +67,11 @@ export class CameraRig {
     return this.scale;
   }
 
-  /** 以度为单位。每次只累加本次位移，拖到边界后反向一拖就能转回来。 */
+  /** 角度以度为单位。水平角只保留圈内的位置，避免连续旋转时数值一直增大。 */
   rotateBy(yawDegrees: number, pitchDegrees: number): void {
     if (!Number.isFinite(yawDegrees) || !Number.isFinite(pitchDegrees)) return;
-    this.yaw = THREE.MathUtils.clamp(this.yaw + yawDegrees, DEFAULT_YAW - YAW_LIMIT, DEFAULT_YAW + YAW_LIMIT);
-    this.pitch = THREE.MathUtils.clamp(this.pitch + pitchDegrees, DEFAULT_PITCH - PITCH_LIMIT, DEFAULT_PITCH + PITCH_LIMIT);
+    this.yaw = THREE.MathUtils.euclideanModulo(this.yaw + yawDegrees, 360);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + pitchDegrees, MIN_PITCH, MAX_PITCH);
     this.apply();
   }
 
@@ -78,12 +84,25 @@ export class CameraRig {
   /** 把镜头距离乘上 factor：小于 1 拉近，大于 1 拉远，超出范围时停在边界上。 */
   zoomBy(factor: number): void {
     if (!Number.isFinite(factor) || factor <= 0) return;
+    if (factor < 1) {
+      // 从当前画面开始拉近，避免玩家先滚好几格才能越过被俯角暂时限制的距离。
+      const limit = this.pitchDistanceLimit();
+      this.distance = Math.min(this.distance, limit);
+      this.targetDistance = Math.min(this.targetDistance, limit);
+    }
     this.targetDistance = THREE.MathUtils.clamp(this.targetDistance * factor, MIN_DISTANCE, this.maxDistance());
   }
 
   /** 玩家最远能调到多远。竖屏时实际距离要乘上 scale，所以能调的范围相应地小一些。 */
   private maxDistance(): number {
     return Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, MAX_VIEW_DISTANCE / this.scale));
+  }
+
+  private pitchDistanceLimit(): number {
+    if (this.pitch >= FULL_ZOOM_PITCH) return Infinity;
+    // 上沿射线与地面的交点到角色的距离正比于 镜头距离 / sin(俯角 − 半视场角)。
+    const topRay = THREE.MathUtils.degToRad(this.pitch - FOV / 2);
+    return Math.max(MIN_DISTANCE, this.maxDistance() * Math.sin(topRay) / FULL_ZOOM_TOP_SINE);
   }
 
   /** 立刻对准某个位置，不做平滑。 */
@@ -111,9 +130,11 @@ export class CameraRig {
 
   private apply(): void {
     // Three.js 的极角从正上方起算，游戏里的俯角从地平线起算。
+    const distance = Math.min(this.distance, this.pitchDistanceLimit()) * this.scale;
     this.camera.position.setFromSphericalCoords(
-      this.distance * this.scale, THREE.MathUtils.degToRad(90 - this.pitch), THREE.MathUtils.degToRad(this.yaw),
+      distance, THREE.MathUtils.degToRad(90 - this.pitch), THREE.MathUtils.degToRad(this.yaw),
     ).add(this.target);
     this.camera.lookAt(this.target);
+    this.screenUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
   }
 }

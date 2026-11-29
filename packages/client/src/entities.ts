@@ -36,6 +36,7 @@ export interface EntityViewInfo {
 /** 没有模型、用胶囊体代替时的身高。 */
 const FALLBACK_HEIGHT = 1.8;
 const LABEL_GAP = 0.45;
+const inverseFacing = new THREE.Quaternion();
 const FADE_SECONDS = 0.15;
 const TURN_SHARPNESS = 14;
 /** 被打中时全身闪一下红色，持续这么久。 */
@@ -303,7 +304,6 @@ export class EntityView {
     const { look } = this;
     const source = outfit?.model;
     this.height = (source?.height ?? FALLBACK_HEIGHT) * look.size;
-    this.label.position.y = this.height + LABEL_GAP;
     if (outfit && source) {
       const model = cloneSkinned(source.scene);
       model.scale.setScalar(look.size);
@@ -527,13 +527,17 @@ export class EntityView {
     this.flashLeft = FLASH_SECONDS;
   }
 
-  update(dt: number): void {
+  update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
     if (!this.dead) {
       // 沿最短的方向转向目标朝向。
       const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
       this.yaw += diff * (1 - Math.exp(-TURN_SHARPNESS * dt));
       this.root.rotation.y = this.yaw;
     }
+    // 从头顶沿屏幕向上留空。标签挂在角色身上，要抵消角色转身，否则俯视时血条会转到身体前面。
+    inverseFacing.copy(this.root.quaternion).invert();
+    this.label.position.copy(screenUp).multiplyScalar(LABEL_GAP).applyQuaternion(inverseFacing);
+    this.label.position.y += this.height;
     if (this.flashLeft > 0) {
       this.flashLeft = Math.max(0, this.flashLeft - dt);
       const strength = this.flashLeft / FLASH_SECONDS;

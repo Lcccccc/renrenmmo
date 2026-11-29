@@ -18,7 +18,7 @@ export class Input {
   private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly hit = new THREE.Vector3();
   private readonly gestures: PointerGestures;
-  private rotation: { id: number; x: number; y: number } | null = null;
+  private rotation: { id: number; x: number; y: number; locked: boolean } | null = null;
   private pressed = false;
   private lastFireAt = 0;
   private active = true;
@@ -52,32 +52,66 @@ export class Input {
       onZoom,
     });
 
-    const startRotation = (ev: PointerEvent) => {
+    let touchSource: 'idle' | 'pointer' | 'touch' = 'idle';
+    const capturePointer = (id: number): boolean => {
+      if (dom.ownerDocument.pointerLockElement) return false;
+      try {
+        dom.setPointerCapture(id);
+        return true;
+      } catch (error) {
+        // 连续点右键时，浏览器可能已开始锁定，尚未更新 pointerLockElement。
+        if (error instanceof DOMException && error.name === 'InvalidStateError') return false;
+        throw error;
+      }
+    };
+    dom.ownerDocument.addEventListener('pointerlockchange', this.onPointerLockChange);
+    const startRotation = async (ev: PointerEvent) => {
       ev.preventDefault();
-      dom.setPointerCapture(ev.pointerId);
-      this.rotation = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+      const captured = capturePointer(ev.pointerId);
+      this.rotation = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, locked: false };
       dom.classList.add('rotating');
+      // 已经开始的触摸要继续用同一套坐标，等下次右键拖动再锁定。
+      if (!captured || touchSource === 'pointer') return;
+      try {
+        await dom.requestPointerLock?.();
+        if (this.rotation && dom.ownerDocument.pointerLockElement === dom) this.rotation.locked = true;
+      } catch {
+        // 内嵌页面可能禁止锁定指针，仍可松开右键后接着拖。
+      }
     };
     dom.addEventListener('pointerdown', (ev) => {
       if (ev.pointerType === 'mouse' && ev.button === 2) {
-        startRotation(ev);
+        void startRotation(ev);
         return;
       }
       const touch = ev.pointerType === 'touch';
       if (!touch && ev.button !== 0) return;
+      if (touch && 'ontouchstart' in dom) {
+        // 锁定会冻结 PointerEvent 的绝对坐标，连不同手指也会报出鼠标的位置。
+        if (touchSource === 'idle') {
+          touchSource = this.rotation || dom.ownerDocument.pointerLockElement ? 'touch' : 'pointer';
+        }
+        if (touchSource === 'touch') return;
+      }
+      // 只有冻结坐标的指针（如触控笔）此时无法点选地面。
+      if (ev.pointerType !== 'mouse' && dom.ownerDocument.pointerLockElement) return;
       // 手指滑到画布外面（比如状态栏上）时，后面的事件还是发给画布。
-      dom.setPointerCapture(ev.pointerId);
+      capturePointer(ev.pointerId);
       const rect = dom.getBoundingClientRect();
       this.gestures.down(ev.pointerId, touch, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
     });
     dom.addEventListener('pointermove', (ev) => {
       const drag = this.rotation;
       if (drag?.id === ev.pointerId) {
-        if ((ev.buttons & 2) === 0) {
+        const locked = dom.ownerDocument.pointerLockElement === dom;
+        // 浏览器更新锁定状态后，下一次移动可能先于 pointerlockchange 到达。
+        if ((ev.buttons & 2) === 0 || (drag.locked && !locked)) {
           this.cancelRotation();
           return;
         }
-        onRotate((ev.clientX - drag.x) / YAW_PIXELS_PER_DEGREE, (drag.y - ev.clientY) / PITCH_PIXELS_PER_DEGREE);
+        const dx = locked ? ev.movementX : ev.clientX - drag.x;
+        const dy = locked ? ev.movementY : ev.clientY - drag.y;
+        onRotate(dx / YAW_PIXELS_PER_DEGREE, -dy / PITCH_PIXELS_PER_DEGREE);
         drag.x = ev.clientX;
         drag.y = ev.clientY;
         return;
@@ -85,7 +119,7 @@ export class Input {
       // 按着左键再按右键时只会收到 pointermove。已有捕获可能把 HUD 上的事件也送到画布。
       if (ev.pointerType === 'mouse' && (ev.buttons & 2) !== 0) {
         this.gestures.cancel(ev.pointerId);
-        if (ev.button === 2 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) startRotation(ev);
+        if (ev.button === 2 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev);
         return;
       }
       if (!this.gestures.has(ev.pointerId)) return;
@@ -103,11 +137,43 @@ export class Input {
     dom.addEventListener('pointercancel', cancel);
     // 正常情况下它跟在抬起、打断之后，那时已经没东西可清。这里是兜底：万一抬起的事件没送到，
     // 那根手指会一直被当成按着，之后每次单指点击都会被当成“第二根手指”，再也走不了路。
-    dom.addEventListener('lostpointercapture', cancel);
-    // 画布已经用指针事件处理轻点。阻止抬指后补发的兼容点击落到刚打开的商店商品上。
-    dom.addEventListener('touchend', (ev) => ev.preventDefault(), { passive: false });
+    dom.addEventListener('lostpointercapture', (ev) => {
+      // 指针锁定会接管事件，即使原来的捕获被释放，右键拖动仍在继续。
+      if (this.rotation?.id !== ev.pointerId || dom.ownerDocument.pointerLockElement !== dom) cancel(ev);
+    });
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) {
+      dom.addEventListener(type, (ev) => {
+        // 阻止抬指后补发的兼容点击落到刚打开的商店商品上。
+        if (type === 'touchend') ev.preventDefault();
+        if (touchSource === 'idle') return;
+        if (touchSource === 'touch') {
+          const rect = dom.getBoundingClientRect();
+          for (const contact of ev.changedTouches) {
+            // 触点编号和 PointerEvent 的编号无关，分开以免松开鼠标时结束了手势。
+            const id = -1 - contact.identifier;
+            const x = contact.clientX - rect.left, y = contact.clientY - rect.top;
+            if (type === 'touchstart') this.gestures.down(id, true, x, y, performance.now());
+            else if (type === 'touchmove') this.gestures.move(id, x, y);
+            else if (type === 'touchend') this.gestures.up(id);
+            else this.gestures.cancel(id);
+          }
+        }
+        if (ev.targetTouches.length === 0) touchSource = 'idle';
+      }, { passive: type !== 'touchend' });
+    }
     dom.addEventListener('contextmenu', (ev) => ev.preventDefault());
   }
+
+  private readonly onPointerLockChange = (): void => {
+    const doc = this.dom.ownerDocument;
+    if (doc.pointerLockElement === this.dom) {
+      // 锁定是异步的，快速右击可能会先松开再收到锁定通知。
+      if (this.rotation) this.rotation.locked = true;
+      else doc.exitPointerLock();
+    } else if (this.rotation?.locked) {
+      this.cancelRotation();
+    }
+  };
 
   readonly cancelRotation = (): void => {
     if (!this.rotation) return;
@@ -115,7 +181,13 @@ export class Input {
     this.rotation = null;
     this.dom.classList.remove('rotating');
     if (this.dom.hasPointerCapture(id)) this.dom.releasePointerCapture(id);
+    if (this.dom.ownerDocument.pointerLockElement === this.dom) this.dom.ownerDocument.exitPointerLock();
   };
+
+  dispose(): void {
+    this.cancelRotation();
+    this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
+  }
 
   /** 是否接受点击和移动。角色死亡时关掉，缩放不受影响。 */
   get enabled(): boolean {

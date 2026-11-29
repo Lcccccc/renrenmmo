@@ -7,7 +7,7 @@ function makeCanvas(): HTMLElement {
   const captured = new Set<number>();
   const canvas = new EventTarget();
   return Object.assign(canvas, {
-    ownerDocument: { elementFromPoint: () => canvas },
+    ownerDocument: Object.assign(new EventTarget(), { elementFromPoint: () => canvas }),
     setPointerCapture: (id: number) => captured.add(id),
     hasPointerCapture: (id: number) => captured.has(id),
     releasePointerCapture: (id: number) => captured.delete(id),
@@ -16,10 +16,23 @@ function makeCanvas(): HTMLElement {
   }) as unknown as HTMLElement;
 }
 
-function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number): void {
+function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number, movementX = 0, movementY = 0): void {
   canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
-    pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, button, buttons,
+    pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, button, buttons, movementX, movementY,
   }));
+}
+
+function mockPointerLock(canvas: HTMLElement) {
+  const doc = canvas.ownerDocument;
+  const change = (target: HTMLElement | null) => {
+    Object.assign(doc, { pointerLockElement: target });
+    doc.dispatchEvent(new Event('pointerlockchange'));
+  };
+  const request = vi.fn();
+  const exit = vi.fn(() => change(null));
+  Object.assign(canvas, { requestPointerLock: request });
+  Object.assign(doc, { exitPointerLock: exit });
+  return { change, request, exit };
 }
 
 it('点商人用指针事件触发一次，抬指不再给刚打开的商品补发点击', () => {
@@ -87,6 +100,117 @@ it('右键只旋转，之后左键按新视角命中同一个地面坐标', () =
   const [x, z] = move.mock.calls[0];
   expect(x).toBeCloseTo(12);
   expect(z).toBeCloseTo(19);
+});
+
+it('锁定后用相对位移连续绕圈，松开右键或退出指针锁定时停止旋转', () => {
+  const canvas = makeCanvas();
+  const lock = mockPointerLock(canvas);
+  const rotate = vi.fn(), move = vi.fn();
+  new Input(canvas, new PerspectiveCamera(), move, () => false, undefined, rotate);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  expect(lock.request).toHaveBeenCalledOnce();
+  lock.change(canvas);
+  mouse(canvas, 'lostpointercapture', 50, 50, -1, 2);
+  mouse(canvas, 'pointermove', 50, 50, -1, 2, 1600, -80);
+  mouse(canvas, 'pointermove', 50, 50, -1, 2, -3200, 16);
+  expect(rotate.mock.calls).toEqual([[400, 10], [-800, -2]]);
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  expect(lock.exit).toHaveBeenCalledOnce();
+
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  lock.change(canvas);
+  Object.assign(canvas.ownerDocument, { pointerLockElement: null });
+  mouse(canvas, 'pointermove', 60, 50, -1, 2, 10);
+  lock.change(null);
+  expect(rotate).toHaveBeenCalledTimes(2);
+  expect(move).not.toHaveBeenCalled();
+});
+
+it('锁定被拒时能继续拖动，快速松键后才收到的锁定会立即释放', () => {
+  const canvas = makeCanvas();
+  const lock = mockPointerLock(canvas);
+  const rotate = vi.fn();
+  lock.request.mockRejectedValueOnce(new Error('浏览器禁止锁定指针'));
+  new Input(canvas, new PerspectiveCamera(), vi.fn(), () => false, undefined, rotate);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  mouse(canvas, 'pointermove', 70, 42, -1, 2);
+  expect(rotate).toHaveBeenCalledWith(5, 1);
+  mouse(canvas, 'pointerup', 70, 42, 2, 0);
+
+  // 浏览器正在切换锁定，即使文档还显示空值也可能拒绝显式捕获。
+  vi.spyOn(canvas, 'setPointerCapture').mockImplementationOnce(() => { throw new DOMException('', 'InvalidStateError'); });
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  mouse(canvas, 'pointermove', 90, 42, -1, 2);
+  expect(rotate).toHaveBeenCalledWith(10, 1);
+  expect(lock.request).toHaveBeenCalledOnce();
+  mouse(canvas, 'pointerup', 90, 42, 2, 0);
+
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  lock.change(canvas);
+  expect(lock.exit).toHaveBeenCalledOnce();
+});
+
+function touchContact(canvas: HTMLElement, phase: 'start' | 'move' | 'end', id: number, x: number, remaining: number, pointerX = x): void {
+  const pointerEvent = { start: 'pointerdown', move: 'pointermove', end: 'pointerup' }[phase];
+  canvas.dispatchEvent(Object.assign(new Event(pointerEvent), {
+    pointerType: 'touch', pointerId: id + 2, clientX: pointerX, clientY: 40,
+  }));
+  canvas.dispatchEvent(Object.assign(new Event(`touch${phase}`, { cancelable: true }), {
+    changedTouches: [{ identifier: id, clientX: x, clientY: 40 }], targetTouches: { length: remaining },
+  }));
+}
+
+it('锁住鼠标时用真实触点双指缩放，先松右键也能完成手势', () => {
+  const canvas = makeCanvas();
+  Object.assign(canvas, { ontouchstart: null });
+  const lock = mockPointerLock(canvas);
+  const capture = vi.spyOn(canvas, 'setPointerCapture');
+  const move = vi.fn(), zoom = vi.fn(), rotate = vi.fn();
+  new Input(canvas, new PerspectiveCamera(), move, () => false, zoom, rotate);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  lock.change(canvas);
+  capture.mockClear();
+
+  const pen = { pointerType: 'pen', pointerId: 8, button: 0, clientX: 50, clientY: 50 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), pen));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), pen));
+  touchContact(canvas, 'start', 0, 25, 1, 50);
+  touchContact(canvas, 'start', 1, 55, 2, 50);
+  touchContact(canvas, 'move', 1, 85, 2, 50);
+  expect(capture).not.toHaveBeenCalled();
+  expect(zoom).toHaveBeenCalledWith(0.5);
+  expect(move).not.toHaveBeenCalled();
+  mouse(canvas, 'pointermove', 50, 50, -1, 2, 20, -8);
+  expect(rotate).toHaveBeenCalledWith(5, 1);
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  touchContact(canvas, 'move', 1, 55, 2);
+  touchContact(canvas, 'end', 0, 25, 1);
+  touchContact(canvas, 'end', 1, 55, 0);
+  expect(zoom.mock.calls).toEqual([[0.5], [2]]);
+  expect(move).not.toHaveBeenCalled();
+});
+
+it('先触摸后按右键时保留触点坐标，下次右键可以正常锁定', () => {
+  const canvas = makeCanvas();
+  Object.assign(canvas, { ontouchstart: null });
+  const lock = mockPointerLock(canvas);
+  const zoom = vi.fn(), rotate = vi.fn(), pick = vi.fn(() => false);
+  new Input(canvas, new PerspectiveCamera(), vi.fn(), pick, zoom, rotate);
+  touchContact(canvas, 'start', 0, 25, 1);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  expect(lock.request).not.toHaveBeenCalled();
+  mouse(canvas, 'pointermove', 70, 42, -1, 2);
+  touchContact(canvas, 'start', 1, 55, 2);
+  touchContact(canvas, 'move', 1, 85, 2);
+  touchContact(canvas, 'end', 0, 25, 1);
+  touchContact(canvas, 'end', 1, 85, 0);
+  mouse(canvas, 'pointerup', 70, 42, 2, 0);
+  expect(zoom.mock.calls).toEqual([[0.5]]);
+  expect(rotate).toHaveBeenCalledWith(5, 1);
+  expect(pick).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  expect(lock.request).toHaveBeenCalledOnce();
 });
 
 it.each(['pointercancel', 'lostpointercapture', 'blur', 'release'])('拖动遇到 %s 后必须重新按右键', (reason) => {

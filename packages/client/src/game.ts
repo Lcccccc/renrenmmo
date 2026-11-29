@@ -321,7 +321,7 @@ export class Game {
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('blur', this.input.cancelRotation);
-    this.input.cancelRotation();
+    this.input.dispose();
     this.input.enabled = false;
     this.hud.onPanelVisibility = null;
     this.hud.setCamera(null);
@@ -678,7 +678,7 @@ export class Game {
           else view.turnTo(this.local.x, this.local.z);
         }
       }
-      if (view.root.visible) view.update(dt);
+      if (view.root.visible) view.update(dt, this.rig.screenUp);
     }
   }
 
@@ -770,7 +770,7 @@ export class Game {
     }
     if (this.selfView) {
       this.selfView.setPose(this.local.x, this.local.z, this.local.moving);
-      this.selfView.update(dt);
+      this.selfView.update(dt, this.rig.screenUp);
     }
 
     // 其他实体显示的是稍早一点的状态，这样总有前后两个快照可以插值。
@@ -781,7 +781,7 @@ export class Game {
       if (remote.buffer.sample(renderTime, this.sample)) {
         remote.view.setPose(this.sample.x, this.sample.z, this.sample.moving && !remote.dead);
       }
-      remote.view.update(dt);
+      remote.view.update(dt, this.rig.screenUp);
     }
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);

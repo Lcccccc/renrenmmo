@@ -16,6 +16,15 @@ function settle(rig: CameraRig): void {
   for (let i = 0; i < 200; i++) rig.update(0, 0, 0.05);
 }
 
+/** 从画面上沿中央发出射线，量出那里的地面离角色多少格。 */
+function farGround(rig: CameraRig): number {
+  const camera = rig.camera;
+  camera.updateMatrixWorld();
+  const ray = new Vector3(0, 1, 0.5).unproject(camera).sub(camera.position).normalize();
+  const ground = camera.position.clone().addScaledVector(ray, -camera.position.y / ray.y);
+  return Math.hypot(ground.x, ground.z);
+}
+
 function expectAngles(rig: CameraRig, yaw: number, pitch: number, target = new Vector3()): void {
   const offset = rig.camera.position.clone().sub(target);
   expect(MathUtils.radToDeg(Math.atan2(offset.x, offset.z))).toBeCloseTo(yaw);
@@ -45,22 +54,36 @@ describe('narrowScreenScale', () => {
 });
 
 describe('CameraRig', () => {
-  it('水平从默认方向左右各转 90°，水平和俯仰到达边界后都能立即回转', () => {
+  it('水平可向两侧连续绕圈，跨过 0° 后也能立即反转', () => {
     const rig = new CameraRig(dom, 1);
     expectAngles(rig, 45, 55);
-    rig.rotateBy(75, 0);
-    expectAngles(rig, 120, 55);
-    rig.rotateBy(200, 100);
-    expectAngles(rig, 135, 65);
-    rig.rotateBy(-1, -1);
-    expectAngles(rig, 134, 64);
-    rig.rotateBy(-400, -150);
-    expectAngles(rig, -45, 45);
+    rig.rotateBy(314, 0);
+    expectAngles(rig, -1, 55);
+    rig.rotateBy(2, 0);
+    expectAngles(rig, 1, 55);
+    rig.rotateBy(-2, 0);
+    expectAngles(rig, -1, 55);
+    rig.rotateBy(720, 0);
+    expectAngles(rig, -1, 55);
+    rig.rotateBy(-1080 - 90, 0);
+    expectAngles(rig, -91, 55);
+  });
+
+  it('俯角限制在 30° 到 80°，到达边界时仍能水平旋转和立即回转', () => {
+    const rig = new CameraRig(dom, 1);
+    rig.rotateBy(0, 100);
+    expectAngles(rig, 45, 80);
+    rig.rotateBy(180, 5);
+    expectAngles(rig, -135, 80);
+    rig.rotateBy(0, -1);
+    expectAngles(rig, -135, 79);
+    rig.rotateBy(0, -150);
+    expectAngles(rig, -135, 30);
     rig.rotateBy(1, 1);
-    expectAngles(rig, -44, 46);
+    expectAngles(rig, -134, 31);
     rig.rotateBy(NaN, 4);
     rig.rotateBy(4, Infinity);
-    expectAngles(rig, -44, 46);
+    expectAngles(rig, -134, 31);
   });
 
   it('松开后跟随移动、复活和改变画幅都保留视角', () => {
@@ -71,6 +94,24 @@ describe('CameraRig', () => {
     rig.snapTo(24, 16);
     rig.resize(390 / 844);
     expectAngles(rig, 15, 62, new Vector3(24, 0, 16));
+  });
+
+  it('从各方向俯视时，头顶标签的偏移投影到屏幕上都正好向上', () => {
+    const rig = new CameraRig(dom, 390 / 844);
+    const head = new Vector3(2, 1.8, -3);
+    for (const pitch of [30, 55, 80]) {
+      rig.resetAngles();
+      rig.rotateBy(0, pitch - 55);
+      for (let turn = 0; turn < 4; turn++) {
+        rig.rotateBy(90, 0);
+        rig.camera.updateMatrixWorld();
+        const base = head.clone().project(rig.camera);
+        const above = head.clone().add(rig.screenUp).project(rig.camera);
+        expect(above.x).toBeCloseTo(base.x);
+        expect(above.z).toBeCloseTo(base.z);
+        expect(above.y).toBeGreaterThan(base.y);
+      }
+    }
   });
 
   it('回正只恢复角度，保留当前距离和正在进行的缩放', () => {
@@ -124,6 +165,36 @@ describe('CameraRig', () => {
     expect(tallFarthest).toBeGreaterThan(tallDefault * 1.3);
     expect(tallFarthest).toBeLessThan(wideFarthest * narrowScreenScale(phone) * 0.9);
     expect(tallFarthest).toBeCloseTo(88);
+  });
+
+  it.each([16 / 9, 390 / 844])('画幅 %f 时低俯角保留原有远景范围，抬回镜头恢复缩放', (aspect) => {
+    const rig = new CameraRig(dom, aspect);
+    rig.zoomBy(1000);
+    settle(rig);
+    rig.rotateBy(0, -10);
+    const far = farGround(rig);
+    const distance = distanceOf(rig);
+    for (let n = 0; n < 3; n++) {
+      rig.rotateBy(90, -5);
+      expect(farGround(rig)).toBeCloseTo(far);
+    }
+    rig.resetAngles();
+    expect(distanceOf(rig)).toBeCloseTo(distance);
+  });
+
+  it('低俯角达到远景上限后仍能立即拉近，近处旋转不改变缩放', () => {
+    const rig = new CameraRig(dom, 16 / 9);
+    rig.zoomBy(1000);
+    settle(rig);
+    rig.rotateBy(0, -25);
+    const limit = distanceOf(rig);
+    rig.zoomBy(0.9);
+    rig.update(0, 0, 0.02);
+    expect(distanceOf(rig)).toBeLessThan(limit);
+    settle(rig);
+    expect(distanceOf(rig)).toBeCloseTo(limit * 0.9);
+    rig.resetAngles();
+    expect(distanceOf(rig)).toBeCloseTo(limit * 0.9);
   });
 
   it('横屏时拉到最远再转成竖屏，会收回到竖屏允许的最远处', () => {
