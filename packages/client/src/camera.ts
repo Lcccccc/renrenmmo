@@ -33,7 +33,7 @@ export function narrowScreenScale(aspect: number): number {
 }
 
 /**
- * 2.5D 镜头围绕跟随点旋转，玩家转身或移动时仍保留选定的视角。
+ * 斜俯视镜头围绕跟随点旋转，玩家转身或移动时仍保留选定的视角。
  * 用窄视角的透视相机，既保留一点近大远小，又接近等距视图的观感。
  */
 export class CameraRig {

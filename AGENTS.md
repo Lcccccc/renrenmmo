@@ -4,7 +4,7 @@
 
 ## 项目是什么
 
-2.5D 网页 MMO 原型，pnpm workspaces 单仓库，全部是 TypeScript：
+《人人大陆》是一款斜俯视角 3D 网页 MMO 原型，采用 pnpm workspaces 单仓库，全部用 TypeScript 编写。
 
 - `packages/shared`：客户端和服务器共用的协议、常量和游戏规则。
 - `packages/server`：权威游戏服务器（Node.js + `ws`），PostgreSQL 存账号和角色，Redis 存会话。

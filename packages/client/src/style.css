@@ -986,6 +986,13 @@ button.bag-cell { cursor: pointer; }
   text-shadow: 0 2px 0 #513b21, 0 5px 12px #050706;
 }
 
+.auth-genre {
+  margin: 0;
+  color: var(--cream);
+  font-size: 14px;
+  text-shadow: 0 1px 3px var(--ink);
+}
+
 .auth-ornament {
   display: flex;
   align-items: center;
@@ -1020,7 +1027,7 @@ button.bag-cell { cursor: pointer; }
 
 #overlay.creating .login-shell { width: min(100%, 660px); margin: auto; }
 #overlay.creating .auth-brand { margin-bottom: 12px; }
-#overlay.creating .auth-emblem, #overlay.creating .auth-ornament { display: none; }
+#overlay.creating .auth-emblem, #overlay.creating .auth-genre, #overlay.creating .auth-ornament { display: none; }
 #overlay.creating h1 { font-size: clamp(29px, 6vw, 42px); }
 #character-creation h2 {
   margin: 0 0 12px;
