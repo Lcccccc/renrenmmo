@@ -204,7 +204,7 @@ export class Game {
       (px, py) => this.onPick(px, py),
       (factor) => { if (!this.hud.menuOpen) this.rig.zoomBy(factor); },
       (yaw, pitch) => this.rig.rotateBy(yaw, pitch),
-      () => this.rig.resetAngles(),
+      () => this.rig.smoothResetAngles(),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。

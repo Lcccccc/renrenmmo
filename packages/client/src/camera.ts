@@ -14,6 +14,8 @@ const MAX_DISTANCE = 60;
 const DEFAULT_DISTANCE = 34;
 /** 跟随的平滑程度，越大跟得越紧。 */
 const FOLLOW_SHARPNESS = 8;
+/** 双击右键回正的时间。缓入缓出比直接跳转更容易看清方向变化。 */
+const RESET_DURATION = 0.45;
 /**
  * 画面比这个宽高比还窄（手机竖屏）时，把镜头按比例拉远，让左右看到的范围和这个宽高比时一样宽。
  * 视角是按画面高度定的，不这样做的话竖屏左右只看得到十来格，怪物从屏幕外面就能发现玩家。
@@ -43,6 +45,7 @@ export class CameraRig {
   private readonly target = new THREE.Vector3();
   private yaw = DEFAULT_YAW;
   private pitch = DEFAULT_PITCH;
+  private angleReset: { yaw: number; pitch: number; yawDelta: number; elapsed: number } | null = null;
   /** 玩家调的远近。实际的距离还要乘上 scale。 */
   private distance = DEFAULT_DISTANCE;
   private targetDistance = DEFAULT_DISTANCE;
@@ -70,15 +73,24 @@ export class CameraRig {
   /** 角度以度为单位。水平角只保留圈内的位置，避免连续旋转时数值一直增大。 */
   rotateBy(yawDegrees: number, pitchDegrees: number): void {
     if (!Number.isFinite(yawDegrees) || !Number.isFinite(pitchDegrees)) return;
+    this.angleReset = null;
     this.yaw = THREE.MathUtils.euclideanModulo(this.yaw + yawDegrees, 360);
     this.pitch = THREE.MathUtils.clamp(this.pitch + pitchDegrees, MIN_PITCH, MAX_PITCH);
     this.apply();
   }
 
   resetAngles(): void {
+    this.angleReset = null;
     this.yaw = DEFAULT_YAW;
     this.pitch = DEFAULT_PITCH;
     this.apply();
+  }
+
+  /** 沿水平最短方向缓入缓出地回正。玩家再次旋转时会立即接管镜头。 */
+  smoothResetAngles(): void {
+    const yawDelta = THREE.MathUtils.euclideanModulo(DEFAULT_YAW - this.yaw + 180, 360) - 180;
+    if (yawDelta === 0 && this.pitch === DEFAULT_PITCH) return;
+    this.angleReset = { yaw: this.yaw, pitch: this.pitch, yawDelta, elapsed: 0 };
   }
 
   /** 把镜头距离乘上 factor：小于 1 拉近，大于 1 拉远，超出范围时停在边界上。 */
@@ -112,11 +124,28 @@ export class CameraRig {
   }
 
   update(x: number, z: number, dt: number): void {
+    this.updateAngleReset(dt);
     const k = 1 - Math.exp(-FOLLOW_SHARPNESS * dt);
     this.target.x += (x - this.target.x) * k;
     this.target.z += (z - this.target.z) * k;
     this.distance += (this.targetDistance - this.distance) * k;
     this.apply();
+  }
+
+  private updateAngleReset(dt: number): void {
+    const reset = this.angleReset;
+    if (!reset) return;
+    reset.elapsed += dt;
+    const t = THREE.MathUtils.clamp(reset.elapsed / RESET_DURATION, 0, 1);
+    // smootherstep 的起点和终点速度、加速度都是 0，回正时不会突然启动或急停。
+    const eased = t * t * t * (t * (t * 6 - 15) + 10);
+    this.yaw = THREE.MathUtils.euclideanModulo(reset.yaw + reset.yawDelta * eased, 360);
+    this.pitch = THREE.MathUtils.lerp(reset.pitch, DEFAULT_PITCH, eased);
+    if (t === 1) {
+      this.yaw = DEFAULT_YAW;
+      this.pitch = DEFAULT_PITCH;
+      this.angleReset = null;
+    }
   }
 
   resize(aspect: number): void {

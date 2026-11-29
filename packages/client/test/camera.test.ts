@@ -127,6 +127,37 @@ describe('CameraRig', () => {
     expect(distanceOf(rig)).toBeCloseTo(distanceOf(new CameraRig(dom, 1)) / 2);
   });
 
+  it('双击回正沿水平最短方向缓入缓出，并保留当前缩放', () => {
+    const rig = new CameraRig(dom, 1);
+    rig.zoomBy(0.65);
+    settle(rig);
+    const distance = distanceOf(rig);
+    rig.rotateBy(-55, 20);
+    expectAngles(rig, -10, 75);
+    rig.smoothResetAngles();
+    expectAngles(rig, -10, 75);
+    rig.update(0, 0, 0.225);
+    // -10° 到 45° 跨过 0° 是最近方向，smootherstep 在一半时间也正好走到一半。
+    expectAngles(rig, 17.5, 65);
+    expect(rig.camera.position.length()).toBeCloseTo(distance);
+    rig.update(0, 0, 0.225);
+    expectAngles(rig, 45, 55);
+    expect(rig.camera.position.length()).toBeCloseTo(distance);
+  });
+
+  it('平滑回正期间再次拖动会立即接管镜头', () => {
+    const rig = new CameraRig(dom, 1);
+    rig.rotateBy(120, -15);
+    rig.smoothResetAngles();
+    rig.update(0, 0, 0.15);
+    const beforeDrag = rig.camera.position.clone();
+    rig.rotateBy(-8, 4);
+    const afterDrag = rig.camera.position.clone();
+    expect(afterDrag).not.toEqual(beforeDrag);
+    rig.update(0, 0, 1);
+    expect(rig.camera.position).toEqual(afterDrag);
+  });
+
   it('竖屏时镜头比横屏远，转回横屏后恢复', () => {
     const rig = new CameraRig(dom, 16 / 9);
     const wide = distanceOf(rig);

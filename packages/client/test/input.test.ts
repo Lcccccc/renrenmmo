@@ -109,7 +109,7 @@ it('右键只旋转，之后左键按新视角命中同一个地面坐标', () =
   expect(z).toBeCloseTo(19);
 });
 
-it('双击右键在第二次松开时回正，保留缩放和跟随位置，每对点击只回正一次', () => {
+it('双击右键在第二次松开时触发平滑回正，保留缩放和跟随位置，每对点击只触发一次', () => {
   const canvas = makeCanvas();
   const rig = new CameraRig(canvas, 1);
   rig.zoomBy(0.65);
@@ -117,7 +117,7 @@ it('双击右键在第二次松开时回正，保留缩放和跟随位置，每�
   const home = rig.camera.position.clone();
   rig.rotateBy(110, -10);
   const turned = rig.camera.position.clone();
-  const reset = vi.fn(() => rig.resetAngles()), move = vi.fn(), pick = vi.fn(() => false);
+  const reset = vi.fn(() => rig.smoothResetAngles()), move = vi.fn(), pick = vi.fn(() => false);
   const rotate = vi.fn((yaw: number, pitch: number) => rig.rotateBy(yaw, pitch));
   new Input(canvas, rig.camera, move, pick, undefined, rotate, reset);
   mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 100);
@@ -127,8 +127,13 @@ it('双击右键在第二次松开时回正，保留缩放和跟随位置，每�
   mouse(canvas, 'pointerdown', 54, 51, 2, 2, 0, 0, 300);
   expect(rig.camera.position).toEqual(turned);
   mouse(canvas, 'pointerup', 54, 51, 2, 0, 0, 0, 335);
-  expect(rig.camera.position).toEqual(home);
+  expect(rig.camera.position).toEqual(turned);
   expect(reset).toHaveBeenCalledOnce();
+  rig.update(11, 23, 0.225);
+  expect(rig.camera.position).not.toEqual(turned);
+  expect(rig.camera.position).not.toEqual(home);
+  rig.update(11, 23, 0.225);
+  expect(rig.camera.position.distanceTo(home)).toBeLessThan(1e-9);
   rightClick(canvas, 54, 51, 380);
   expect(reset).toHaveBeenCalledOnce();
   rightClick(canvas, 54, 51, 430);
