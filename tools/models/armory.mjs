@@ -5,16 +5,18 @@ import * as T from 'three';
 import { KHRMeshQuantization } from '@gltf-transform/extensions';
 import { Document, NodeIO } from '@gltf-transform/core';
 import sharp from 'sharp';
+import { applyFinishPalette, finishes, finishU } from './finishes.mjs';
 
 const io = new NodeIO().registerExtensions([KHRMeshQuantization]);
-const steel = '#9cb5bd',
-  iron = '#465662',
-  gold = '#e6b764',
-  dark = '#312b2a',
-  wood = '#805036';
-const gems = ['#a2d0b4', '#6ab9c5', '#56cb93', '#ff865a', '#7bcfff'];
-const metals = ['#a49b7d', '#acbbc4', '#96c6bb', '#cbad8d', '#bed5eb'];
-const trimColors = ['#b4905f', '#cfaa69', '#cfb778', '#f3c575', '#fae1a4'];
+const paint = (color, finish) => ({ color, finish });
+const steel = paint('#9cb5bd', 'plate'),
+  iron = paint('#465662', 'plate'),
+  gold = paint('#e6b764', 'polished'),
+  dark = paint('#312b2a', 'leather'),
+  wood = paint('#805036', 'wood');
+const gems = ['#a2d0b4', '#6ab9c5', '#56cb93', '#ff865a', '#7bcfff'].map(c => paint(c, 'glass'));
+const metals = ['#a49b7d', '#acbbc4', '#96c6bb', '#cbad8d', '#bed5eb'].map(c => paint(c, 'polished'));
+const trimColors = ['#b4905f', '#cfaa69', '#cfb778', '#f3c575', '#fae1a4'].map(c => paint(c, 'polished'));
 const clothColors = {
   cloth: ['#525c83', '#354c83'],
   leather: ['#78523c', '#4d6957'],
@@ -32,7 +34,8 @@ function shape(p, geometry, color, at = zero, scale = [1, 1, 1], rotation = zero
     new T.Vector3(...scale),
   );
   geometry.applyMatrix4(matrix);
-  p.shapes.push({ geometry, color: new T.Color(color) });
+  const { color: tint, finish } = typeof color === 'string' ? paint(color, 'cloth') : color;
+  p.shapes.push({ geometry, color: new T.Color(tint), finish });
 }
 function box(p, color, at, size, rotation) {
   shape(p, new T.BoxGeometry(...size), color, at, undefined, rotation);
@@ -68,11 +71,12 @@ function weapon(kind, tier) {
   const end = blade ? 0.17 : 0.72 + tier * 0.025;
   ring(p, wood, [0, (end - 0.19) / 2, 0], 0.033, 0.041, end + 0.19, 1, 10);
   for (let i = 0; i < (blade ? 6 : 10); i++)
-    ring(p, i % 2 ? '#57382b' : dark, [0, -0.13 + i * 0.041, 0], 0.042, 0.041, 0.022, 1, 10);
+    ring(p, i % 2 ? paint('#57382b', 'leather') : dark, [0, -0.13 + i * 0.041, 0], 0.042, 0.041, 0.022, 1, 10);
   oval(p, trim, [0, -0.18, 0], [0.055, 0.052, 0.048]);
   if (blade) {
     const w = 0.041 + tier * 0.006,
       y = 0.85 + tier * 0.045;
+    p.cuttingEdge = [[w, 0.26, 0], [0, y, 0]];
     outline(
       p,
       color,
@@ -89,7 +93,7 @@ function weapon(kind, tier) {
     );
     outline(
       p,
-      '#e0e7dc',
+      paint('#e0e7dc', 'edge'),
       [
         [-0.012, 0.2],
         [0, y - 0.035],
@@ -127,10 +131,11 @@ function weapon(kind, tier) {
       [-w * 0.66, y - 0.08],
       [-0.03, y - 0.045],
     ];
+    p.cuttingEdge = [[...edge[5], 0], [...edge[2], 0]];
     outline(p, color, edge, 0.058);
     outline(
       p,
-      '#d5ddd6',
+      paint('#d5ddd6', 'edge'),
       [edge[2], edge[3], edge[4], edge[5], [-w * 0.88, y - 0.09], [-w * 0.98, y + 0.035]],
       0.062,
     );
@@ -183,7 +188,7 @@ function shield(tier) {
   outline(p, tier === 3 ? gold : steel, contour, 0.07);
   outline(
     p,
-    tier === 3 ? '#344f68' : '#71503a',
+    tier === 3 ? paint('#344f68', 'plate') : paint('#71503a', 'wood'),
     contour.map(([x, y]) => [x * 0.92, y * 0.91]),
     0.022,
     [0, 0, 0.044],
@@ -198,11 +203,11 @@ function shield(tier) {
 }
 function armor(material, slot, tier) {
   const parts = [],
-    fabric = clothColors[material][tier - 1],
-    trim = tier === 2 ? gold : material === 'plate' ? steel : '#bd9b6b';
+    fabric = paint(clothColors[material][tier - 1], material),
+    trim = tier === 2 ? gold : material === 'plate' ? steel : paint('#bd9b6b', 'leather');
   const plate = material === 'plate',
     cloth = material === 'cloth',
-    lining = cloth ? '#333249' : '#43382c';
+    lining = cloth ? '#333249' : paint('#43382c', 'leather');
   const add = (name, display) => {
     const p = part(name, display);
     parts.push(p);
@@ -250,7 +255,7 @@ function armor(material, slot, tier) {
         0.01,
         [0, 0, 0.152],
       );
-    if (tier === 2) badge(p, cloth ? '#74c7dc' : '#a74133', [0, 0.163, 0.15], 0.03);
+    if (tier === 2) badge(p, paint(cloth ? '#74c7dc' : '#a74133', 'glass'), [0, 0.163, 0.15], 0.03);
   } else if (slot === 'chest') {
     const p = add('spine_03');
     ring(p, fabric, [0, -0.035, 0], 0.256, 0.193, 0.315, 0.66, 14);
@@ -340,33 +345,32 @@ function supply(id) {
     oval(p, '#c4976f', [0, 0.089, 0], [0.073, 0.016, 0.08]);
     box(p, '#e4d6af', [0.131, -0.082, 0.034], [0.206, 0.014, 0.16], [0, 0, -0.1]);
   } else {
-    oval(p, '#aa2847', [0, 0.085, 0], [0.13, 0.16, 0.1]);
+    oval(p, paint('#aa2847', 'glass'), [0, 0.085, 0], [0.13, 0.16, 0.1]);
     ring(p, gold, [0, 0.085, 0], 0.131, 0.13, 0.034, 0.8);
-    ring(p, '#82a6a7', [0, 0.233, 0], 0.062, 0.044, 0.085);
+    ring(p, paint('#82a6a7', 'glass'), [0, 0.233, 0], 0.062, 0.044, 0.085);
     ring(p, gold, [0, 0.267, 0], 0.069, 0.069, 0.024);
     ring(p, wood, [0, 0.291, 0], 0.04, 0.046, 0.046);
-    badge(p, '#ffdfb4', [0, 0.081, 0.116], 0.054);
+    badge(p, paint('#ffdfb4', 'glass'), [0, 0.081, 0.116], 0.054);
   }
   return [p];
 }
 
-function bake(parts) {
+async function bake(parts) {
   const doc = new Document(),
     buffer = doc.createBuffer(),
     scene = doc.createScene();
   doc.createExtension(KHRMeshQuantization).setRequired(true);
-  const material = doc
-    .createMaterial('Enamel')
-    .setMetallicFactor(0.18)
-    .setRoughnessFactor(0.55)
-    .setDoubleSided(true);
+  const material = doc.createMaterial('Equipment').setDoubleSided(true);
+  await applyFinishPalette(doc, material);
   const accessor = (type, data) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(data);
   for (const p of parts) {
+    if (p.cuttingEdge) scene.setExtras({ cuttingEdge: p.cuttingEdge });
     const pos = [],
       norm = [],
       rgb = [],
+      uv = [],
       indices = [];
-    for (const { geometry, color } of p.shapes) {
+    for (const { geometry, color, finish } of p.shapes) {
       const offset = pos.length / 3,
         v = geometry.attributes.position,
         n = geometry.attributes.normal;
@@ -374,6 +378,7 @@ function bake(parts) {
         pos.push(v.getX(i), v.getY(i), v.getZ(i));
         norm.push(n.getX(i), n.getY(i), n.getZ(i));
         rgb.push(...color.toArray().map((c) => Math.round(c * 255)));
+        uv.push(finishU[finish], 128);
       }
       if (geometry.index) for (const i of geometry.index.array) indices.push(offset + i);
       else for (let i = 0; i < v.count; i++) indices.push(offset + i);
@@ -387,7 +392,8 @@ function bake(parts) {
         'NORMAL',
         accessor('VEC3', new Int8Array(norm.map((v) => Math.round(v * 127)))).setNormalized(true),
       )
-      .setAttribute('COLOR_0', accessor('VEC3', new Uint8Array(rgb)).setNormalized(true));
+      .setAttribute('COLOR_0', accessor('VEC3', new Uint8Array(rgb)).setNormalized(true))
+      .setAttribute('TEXCOORD_0', accessor('VEC2', new Uint8Array(uv)).setNormalized(true));
     scene.addChild(
       doc.createNode(p.name).setTranslation(p.display).setMesh(doc.createMesh(p.name).addPrimitive(prim)),
     );
@@ -399,9 +405,11 @@ function icon(parts, lean) {
   const triangles = [],
     all = new T.Box2(),
     light = new T.Vector3(-0.45, 0.73, 0.7).normalize();
+  const half = light.clone().add(new T.Vector3(0, 0, 1)).normalize();
+  const highlight = new T.Color(0xffeed1);
   const rot = new T.Matrix4().makeRotationFromEuler(new T.Euler(0.16, -0.31, lean, 'ZYX'));
   for (const p of parts)
-    for (const { geometry, color } of p.shapes) {
+    for (const { geometry, color, finish } of p.shapes) {
       const g = geometry.index ? geometry.toNonIndexed() : geometry;
       const vertices = g.attributes.position;
       for (let i = 0; i < vertices.count; i += 3) {
@@ -414,9 +422,12 @@ function icon(parts, lean) {
         const normal = vs[1].clone().sub(vs[0]).cross(vs[2].clone().sub(vs[0])).normalize();
         if (normal.z <= 0) continue;
         for (const v of vs) all.expandByPoint(new T.Vector2(v.x, v.y));
+        const { metalness, roughness } = finishes[finish];
+        const specular = Math.max(0, normal.dot(half)) ** (4 + (1 - roughness) * 27);
         const fill = color
           .clone()
           .multiplyScalar(0.48 + Math.max(0, normal.dot(light)) * 0.95)
+          .lerp(highlight, specular * (0.04 + metalness * 0.9) * (1 - roughness))
           .getHexString();
         triangles.push({ vs, fill, z: vs.reduce((a, v) => a + v.z, 0) });
       }
@@ -440,7 +451,7 @@ export async function buildArmory(outDir) {
   await fs.mkdir(outDir, { recursive: true });
   const icons = [];
   async function write(id, parts, lean) {
-    await io.write(path.join(outDir, 'item_' + id + '.glb'), bake(parts));
+    await io.write(path.join(outDir, 'item_' + id + '.glb'), await bake(parts));
     const i = icons.length;
     icons.push({
       input: await sharp(icon(parts, lean)).png().toBuffer(),

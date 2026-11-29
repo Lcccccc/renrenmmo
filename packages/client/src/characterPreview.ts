@@ -3,6 +3,7 @@ import type { Appearance, Equipment } from '@mmo/shared';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
+import { createDaylightReflection } from './daylight';
 
 /** 选角和装备窗口共用地图上的人物渲染。关闭时释放绘图上下文，模型仍可从资源缓存取回。 */
 export class CharacterPreview {
@@ -42,7 +43,8 @@ export class CharacterPreview {
     key.position.set(3, 4, 4);
     const rim = new THREE.DirectionalLight(0x9edee3, 2.8);
     rim.position.set(-3, 2, -2);
-    this.scene.add(this.stage, key, rim, new THREE.HemisphereLight(0xe1ebf8, 0x685141, 1.8));
+    this.scene.add(this.stage, key, rim, new THREE.HemisphereLight(0xe1ebf8, 0x685141, 1.35));
+    this.scene.environmentIntensity = 0.95;
     const base = new THREE.Group();
     for (const [top, bottom, height, y, color] of [
       [0.62, 0.7, 0.09, -0.07, 0x424641],
@@ -64,6 +66,7 @@ export class CharacterPreview {
       try {
         const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
         this.renderer = renderer;
+        this.scene.environment = createDaylightReflection();
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         const canvas = renderer.domElement;
@@ -111,6 +114,8 @@ export class CharacterPreview {
     this.view = null;
     if (!this.renderer) return;
     this.renderer.setAnimationLoop(null);
+    this.scene.environment?.dispose();
+    this.scene.environment = null;
     this.renderer.domElement.remove();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

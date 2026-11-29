@@ -3,10 +3,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS } from '@mmo/shared';
-import type { Appearance, ArmorMaterial, CharacterKind, Equipment, EquipSlot, Faction, ItemId } from '@mmo/shared';
+import type { Appearance, ArmorMaterial, CharacterKind, Equipment, EquipSlot, Faction, ItemId, WeaponKind } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
 import type { PlayerPortrait } from './ui';
+import { WeaponTrail } from './meleeEffects';
+import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
 export interface CharacterModel {
@@ -195,8 +197,13 @@ export class CharacterAssets {
 }
 
 // 护甲下的衣袖和长裤沿用角色的蒙皮，可随肘、膝自然弯曲。
-const UNDERLAY: Record<ArmorMaterial, readonly [number, number]> = {
-  cloth: [0x58617a, 0x414e71], leather: [0x584637, 0x3b4b3c], plate: [0x49575a, 0x3c4855],
+const UNDERLAY: Record<ArmorMaterial, { colors: [number, number]; roughness: number; metalness: number }> = {
+  cloth: { colors: [0x58617a, 0x414e71], roughness: 0.89, metalness: 0 },
+  leather: { colors: [0x584637, 0x3b4b3c], roughness: 0.48, metalness: 0 },
+  plate: { colors: [0x49575a, 0x3c4855], roughness: 0.42, metalness: 0.28 },
+};
+const BODY_ROUGHNESS: Readonly<Record<string, number>> = {
+  Skin: 0.50, Hair: 0.39, Eyes: 0.16, Shirt: 0.87, Pants: 0.91, Boots: 0.46,
 };
 let capsuleGeometry: THREE.CapsuleGeometry | undefined;
 let noseGeometry: THREE.BoxGeometry | undefined;
@@ -240,6 +247,7 @@ export class EntityView {
   private bindPose: THREE.Object3D | null = null;
   private readonly worn = new Map<EquipSlot, THREE.Object3D[]>();
   private weaponObject: THREE.Object3D | null = null;
+  private trail: WeaponTrail | null = null;
   private death: THREE.AnimationAction | null = null;
   private current: THREE.AnimationAction | null = null;
   private moving = false;
@@ -254,6 +262,7 @@ export class EntityView {
     isSelf: boolean,
     assets: CharacterAssets,
     private readonly itemAssets: ItemAssets,
+    private readonly reflections?: WorldReflections,
     hostile = false,
   ) {
     const isMonster = info.kind === 'monster';
@@ -317,6 +326,9 @@ export class EntityView {
         let copy = copies.get(mesh.material);
         if (!copy) {
           copy = (mesh.material as THREE.MeshStandardMaterial).clone();
+          copy.roughness = BODY_ROUGHNESS[copy.name] ?? copy.roughness;
+          copy.metalness = 0;
+          this.reflections?.light(copy);
           const color = look.colors[copy.name as TintSlot];
           if (color !== undefined) copy.color.setHex(color);
           if (look.plainSkin && copy.name === 'Skin') copy.map = null;
@@ -362,6 +374,7 @@ export class EntityView {
       capsuleGeometry ??= new THREE.CapsuleGeometry(0.4, FALLBACK_HEIGHT - 0.8, 4, 12);
       noseGeometry ??= new THREE.BoxGeometry(0.2, 0.2, 0.3);
       const material = new THREE.MeshStandardMaterial({ color: look.fallbackColor, roughness: 0.6 });
+      this.reflections?.light(material);
       this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
       const body = new THREE.Mesh(capsuleGeometry, material);
       body.position.y = FALLBACK_HEIGHT / 2;
@@ -381,6 +394,10 @@ export class EntityView {
   /** 手里有没有拿着武器。 */
   get armed(): boolean {
     return this.weapon !== null;
+  }
+
+  get weaponKind(): WeaponKind | undefined {
+    return this.weapon ? ITEMS[this.weapon].weapon?.kind : undefined;
   }
 
   /** 直接放到某个位置，不改变朝向。 */
@@ -437,6 +454,7 @@ export class EntityView {
     if (before.chest !== gear.chest || before.legs !== gear.legs || before.feet !== gear.feet) this.tintClothing();
     for (const slot of EQUIP_SLOTS) if (before[slot] !== gear[slot]) this.attachItem(slot);
     if (before.mainHand !== gear.mainHand) {
+      this.trail?.clear();
       this.punching = false;
       this.guardLeft = 0;
       this.refreshAction();
@@ -449,8 +467,12 @@ export class EntityView {
       if (!Object.hasOwn(slots, material.name)) continue;
       const id = this.equipment[slots[material.name as keyof typeof slots]];
       const def = id && ITEMS[id];
-      if (def?.material) material.color.setHex(UNDERLAY[def.material][def.tier === 2 ? 1 : 0]);
+      const surface = def?.material && UNDERLAY[def.material];
+      if (surface) material.color.setHex(surface.colors[def.tier === 2 ? 1 : 0]);
       else material.color.copy(color);
+      material.roughness = surface?.roughness ?? BODY_ROUGHNESS[material.name];
+      // 板甲之间露出来的是暗色衬层，金属甲片的抛光由装备模型本身提供。
+      material.metalness = surface?.metalness ?? 0;
     }
   }
 
@@ -465,6 +487,7 @@ export class EntityView {
       this.weaponObject = item && this.weaponSocket ? createHeldWeapon(item, this.itemAssets) : null;
       if (item && this.weaponObject) {
         this.weaponObject.name = 'item_' + item;
+        this.reflections?.lightItem(this.weaponObject);
         this.weaponSocket?.add(this.weaponObject);
       }
     }
@@ -489,6 +512,7 @@ export class EntityView {
       // 源骨架保持 T 姿。抵消绑定方向，使装备在奔跑、挥击和倒地时都跟随对应关节。
       rest.getWorldQuaternion(mount.quaternion).invert();
       const mesh = piece.clone();
+      this.reflections?.lightItem(mesh);
       mesh.position.set(0, 0, 0);
       if (shield) {
         mesh.position.set(0.048, 0.046, 0.045);
@@ -503,15 +527,15 @@ export class EntityView {
     this.worn.set(slot, parts);
   }
 
-  /** 朝 (x, z) 攻击一次：空手出拳，拿着武器就挥过去。 */
-  attack(x: number, z: number): void {
-    if (this.dead) return;
+  /** 朝目标攻击一次，返回是否播出了需要等到接触帧的持械挥击。 */
+  attack(x: number, z: number): boolean {
+    if (this.dead) return false;
     const dx = x - this.root.position.x;
     const dz = z - this.root.position.z;
     if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
     const armed = this.weapon !== null && this.swings.length > 0;
     const moves = armed ? this.swings : this.punches;
-    if (moves.length === 0 || this.moving) return;
+    if (moves.length === 0 || this.moving) return false;
     this.punching = true;
     this.punch = moves[this.punchCount++ % moves.length];
     if (this.current === this.punch) this.punch.reset().play();
@@ -519,12 +543,19 @@ export class EntityView {
     if (armed) {
       this.punch.time = SWING_START;
       this.guardLeft = GUARD_SECONDS;
+      const kind = this.weaponKind;
+      if (this.weaponSocket && (kind === 'blade' || kind === 'axe')) {
+        this.trail ??= new WeaponTrail();
+        this.trail.start(this.root, kind);
+      }
     }
+    return armed;
   }
 
   /** 被打中时闪一下。 */
   flash(): void {
     this.flashLeft = FLASH_SECONDS;
+    for (const { material } of this.ownedMaterials) material.emissive.copy(FLASH_COLOR);
   }
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
@@ -547,7 +578,14 @@ export class EntityView {
       this.guardLeft -= dt;
       if (this.guardLeft <= 0) this.refreshAction();
     }
-    this.mixer?.update(dt);
+    const edge = this.trail && this.weapon ? this.itemAssets[this.weapon]?.held?.edge : undefined;
+    // 低帧率时在两帧之间也求几次挥击姿势，否则快速划过的弧线会被拉成直线。
+    const steps = this.punching && this.trail?.sampling && edge ? Math.max(1, Math.ceil(dt * 60)) : 1;
+    const step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      this.mixer?.update(step);
+      this.trail?.update(step, this.punching ? this.weaponSocket : null, edge);
+    }
   }
 
   dispose(): void {
@@ -558,6 +596,8 @@ export class EntityView {
   }
 
   private clearOutfit(): void {
+    this.trail?.dispose();
+    this.trail = null;
     this.worn.clear();
     this.bindPose = null;
     this.model?.removeFromParent();

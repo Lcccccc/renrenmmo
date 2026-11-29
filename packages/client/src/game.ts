@@ -39,6 +39,7 @@ import { CameraRig } from './camera';
 import { DropView } from './drops';
 import type { ItemAssets } from './drops';
 import { FloatingTexts, TargetRing } from './effects';
+import { HitSparks } from './meleeEffects';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import { ExpeditionView } from './expeditionView';
@@ -118,6 +119,7 @@ export class Game {
   private readonly marker = new MoveMarker();
   private readonly ring = new TargetRing();
   private readonly floating: FloatingTexts;
+  private readonly sparks: HitSparks;
   private readonly remotes = new Map<number, Remote>();
   /** 视野里掉在地上的物品。 */
   private readonly drops = new Map<number, DropView>();
@@ -169,11 +171,12 @@ export class Game {
     this.world = new WorldScene(map, landscape);
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
+    this.sparks = new HitSparks(this.world.scene);
 
     this.merchants = this.villages.map((village, index) => {
       const id = -1 - index;
       const at = merchantPosition(map.size, village.faction);
-      const view = new EntityView({ id, kind: 'npc', name: MERCHANT_NAME, hp: 1, maxHp: 1 }, false, assets, itemAssets);
+      const view = new EntityView({ id, kind: 'npc', name: MERCHANT_NAME, hp: 1, maxHp: 1 }, false, assets, itemAssets, this.world.reflections);
       view.place(at.x, at.z);
       view.turnTo(village.x, village.z);
       this.world.scene.add(view.root);
@@ -341,6 +344,8 @@ export class Game {
     for (const drop of this.drops.values()) drop.dispose();
     for (const merchant of this.merchants) merchant.view.dispose();
     this.selfView?.dispose();
+    this.sparks.dispose();
+    this.world.dispose();
     this.labels.domElement.remove();
     this.renderer.domElement.remove();
     this.renderer.dispose();
@@ -357,7 +362,7 @@ export class Game {
       this.local.place(info.x, info.z);
       if (!this.selfView) {
         this.selfFaction = info.appearance?.faction;
-        this.selfView = new EntityView(info, true, this.assets, this.itemAssets);
+        this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
         this.world.scene.add(this.selfView.root);
         this.hud.setPlayer(info.name, this.selfView.portrait);
         this.hud.setCharacter(info.name, info.appearance ?? defaultAppearance(this.selfView.portrait), this.assets, this.itemAssets);
@@ -379,7 +384,7 @@ export class Game {
     let remote = this.remotes.get(info.id);
     if (!remote) {
       remote = {
-        view: new EntityView(info, false, this.assets, this.itemAssets,
+        view: new EntityView(info, false, this.assets, this.itemAssets, this.world.reflections,
           Boolean(this.selfFaction && info.appearance && this.selfFaction !== info.appearance.faction)),
         buffer: new SnapshotBuffer(),
         kind: info.kind,
@@ -408,7 +413,7 @@ export class Game {
 
   private onDropEnter(info: DropInfo): void {
     if (this.drops.has(info.id)) return;
-    const drop = new DropView(info, this.itemAssets);
+    const drop = new DropView(info, this.itemAssets, this.world.reflections);
     this.drops.set(info.id, drop);
     this.world.scene.add(drop.root);
   }
@@ -455,10 +460,16 @@ export class Game {
     const target = this.viewOf(to);
     if (!target) return;
     const { x, z } = target.root.position;
-    attacker?.attack(x, z);
-    target.flash();
-    const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
-    this.floating.spawn(x, target.height + 0.3, z, `-${damage}`, className);
+    const swing = attacker?.attack(x, z) ?? false;
+    this.sparks.hit({
+      target: target.root, height: target.height, from: attacker?.root.position, kind: attacker?.weaponKind, swing,
+      onImpact: () => {
+        target.flash();
+        const at = target.root.position;
+        const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
+        this.floating.spawn(at.x, target.height + 0.3, at.z, `-${damage}`, className);
+      },
+    });
 
     const playerAttack = from === this.selfId || this.remotes.get(from)?.kind === 'player' ||
       this.remotes.get(to)?.kind === 'monster';
@@ -791,6 +802,7 @@ export class Game {
     this.marker.update(dt);
     this.ring.update(dt);
     this.floating.update(dt);
+    this.sparks.update(dt);
     this.rig.update(this.local.x, this.local.z, dt);
     this.world.followSun(this.local.x, this.local.z);
     this.world.update(this.rig.camera, now / 1000);

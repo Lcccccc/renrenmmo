@@ -3,15 +3,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { ITEMS } from '@mmo/shared';
 import type { DropInfo, ItemId } from '@mmo/shared';
+import type { WeaponEdge } from './meleeEffects';
+import type { WorldReflections } from './daylight';
 
 /** 一种物品掉在地上时的样子。 */
 interface ItemLook {
   /** 模型的放大倍数。原始模型是真实大小（一堆金币只有 20 厘米宽），从游戏的视角看太小。 */
   scale: number;
-  /**
-   * 乘在模型颜色上的红、绿、蓝倍数。模型的颜色是按带环境反射的渲染调的，
-   * 这里没有环境反射，原样画出来偏暗；金币还偏橙，多给一点绿色让它更像金子。
-   */
+  /** 原素材顶点色的校色倍数。材质的反光由金属度和粗糙度决定。 */
   tint: [number, number, number];
   /** 地上光晕的颜色；没有模型时，代替它的小方块也用这个颜色。 */
   color: number;
@@ -25,9 +24,9 @@ interface ItemLook {
 }
 
 const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
-  gold: { scale: 4, tint: [1.35, 2.1, 1], color: 0xffcf4a },
-  potion: { scale: 3, tint: [3.2, 3.2, 3.2], color: 0xff5a5a },
-  sword: { scale: 1.2, tint: [1.6, 2.2, 2.4], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
+  gold: { scale: 4, tint: [1.1, 1.65, 1], color: 0xffcf4a },
+  potion: { scale: 3, tint: [2.6, 2.6, 2.6], color: 0xff5a5a },
+  sword: { scale: 1.2, tint: [1.35, 1.9, 1.95], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
 };
 
 function itemLook(id: ItemId): ItemLook {
@@ -46,7 +45,7 @@ export interface ItemModel {
   /** 放大之后的高度。 */
   height: number;
   /** 只有武器有：拿在手里时的样子，握柄的中点在原点，剑身沿 Y 轴。 */
-  held?: THREE.Object3D;
+  held?: { object: THREE.Object3D; edge: WeaponEdge };
   source: THREE.Object3D;
 }
 
@@ -83,7 +82,16 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
       const held = source.clone();
       held.scale.setScalar(look.held.scale);
       held.position.y = -look.held.grip * look.held.scale;
-      model.held = new THREE.Group().add(held);
+      const object = new THREE.Group().add(held);
+      held.updateMatrix();
+      const ends = source.userData.cuttingEdge as [number[], number[]] | undefined;
+      const reach = box.setFromObject(object).max.y;
+      // 原素材的青铜剑沿 Y 轴，原创武器则由模型给出真实的刃根和刃尖（斧刃在柄的侧面）。
+      const edge = ends ? {
+        inner: new THREE.Vector3().fromArray(ends[0]).applyMatrix4(held.matrix),
+        tip: new THREE.Vector3().fromArray(ends[1]).applyMatrix4(held.matrix),
+      } : { inner: new THREE.Vector3(0, reach * 0.32, 0), tip: new THREE.Vector3(0, reach, 0) };
+      model.held = { object, edge };
     }
     return assets[id] = model;
   }).catch((err: unknown) => {
@@ -109,7 +117,7 @@ let heldFallbackGeometry: THREE.BoxGeometry | undefined;
  */
 export function createHeldWeapon(item: ItemId, assets: ItemAssets): THREE.Object3D {
   const held = assets[item]?.held;
-  if (held) return held.clone();
+  if (held) return held.object.clone();
   heldFallbackGeometry ??= new THREE.BoxGeometry(0.07, 0.95, 0.025).translate(0, 0.38, 0);
   const mesh = new THREE.Mesh(heldFallbackGeometry, fallbackMaterial(item));
   mesh.castShadow = true;
@@ -167,7 +175,11 @@ function glowMaterial(item: ItemId): THREE.MeshBasicMaterial {
 function fallbackMaterial(item: ItemId): THREE.MeshStandardMaterial {
   let material = fallbackMaterials.get(item);
   if (!material) {
-    material = new THREE.MeshStandardMaterial({ color: itemLook(item).color, roughness: 0.4 });
+    const def = ITEMS[item];
+    const metal = def.weapon || def.material === 'plate' || item === 'gold';
+    material = new THREE.MeshStandardMaterial({
+      color: itemLook(item).color, metalness: metal ? 0.8 : 0, roughness: metal ? 0.29 : def.usable ? 0.5 : 0.72,
+    });
     fallbackMaterials.set(item, material);
   }
   return material;
@@ -197,7 +209,7 @@ export class DropView {
   private age = 0;
   private disposed = false;
 
-  constructor(info: DropInfo, assets: ItemAssets) {
+  constructor(info: DropInfo, assets: ItemAssets, reflections: WorldReflections) {
     this.x = info.x;
     this.z = info.z;
     this.publicAt = info.publicAt;
@@ -219,10 +231,12 @@ export class DropView {
       void loadItemModel(assets, info.item).then(asset => {
         if (!asset || this.disposed) return;
         this.body.clear().add(asset.object.clone());
+        reflections.lightItem(this.body);
         this.height = asset.height + HOVER_HEIGHT;
         this.label.position.y = this.height + LABEL_GAP;
       });
     }
+    reflections.lightItem(this.body);
     this.body.rotation.y = this.phase;
     this.body.scale.setScalar(0.01);
 

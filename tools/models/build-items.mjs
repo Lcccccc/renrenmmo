@@ -10,10 +10,12 @@
 // 基础三件道具取自素材包，原创装备及行囊图集可单独重新生成。
 
 import { buildArmory } from './armory.mjs';
+import { finishBaseItem } from './finishes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeIO, PropertyType } from '@gltf-transform/core';
+import { KHRMeshQuantization } from '@gltf-transform/extensions';
 import { dedup, prune, quantize } from '@gltf-transform/functions';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -28,15 +30,15 @@ const MODEL_DIR = path.join(sourceDir, 'Fantasy Props MegaKit[Standard]/Exports/
 
 /** 文件名里的物品名要和 shared/items.ts 里的 ItemId 一致，客户端按 item_<物品名>.glb 加载。 */
 const ITEMS = [
-  { out: 'item_gold.glb', source: 'Coin_Pile.gltf', metallic: 0.6, roughness: 0.35 },
-  { out: 'item_potion.glb', source: 'Potion_2.gltf', metallic: 0, roughness: 0.3 },
+  { id: 'gold', source: 'Coin_Pile.gltf' },
+  { id: 'potion', source: 'Potion_2.gltf' },
   // 剑同时也是拿在手里的模型：剑身沿 Y 轴朝上，原点在握柄上。
-  { out: 'item_sword.glb', source: 'Sword_Bronze.gltf', metallic: 0.6, roughness: 0.4 },
+  { id: 'sword', source: 'Sword_Bronze.gltf' },
 ];
 
 const KEPT_ATTRIBUTES = new Set(['POSITION', 'NORMAL', 'COLOR_0']);
 
-const io = new NodeIO();
+const io = new NodeIO().registerExtensions([KHRMeshQuantization]);
 
 /**
  * 读入一个 .gltf 文件，但不读贴图。
@@ -68,12 +70,7 @@ async function buildItem(spec) {
   const meshes = root.listMeshes();
   if (meshes.length !== 1) throw new Error(`${spec.source} 里应该只有一个模型，实际有 ${meshes.length} 个`);
 
-  // 换成一个不带贴图的材质，颜色全靠顶点色。客户端加载后还会按物品再调一次亮度。
-  const material = doc
-    .createMaterial('Item')
-    .setMetallicFactor(spec.metallic)
-    .setRoughnessFactor(spec.roughness)
-    .setDoubleSided(true);
+  const material = doc.createMaterial('Item').setDoubleSided(true);
   let triangles = 0;
   for (const primitive of meshes[0].listPrimitives()) {
     if (!primitive.getAttribute('COLOR_0')) throw new Error(`${spec.source} 没有顶点色`);
@@ -83,6 +80,7 @@ async function buildItem(spec) {
     primitive.setMaterial(material);
     triangles += primitive.getIndices().getCount() / 3;
   }
+  await finishBaseItem(doc, spec.id, material);
   meshes[0].setName('Item');
   for (const node of root.listNodes()) {
     if (node.getMesh()) node.setName('Item');
@@ -101,8 +99,9 @@ async function buildItem(spec) {
 
   const bytes = await io.writeBinary(doc);
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, spec.out), bytes);
-  console.log(`${spec.out}  ${(bytes.byteLength / 1024).toFixed(1)} KB，${triangles} 个三角形`);
+  const file = 'item_' + spec.id + '.glb';
+  fs.writeFileSync(path.join(outDir, file), bytes);
+  console.log(`${file}  ${(bytes.byteLength / 1024).toFixed(1)} KB，${triangles} 个三角形`);
 }
 
 if (sourceDir !== '--armory') for (const spec of ITEMS) await buildItem(spec);

@@ -3,6 +3,7 @@ import { merchantPosition, SAFE_ZONE_RADIUS, villagePositions } from '@mmo/share
 import type { GameMap, Point } from '@mmo/shared';
 import { createLandscape } from './landscape';
 import type { LandscapeTextures } from './terrain';
+import { WorldReflections } from './daylight';
 
 const SKY_COLOR = 0xacbeb6;
 /** 雾从离镜头这么远的地方开始，到这么远时完全盖住。按宽屏下镜头的默认远近定的。 */
@@ -16,6 +17,7 @@ const MERCHANT_RUG_RADIUS = 1.3;
 /** 3D 场景：地面、障碍物、安全区边界、商人的地毯、光照和雾。 */
 export class WorldScene {
   readonly scene = new THREE.Scene();
+  readonly reflections = new WorldReflections();
   private readonly sun: THREE.DirectionalLight;
   private readonly landscape: ReturnType<typeof createLandscape>;
   private readonly fog = new THREE.Fog(SKY_COLOR, FOG_NEAR, FOG_FAR);
@@ -52,6 +54,10 @@ export class WorldScene {
 
   update(camera: THREE.Camera, seconds: number): void {
     this.landscape.update(camera, seconds);
+  }
+
+  dispose(): void {
+    this.reflections.dispose();
   }
 
   setReducedDetail(reduced: boolean): void {
