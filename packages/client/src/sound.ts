@@ -1,9 +1,9 @@
 import { carriedItems, ITEM_IDS, ITEMS } from '@mmo/shared';
 import type { Equipment, Inventory, ItemId } from '@mmo/shared';
+import type { GameSettings } from './settings';
 import { renderSound, SOUND_IDS } from './synth';
 import type { SoundId } from './synth';
 
-const MUTED_KEY = 'mmo25d.muted';
 const MASTER_VOLUME = 0.6;
 /** 离自己这么远的声音就听不到了。和画面拉到最远时看得到的范围差不多。 */
 export const HEARING_DISTANCE = 30;
@@ -101,24 +101,6 @@ export class SoundThrottle {
   }
 }
 
-function loadMuted(): boolean {
-  try {
-    return localStorage.getItem(MUTED_KEY) === '1';
-  } catch {
-    // 读不了 localStorage 时当作没有静音。
-    return false;
-  }
-}
-
-function saveMuted(muted: boolean): void {
-  try {
-    if (muted) localStorage.setItem(MUTED_KEY, '1');
-    else localStorage.removeItem(MUTED_KEY);
-  } catch {
-    // 隐私模式下可能不能写，这时只是刷新页面后又有声音了。
-  }
-}
-
 /**
  * 播放声效。
  *
@@ -132,12 +114,15 @@ export class SoundPlayer {
   private readonly buffers = new Map<SoundId, AudioBuffer>();
   private readonly playing = new Set<AudioBufferSourceNode>();
   private readonly throttle = new SoundThrottle();
-  private isMuted = loadMuted();
+  private isMuted: boolean;
+  private volume: number;
   private failed = false;
   /** 已经要求设备停下（静音、切到后台），之后还没有要求它恢复。 */
   private resting = false;
 
-  constructor() {
+  constructor(settings: Pick<GameSettings, 'muted' | 'volume'>) {
+    this.isMuted = settings.muted;
+    this.volume = settings.volume;
     // 一直听着，不是只听第一次：手机上来电话、切走再回来之后，音频会被系统停掉，要再点一下才能恢复。
     // 各个浏览器认哪些事件算“用户操作”不一样（有的认按下，有的要到抬起），所以都听。
     for (const type of ['pointerdown', 'pointerup', 'keydown', 'touchend'] as const) {
@@ -149,14 +134,13 @@ export class SoundPlayer {
     });
   }
 
-  get muted(): boolean {
-    return this.isMuted;
-  }
-
-  /** 开关声音。这个选择记在浏览器里，下次打开还是这样。 */
-  setMuted(muted: boolean): void {
+  setSettings({ muted, volume }: Pick<GameSettings, 'muted' | 'volume'>): void {
+    if (this.volume !== volume) {
+      this.volume = volume;
+      if (this.master) this.master.gain.value = MASTER_VOLUME * volume / 100;
+    }
+    if (this.isMuted === muted) return;
     this.isMuted = muted;
-    saveMuted(muted);
     if (muted) this.silence();
     else this.wake();
   }
@@ -198,7 +182,7 @@ export class SoundPlayer {
 
   /** 打开音频设备（第一次），或者把被停掉的设备恢复过来。只有在用户操作的时候调用才有用。 */
   private readonly wake = (): void => {
-    if (this.isMuted || this.failed || document.hidden) return;
+    if (this.isMuted || this.failed || document.hidden || navigator.userActivation?.hasBeenActive === false) return;
     if (!this.ctx) {
       try {
         this.open();
@@ -227,7 +211,7 @@ export class SoundPlayer {
     limiter.release.value = 0.15;
     limiter.connect(ctx.destination);
     const master = ctx.createGain();
-    master.gain.value = MASTER_VOLUME;
+    master.gain.value = MASTER_VOLUME * this.volume / 100;
     master.connect(limiter);
     this.ctx = ctx;
     this.master = master;

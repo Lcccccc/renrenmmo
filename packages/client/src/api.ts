@@ -17,7 +17,7 @@ export function login(username: string, password: string): Promise<AuthOutcome> 
 
 /** 让服务端的会话失效。失败也没关系，本地的令牌已经清掉了。 */
 export function logout(token: string): void {
-  fetch(`${API_PATH}/logout`, { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => {});
+  fetch(`${API_PATH}/logout`, { method: 'POST', keepalive: true, headers: { authorization: `Bearer ${token}` } }).catch(() => {});
 }
 
 async function postAuth(action: 'register' | 'login', body: AuthRequest): Promise<AuthOutcome> {
@@ -65,9 +65,10 @@ export function saveSession(session: AuthSuccess): void {
   }
 }
 
-export function clearSession(): void {
+export function clearSession(token: string): void {
   try {
-    localStorage.removeItem(SESSION_KEY);
+    // 同一浏览器的另一个标签页可能已经保存了新的登录。
+    if (loadSession()?.token === token) localStorage.removeItem(SESSION_KEY);
   } catch {
     // 同上。
   }

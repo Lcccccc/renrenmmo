@@ -54,12 +54,14 @@ export class WorldScene {
     this.landscape.update(camera, seconds);
   }
 
-  reduceDetail(): void {
-    this.landscape.reduceDetail();
+  setReducedDetail(reduced: boolean): void {
+    this.landscape.setReducedDetail(reduced);
     const shadow = this.sun.shadow;
+    const size = reduced ? 1024 : 2048;
+    if (shadow.mapSize.x === size) return;
     shadow.map?.dispose();
     shadow.map = null;
-    shadow.mapSize.set(1024, 1024);
+    shadow.mapSize.set(size, size);
   }
 
   /**

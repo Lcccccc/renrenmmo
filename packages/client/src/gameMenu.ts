@@ -1,0 +1,108 @@
+import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, PVP_DISCONNECT_MS, VILLAGE_NAMES } from '@mmo/shared';
+import type { Appearance } from '@mmo/shared';
+import { DEFAULT_SETTINGS } from './settings';
+import type { GameSettings, HudScale, QualityMode } from './settings';
+import { uiIcon } from './ui';
+
+export class GameMenu {
+  onClose?: () => void;
+  onLogout?: () => void;
+  onChange?: (change: Partial<GameSettings>) => void;
+  private readonly muted: HTMLInputElement;
+  private readonly volume: HTMLInputElement;
+  private readonly percent: HTMLOutputElement;
+  private readonly showStats: HTMLInputElement;
+  private readonly quality: NodeListOf<HTMLInputElement>;
+  private readonly scales: NodeListOf<HTMLInputElement>;
+
+  constructor(readonly element: HTMLDialogElement) {
+    element.querySelector('#menu-title')!.prepend(uiIcon('settings'));
+    const close = element.querySelector<HTMLButtonElement>('.panel-close')!;
+    close.append(uiIcon('close'));
+    close.onclick = () => this.onClose?.();
+    element.addEventListener('cancel', (ev) => {
+      ev.preventDefault();
+      this.onClose?.();
+    });
+    const account = this.button('#menu-account-tab');
+    const system = this.button('#menu-system-tab');
+    account.onclick = () => this.page('account');
+    system.onclick = () => this.page('system');
+    element.querySelector<HTMLElement>('.menu-tabs')!.onkeydown = (ev) => {
+      let next: HTMLButtonElement;
+      if (ev.key === 'Home') next = account;
+      else if (ev.key === 'End') next = system;
+      else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') next = ev.target === account ? system : account;
+      else return;
+      ev.preventDefault();
+      next.click();
+      next.focus();
+    };
+    this.button('#menu-switch').onclick = () => {
+      this.page('confirm');
+      this.button('#menu-cancel').focus();
+    };
+    this.button('#menu-cancel').onclick = () => {
+      this.page('account');
+      this.button('#menu-switch').focus();
+    };
+    this.button('#menu-logout').onclick = () => this.onLogout?.();
+    element.querySelector('#menu-pvp-note')!.textContent =
+      `PvP 交战后退出，角色最多仍会在场上停留 ${PVP_DISCONNECT_MS / 1000} 秒。`;
+
+    this.muted = element.querySelector('input[name="muted"]')!;
+    this.volume = element.querySelector('input[name="volume"]')!;
+    this.percent = element.querySelector('output')!;
+    this.showStats = element.querySelector('input[name="showStats"]')!;
+    this.quality = element.querySelectorAll('input[name="quality"]');
+    this.scales = element.querySelectorAll('input[name="hudScale"]');
+    this.muted.onchange = () => this.onChange?.({ muted: this.muted.checked });
+    this.volume.oninput = () => this.onChange?.({ volume: this.volume.valueAsNumber });
+    this.showStats.onchange = () => this.onChange?.({ showStats: this.showStats.checked });
+    for (const radio of this.quality) radio.onchange = () => this.onChange?.({ quality: radio.value as QualityMode });
+    for (const radio of this.scales) radio.onchange = () => this.onChange?.({ hudScale: Number(radio.value) as HudScale });
+    this.button('#menu-defaults').onclick = () => this.onChange?.(DEFAULT_SETTINGS);
+  }
+
+  setCharacter(name: string, { faction, body, hair }: Appearance): void {
+    this.element.querySelector('#menu-name')!.textContent = name;
+    this.element.querySelector<HTMLElement>('.unit-portrait')!.dataset.portrait = faction;
+    this.element.querySelector('#menu-faction')!.textContent = FACTION_NAMES[faction];
+    this.element.querySelector('#menu-village')!.textContent = VILLAGE_NAMES[faction];
+    this.element.querySelector('#menu-body')!.textContent = BODY_TYPE_NAMES[body];
+    const styles: Readonly<Record<string, string>> = AVATAR_HAIRSTYLES;
+    this.element.querySelector('#menu-hair')!.textContent = Object.hasOwn(styles, hair) ? styles[hair] : '旧版发型';
+  }
+
+  setSettings(settings: GameSettings): void {
+    this.muted.checked = settings.muted;
+    this.volume.valueAsNumber = settings.volume;
+    this.percent.value = settings.volume + '%';
+    this.volume.setAttribute('aria-valuetext', this.percent.value);
+    this.showStats.checked = settings.showStats;
+    for (const radio of this.quality) radio.checked = radio.value === settings.quality;
+    for (const radio of this.scales) radio.checked = Number(radio.value) === settings.hudScale;
+  }
+
+  show(): void {
+    this.page('account');
+    this.element.showModal();
+    this.button('#menu-account-tab').focus({ preventScroll: true });
+  }
+
+  private page(page: 'account' | 'system' | 'confirm'): void {
+    const id = 'menu-' + page;
+    for (const section of this.element.querySelectorAll('section')) section.hidden = section.id !== id;
+    this.element.querySelector<HTMLElement>('.menu-tabs')!.hidden = page === 'confirm';
+    for (const tab of this.element.querySelectorAll<HTMLButtonElement>('.menu-tabs button')) {
+      const selected = tab.getAttribute('aria-controls') === id;
+      tab.ariaSelected = String(selected);
+      tab.tabIndex = selected ? 0 : -1;
+    }
+    this.element.querySelector('.menu-pages')!.scrollTop = 0;
+  }
+
+  private button(selector: string): HTMLButtonElement {
+    return this.element.querySelector<HTMLButtonElement>(selector)!;
+  }
+}

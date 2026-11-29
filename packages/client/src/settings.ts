@@ -1,0 +1,59 @@
+export type QualityMode = 'auto' | 'low' | 'high';
+export type HudScale = 85 | 100 | 115;
+
+export interface GameSettings {
+  muted: boolean;
+  volume: number;
+  quality: QualityMode;
+  hudScale: HudScale;
+  showStats: boolean;
+}
+
+export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
+  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: true,
+};
+export const SETTINGS_KEY = 'mmo25d.settings';
+const settingNames = Object.keys(DEFAULT_SETTINGS) as (keyof GameSettings)[];
+
+function parseValue(raw: string | null): unknown {
+  if (raw === null) return undefined;
+  try { return JSON.parse(raw); }
+  catch { return undefined; }
+}
+
+export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
+  const settings = { ...DEFAULT_SETTINGS };
+  try {
+    const source = storage ?? localStorage;
+    settings.muted = source.getItem('mmo25d.muted') === '1';
+    const previous = parseValue(source.getItem(SETTINGS_KEY));
+    const saved: Record<string, unknown> = previous && typeof previous === 'object' ? { ...previous } : {};
+    for (const key of settingNames) {
+      const value = parseValue(source.getItem(SETTINGS_KEY + '.' + key));
+      if (value !== undefined) saved[key] = value;
+    }
+    if (typeof saved.muted === 'boolean') settings.muted = saved.muted;
+    if (typeof saved.volume === 'number' && Number.isFinite(saved.volume)) {
+      settings.volume = Math.min(100, Math.max(0, Math.round(saved.volume)));
+    }
+    if (saved.quality === 'auto' || saved.quality === 'low' || saved.quality === 'high') settings.quality = saved.quality;
+    if (saved.hudScale === 85 || saved.hudScale === 100 || saved.hudScale === 115) settings.hudScale = saved.hudScale;
+    if (typeof saved.showStats === 'boolean') settings.showStats = saved.showStats;
+  } catch {
+    // 浏览器禁用存储时，沿用已经读到的偏好。
+  }
+  return settings;
+}
+
+export function saveSettings(change: Partial<GameSettings>, storage?: Pick<Storage, 'setItem'>): void {
+  try {
+    const store = storage ?? localStorage;
+    // 每个选项单独写，两个标签页同时调节不同选项时也不会互相覆盖。
+    for (const key of settingNames) {
+      const value = change[key];
+      if (value !== undefined) store.setItem(SETTINGS_KEY + '.' + key, JSON.stringify(value));
+    }
+  } catch {
+    // 本次游戏继续使用内存里的设置。
+  }
+}

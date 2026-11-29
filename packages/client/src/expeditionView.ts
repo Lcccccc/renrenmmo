@@ -168,6 +168,7 @@ export class ExpeditionView {
   dispose(): void {
     this.hud.setQuestMarkers([]);
     this.hud.quest.hidden = true;
+    this.hud.quest.replaceChildren();
     this.group.removeFromParent();
     this.group.traverse((child) => {
       if (child instanceof CSS2DObject) child.element.remove();

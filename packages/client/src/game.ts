@@ -51,6 +51,7 @@ import type { Net } from './net';
 import { pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
 import { RenderQuality } from './renderQuality';
+import type { QualityMode } from './settings';
 import { WorldScene } from './scene';
 import { distanceVolume, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
@@ -156,6 +157,7 @@ export class Game {
     landscape: LandscapeTextures,
     private readonly selfId: number,
     seed: number,
+    qualityMode: QualityMode,
   ) {
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = generateMap(seed);
@@ -180,7 +182,8 @@ export class Game {
 
     // WebGL 不可用时这里会抛出异常，由调用方提示用户。
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.quality.setMode(qualityMode);
+    this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -199,7 +202,7 @@ export class Game {
       this.rig.camera,
       (x, z) => this.onMoveInput(x, z),
       (px, py) => this.onPick(px, py),
-      (factor) => this.rig.zoomBy(factor),
+      (factor) => { if (!this.hud.menuOpen) this.rig.zoomBy(factor); },
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -207,6 +210,10 @@ export class Game {
     this.hud.setMap(map);
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
+    this.hud.onMenuVisibility = (open) => {
+      this.input.enabled = !open && !this.selfDead;
+      if (open) this.headingToShop = null;
+    };
     this.hud.onEquip = (item, index) => {
       if (!this.selfDead) this.net.send({ t: 'equip', item, index });
     };
@@ -310,6 +317,7 @@ export class Game {
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
     this.input.enabled = false;
+    this.hud.onMenuVisibility = null;
     this.hud.onSort = null;
     this.hud.onUsePotion = null;
     this.hud.onEquip = null;
@@ -408,7 +416,7 @@ export class Game {
     if (dead !== this.selfDead) {
       this.selfDead = dead;
       this.selfView?.setDead(dead, respawnAt !== undefined);
-      this.input.enabled = !dead;
+      this.input.enabled = !dead && !this.hud.menuOpen;
       if (dead) {
         // 倒在服务器说的位置，放下手头的一切。
         this.local.place(x, z);
@@ -522,6 +530,7 @@ export class Game {
   }
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
+    if (this.hud.menuOpen) return;
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const target = ev.target;
@@ -713,6 +722,17 @@ export class Game {
     this.sound.play('step');
   }
 
+  setQuality(mode: QualityMode): void {
+    if (this.quality.setMode(mode)) this.applyQuality();
+  }
+
+  private applyQuality(): void {
+    const reduced = this.quality.lowDetail;
+    const dpr = window.devicePixelRatio;
+    this.renderer.setPixelRatio(reduced ? Math.min(dpr, 1.25) * 0.76 : Math.min(dpr, 2));
+    this.world.setReducedDetail(reduced);
+  }
+
   private readonly resize = (): void => {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
@@ -728,10 +748,7 @@ export class Game {
     const dt = Math.min(0.1, (now - this.lastFrameAt) / 1000);
     this.lastFrameAt = now;
 
-    if (this.quality.update(now, document.visibilityState === 'visible')) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25) * 0.76);
-      this.world.reduceDetail();
-    }
+    if (this.quality.update(now, document.visibilityState === 'visible')) this.applyQuality();
 
     this.input.update(now);
 

@@ -19,9 +19,12 @@ import { loadItemAssets } from './drops';
 import type { CharacterEditor } from './characterEditor';
 import { CharacterAssets } from './entities';
 import type { Game } from './game';
+import { GameMenu } from './gameMenu';
 import { Hud } from './hud';
 import { Net } from './net';
 import { SoundPlayer } from './sound';
+import { loadSettings, saveSettings, SETTINGS_KEY } from './settings';
+import type { GameSettings } from './settings';
 import { loadLandscapeTextures } from './terrain';
 
 type View = 'login' | 'resume' | 'creation' | 'ended';
@@ -39,15 +42,16 @@ const secondaryButton = document.getElementById('secondary-button') as HTMLButto
 const message = document.getElementById('overlay-message') as HTMLElement;
 const guide = document.getElementById('controls-guide') as HTMLElement;
 const creationRoot = document.getElementById('character-creation') as HTMLElement;
-const hud = new Hud(document.getElementById('hud') as HTMLElement, document.getElementById('banner') as HTMLElement);
+const menu = new GameMenu(document.querySelector<HTMLDialogElement>('#game-menu')!);
+const hud = new Hud(document.getElementById('hud') as HTMLElement, document.getElementById('banner') as HTMLElement, menu);
 const characters = new CharacterAssets();
+let settings = loadSettings();
 // 声音从登录页就准备着：浏览器要等用户点过、按过键才让出声，登录的那一下正好算数。
-const sound = new SoundPlayer();
-hud.setSoundOn(!sound.muted);
-hud.onToggleSound = () => {
-  sound.setMuted(!sound.muted);
-  hud.setSoundOn(!sound.muted);
-};
+const sound = new SoundPlayer(settings);
+hud.setSettings(settings);
+hud.onToggleSound = () => changeSettings({ muted: !settings.muted });
+menu.onChange = changeSettings;
+menu.onLogout = switchAccount;
 hud.onPanelSound = () => sound.play('click');
 
 let view: View = 'login';
@@ -55,7 +59,25 @@ let busy = false;
 let session: AuthSuccess | null = loadSession();
 let assetsPromise: ReturnType<typeof loadAssets> | null = null;
 let creator: CharacterEditor | null = null;
-let creationNet: Net | null = null;
+let connection: Net | null = null;
+let game: Game | null = null;
+
+function changeSettings(change: Partial<GameSettings>): void {
+  applySettings({ ...settings, ...change });
+  saveSettings(change);
+}
+
+function applySettings(next: GameSettings): void {
+  settings = next;
+  sound.setSettings(settings);
+  hud.setSettings(settings);
+  game?.setQuality(settings.quality);
+}
+
+window.addEventListener('storage', (event) => {
+  const key = event.key;
+  if (key === null || key === SETTINGS_KEY || key.startsWith(SETTINGS_KEY + '.')) applySettings(loadSettings());
+});
 
 /** 模型与场景材质一起加载，缺少一项时用对应的默认样式。 */
 async function loadAssets() {
@@ -73,10 +95,10 @@ form.addEventListener('submit', (ev) => {
   if (view === 'ended') location.reload();
   else if (view === 'resume') void enterWorld();
   else if (view === 'creation') {
-    if (!creator || !creationNet) return;
+    if (!creator || !connection) return;
     setBusy(true);
     message.textContent = '正在确认角色…';
-    creationNet.send({ t: 'chooseAppearance', appearance: creator.selection });
+    connection.send({ t: 'chooseAppearance', appearance: creator.selection });
   } else void authenticate('login');
 });
 
@@ -85,14 +107,7 @@ secondaryButton.addEventListener('click', () => {
   if (view === 'login') {
     void authenticate('register');
   } else if (view === 'resume' || view === 'creation') {
-    if (creationNet) {
-      creationNet.onClose = () => {};
-      creationNet.close();
-      creationNet = null;
-    }
-    if (session) logout(session.token);
-    forgetSession();
-    show('login');
+    switchAccount();
   }
 });
 
@@ -119,8 +134,22 @@ function setBusy(value: boolean): void {
 }
 
 function forgetSession(): void {
+  if (session) clearSession(session.token);
   session = null;
-  clearSession();
+}
+
+function switchAccount(): void {
+  const token = session?.token;
+  forgetSession();
+  const previous = connection;
+  connection = null;
+  previous?.close();
+  game?.stop();
+  game = null;
+  if (token) logout(token);
+  usernameInput.value = passwordInput.value = '';
+  show('login');
+  usernameInput.focus();
 }
 
 async function authenticate(action: 'login' | 'register'): Promise<void> {
@@ -158,17 +187,16 @@ function enterWorld(): void {
   setBusy(true);
   message.textContent = '正在连接服务器…';
   const net = new Net();
-  let game: Game | null = null;
+  connection = net;
   let webglFailed = false;
-  let closed = false;
   let loading = false;
   const buffered: ServerMsg[] = [];
 
   net.onMessage = (msg) => {
+    if (connection !== net) return;
     if (msg.t === 'createCharacter') {
-      creationNet = net;
       void import('./characterEditor').then(({ CharacterEditor }) => {
-        if (closed) return;
+        if (connection !== net) return;
         creator ??= new CharacterEditor(creationRoot, characters);
         show('creation');
         creator.open(session?.name ?? '冒险者');
@@ -188,19 +216,18 @@ function enterWorld(): void {
       else if (loading && msg.t !== 'snap' && msg.t !== 'hit' && msg.t !== 'heal') buffered.push(msg);
       return;
     }
-    creationNet = null;
     if (!creationRoot.hidden) creator?.close();
     loading = true;
     message.textContent = '正在加载场景…';
     assetsPromise ??= loadAssets();
     void assetsPromise.then((assets) => {
-      if (closed) return;
-      game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed);
+      if (connection !== net) return;
+      game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed, settings.quality);
       for (const entry of buffered) game.handleMessage(entry);
       buffered.length = 0;
       overlay.hidden = true;
     }).catch((err: unknown) => {
-      if (closed) return;
+      if (connection !== net) return;
       console.error(err);
       webglFailed = true;
       net.close();
@@ -209,19 +236,22 @@ function enterWorld(): void {
   };
 
   net.onClose = (code) => {
-    closed = true;
-    if (creationNet === net) creationNet = null;
-    if (webglFailed) return;
+    // 切换账号后旧连接可能才收到关闭事件，不能清掉新账号的会话或画面。
+    if (connection !== net) return;
+    connection = null;
+    const entered = game !== null;
     game?.stop();
+    game = null;
+    if (webglFailed) return;
     if (code === CLOSE_AUTH_FAILED) {
       forgetSession();
-      if (game) show('ended', '登录已失效，请重新进入后再登录。');
+      if (entered) show('ended', '登录已失效，请重新进入后再登录。');
       else show('login', '登录已过期，请重新登录。');
     } else if (code === CLOSE_REPLACED) {
       show('ended', '这个账号在别处进入了游戏，这里的连接已断开。');
     } else if (code === CLOSE_MAP_MISMATCH) {
       show('ended', '地图已更新，请刷新页面后进入游戏。');
-    } else if (game) {
+    } else if (entered) {
       show('ended', '和服务器的连接断开了。');
     } else if (code === CLOSE_SERVER_FULL) {
       show('resume', '服务器人数已满，请稍后再试。');

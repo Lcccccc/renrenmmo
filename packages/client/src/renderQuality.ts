@@ -1,3 +1,5 @@
+import type { QualityMode } from './settings';
+
 const WARMUP_MS = 1800;
 const WINDOW_MS = 1600;
 const SLOW_FRAME_MS = 38;
@@ -12,10 +14,25 @@ export class RenderQuality {
   private frames = 0;
   private slow = 0;
   private reduced = false;
+  private mode: QualityMode = 'auto';
+
+  get lowDetail(): boolean {
+    return this.reduced;
+  }
+
+  /** 切回自动时从完整画质重新采样。返回值表示是否需要重设渲染资源。 */
+  setMode(mode: QualityMode): boolean {
+    if (this.mode === mode) return false;
+    this.mode = mode;
+    this.last = -Infinity;
+    const previous = this.reduced;
+    this.reduced = mode === 'low';
+    return previous !== this.reduced;
+  }
 
   /** 只在需要重新分配缓冲区的一帧返回 true。刷新页面后会重新评估。 */
   update(now: number, visible: boolean): boolean {
-    if (this.reduced) return false;
+    if (this.mode !== 'auto' || this.reduced) return false;
     const gap = now - this.last;
     this.last = now;
     if (!visible || gap > SUSPENDED_MS) {

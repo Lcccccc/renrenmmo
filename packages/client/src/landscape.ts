@@ -49,9 +49,9 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures) {
       surface.time.value = seconds;
       scenery.update(camera);
     },
-    reduceDetail() {
-      surface.detail.value = 0;
-      scenery.reduceDetail();
+    setReducedDetail(reduced: boolean) {
+      surface.detail.value = reduced ? 0 : 1;
+      scenery.setReducedDetail(reduced);
     },
   };
 }

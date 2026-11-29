@@ -119,9 +119,9 @@ export class Scenery {
     this.parts.clear();
   }
 
-  reduceDetail(): void {
-    this.reduced = true;
-    for (const mesh of this.ornaments) mesh.visible = false;
+  setReducedDetail(reduced: boolean): void {
+    this.reduced = reduced;
+    for (const mesh of this.ornaments) mesh.visible = !reduced;
   }
 
   update(camera: THREE.Camera): void {

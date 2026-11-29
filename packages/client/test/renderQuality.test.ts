@@ -26,4 +26,21 @@ describe('RenderQuality', () => {
     expect(play(quality, 12900, 3200, 70)).toBe(0);
     expect(play(quality, 16100, 4900, 70)).toBe(1);
   });
+
+  it('可从自动降档恢复精细，固定档位不会被慢帧覆盖', () => {
+    const quality = new RenderQuality();
+    expect(play(quality, 0, 12000, 65)).toBe(1);
+    expect(quality.lowDetail).toBe(true);
+    expect(quality.setMode('high')).toBe(true);
+    expect(play(quality, 12000, 12000, 65)).toBe(0);
+    expect(quality.lowDetail).toBe(false);
+    expect(quality.setMode('low')).toBe(true);
+    expect(quality.lowDetail).toBe(true);
+    expect(quality.setMode('auto')).toBe(true);
+    expect(quality.lowDetail).toBe(false);
+    expect(play(quality, 24000, 3000, 65)).toBe(0);
+    expect(play(quality, 27000, 9000, 65)).toBe(1);
+    expect(quality.setMode('auto')).toBe(false);
+    expect(quality.lowDetail).toBe(true);
+  });
 });

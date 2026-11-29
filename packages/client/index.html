@@ -9,6 +9,63 @@
     <div id="app"></div>
     <div id="hud" hidden></div>
     <div id="banner" hidden></div>
+    <dialog id="game-menu" class="game-panel game-menu" aria-labelledby="menu-title">
+      <header class="panel-header">
+        <h2 id="menu-title" class="panel-title">游戏菜单</h2>
+        <button type="button" class="panel-close" aria-label="关闭游戏菜单"></button>
+      </header>
+      <div class="menu-tabs" role="tablist" aria-label="菜单页面">
+        <button type="button" id="menu-account-tab" role="tab" aria-controls="menu-account" aria-selected="true">账号</button>
+        <button type="button" id="menu-system-tab" role="tab" aria-controls="menu-system" aria-selected="false" tabindex="-1">系统设置</button>
+      </div>
+      <div class="menu-pages">
+        <section id="menu-account" role="tabpanel" aria-labelledby="menu-account-tab">
+          <div class="menu-identity">
+            <span class="unit-portrait" aria-hidden="true"></span>
+            <div><span class="menu-caption">账号名</span><strong id="menu-name"></strong></div>
+          </div>
+          <dl class="menu-profile">
+            <div><dt>阵营</dt><dd id="menu-faction"></dd></div>
+            <div><dt>出生村</dt><dd id="menu-village"></dd></div>
+            <div><dt>体型</dt><dd id="menu-body"></dd></div>
+            <div><dt>发型</dt><dd id="menu-hair"></dd></div>
+          </dl>
+          <footer class="menu-footer"><button type="button" id="menu-switch" class="menu-action">退出并切换账号</button></footer>
+        </section>
+        <section id="menu-system" role="tabpanel" aria-labelledby="menu-system-tab" hidden>
+          <div class="menu-pref">
+            <label class="menu-toggle">静音<input type="checkbox" name="muted" /></label>
+            <div class="menu-volume">
+              <label for="menu-volume">总音量</label>
+              <input id="menu-volume" type="range" name="volume" min="0" max="100" step="1" />
+              <output for="menu-volume"></output>
+            </div>
+          </div>
+          <div class="menu-pref">
+            <fieldset><legend>场景画质</legend><div class="menu-segments">
+              <label><input type="radio" name="quality" value="auto" />自动</label>
+              <label><input type="radio" name="quality" value="low" />流畅</label>
+              <label><input type="radio" name="quality" value="high" />精细</label>
+            </div></fieldset>
+            <fieldset><legend>HUD 大小</legend><div class="menu-segments">
+              <label><input type="radio" name="hudScale" value="85" />85%</label>
+              <label><input type="radio" name="hudScale" value="100" />100%</label>
+              <label><input type="radio" name="hudScale" value="115" />115%</label>
+            </div></fieldset>
+            <label class="menu-toggle">显示性能信息<input type="checkbox" name="showStats" /></label>
+          </div>
+          <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
+        </section>
+        <section id="menu-confirm" aria-labelledby="menu-confirm-title" hidden>
+          <h3 id="menu-confirm-title">退出并切换账号？</h3>
+          <p id="menu-pvp-note"></p>
+          <footer class="menu-footer">
+            <button type="button" id="menu-cancel" class="menu-action">取消</button>
+            <button type="button" id="menu-logout" class="menu-action">确认退出</button>
+          </footer>
+        </section>
+      </div>
+    </dialog>
     <div id="overlay">
       <div class="login-shell">
         <header class="auth-brand">

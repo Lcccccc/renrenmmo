@@ -1,7 +1,7 @@
 import { ITEMS, ITEM_IDS } from '@mmo/shared';
 import type { ItemId } from '@mmo/shared';
 
-type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull';
+type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings';
 
 export type PlayerPortrait = 'male' | 'female';
 

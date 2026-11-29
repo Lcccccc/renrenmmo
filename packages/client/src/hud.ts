@@ -3,6 +3,8 @@ import type { Appearance, Bag, Equipment, EquipSlot, GameMap, ItemId } from '@mm
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
+import type { GameMenu } from './gameMenu';
+import type { GameSettings } from './settings';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
 import { ShopPanel } from './shop';
@@ -75,6 +77,7 @@ export class Hud {
   onSell: ((item: ItemId, count: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
   onPanelSound: (() => void) | null = null;
+  onMenuVisibility: ((open: boolean) => void) | null = null;
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
   private readonly minimap = new Minimap();
@@ -95,6 +98,8 @@ export class Hud {
   private readonly potionCount = uiText('hud-potion-count', '0');
   private readonly potionSeconds = uiText('hud-potion-seconds', '');
   private readonly bagButton = document.createElement('button');
+  private readonly menuButton = document.createElement('button');
+  private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
   private readonly bannerText = uiText('banner-text', '');
@@ -110,6 +115,7 @@ export class Hud {
   constructor(
     private readonly el: HTMLElement,
     private readonly banner: HTMLElement,
+    private readonly menu: GameMenu,
   ) {
     const gold = document.createElement('div');
     gold.className = 'hud-gold';
@@ -158,6 +164,15 @@ export class Hud {
     this.bagButton.append(uiIcon('bag'), keyHint('B'), uiText('hud-action-label', '背包'));
     this.bagButton.addEventListener('click', () => this.toggleBag());
 
+    this.menuButton.type = 'button';
+    this.menuButton.className = 'hud-button hud-menu';
+    this.menuButton.title = '打开游戏菜单';
+    this.menuButton.setAttribute('aria-haspopup', 'dialog');
+    this.menuButton.setAttribute('aria-controls', this.menu.element.id);
+    this.menuButton.append(uiIcon('settings'), uiText('hud-action-label', '菜单'));
+    this.menuButton.onclick = () => this.openMenu();
+    this.menu.onClose = () => this.closeMenu();
+
     this.soundButton.type = 'button';
     this.soundButton.className = 'hud-button hud-sound';
     this.soundButton.setAttribute('aria-keyshortcuts', 'M');
@@ -169,10 +184,10 @@ export class Hud {
     );
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
-    actions.append(this.potionButton, this.bagButton, this.soundButton);
+    actions.append(this.potionButton, this.bagButton, this.menuButton, this.soundButton);
     dock.append(weapon, actions);
 
-    const status = document.createElement('div');
+    const status = this.status;
     status.className = 'hud-status';
     const statLabels = ['延迟', '视野', '坐标', '纠正', 'FPS'];
     for (const [index, label] of statLabels.entries()) {
@@ -211,7 +226,9 @@ export class Hud {
 
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
   private syncPanels(): void {
-    this.el.classList.toggle('panel-open', this.bag.open || this.shop.open);
+    this.el.classList.toggle('panel-open', this.bag.open || this.shop.open || this.menuOpen);
+    this.menuButton.classList.toggle('open', this.menuOpen);
+    this.menuButton.setAttribute('aria-expanded', String(this.menuOpen));
     this.bagButton.classList.toggle('open', this.bag.open);
     this.bagButton.classList.toggle('notice', this.hasIdleWeapon && !this.bag.open);
     this.bagButton.setAttribute('aria-expanded', String(this.bag.open));
@@ -262,6 +279,7 @@ export class Hud {
 
   setCharacter(name: string, appearance: Appearance, assets: CharacterAssets, items: ItemAssets): void {
     this.bag.setCharacter(name, appearance, assets, items);
+    this.menu.setCharacter(name, appearance);
   }
 
   setInventory(bag: Bag, gear: Equipment): void {
@@ -283,6 +301,7 @@ export class Hud {
   }
 
   toggleBag(): void {
+    if (this.menuOpen) return;
     if (this.bag.open) {
       this.closeBag();
       return;
@@ -307,7 +326,7 @@ export class Hud {
   }
 
   openShop(): void {
-    if (this.shop.open) return;
+    if (this.shop.open || this.menuOpen) return;
     this.shop.show();
     this.syncPanels();
     this.shop.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -321,7 +340,33 @@ export class Hud {
     this.onPanelSound?.();
   }
 
+  get menuOpen(): boolean {
+    return this.menu.element.open;
+  }
+
+  private openMenu(): void {
+    if (this.menuOpen) return;
+    if (this.bag.open) this.bag.hide();
+    if (this.shop.open) this.shop.hide();
+    this.menu.show();
+    this.syncPanels();
+    this.onMenuVisibility?.(true);
+    this.onPanelSound?.();
+  }
+
+  private closeMenu(): void {
+    this.menu.element.close();
+    this.syncPanels();
+    this.onMenuVisibility?.(false);
+    this.menuButton.focus({ preventScroll: true });
+    this.onPanelSound?.();
+  }
+
   closePanels(): void {
+    if (this.menuOpen) {
+      this.closeMenu();
+      return;
+    }
     if (!this.bag.open && !this.shop.open) return;
     const hadFocus = this.bag.element.contains(document.activeElement) || this.shop.element.contains(document.activeElement);
     this.bag.hide();
@@ -335,7 +380,14 @@ export class Hud {
     this.onToggleSound?.();
   }
 
-  setSoundOn(on: boolean): void {
+  setSettings(settings: GameSettings): void {
+    this.menu.setSettings(settings);
+    this.status.hidden = !settings.showStats;
+    this.el.style.setProperty('--hud-scale', String(settings.hudScale / 100));
+    this.setSoundOn(!settings.muted);
+  }
+
+  private setSoundOn(on: boolean): void {
     this.soundLabel.textContent = on ? '音效' : '静音';
     this.soundButton.classList.toggle('off', !on);
     this.soundButton.title = on ? '关掉声音（M 键）' : '打开声音（M 键）';

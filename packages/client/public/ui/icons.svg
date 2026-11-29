@@ -1,4 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="settings" viewBox="0 0 32 32">
+    <path fill="currentColor" fill-rule="evenodd" stroke="#493c29" stroke-linejoin="round"
+      d="M13 2h6l.8 4 2 .9 3.4-2.1 4 4-2.1 3.4.9 2 3 .8v4l-3 .8-.9 2 2.1 3.4-4 4-3.4-2.1-2 .9-.8 3h-6l-.8-3-2-.9-3.4 2.1-4-4 2.1-3.4-.9-2-3-.8v-4l3-.8.9-2-2.1-3.4 4-4 3.4 2.1 2-.9z M22 16a6 6 0 1 0-12 0 6 6 0 0 0 12 0z"/>
+    <circle cx="16" cy="16" r="8" fill="none" stroke="#f7dfa4" stroke-width="1.2"/>
+  </symbol>
   <symbol id="crest" viewBox="0 0 64 64">
     <linearGradient id="crest-metal" x2="0" y2="1">
       <stop stop-color="#fff1ad"/><stop offset=".5" stop-color="#b88d47"/><stop offset="1" stop-color="#745024"/>
