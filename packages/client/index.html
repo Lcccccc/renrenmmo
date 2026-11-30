@@ -17,6 +17,7 @@
       <div class="menu-tabs" role="tablist" aria-label="菜单页面">
         <button type="button" id="menu-account-tab" role="tab" aria-controls="menu-account" aria-selected="true">账号</button>
         <button type="button" id="menu-system-tab" role="tab" aria-controls="menu-system" aria-selected="false" tabindex="-1">系统设置</button>
+        <button type="button" id="menu-about-tab" role="tab" aria-controls="menu-about" aria-selected="false" tabindex="-1">关于</button>
       </div>
       <div class="menu-pages">
         <section id="menu-account" role="tabpanel" aria-labelledby="menu-account-tab">
@@ -65,6 +66,18 @@
             <label class="menu-toggle">显示性能信息<input type="checkbox" name="showStats" /></label>
           </div>
           <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
+        </section>
+        <section id="menu-about" role="tabpanel" aria-labelledby="menu-about-tab" hidden>
+          <div class="menu-about-card">
+            <h3>人人大陆</h3>
+            <p>开源斜俯视角 3D 网页 MMO</p>
+          </div>
+          <dl class="menu-about-links">
+            <div><dt>发起与维护</dt><dd><a href="https://renrencodex.com" target="_blank" rel="noopener noreferrer">人人Codex</a></dd></div>
+            <div><dt>开源许可</dt><dd><a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer">Apache-2.0</a></dd></div>
+            <div><dt>项目源码</dt><dd><a href="https://github.com/renrencodex/renrenmmo" target="_blank" rel="noopener noreferrer">GitHub</a></dd></div>
+          </dl>
+          <p class="menu-about-note">允许使用、修改、分发和商业使用。重新发行时须保留许可证与署名声明。</p>
         </section>
         <section id="menu-confirm" aria-labelledby="menu-confirm-title" hidden>
           <h3 id="menu-confirm-title">退出并切换账号？</h3>

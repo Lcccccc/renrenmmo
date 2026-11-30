@@ -1,0 +1,23 @@
+# 第三方内容与许可证
+
+仓库根目录的 Apache License 2.0 适用于本项目原创代码、原创界面素材、合成声效实现，以及由原创生成脚本直接生成的装备模型。以下第三方内容继续适用各自的授权。
+
+## Quaternius 素材
+
+人物、发型、动画以及金币、药水和青铜剑模型来自 Quaternius，并依据 CC0 1.0 Universal 提供：
+
+- [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html)
+- [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
+- [Fantasy Props MegaKit](https://quaternius.com/packs/fantasypropsmegakit.html)
+
+本仓库包含经过压缩、拆分或格式转换的派生文件。CC0 允许复制、修改、分发和商业使用，使用者仍可直接依据 CC0 使用这些第三方素材。
+
+## 登录背景
+
+登录背景使用 Thomas Cole 于 1837 年创作的 *The Departure*。美国国家美术馆将该作品标记为公有领域。
+
+作品页面：<https://www.nga.gov/artworks/166439-departure>
+
+## 软件依赖
+
+项目依赖列在各 `package.json` 和 `pnpm-lock.yaml` 中。依赖包适用其各自许可证，安装后的许可证文本由包管理器保留在对应软件包中。

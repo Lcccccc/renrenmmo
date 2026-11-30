@@ -2,6 +2,12 @@
   "name": "mmo-3d",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
+  "homepage": "https://renrencodex.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/renrencodex/renrenmmo.git"
+  },
   "type": "module",
   "packageManager": "pnpm@10.6.5",
   "engines": {

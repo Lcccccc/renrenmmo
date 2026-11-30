@@ -6,6 +6,7 @@ import type { GameSettings, HudScale, QualityMode } from './settings';
 import { factionCrest, uiIcon } from './ui';
 
 const CAMERA_STEP = 5;
+type MenuPage = 'account' | 'system' | 'about' | 'confirm';
 
 export class GameMenu {
   camera: Pick<CameraRig, 'rotateBy' | 'resetAngles'> | null = null;
@@ -28,19 +29,23 @@ export class GameMenu {
       ev.preventDefault();
       this.onClose?.();
     });
-    const account = this.button('#menu-account-tab');
-    const system = this.button('#menu-system-tab');
-    account.onclick = () => this.page('account');
-    system.onclick = () => this.page('system');
+    const tabs = [...element.querySelectorAll<HTMLButtonElement>('.menu-tabs button')];
+    for (const tab of tabs) {
+      const page = tab.getAttribute('aria-controls')!.slice('menu-'.length) as MenuPage;
+      tab.onclick = () => this.page(page);
+    }
     element.querySelector<HTMLElement>('.menu-tabs')!.onkeydown = (ev) => {
-      let next: HTMLButtonElement;
-      if (ev.key === 'Home') next = account;
-      else if (ev.key === 'End') next = system;
-      else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') next = ev.target === account ? system : account;
+      const current = tabs.indexOf(ev.target as HTMLButtonElement);
+      if (current < 0) return;
+      let next: number;
+      if (ev.key === 'Home') next = 0;
+      else if (ev.key === 'End') next = tabs.length - 1;
+      else if (ev.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (ev.key === 'ArrowRight') next = (current + 1) % tabs.length;
       else return;
       ev.preventDefault();
-      next.click();
-      next.focus();
+      tabs[next].click();
+      tabs[next].focus();
     };
     this.button('#menu-switch').onclick = () => {
       this.page('confirm');
@@ -99,7 +104,7 @@ export class GameMenu {
     this.button('#menu-account-tab').focus({ preventScroll: true });
   }
 
-  private page(page: 'account' | 'system' | 'confirm'): void {
+  private page(page: MenuPage): void {
     const id = 'menu-' + page;
     for (const section of this.element.querySelectorAll('section')) section.hidden = section.id !== id;
     this.element.querySelector<HTMLElement>('.menu-tabs')!.hidden = page === 'confirm';

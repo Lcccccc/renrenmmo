@@ -1589,6 +1589,21 @@ button.bag-cell { cursor: pointer; }
 .menu-segments label { position: relative; display: grid; place-items: center; min-height: 32px; font-size: 13px; }
 .menu-segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .menu-segments label:has(:focus-visible) { outline: 2px solid #ffe8ab; outline-offset: 1px; }
+.menu-about-card {
+  padding: 17px 19px; border: 1px solid #766b4d; text-align: center;
+  background: radial-gradient(ellipse at center bottom, #425a46, transparent 75%), linear-gradient(125deg, #25392f, #1b2821);
+  box-shadow: inset 0 0 0 3px #151d174d;
+}
+.menu-about-card h3 { margin: 0; color: #f5dfac; font: 700 23px var(--font-display); }
+.menu-about-card p { margin: 5px 0 0; color: #bdb99e; font-size: 13px; }
+.menu-about-links { margin: 9px 0 0; border: 1px solid #59573f; background: #1a241e; }
+.menu-about-links > div { display: flex; align-items: center; min-height: 42px; padding: 0 13px; gap: 14px; }
+.menu-about-links > div + div { border-top: 1px solid #74694c66; }
+.menu-about-links dt { color: #bdb99e; font-size: 13px; }
+.menu-about-links dd { margin-left: auto; }
+.menu-about-links a { color: #f0d395; text-underline-offset: 3px; }
+.menu-about-links a:hover { color: #ffe8b5; }
+.menu-about-note { margin: 10px 4px 0; color: #cfc5aa; font-size: 13px; line-height: 1.6; }
 
 @media (min-width: 1121px) {
   /* 性能栏在居中动作栏左侧换行，给边框的装饰也留出位置。 */
@@ -1610,6 +1625,7 @@ button.bag-cell { cursor: pointer; }
   .game-menu .panel-close { min-width: 44px; }
   .menu-pref fieldset legend { height: 44px; }
   .menu-camera-actions { flex-basis: 232px; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
+  .menu-about-links > div { min-height: 44px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   #hud { --dock-max-width: 380px; }
