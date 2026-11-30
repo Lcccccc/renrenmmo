@@ -14,56 +14,113 @@ function message(id: number, dest: ChatDestination, from = '守望者', requestI
 }
 
 describe('本次连接的聊天记录和草稿', () => {
-  it('回显之前保留草稿，确认只清掉原频道原版本的草稿', () => {
+  it('发出即腾空输入框，回执前可连发两条，乱序和重复回执都保留下一份草稿', () => {
     const { s, sent } = setup();
-    s.show(); s.edit('附近草稿'); s.send(); s.send();
-    expect(sent).toHaveLength(1); expect(s.visible()).toEqual([]); expect(s.draft.text).toBe('附近草稿');
+    s.edit('东门集合'); expect(s.send()).toBe(true);
+    expect(s.draft.text).toBe(''); expect(s.messages).toEqual([]);
+    s.edit(s.draft.text + '马上到'); expect(s.send()).toBe(true);
+    expect(sent.map(m => [m.requestId, m.text])).toEqual([[1, '东门集合'], [2, '马上到']]);
+    s.edit('东门集合');
     s.select('world'); s.edit('世界草稿');
-    const echo = message(1, { channel: 'nearby' }, s.name, 1);
-    s.receive(echo); s.receive(echo);
+    s.receive(message(1, { channel: 'nearby' }, s.name, 2));
+    const first = message(2, { channel: 'nearby' }, s.name, 1);
+    s.receive(first); s.receive(first);
     expect(s.draft.text).toBe('世界草稿');
-    s.select('nearby'); expect(s.draft.text).toBe(''); expect(s.visible()).toHaveLength(1);
-    s.edit('已经发送'); s.send(); s.edit('修改后又改回'); s.edit('已经发送');
-    s.receive(message(2, { channel: 'nearby' }, s.name, 2));
-    expect(s.draft.text).toBe('已经发送');
+    s.select('nearby'); expect(s.draft.text).toBe('东门集合'); expect(s.messages).toHaveLength(2);
   });
 
-  it('失败草稿只出现在对应私聊，且不会发往公共频道', () => {
+  it('打字、改收件人和切频道都保留失败原文，显式重试仍发给原收件人', () => {
     const { s, sent } = setup();
     s.select('whisper', 'Ａｂ队友'); s.edit('  侦察结果  '); s.send();
-    expect(sent[0]).toMatchObject({ channel: 'whisper', to: 'Ab队友', text: '侦察结果' });
+    s.edit('刚写的补充');
     s.select('whisper', '另一个人'); s.edit('秘密');
+    s.select('world'); s.edit('公开草稿');
     s.receive({ t: 'chatError', reason: 'unavailable', requestId: 1 });
-    expect(s.draft).toEqual({ text: '秘密', error: '' });
-    s.select('nearby'); expect(s.draft.text).toBe('');
-    s.select('whisper', 'Ab队友');
-    expect(s.draft).toEqual({ text: '  侦察结果  ', error: '对方当前无法接收私聊' });
-    s.send(); s.receive({ t: 'chatError', reason: 'rateLimited', requestId: 2, retryMs: 1001 });
-    expect(s.draft.error).toContain('2 秒'); expect(s.draft.text).toContain('侦察结果');
-    expect(sent.every(m => m.channel === 'whisper')).toBe(true);
+    expect(s.failures.get(1)).toEqual({ request: sent[0], error: '对方当前无法接收私聊' });
+    expect(s.draft).toEqual({ text: '公开草稿', error: '' });
+    s.retry(1); s.retry(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual({ t: 'chatSend', requestId: 2, channel: 'whisper', to: 'Ab队友', text: '侦察结果' });
+    s.receive({ t: 'chatError', reason: 'unavailable', requestId: 1 });
+    expect(s.failures.size).toBe(0);
+    s.receive({ t: 'chatError', reason: 'rateLimited', requestId: 2, retryMs: 1001 });
+    expect(s.failures.get(2)?.error).toContain('2 秒');
+    s.retry(2); s.receive(message(1, { channel: 'whisper', to: 'Ab队友' }, s.name, 3));
+    expect(s.failures.size).toBe(0); expect(s.draft.text).toBe('公开草稿'); expect(s.channel).toBe('world');
+    s.select('whisper', 'Ab队友'); expect(s.draft.text).toBe('刚写的补充');
+    s.select('whisper', '另一个人'); expect(s.draft.text).toBe('秘密');
   });
 
-  it('分别限制两个公共频道，私聊共用上限、按人分组，打开最近未读对话', () => {
+  it('多条失败各自可放弃或重试，重试遇到断线时保留该条和当前草稿', () => {
+    let online = true;
+    const s = new ChatSession('守望者', () => online);
+    s.edit('附近集合'); s.send(); s.select('world'); s.edit('世界集合'); s.send(); s.edit('下一条');
+    for (const id of [2, 1, 1]) s.receive({ t: 'chatError', reason: 'rateLimited', retryMs: 2000, requestId: id });
+    expect([...s.failures.keys()]).toEqual([2, 1]);
+    s.dismissFailure(2); s.retry(2);
+    online = false; s.retry(1);
+    expect([...s.failures.keys()]).toEqual([1]);
+    expect(s.failures.get(1)?.error).toContain('连接已断开');
+    expect(s.failures.get(1)?.request.text).toBe('附近集合');
+    expect(s.draft.text).toBe('下一条');
+    online = true; s.retry(1); expect(s.failures.size).toBe(0);
+  });
+
+  it('待处理消息满时保留草稿和所有原文，重试仍有位置，确认后可继续发送', () => {
+    const { s, sent } = setup();
+    for (let i = 0; i < CHAT_HISTORY_LIMIT; i++) { s.edit('便条' + i); expect(s.send()).toBe(true); }
+    expect(s.outboxFull).toBe(true);
+    s.edit('下一条'); expect(s.send()).toBe(false); expect(s.draft.text).toBe('下一条');
+    s.receive({ t: 'chatError', reason: 'rateLimited', requestId: 1, retryMs: 1000 });
+    s.retry(1); expect(sent.at(-1)?.text).toBe('便条0');
+    s.receive(message(1, { channel: 'nearby' }, s.name, sent.at(-1)!.requestId));
+    expect(s.outboxFull).toBe(false); expect(s.send()).toBe(true); expect(sent.at(-1)?.text).toBe('下一条');
+  });
+
+  it('按服务器序号混排三个频道，切换发言目的地不会过滤、重复或重排记录', () => {
+    const { s } = setup();
+    const a = message(4, { channel: 'nearby' }, '斥候');
+    const b = message(6, { channel: 'whisper', to: s.name }, '队友');
+    const c = message(9, { channel: 'world' }, '访客');
+    s.receive(a); s.receive(b); s.receive(c); s.receive(c);
+    s.receive({ t: 'chatError', reason: 'unavailable', requestId: 99 });
+    for (const channel of ['whisper', 'world', 'nearby'] as const) {
+      s.select(channel); expect(s.messages).toEqual([a, b, c]);
+    }
+    expect(s.recipient).toBe('');
+  });
+
+  it('每频道独立保留最近 100 条，过期私聊从混排记录和未读中一并移除', () => {
     const { s } = setup();
     let id = 0;
-    for (const channel of ['nearby', 'world'] as const) {
-      for (let i = 0; i < CHAT_HISTORY_LIMIT + 4; i++) s.receive(message(++id, { channel }));
-      s.select(channel); expect(s.visible()).toHaveLength(CHAT_HISTORY_LIMIT);
-      expect(s.visible().at(-1)?.id).toBe(id);
+    for (let i = 0; i <= CHAT_HISTORY_LIMIT; i++) {
+      s.receive(message(++id, { channel: 'world' }));
+      s.receive(message(++id, { channel: 'nearby' }));
+      s.receive(message(++id, { channel: 'whisper', to: s.name }, '同行'));
     }
-    const incoming = { channel: 'whisper' as const, to: s.name };
-    for (let i = 0; i <= CHAT_HISTORY_LIMIT; i++) s.receive(message(++id, incoming, i % 2 ? '乙方' : '甲方'));
-    expect(s.unreadCount).toBe(CHAT_HISTORY_LIMIT);
-    s.show(); expect(s.recipient).toBe('甲方'); expect(s.unreadCount).toBe(50);
-    expect(s.visible()).toHaveLength(50); expect(s.contacts().get('乙方')?.unread).toBe(50);
-    s.receive(message(++id, incoming, '乙方'));
-    expect(s.recipient).toBe('甲方');
-    s.select('whisper', '乙方'); expect(s.unreadCount).toBe(0);
-    s.receive(message(++id, { channel: 'whisper', to: '甲方' }));
-    expect(s.unreadCount).toBe(0);
-    s.select('whisper', '甲方'); expect(s.visible().at(-1)?.id).toBe(id);
+    expect(s.messages.map(m => m.id)).toEqual(Array.from({ length: CHAT_HISTORY_LIMIT * 3 }, (_, i) => i + 4));
+    expect(s.unreadIds.size).toBe(CHAT_HISTORY_LIMIT);
+    expect(s.unreadIds.has(3)).toBe(false);
+    s.receive(message(++id, { channel: 'world' }));
+    expect(s.messages[0].id).toBe(5); expect(s.unreadIds.size).toBe(CHAT_HISTORY_LIMIT);
+    s.receive(message(++id, { channel: 'world' }));
+    expect(s.messages.slice(0, 3).map(m => m.id)).toEqual([5, 6, 8]);
+  });
+
+  it('翻看历史时到达的私聊留作未读，阅读单条消息才清除该条，来信不抢正在写的草稿', () => {
+    const { s } = setup();
+    s.select('world'); s.edit('准备集合');
+    const dest = { channel: 'whisper' as const, to: s.name };
+    s.receive(message(1, dest, '甲方')); s.receive(message(2, dest, '乙方')); s.receive(message(3, dest, '甲方'));
+    expect(s.channel).toBe('world'); expect(s.draft.text).toBe('准备集合');
+    s.select('whisper', '甲方'); expect(s.unreadIds.size).toBe(3);
+    s.markRead(3); s.markRead(3);
+    expect([...s.unreadIds]).toEqual([1, 2]); expect(s.contacts().get('甲方')?.unread).toBe(1);
+    s.markRead(2); s.receive(message(4, { channel: 'whisper', to: '乙方' }));
+    expect(s.contacts().get('乙方')?.unread).toBe(0); expect(s.recipient).toBe('甲方');
+    s.select('world'); expect(s.draft.text).toBe('准备集合');
     const fresh = setup().s;
-    expect([fresh.channel, fresh.unreadCount, fresh.contacts().size, fresh.visible().length, fresh.draft.text]).toEqual(['nearby', 0, 0, 0, '']);
+    expect([fresh.channel, fresh.unreadIds.size, fresh.contacts().size, fresh.messages.length, fresh.draft.text]).toEqual(['nearby', 0, 0, 0, '']);
   });
 
   it('校验失败与连接关闭时不进入等待回显状态', () => {
@@ -73,7 +130,8 @@ describe('本次连接的聊天记录和草稿', () => {
     s.select('nearby'); s.edit('🪓'.repeat(161)); s.send();
     expect(sent).toEqual([]); expect(s.draft.error).toContain('160');
     const ended = new ChatSession('勇士', () => false);
-    ended.edit('保留'); ended.send(); expect(ended.sending).toBe(false); expect(ended.draft.text).toBe('保留');
+    ended.edit('保留'); expect(ended.send()).toBe(false); expect(ended.draft.text).toBe('保留');
+    expect(ended.draft.error).toContain('连接已断开'); expect(ended.failures.size).toBe(0);
   });
 
   it('先写私聊正文再填名字时保留输入，改收件人时找回各自的草稿', () => {
@@ -94,8 +152,8 @@ describe('本次连接的聊天记录和草稿', () => {
     s.select('whisper', '甲队友'); s.edit('甲的便条');
     s.editRecipient('乙队友');
     expect(s.draft.text).toBe('甲的便条');
-    s.send();
-    expect(sent).toEqual([]); expect(s.sending).toBe(false);
+    expect(s.send()).toBe(false);
+    expect(sent).toEqual([]);
     expect([s.recipient, s.draft.text]).toEqual(['乙队友', '乙的旧草稿']);
     s.send();
     expect(sent).toEqual([{ t: 'chatSend', requestId: 1, channel: 'whisper', to: '乙队友', text: '乙的旧草稿' }]);
@@ -106,24 +164,24 @@ describe('本次连接的聊天记录和草稿', () => {
     const { s } = setup();
     for (const [i, name] of ['ΟΣ', 'ος'].entries()) s.receive(message(i + 1, { channel: 'whisper', to: s.name }, name));
     expect(s.contacts().size).toBe(2);
-    s.show(); expect(s.recipient).toBe('ος'); expect(s.unreadCount).toBe(1);
-    expect(s.visible().map(m => m.from)).toEqual(['ος']); s.edit('给小写角色');
+    expect(s.recipient).toBe(''); expect(s.unreadIds.size).toBe(2);
+    s.markRead(2); s.select('whisper', 'ος'); s.edit('给小写角色');
     s.select('whisper', 'ΟΣ');
-    expect(s.visible().map(m => m.from)).toEqual(['ΟΣ']); expect(s.draft.text).toBe('');
+    expect(s.contacts().get('ΟΣ')?.unread).toBe(1); expect(s.draft.text).toBe('');
     expect(new ChatSession('ΟΣ', () => true).isSelf('ος')).toBe(false);
   });
 
   it('只有成功回显才能关联手输写法，晚到的回显保留未发送的新内容', () => {
     const { s } = setup();
-    s.show(); s.select('whisper', 'FRIEND'); s.edit('出发'); s.send();
+    s.select('whisper', 'FRIEND'); s.edit('出发'); s.send();
     s.receive(message(1, { channel: 'whisper', to: s.name }, 'Friend'));
-    expect(s.visible()).toEqual([]); expect(s.unreadCount).toBe(1);
+    expect(s.messages).toHaveLength(1); expect(s.unreadIds.size).toBe(1);
     s.receive(message(2, { channel: 'whisper', to: 'Friend' }, s.name, 1));
-    expect(s.recipient).toBe('Friend'); expect(s.unreadCount).toBe(0);
-    s.select('whisper', 'FRIEND'); expect(s.visible()).toHaveLength(2);
+    expect(s.recipient).toBe('Friend'); expect(s.unreadIds.size).toBe(1);
+    s.select('whisper', 'FRIEND'); expect(s.messages).toHaveLength(2);
     s.edit('第二次'); s.send(); s.edit('下一条草稿');
     s.receive(message(3, { channel: 'whisper', to: 'Friend' }, s.name, 2));
     expect(s.recipient).toBe('FRIEND'); expect(s.draft.text).toBe('下一条草稿');
-    s.select('whisper', 'friend'); expect(s.visible()).toEqual([]); expect(s.draft.text).toBe('');
+    s.select('whisper', 'friend'); expect(s.messages).toHaveLength(3); expect(s.draft.text).toBe('');
   });
 });

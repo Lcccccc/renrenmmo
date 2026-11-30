@@ -1,166 +1,181 @@
 import { CHAT_NEARBY_RADIUS, CHAT_TEXT_LIMIT, FACTION_NAMES, isValidUsername } from '@mmo/shared';
 import type { ChatChannel, ChatError, ChatMessage, ChatSend, Faction } from '@mmo/shared';
+import { ChatLog } from './chatLog';
 import { ChatSession } from './chatSession';
-import { uiIcon } from './ui';
 
+const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊' };
 const scopes: Record<ChatChannel, string> = {
-  nearby: `周围 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家可见`,
-  world: '两个阵营的在线玩家都能看到',
-  whisper: '仅你和这位同阵营玩家可见',
+  nearby: `附近 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家`, world: '两个阵营的在线玩家', whisper: '指定的同阵营玩家',
 };
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export class ChatPanel {
-  readonly launcher = document.createElement('button');
+  readonly element = document.querySelector<HTMLElement>('#chat-panel')!;
   faction?: Faction;
-  onVisibility?: () => void;
-  private readonly badge = document.createElement('span');
-  private readonly element = document.querySelector<HTMLDialogElement>('#chat-panel')!;
-  private readonly tabs = this.element.querySelectorAll<HTMLButtonElement>('[data-channel]');
-  private readonly tabBadge = this.element.querySelector<HTMLElement>('.chat-unread')!;
-  private readonly scope = this.element.querySelector<HTMLElement>('.chat-scope')!;
   private readonly log = this.element.querySelector<HTMLOListElement>('.chat-log')!;
+  private readonly channel = this.element.querySelector<HTMLSelectElement>('.chat-channel')!;
   private readonly address = this.element.querySelector<HTMLElement>('.chat-address')!;
   private readonly recipient = this.element.querySelector<HTMLInputElement>('#chat-recipient')!;
-  private readonly contacts = this.element.querySelector<HTMLSelectElement>('select')!;
+  private readonly contacts = this.element.querySelector<HTMLSelectElement>('.chat-contacts')!;
   private readonly input = this.element.querySelector<HTMLInputElement>('#chat-text')!;
   private readonly button = this.element.querySelector<HTMLButtonElement>('.chat-send')!;
-  private readonly feedback = this.element.querySelector<HTMLElement>('[role="status"]')!;
-  private readonly count = this.element.querySelector<HTMLElement>('.chat-count')!;
+  private readonly feedback = this.element.querySelector<HTMLElement>('.chat-feedback')!;
+  private readonly failure = this.element.querySelector<HTMLElement>('.chat-failure')!;
+  private readonly failureReason = this.failure.querySelector<HTMLElement>('.chat-failure-reason')!;
+  private readonly failureOriginal = this.failure.querySelector<HTMLElement>('.chat-failure-original')!;
+  private readonly retry = this.failure.querySelector<HTMLButtonElement>('.chat-retry')!;
+  private readonly dismiss = this.failure.querySelector<HTMLButtonElement>('.chat-dismiss')!;
+  private readonly latest = this.element.querySelector<HTMLButtonElement>('.chat-latest')!;
+  private readonly unread = this.element.querySelector<HTMLButtonElement>('.chat-unread')!;
+  private readonly history = new ChatLog(this.log);
   private session: ChatSession | null = null;
+  private hudVisible = false;
   private composing = false;
+  private touchInput = false;
   private frame = 0;
-  private logKey = '';
   private contactOptions = '';
+  private focusViewport: { width: number; height: number } | null = null;
 
   constructor() {
-    this.launcher.type = 'button';
-    this.launcher.className = 'chat-launcher menu-action';
-    this.launcher.setAttribute('aria-haspopup', 'dialog');
-    this.launcher.setAttribute('aria-controls', this.element.id);
-    this.launcher.setAttribute('aria-expanded', 'false');
-    this.launcher.setAttribute('aria-keyshortcuts', 'Enter');
-    this.launcher.title = '打开聊天（Enter）';
-    this.launcher.hidden = true;
-    this.badge.className = 'chat-unread';
-    this.badge.hidden = true;
-    this.launcher.append(uiIcon('chat'), '聊天', this.badge);
-    this.element.querySelector('#chat-title')!.prepend(uiIcon('chat'));
-    this.launcher.onclick = () => this.show();
-    const close = this.element.querySelector<HTMLButtonElement>('.panel-close')!;
-    close.append(uiIcon('close'));
-    close.onclick = () => this.close();
-    this.element.oncancel = e => { e.preventDefault(); this.close(); };
-    for (const tab of this.tabs) tab.onclick = () => this.select(tab.dataset.channel as ChatChannel);
+    this.input.maxLength = CHAT_TEXT_LIMIT * 2;
+    this.channel.onchange = () => this.select(this.channel.value as ChatChannel);
     this.contacts.onchange = () => {
       if (this.contacts.value) this.select('whisper', this.contacts.value);
+      this.contacts.value = '';
     };
-    this.recipient.oninput = () => {
-      this.session?.editRecipient(this.recipient.value);
-      this.updateComposer();
+    this.recipient.oninput = () => { this.session?.editRecipient(this.recipient.value); this.updateComposer(); };
+    this.input.oninput = () => { this.session?.edit(this.input.value); this.updateComposer(); };
+    this.input.onfocus = () => { if (this.session?.confirmRecipient()) this.updateComposer(); };
+    this.element.onpointerdown = ev => {
+      this.touchInput = ev.pointerType === 'touch';
+      // 处理上一条失败消息时保留正在打字的焦点，触屏点发送也要保持键盘打开。
+      const editing = document.activeElement === this.input || document.activeElement === this.recipient;
+      if (editing && (ev.target === this.retry || ev.target === this.dismiss || (this.touchInput && ev.target === this.button))) ev.preventDefault();
     };
-    this.input.onfocus = () => this.confirmRecipient();
-    this.input.oninput = () => {
-      this.session?.edit(this.input.value);
-      this.updateComposer();
-    };
-    this.input.maxLength = CHAT_TEXT_LIMIT * 2;
+    this.element.addEventListener('focusin', () => {
+      this.focusViewport ??= { width: window.innerWidth, height: window.innerHeight };
+      this.layoutKeyboard();
+    });
+    this.element.addEventListener('focusout', () => queueMicrotask(this.layoutKeyboard));
     this.element.addEventListener('compositionstart', () => { this.composing = true; });
     this.element.addEventListener('compositionend', () => { this.composing = false; });
     this.element.onkeydown = ev => {
-      if (ev.isComposing || ev.keyCode === 229 || this.composing) {
-        ev.stopPropagation();
-        return;
-      }
+      if (ev.target === this.log && ev.key !== 'Escape') return;
+      ev.stopPropagation();
+      if (this.composing || ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === 'Escape') { ev.preventDefault(); this.blur(); return; }
       if (ev.key !== 'Enter' || (ev.target !== this.input && ev.target !== this.recipient)) return;
       ev.preventDefault();
-      ev.stopPropagation();
       if (ev.repeat) return;
       if (ev.target === this.recipient) {
-        this.confirmRecipient();
+        this.session?.confirmRecipient();
+        this.updateComposer();
         this.focusComposer();
       } else this.send();
     };
-    this.button.onclick = () => this.send();
-    this.log.onclick = ev => {
-      const reply = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-reply]') : null;
-      if (reply?.dataset.reply) this.select('whisper', reply.dataset.reply);
+    this.element.querySelector('form')!.onsubmit = ev => { ev.preventDefault(); if (!this.composing) this.send(); };
+    this.failure.onkeydown = ev => { if (ev.key === 'Enter' && ev.repeat) ev.preventDefault(); };
+    this.failure.onclick = ev => {
+      // 处理完会在原位显示下一条，双击只操作玩家刚读过的那一条。
+      if (ev.detail > 1) return;
+      const id = Number(this.failure.dataset.requestId);
+      if (ev.target === this.retry) this.session?.retry(id);
+      else if (ev.target === this.dismiss) this.session?.dismissFailure(id);
+      else return;
+      this.updateFailure();
+      this.updateComposer();
     };
+    this.log.onclick = ev => {
+      const name = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-reply]')?.dataset.reply : undefined;
+      if (name) this.select('whisper', name);
+    };
+    this.log.onscroll = () => {
+      if (this.element.hidden) return;
+      this.history.scrolled();
+      this.updateReading();
+    };
+    this.latest.onclick = () => { this.history.goToLatest(); this.updateReading(); };
+    this.unread.onclick = () => {
+      const id = this.session?.unreadIds.values().next().value;
+      if (id !== undefined) this.history.reveal(id);
+      this.updateReading();
+    };
+    new ResizeObserver(this.scheduleRender).observe(this.log);
+    document.addEventListener('visibilitychange', this.scheduleRender);
+    window.addEventListener('resize', this.layoutKeyboard);
+    window.visualViewport?.addEventListener('resize', this.layoutKeyboard);
+    window.visualViewport?.addEventListener('scroll', this.layoutKeyboard);
   }
-
-  get open(): boolean { return this.element.open; }
 
   start(name: string, transmit: (message: ChatSend) => boolean): void {
     this.reset();
     this.session = new ChatSession(name, transmit);
-    this.launcher.hidden = false;
+    this.setHudVisible(this.hudVisible);
   }
 
   reset(): void {
-    this.close();
+    this.blur();
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
     this.session = null;
     this.faction = undefined;
-    this.launcher.hidden = true;
-    this.updateBadge();
+    this.element.hidden = true;
+    this.composing = this.touchInput = false;
+    this.history.reset();
     this.contacts.replaceChildren();
-    this.contactOptions = '';
-    this.log.replaceChildren();
-    this.logKey = this.recipient.value = this.input.value = this.feedback.textContent = this.count.textContent = '';
+    this.contactOptions = this.recipient.value = this.input.value = this.feedback.textContent = '';
+    this.updateFailure();
+    this.unread.hidden = this.latest.hidden = true;
+  }
+
+  setHudVisible(visible: boolean): void {
+    this.hudVisible = visible;
+    const hidden = !visible || !this.session;
+    if (this.element.hidden === hidden) return;
+    if (hidden) this.blur();
+    this.element.hidden = hidden;
+    if (!hidden) this.scheduleRender();
   }
 
   receive(message: ChatMessage | ChatError): void {
-    if (!this.session) return;
-    this.session.receive(message);
-    this.updateBadge();
-    const affectsView = message.requestId !== undefined || (message.t === 'chatMessage' && message.channel === this.session.channel);
-    if (!this.open || this.frame || !affectsView) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      this.render();
-    });
+    this.session?.receive(message);
+    this.scheduleRender();
   }
 
-  show(): void {
-    if (!this.session || this.open || this.launcher.disabled || this.launcher.closest('[hidden]')) return;
-    this.session.show();
-    this.element.showModal();
-    this.launcher.setAttribute('aria-expanded', 'true');
-    this.onVisibility?.();
-    window.visualViewport?.addEventListener('resize', this.layout);
-    window.visualViewport?.addEventListener('scroll', this.layout);
-    this.layout();
-    this.render();
+  focusFromGame(): boolean {
+    if (this.element.hidden) return false;
+    this.touchInput = false;
     this.focusComposer();
+    return true;
   }
 
-  close(): void {
-    if (!this.open) return;
-    this.confirmRecipient();
-    if (this.session) this.session.open = false;
-    this.composing = false;
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
-    window.visualViewport?.removeEventListener('resize', this.layout);
-    window.visualViewport?.removeEventListener('scroll', this.layout);
-    this.element.close();
-    this.launcher.setAttribute('aria-expanded', 'false');
-    this.onVisibility?.();
-    this.launcher.focus({ preventScroll: true });
+  blur(): void {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && this.element.contains(el)) {
+      el.blur();
+      this.layoutKeyboard();
+    }
   }
 
-  private readonly layout = (): void => {
+  private readonly layoutKeyboard = (): void => {
+    const parent = this.element.parentElement;
+    if (!parent) return;
+    const editing = document.activeElement === this.input || document.activeElement === this.recipient;
+    if (!editing) this.focusViewport = null;
     const vp = window.visualViewport;
-    const height = vp?.height ?? window.innerHeight;
-    this.element.style.setProperty('--chat-launcher-bottom', Math.max(0, window.innerHeight - this.launcher.getBoundingClientRect().bottom) + 'px');
-    this.element.classList.toggle('chat-compact', height < 330);
-    this.element.style.setProperty('--chat-height', height + 'px');
-    this.element.style.setProperty('--chat-keyboard', Math.max(0, window.innerHeight - (vp ? vp.height + vp.offsetTop : window.innerHeight)) + 'px');
+    const inset = vp ? Math.max(0, window.innerHeight - vp.height - vp.offsetTop) : 0;
+    // 部分浏览器只缩小可视视口，另一些会连布局视口一起缩小。
+    const resized = this.focusViewport?.width === window.innerWidth && this.focusViewport.height - window.innerHeight > 80;
+    const keyboard = editing && this.touchInput && (inset > 80 || resized);
+    parent.classList.toggle('chat-keyboard', keyboard);
+    if (keyboard) parent.style.setProperty('--chat-keyboard-inset', inset + 'px');
+    else parent.style.removeProperty('--chat-keyboard-inset');
   };
 
   private select(channel: ChatChannel, to?: string): void {
     if (to === undefined) this.session?.confirmRecipient();
     this.session?.select(channel, to);
-    this.render();
+    this.updateComposer();
     this.focusComposer();
   }
 
@@ -168,97 +183,119 @@ export class ChatPanel {
     (this.session?.channel === 'whisper' && !isValidUsername(this.session.recipient) ? this.recipient : this.input).focus({ preventScroll: true });
   }
 
-  private confirmRecipient(): void {
-    if (this.session?.confirmRecipient()) this.render();
-  }
-
   private send(): void {
+    if (this.button.disabled) return;
     const choosing = this.session?.editingRecipient;
-    this.session?.send();
-    this.render();
-    if (choosing) this.focusComposer();
-  }
-
-  private updateBadge(): void {
-    const n = this.session?.unreadCount ?? 0;
-    const label = n ? `聊天，${n} 条未读私聊` : '聊天';
-    if (this.launcher.getAttribute('aria-label') === label) return;
-    this.launcher.setAttribute('aria-label', label);
-    for (const badge of [this.badge, this.tabBadge]) {
-      badge.hidden = !n;
-      badge.textContent = n ? String(n) : '';
-    }
+    const sent = this.session?.send();
+    this.updateComposer();
+    if (choosing || (sent && this.touchInput)) this.focusComposer();
+    else if (sent) this.blur();
   }
 
   private updateComposer(): void {
-    const session = this.session;
-    if (!session) return;
-    const { text, error } = session.draft;
-    if (this.input.value !== text) this.input.value = text;
-    this.count.textContent = `${Array.from(text).length}/${CHAT_TEXT_LIMIT}`;
-    this.feedback.textContent = session.editingRecipient ? '确认收件人后可查看该对话的草稿。' : error;
-    this.button.textContent = session.editingRecipient ? '确认收件人' : '发送';
-    this.button.disabled = session.sending && !session.editingRecipient;
+    const s = this.session;
+    if (!s) return;
+    if (this.channel.value !== s.channel) this.channel.value = s.channel;
+    this.channel.title = scopes[s.channel];
+    this.address.hidden = s.channel !== 'whisper';
+    if (!s.editingRecipient && !this.composing && this.recipient.value !== s.recipient) this.recipient.value = s.recipient;
+    if (!this.composing && this.input.value !== s.draft.text) this.input.value = s.draft.text;
+    let feedback = s.draft.error;
+    if (s.editingRecipient) feedback = '请先确认收件人';
+    else if (s.outboxFull) feedback = '待处理消息已满，请等待回执或处理失败的消息。';
+    if (this.feedback.textContent !== feedback) this.feedback.textContent = feedback;
+    this.button.textContent = s.editingRecipient ? '确认收件人' : '发送';
+    this.button.disabled = !s.editingRecipient && (!s.draft.text || s.outboxFull);
+    if (!this.address.hidden) this.updateContacts(s);
   }
 
-  private render(): void {
-    const session = this.session;
-    if (!session || !this.open) return;
-    for (const tab of this.tabs) tab.setAttribute('aria-pressed', String(tab.dataset.channel === session.channel));
-    this.updateBadge();
-    this.scope.textContent = scopes[session.channel];
-    this.log.dataset.empty = session.channel === 'whisper' && !session.recipient ? '输入角色名开始私聊' : '暂无消息';
-    this.address.hidden = session.channel !== 'whisper';
-    if (!this.address.hidden) {
-      if (!session.editingRecipient && !this.composing && this.recipient.value !== session.recipient) this.recipient.value = session.recipient;
-      const contacts = [...session.contacts().values()];
-      const signature = JSON.stringify(contacts);
-      if (signature !== this.contactOptions) {
-        this.contactOptions = signature;
-        this.contacts.hidden = !contacts.length;
-        const options = contacts.map(({ name, unread }) => new Option(unread ? `${name}（${unread}）` : name, name));
-        this.contacts.replaceChildren(new Option('最近私聊', ''), ...options);
-      }
-      this.contacts.value = '';
+  private updateFailure(): void {
+    const failures = this.session?.failures;
+    if (!failures?.size) {
+      if (this.failure.hidden) return;
+      this.failure.hidden = true;
+      delete this.failure.dataset.requestId;
+      this.failureReason.textContent = this.failureOriginal.textContent = '';
+      return;
     }
-    this.updateComposer();
-    const key = session.channel === 'whisper' ? 'whisper:' + session.conversation : session.channel;
-    const changed = key !== this.logKey;
-    if (changed) this.log.replaceChildren();
-    this.logKey = key;
-    const atBottom = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 6;
-    const messages = session.visible();
-    const first = messages[0]?.id ?? Infinity;
-    while (this.log.firstElementChild && Number(this.log.firstElementChild.getAttribute('data-id')) < first) this.log.firstElementChild.remove();
-    const last = Number(this.log.lastElementChild?.getAttribute('data-id') ?? 0);
-    for (const m of messages) if (m.id > last) this.log.append(this.row(m, session));
-    if (changed || atBottom) this.log.scrollTop = this.log.scrollHeight;
+    this.failure.hidden = false;
+    const first = failures.values().next().value!;
+    const { request, error } = first;
+    const reason = failures.size > 1 ? `${error}（共 ${failures.size} 条未发送）` : error;
+    const destination = request.channel === 'whisper' ? '私聊 → ' + request.to : labels[request.channel];
+    const original = `[${destination}] ${request.text}`;
+    this.failure.dataset.requestId = String(request.requestId);
+    if (this.failureReason.textContent !== reason) this.failureReason.textContent = reason;
+    if (this.failureOriginal.textContent !== original) {
+      this.failureOriginal.textContent = original;
+      this.failureOriginal.scrollTop = 0;
+    }
   }
 
-  private row(m: ChatMessage, session: ChatSession): HTMLLIElement {
+  private updateContacts(s: ChatSession): void {
+    const options = [...s.contacts().values()];
+    const signature = JSON.stringify(options);
+    if (signature === this.contactOptions) return;
+    this.contactOptions = signature;
+    this.contacts.hidden = options.length === 0;
+    this.contacts.replaceChildren(new Option('最近私聊', ''), ...options.map(({ name, unread }) =>
+      new Option(unread ? `${name}（${unread}）` : name, name)));
+  }
+
+  private readonly scheduleRender = (): void => {
+    if (this.frame || this.element.hidden || document.hidden) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      const session = this.session;
+      if (!session || this.element.hidden || document.hidden) return;
+      this.history.render(session.messages, m => this.row(m, session));
+      this.updateReading();
+      this.updateFailure();
+      this.updateComposer();
+    });
+  };
+
+  private updateReading(): void {
+    const s = this.session;
+    if (!s || this.element.hidden || document.hidden) return;
+    const count = s.unreadIds.size;
+    for (const id of s.unreadIds) {
+      if (this.history.isVisible(id)) s.markRead(id);
+    }
+    this.latest.hidden = this.history.following;
+    this.unread.hidden = !s.unreadIds.size;
+    if (!this.unread.hidden) this.unread.textContent = `${s.unreadIds.size} 条未读私聊`;
+    if (count !== s.unreadIds.size && !this.address.hidden) this.updateContacts(s);
+  }
+
+  private row(m: ChatMessage, s: ChatSession): HTMLLIElement {
     const li = document.createElement('li');
     li.dataset.id = String(m.id);
-    const time = document.createElement('time');
-    time.textContent = clock.format(m.time);
-    const ally = this.faction === m.faction && !session.isSelf(m.from);
-    const who = document.createElement(ally ? 'button' : 'strong');
-    who.className = 'chat-name';
-    who.dataset.faction = m.faction;
-    who.textContent = session.isSelf(m.from) ? '我' : m.from;
-    who.title = FACTION_NAMES[m.faction];
-    if (who instanceof HTMLButtonElement) {
-      who.type = 'button';
-      who.dataset.reply = m.from;
-      who.setAttribute('aria-label', '私聊 ' + m.from);
-    }
-    li.append(time);
+    li.dataset.channel = m.channel;
+    li.title = clock.format(m.time);
+    const tag = document.createElement('span');
+    tag.className = 'chat-tag';
+    tag.textContent = `[${labels[m.channel]}]`;
+    li.append(tag);
     if (m.channel === 'world') {
       const faction = document.createElement('span');
       faction.className = 'chat-faction';
-      faction.textContent = FACTION_NAMES[m.faction];
+      faction.textContent = `[${FACTION_NAMES[m.faction]}]`;
       li.append(faction);
     }
-    li.append(who, document.createTextNode('　' + m.text));
+    const outgoing = s.isSelf(m.from);
+    const name = m.channel === 'whisper' && outgoing ? m.to : m.from;
+    const reply = !s.isSelf(name) && this.faction === m.faction;
+    const who = document.createElement(reply ? 'button' : 'strong');
+    who.className = 'chat-name';
+    who.textContent = s.isSelf(name) ? '我' : name;
+    if (who instanceof HTMLButtonElement) {
+      who.type = 'button'; who.dataset.reply = name; who.setAttribute('aria-label', '私聊 ' + name);
+    }
+    if (m.channel === 'whisper' && outgoing) li.append('我 → ');
+    li.append(who);
+    if (m.channel === 'whisper' && !outgoing) li.append(' → 我');
+    li.append('　' + m.text);
     return li;
   }
 }

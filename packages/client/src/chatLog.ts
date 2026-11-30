@@ -1,0 +1,71 @@
+import type { ChatMessage } from '@mmo/shared';
+
+/** 只增删发生变化的消息行，保留滚动中的阅读位置和可点击的角色名。 */
+export class ChatLog {
+  private readonly rows = new Map<number, HTMLLIElement>();
+  following = true;
+
+  constructor(private readonly list: HTMLOListElement) {}
+
+  reset(): void {
+    this.following = true;
+    this.rows.clear();
+    this.list.replaceChildren();
+  }
+
+  scrolled(): void {
+    if (this.list.clientHeight) {
+      this.following = this.list.scrollHeight - this.list.clientHeight - this.list.scrollTop <= 2;
+    }
+  }
+
+  goToLatest(): void {
+    this.following = true;
+    this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  reveal(id: number): void {
+    const row = this.rows.get(id);
+    if (row) {
+      this.list.scrollTop = row.offsetTop;
+      this.scrolled();
+    }
+  }
+
+  isVisible(id: number): boolean {
+    const row = this.rows.get(id);
+    const height = this.list.clientHeight;
+    if (!row || !height) return false;
+    const top = this.list.scrollTop;
+    const visible = Math.min(row.offsetTop + row.offsetHeight, top + height) - Math.max(row.offsetTop, top);
+    // 边缘露出几个像素还读不到正文，跨多行的长消息则允许分屏阅读。
+    return visible >= Math.min(row.offsetHeight, height / 2) - 1;
+  }
+
+  render(messages: readonly ChatMessage[], makeRow: (message: ChatMessage) => HTMLLIElement): void {
+    const retained = new Set(messages.map(m => m.id));
+    let anchor: HTMLLIElement | undefined;
+    let offset = 0;
+    if (!this.following) {
+      // 过期行可能夹在别的频道里。记下第一条仍保留的可见消息和行内偏移，再更新 DOM。
+      for (const [id, row] of this.rows) {
+        if (retained.has(id) && row.offsetTop + row.offsetHeight > this.list.scrollTop) {
+          anchor = row;
+          offset = row.offsetTop - this.list.scrollTop;
+          break;
+        }
+      }
+    }
+    for (const [id, row] of this.rows) {
+      if (!retained.has(id)) { row.remove(); this.rows.delete(id); }
+    }
+    for (const message of messages) {
+      if (this.rows.has(message.id)) continue;
+      const row = makeRow(message);
+      this.rows.set(message.id, row);
+      this.list.append(row);
+    }
+    if (this.following) this.goToLatest();
+    else if (anchor) this.list.scrollTop = anchor.offsetTop - offset;
+  }
+}

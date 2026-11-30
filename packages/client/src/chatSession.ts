@@ -1,30 +1,38 @@
 import { CHAT_HISTORY_LIMIT, CHAT_TEXT_LIMIT, isValidUsername, normalizeUsername, readChatText } from '@mmo/shared';
-import type { ChatChannel, ChatError, ChatMessage, ChatSend } from '@mmo/shared';
+import type { ChatChannel, ChatDestination, ChatError, ChatMessage, ChatSend } from '@mmo/shared';
 
 interface Draft {
   text: string;
   error: string;
 }
 
+interface FailedMessage {
+  request: ChatSend;
+  error: string;
+}
+
+const disconnected = '连接已断开，消息未发送。';
+
 /** 一次进入世界的聊天状态。换账号或断线时整份丢弃。 */
 export class ChatSession {
   channel: ChatChannel = 'nearby';
   recipient = '';
-  open = false;
-  private readonly history: Record<ChatChannel, ChatMessage[]> = { nearby: [], world: [], whisper: [] };
+  private readonly history: ChatMessage[] = [];
+  private readonly counts: Record<ChatChannel, number> = { nearby: 0, world: 0, whisper: 0 };
   private readonly unread = new Set<number>();
   private readonly drafts = new Map<string, Draft>();
-  /** 只有成功私聊的回执能证明手输的写法和角色名属于同一人。 */
-  private readonly confirmedNames = new Map<string, string>();
-  private pending: { id: number; key: string; draft: Draft; to?: string } | null = null;
+  private readonly pending = new Map<number, ChatSend>();
+  private readonly failed = new Map<number, FailedMessage>();
   private proposedRecipient: string | null = null;
   private nextRequest = 1;
   private lastId = 0;
 
   constructor(readonly name: string, private readonly transmit: (message: ChatSend) => boolean) {}
 
-  get unreadCount(): number { return this.unread.size; }
-  get sending(): boolean { return this.pending !== null; }
+  get messages(): readonly ChatMessage[] { return this.history; }
+  get unreadIds(): ReadonlySet<number> { return this.unread; }
+  get failures(): ReadonlyMap<number, FailedMessage> { return this.failed; }
+  get outboxFull(): boolean { return this.pending.size + this.failed.size >= CHAT_HISTORY_LIMIT; }
   get editingRecipient(): boolean { return this.proposedRecipient !== null; }
   get draft(): Readonly<Draft> { return this.drafts.get(this.key) ?? { text: '', error: '' }; }
 
@@ -33,21 +41,14 @@ export class ChatSession {
     return 'whisper:' + (isValidUsername(this.recipient) ? this.recipient : '');
   }
 
-  get conversation(): string {
-    return this.confirmedNames.get(this.recipient) ?? this.recipient;
-  }
-
-  private contact(message: ChatMessage): string {
-    return message.channel === 'whisper' && this.isSelf(message.from) ? message.to : message.from;
-  }
-
   isSelf(name: string): boolean { return name === this.name; }
 
   contacts(): Map<string, { name: string; unread: number }> {
     const contacts = new Map<string, { name: string; unread: number }>();
-    for (let i = this.history.whisper.length - 1; i >= 0; i--) {
-      const message = this.history.whisper[i];
-      const name = this.contact(message);
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const message = this.history[i];
+      if (message.channel !== 'whisper') continue;
+      const name = this.isSelf(message.from) ? message.to : message.from;
       const entry = contacts.get(name) ?? { name, unread: 0 };
       if (this.unread.has(message.id)) entry.unread++;
       contacts.set(name, entry);
@@ -55,25 +56,14 @@ export class ChatSession {
     return contacts;
   }
 
-  visible(): readonly ChatMessage[] {
-    const history = this.history[this.channel];
-    if (this.channel !== 'whisper') return history;
-    const name = this.conversation;
-    return history.filter(m => this.contact(m) === name);
-  }
-
-  show(): void {
-    this.open = true;
-    const latest = this.unread.size ? this.history.whisper.filter(m => this.unread.has(m.id)).at(-1) : undefined;
-    if (latest) this.select('whisper', this.contact(latest));
-    else this.readVisible();
+  markRead(id: number): void {
+    this.unread.delete(id);
   }
 
   select(channel: ChatChannel, recipient?: string): void {
     this.proposedRecipient = null;
     this.channel = channel;
     if (recipient !== undefined) this.recipient = normalizeUsername(recipient);
-    this.readVisible();
   }
 
   editRecipient(raw: string): void {
@@ -94,65 +84,72 @@ export class ChatSession {
     return true;
   }
 
-  private readVisible(): void {
-    if (this.open && this.channel === 'whisper' && this.unread.size) {
-      for (const m of this.visible()) this.unread.delete(m.id);
-    }
-  }
-
   edit(text: string): void {
     if (text) this.drafts.set(this.key, { text, error: '' });
     else this.drafts.delete(this.key);
   }
 
-  send(): void {
+  send(): boolean {
     // 同一个动作只确认新地址，下一次发送才会使用刚展示的草稿。
-    if (this.confirmRecipient() || this.pending) return;
+    if (this.confirmRecipient() || this.outboxFull) return false;
     const key = this.key, draft = this.drafts.get(key) ?? { text: '', error: '' };
     const text = readChatText(draft.text);
-    let error = '';
-    if (this.channel === 'whisper' && !isValidUsername(this.recipient)) error = '请填写完整的角色名。';
-    else if (text === null) error = `请输入 1 至 ${CHAT_TEXT_LIMIT} 个字符的单行文字。`;
+    if (this.channel === 'whisper' && !isValidUsername(this.recipient)) draft.error = '请填写完整的角色名。';
+    else if (text === null) draft.error = `请输入 1 至 ${CHAT_TEXT_LIMIT} 个字符的单行文字。`;
     else {
-      const destination = this.channel === 'whisper' ? { channel: this.channel, to: this.recipient } : { channel: this.channel };
-      const id = this.nextRequest++;
-      if (this.transmit({ ...destination, t: 'chatSend', requestId: id, text })) {
-        this.pending = { id, key, draft, to: this.channel === 'whisper' ? this.recipient : undefined };
-      } else error = '连接已断开，消息未发送。';
+      const destination: ChatDestination = this.channel === 'whisper'
+        ? { channel: 'whisper', to: this.recipient } : { channel: this.channel };
+      if (this.submit({ ...destination, text })) {
+        this.drafts.delete(key);
+        return true;
+      }
+      draft.error = disconnected;
     }
-    draft.error = error;
     this.drafts.set(key, draft);
+    return false;
+  }
+
+  private submit(message: ChatDestination & { text: string }): boolean {
+    const request: ChatSend = { ...message, t: 'chatSend', requestId: this.nextRequest++ };
+    if (!this.transmit(request)) return false;
+    this.pending.set(request.requestId, request);
+    return true;
+  }
+
+  retry(id: number): void {
+    const failure = this.failed.get(id);
+    if (!failure) return;
+    // 即使玩家已经切到世界频道，也按原请求的收件人和正文重发。
+    if (this.submit(failure.request)) this.failed.delete(id);
+    else failure.error = disconnected;
+  }
+
+  dismissFailure(id: number): void {
+    this.failed.delete(id);
   }
 
   receive(message: ChatMessage | ChatError): void {
-    const pending = this.pending;
-    if (pending && message.requestId === pending.id) {
-      this.pending = null;
-      // 回显可能晚于切换频道或继续打字。只确认当时发出的那份草稿。
-      if (this.drafts.get(pending.key) === pending.draft) {
-        if (message.t === 'chatMessage') this.drafts.delete(pending.key);
-        else pending.draft.error = message.reason === 'unavailable' ? '对方当前无法接收私聊' :
-          `发言过快，请在 ${Math.ceil(message.retryMs / 1000)} 秒后重试。`;
-      }
-      if (message.t === 'chatMessage' && message.channel === 'whisper' && pending.to && pending.to !== message.to) {
-        this.confirmedNames.delete(pending.to);
-        this.confirmedNames.set(pending.to, message.to);
-        if (this.confirmedNames.size > CHAT_HISTORY_LIMIT) this.confirmedNames.delete(this.confirmedNames.keys().next().value!);
-        // 新输入和另一种写法下的草稿各自保留，回显只能改变已经发送完成的那份地址。
-        if (this.recipient === pending.to && !this.drafts.has(pending.key) && !this.drafts.has('whisper:' + message.to)) {
-          this.recipient = message.to;
-        }
-        this.readVisible();
+    const request = message.requestId === undefined ? undefined : this.pending.get(message.requestId);
+    if (request) {
+      this.pending.delete(request.requestId);
+      if (message.t === 'chatError') {
+        const error = message.reason === 'unavailable' ? '对方当前无法接收私聊' : `发言过快，请在 ${Math.ceil(message.retryMs / 1000)} 秒后重试。`;
+        this.failed.set(request.requestId, { request, error });
+      } else if (request.channel === 'whisper' && message.channel === 'whisper' && request.to !== message.to &&
+          !this.editingRecipient && this.recipient === request.to && !this.drafts.has('whisper:' + request.to) && !this.drafts.has('whisper:' + message.to)) {
+        // 手输名字按服务器的回显校正；两种写法下的新草稿各自保留。
+        this.recipient = message.to;
       }
     }
     if (message.t === 'chatError' || message.id <= this.lastId) return;
     this.lastId = message.id;
-    const list = this.history[message.channel];
-    list.push(message);
-    if (list.length > CHAT_HISTORY_LIMIT) this.unread.delete(list.shift()!.id);
-    if (message.channel === 'whisper' && !this.isSelf(message.from) &&
-        !(this.open && this.channel === 'whisper' && message.from === this.conversation)) {
-      this.unread.add(message.id);
-    }
+    const channel = message.channel;
+    if (this.counts[channel] === CHAT_HISTORY_LIMIT) {
+      const oldest = this.history.findIndex(m => m.channel === channel);
+      this.unread.delete(this.history[oldest].id);
+      this.history.splice(oldest, 1);
+    } else this.counts[channel]++;
+    this.history.push(message);
+    if (channel === 'whisper' && !this.isSelf(message.from)) this.unread.add(message.id);
   }
 }
