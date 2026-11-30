@@ -82,8 +82,10 @@ describe('本次连接的聊天记录和草稿', () => {
     const a = message(4, { channel: 'nearby' }, '斥候');
     const b = message(6, { channel: 'whisper', to: s.name }, '队友');
     const c = message(9, { channel: 'world' }, '访客');
-    s.receive(a); s.receive(b); s.receive(c); s.receive(c);
-    s.receive({ t: 'chatError', reason: 'unavailable', requestId: 99 });
+    expect([a, b, c].map(m => s.receive(m))).toEqual([a, b, c]);
+    expect(s.receive(c)).toBeUndefined();
+    expect(s.receive(a)).toBeUndefined();
+    expect(s.receive({ t: 'chatError', reason: 'unavailable', requestId: 99 })).toBeUndefined();
     for (const channel of ['whisper', 'world', 'nearby'] as const) {
       s.select(channel); expect(s.messages).toEqual([a, b, c]);
     }

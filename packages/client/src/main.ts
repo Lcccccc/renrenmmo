@@ -222,7 +222,8 @@ function enterWorld(): void {
       return;
     }
     if (msg.t === 'chatMessage' || msg.t === 'chatError') {
-      hud.chat.receive(msg);
+      const accepted = hud.chat.receive(msg);
+      if (accepted?.channel === 'nearby' && !document.hidden) game?.showNearbySpeech(accepted.from, accepted.text);
       return;
     }
     if (msg.t !== 'welcome') {

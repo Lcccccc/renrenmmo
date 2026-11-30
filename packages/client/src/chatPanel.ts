@@ -2,6 +2,7 @@ import { CHAT_NEARBY_RADIUS, CHAT_TEXT_LIMIT, FACTION_NAMES, isValidUsername } f
 import type { ChatChannel, ChatError, ChatMessage, ChatSend, Faction } from '@mmo/shared';
 import { ChatLog } from './chatLog';
 import { ChatSession } from './chatSession';
+import { uiIcon } from './ui';
 
 const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊' };
 const scopes: Record<ChatChannel, string> = {
@@ -13,6 +14,9 @@ export class ChatPanel {
   readonly element = document.querySelector<HTMLElement>('#chat-panel')!;
   faction?: Faction;
   private readonly log = this.element.querySelector<HTMLOListElement>('.chat-log')!;
+  private readonly launcher = this.element.querySelector<HTMLButtonElement>('.chat-open')!;
+  private readonly failureCount = this.launcher.querySelector<HTMLElement>('.chat-failure-count')!;
+  private readonly editor = this.element.querySelector<HTMLElement>('.chat-editor')!;
   private readonly channel = this.element.querySelector<HTMLSelectElement>('.chat-channel')!;
   private readonly address = this.element.querySelector<HTMLElement>('.chat-address')!;
   private readonly recipient = this.element.querySelector<HTMLInputElement>('#chat-recipient')!;
@@ -37,6 +41,9 @@ export class ChatPanel {
   private focusViewport: { width: number; height: number } | null = null;
 
   constructor() {
+    this.launcher.prepend(uiIcon('chat'));
+    this.launcher.onclick = () => this.openEditor();
+    this.editor.querySelector<HTMLButtonElement>('.chat-close')!.onclick = () => this.collapse();
     this.input.maxLength = CHAT_TEXT_LIMIT * 2;
     this.channel.onchange = () => this.select(this.channel.value as ChatChannel);
     this.contacts.onchange = () => {
@@ -48,9 +55,11 @@ export class ChatPanel {
     this.input.onfocus = () => { if (this.session?.confirmRecipient()) this.updateComposer(); };
     this.element.onpointerdown = ev => {
       this.touchInput = ev.pointerType === 'touch';
-      // 处理上一条失败消息时保留正在打字的焦点，触屏点发送也要保持键盘打开。
       const editing = document.activeElement === this.input || document.activeElement === this.recipient;
-      if (editing && (ev.target === this.retry || ev.target === this.dismiss || (this.touchInput && ev.target === this.button))) ev.preventDefault();
+      if (!editing || !(ev.target instanceof Element)) return;
+      const button = ev.target.closest('button');
+      // 软键盘收起会把按钮移出手指下方，等 click 执行操作时再按需转移焦点。
+      if (button && (this.touchInput || button === this.retry || button === this.dismiss)) ev.preventDefault();
     };
     this.element.addEventListener('focusin', () => {
       this.focusViewport ??= { width: window.innerWidth, height: window.innerHeight };
@@ -63,7 +72,7 @@ export class ChatPanel {
       if (ev.target === this.log && ev.key !== 'Escape') return;
       ev.stopPropagation();
       if (this.composing || ev.isComposing || ev.keyCode === 229) return;
-      if (ev.key === 'Escape') { ev.preventDefault(); this.blur(); return; }
+      if (ev.key === 'Escape') { ev.preventDefault(); this.collapse(); return; }
       if (ev.key !== 'Enter' || (ev.target !== this.input && ev.target !== this.recipient)) return;
       ev.preventDefault();
       if (ev.repeat) return;
@@ -71,7 +80,12 @@ export class ChatPanel {
         this.session?.confirmRecipient();
         this.updateComposer();
         this.focusComposer();
-      } else this.send();
+      } else if (this.input.value.trim()) {
+        this.send();
+      } else {
+        this.session?.edit('');
+        this.collapse();
+      }
     };
     this.element.querySelector('form')!.onsubmit = ev => { ev.preventDefault(); if (!this.composing) this.send(); };
     this.failure.onkeydown = ev => { if (ev.key === 'Enter' && ev.repeat) ev.preventDefault(); };
@@ -114,13 +128,13 @@ export class ChatPanel {
   }
 
   reset(): void {
-    this.blur();
+    this.collapse();
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.session = null;
     this.faction = undefined;
     this.element.hidden = true;
-    this.composing = this.touchInput = false;
+    this.touchInput = false;
     this.history.reset();
     this.contacts.replaceChildren();
     this.contactOptions = this.recipient.value = this.input.value = this.feedback.textContent = '';
@@ -132,29 +146,30 @@ export class ChatPanel {
     this.hudVisible = visible;
     const hidden = !visible || !this.session;
     if (this.element.hidden === hidden) return;
-    if (hidden) this.blur();
+    if (hidden) this.collapse();
     this.element.hidden = hidden;
     if (!hidden) this.scheduleRender();
   }
 
-  receive(message: ChatMessage | ChatError): void {
-    this.session?.receive(message);
+  receive(message: ChatMessage | ChatError): ChatMessage | undefined {
+    const accepted = this.session?.receive(message);
     this.scheduleRender();
+    return accepted;
   }
 
   focusFromGame(): boolean {
     if (this.element.hidden) return false;
     this.touchInput = false;
-    this.focusComposer();
+    this.openEditor();
     return true;
   }
 
-  blur(): void {
-    const el = document.activeElement;
-    if (el instanceof HTMLElement && this.element.contains(el)) {
-      el.blur();
-      this.layoutKeyboard();
-    }
+  collapse(): void {
+    this.blurControl();
+    this.editor.hidden = true;
+    this.launcher.hidden = false;
+    this.launcher.setAttribute('aria-expanded', 'false');
+    this.layoutKeyboard();
   }
 
   private readonly layoutKeyboard = (): void => {
@@ -172,24 +187,40 @@ export class ChatPanel {
     else parent.style.removeProperty('--chat-keyboard-inset');
   };
 
+  private blurControl(): void {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && this.element.contains(el)) el.blur();
+    this.composing = false;
+  }
+
   private select(channel: ChatChannel, to?: string): void {
+    // 点名字时键盘可能还在选词，先让输入法把这几个字留在原对话的草稿里。
+    if (this.composing) this.blurControl();
     if (to === undefined) this.session?.confirmRecipient();
     this.session?.select(channel, to);
+    this.openEditor();
+  }
+
+  private openEditor(): void {
+    this.editor.hidden = false;
+    this.launcher.hidden = true;
+    this.launcher.setAttribute('aria-expanded', 'true');
     this.updateComposer();
+    this.updateFailure();
     this.focusComposer();
   }
 
   private focusComposer(): void {
-    (this.session?.channel === 'whisper' && !isValidUsername(this.session.recipient) ? this.recipient : this.input).focus({ preventScroll: true });
+    const s = this.session;
+    const addressing = s?.channel === 'whisper' && (s.editingRecipient || !isValidUsername(s.recipient));
+    (addressing ? this.recipient : this.input).focus({ preventScroll: true });
   }
 
   private send(): void {
     if (this.button.disabled) return;
-    const choosing = this.session?.editingRecipient;
-    const sent = this.session?.send();
+    this.session?.send();
     this.updateComposer();
-    if (choosing || (sent && this.touchInput)) this.focusComposer();
-    else if (sent) this.blur();
+    this.focusComposer();
   }
 
   private updateComposer(): void {
@@ -205,12 +236,14 @@ export class ChatPanel {
     else if (s.outboxFull) feedback = '待处理消息已满，请等待回执或处理失败的消息。';
     if (this.feedback.textContent !== feedback) this.feedback.textContent = feedback;
     this.button.textContent = s.editingRecipient ? '确认收件人' : '发送';
-    this.button.disabled = !s.editingRecipient && (!s.draft.text || s.outboxFull);
+    this.button.disabled = !s.editingRecipient && (!s.draft.text.trim() || s.outboxFull);
     if (!this.address.hidden) this.updateContacts(s);
   }
 
   private updateFailure(): void {
     const failures = this.session?.failures;
+    const count = failures?.size ? `${failures.size} 条发送失败` : '';
+    if (this.failureCount.textContent !== count) this.failureCount.textContent = count;
     if (!failures?.size) {
       if (this.failure.hidden) return;
       this.failure.hidden = true;

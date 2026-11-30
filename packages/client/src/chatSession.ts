@@ -128,7 +128,7 @@ export class ChatSession {
     this.failed.delete(id);
   }
 
-  receive(message: ChatMessage | ChatError): void {
+  receive(message: ChatMessage | ChatError): ChatMessage | undefined {
     const request = message.requestId === undefined ? undefined : this.pending.get(message.requestId);
     if (request) {
       this.pending.delete(request.requestId);
@@ -151,5 +151,6 @@ export class ChatSession {
     } else this.counts[channel]++;
     this.history.push(message);
     if (channel === 'whisper' && !this.isSelf(message.from)) this.unread.add(message.id);
+    return message;
   }
 }

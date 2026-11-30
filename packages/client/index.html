@@ -14,29 +14,35 @@
           <button type="button" class="chat-latest" hidden>回到最新 ↓</button>
         </div>
         <ol class="chat-log" role="log" aria-label="聊天记录" aria-live="polite" tabindex="0"></ol>
-        <div class="chat-failure" hidden>
-          <div id="chat-failure-message" class="chat-failure-message" role="status">
-            <strong class="chat-failure-reason"></strong>
-            <span class="chat-failure-original"></span>
+        <button type="button" class="chat-open" aria-controls="chat-editor" aria-expanded="false" aria-keyshortcuts="Enter">
+          聊天<span class="chat-failure-count" role="status"></span>
+        </button>
+        <div id="chat-editor" class="chat-editor" hidden>
+          <div class="chat-failure" hidden>
+            <div id="chat-failure-message" class="chat-failure-message" role="status">
+              <strong class="chat-failure-reason"></strong>
+              <span class="chat-failure-original"></span>
+            </div>
+            <button type="button" class="chat-retry" aria-describedby="chat-failure-message">重试</button>
+            <button type="button" class="chat-dismiss" aria-describedby="chat-failure-message">放弃</button>
           </div>
-          <button type="button" class="chat-retry" aria-describedby="chat-failure-message">重试</button>
-          <button type="button" class="chat-dismiss" aria-describedby="chat-failure-message">放弃</button>
+          <div class="chat-feedback" role="status"></div>
+          <div class="chat-address" hidden>
+            <label for="chat-recipient">发给</label>
+            <input id="chat-recipient" type="text" autocomplete="off" placeholder="同阵营角色名" enterkeyhint="next" />
+            <select class="chat-contacts" aria-label="最近私聊" hidden></select>
+          </div>
+          <form class="chat-compose" aria-label="发送消息">
+            <select class="chat-channel" aria-label="发送频道">
+              <option value="nearby">附近</option>
+              <option value="world">世界</option>
+              <option value="whisper">私聊</option>
+            </select>
+            <input id="chat-text" type="text" aria-label="消息内容" autocomplete="off" enterkeyhint="send" placeholder="输入消息…" />
+            <button type="submit" class="chat-send">发送</button>
+            <button type="button" class="chat-close" aria-controls="chat-editor" aria-keyshortcuts="Escape">收起</button>
+          </form>
         </div>
-        <div class="chat-feedback" role="status"></div>
-        <div class="chat-address" hidden>
-          <label for="chat-recipient">发给</label>
-          <input id="chat-recipient" type="text" autocomplete="off" placeholder="同阵营角色名" enterkeyhint="next" />
-          <select class="chat-contacts" aria-label="最近私聊" hidden></select>
-        </div>
-        <form class="chat-compose" aria-label="发送消息">
-          <select class="chat-channel" aria-label="发送频道">
-            <option value="nearby">附近</option>
-            <option value="world">世界</option>
-            <option value="whisper">私聊</option>
-          </select>
-          <input id="chat-text" type="text" aria-label="消息内容" aria-keyshortcuts="Enter" autocomplete="off" enterkeyhint="send" placeholder="输入消息…" />
-          <button type="submit" class="chat-send">发送</button>
-        </form>
       </section>
     </div>
     <div id="banner" hidden></div>
@@ -152,7 +158,7 @@
             <summary>操作指南</summary>
             <p>点击或按住地面移动，点击怪物攻击。点击玩家可查看阵营，双方都在村外时，点击敌方玩家会发起攻击。靠近掉落物会自动拾取，点击商人可以前往交易。</p>
             <p>按住右键横拖可绕角色旋转 360°，上下拖动可在 30°–80° 之间调整俯角。双击右键平滑回正视角，保留当前缩放。滚轮或双指捏合调远近，系统设置里也可以转动镜头或回正。</p>
-            <p>快捷键 1 使用药水、B 打开背包、M 开关音效。点左下角输入框或按 Enter 发言。点频道名切换发送频道，点队友名字私聊。按 Esc 返回游戏。</p>
+            <p>快捷键 1 使用药水、B 打开背包、M 开关音效。按 Enter 或点左下角「聊天」开始打字，回车发送，空行回车收起。附近发言会出现在角色头顶。点队友名字可私聊，按 Esc 可保留草稿并返回游戏。</p>
           </details>
         </form>
       </div>

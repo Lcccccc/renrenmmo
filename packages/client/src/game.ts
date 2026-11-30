@@ -137,6 +137,7 @@ export class Game {
   private expedition: ExpeditionView | null = null;
   private expeditionProgress: ExpeditionProgress = EMPTY_EXPEDITION;
   private selfView: EntityView | null = null;
+  private selfName: string | null = null;
   private selfDead = false;
   private lostInPvp = false;
   private selfHp = PLAYER_MAX_HP;
@@ -200,7 +201,7 @@ export class Game {
     container.appendChild(this.labels.domElement);
 
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('pointerdown', () => this.hud.chat.blur());
+    canvas.addEventListener('pointerdown', () => this.hud.chat.collapse());
     this.rig = new CameraRig(canvas, 1);
     this.rig.snapTo(map.size / 2, map.size / 2);
     this.input = new Input(
@@ -245,6 +246,19 @@ export class Game {
     this.renderer.setAnimationLoop(this.frame);
   }
 
+  showNearbySpeech(from: string, text: string): void {
+    if (from === this.selfName) {
+      this.selfView?.say(text);
+      return;
+    }
+    for (const remote of this.remotes.values()) {
+      if (remote.kind === 'player' && remote.name === from) {
+        remote.view.say(text);
+        return;
+      }
+    }
+  }
+
   handleMessage(msg: ServerMsg): void {
     switch (msg.t) {
       case 'enter':
@@ -256,6 +270,11 @@ export class Game {
       case 'leave':
         for (const id of msg.ids) {
           if (id === this.selectedId) this.clearTarget(true);
+          if (id === this.selfId) {
+            this.selfName = null;
+            this.selfView?.clearSpeech();
+            continue;
+          }
           const remote = this.remotes.get(id);
           if (remote) {
             remote.view.dispose();
@@ -363,6 +382,7 @@ export class Game {
     }
     if (info.id === this.selfId) {
       // 进入世界，或者死亡后在出生点复活（服务端按“离开再进入”处理）。
+      this.selfName = info.name;
       this.local.place(info.x, info.z);
       if (!this.selfView) {
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
@@ -375,7 +395,7 @@ export class Game {
             (x, z, point) => this.pathfinder.lineOfSight(x, z, point.x, point.z));
           this.expedition.setProgress(this.expeditionProgress);
         }
-      }
+      } else this.selfView.clearSpeech();
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
@@ -566,6 +586,7 @@ export class Game {
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
+      this.hud.chat.collapse();
       this.headingToShop = null;
       this.hud.closePanels();
     }

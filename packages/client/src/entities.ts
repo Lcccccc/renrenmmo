@@ -8,6 +8,7 @@ import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
+import { SpeechBubble } from './speechBubble';
 import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
@@ -40,6 +41,7 @@ export interface EntityViewInfo {
 const FALLBACK_HEIGHT = 1.8;
 const LABEL_GAP = 0.45;
 const inverseFacing = new THREE.Quaternion();
+const projectedSpeaker = new THREE.Vector3();
 const FADE_SECONDS = 0.15;
 const TURN_SHARPNESS = 14;
 /** 被打中时全身闪一下红色，持续这么久。 */
@@ -219,6 +221,7 @@ export class EntityView {
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
   private readonly label: CSS2DObject;
+  private speech?: SpeechBubble;
   private readonly hpFill: HTMLElement;
   private readonly maxHp: number;
   private readonly look: Look;
@@ -293,6 +296,10 @@ export class EntityView {
     this.label = new CSS2DObject(element);
     // 标签大小按屏幕像素计算，从底边向上排，拉远镜头时血条才不会盖住头部。
     this.label.center.set(0.5, 1);
+    // 投影用这一帧的镜头和角色矩阵，气泡贴近屏幕边缘时仍能指回角色。
+    this.label.onBeforeRender = (_renderer, _scene, camera) => {
+      if (this.speech?.active) this.speech.align(projectedSpeaker.setFromMatrixPosition(this.label.matrixWorld).project(camera).x);
+    };
     this.root.add(this.label);
     this.setHp(info.hp);
 
@@ -586,8 +593,18 @@ export class EntityView {
     }
   }
 
+  say(message: string): void {
+    this.speech ??= new SpeechBubble(this.label.element);
+    this.speech.show(message);
+  }
+
+  clearSpeech(): void {
+    this.speech?.clear();
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.clearSpeech();
     this.root.removeFromParent();
     this.label.element.remove();
     this.clearOutfit();
