@@ -19,6 +19,13 @@ export const MOVE_SPEED = 6;
 /** AOI 格子边长。每个玩家能看到自己所在格和周围 8 格。 */
 export const AOI_CELL_SIZE = 32;
 
+export const CHAT_VERSION = 1;
+export const CHAT_NEARBY_RADIUS = 32;
+export const CHAT_TEXT_LIMIT = 160;
+export const CHAT_HISTORY_LIMIT = 100;
+export const CHAT_WINDOW_MS = 10_000;
+export const CHAT_WINDOW_LIMIT = 5;
+
 /** 客户端渲染其他玩家时落后服务器的时间，用来在两个快照之间插值。 */
 export const INTERP_DELAY_MS = 150;
 

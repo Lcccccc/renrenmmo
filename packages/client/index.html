@@ -9,6 +9,29 @@
     <div id="app"></div>
     <div id="hud" hidden></div>
     <div id="banner" hidden></div>
+    <dialog id="chat-panel" class="game-panel chat-panel" aria-labelledby="chat-title">
+      <header class="panel-header">
+        <h2 id="chat-title" class="panel-title">聊天</h2>
+        <button type="button" class="panel-close" aria-label="收起聊天"></button>
+      </header>
+      <div class="chat-tabs" role="group" aria-label="聊天频道">
+        <button type="button" data-channel="nearby">附近</button>
+        <button type="button" data-channel="world">世界</button>
+        <button type="button" data-channel="whisper">私聊<span class="chat-unread" hidden></span></button>
+      </div>
+      <p class="chat-scope"></p>
+      <ol class="chat-log" role="log" aria-label="聊天记录" aria-live="polite" tabindex="0"></ol>
+      <div class="chat-address" hidden>
+        <label for="chat-recipient">发给</label>
+        <input id="chat-recipient" type="text" autocomplete="off" placeholder="同阵营角色名" enterkeyhint="next" />
+        <select aria-label="最近私聊" hidden></select>
+      </div>
+      <div class="chat-compose">
+        <input id="chat-text" type="text" aria-label="消息内容" autocomplete="off" enterkeyhint="send" placeholder="输入消息…" />
+        <button type="button" class="menu-action chat-send">发送</button>
+      </div>
+      <div class="chat-feedback"><span role="status"></span><span class="chat-count"></span></div>
+    </dialog>
     <dialog id="game-menu" class="game-panel game-menu" aria-labelledby="menu-title">
       <header class="panel-header">
         <h2 id="menu-title" class="panel-title">游戏菜单</h2>
@@ -121,7 +144,7 @@
             <summary>操作指南</summary>
             <p>点击或按住地面移动，点击怪物攻击。点击玩家可查看阵营，双方都在村外时，点击敌方玩家会发起攻击。靠近掉落物会自动拾取，点击商人可以前往交易。</p>
             <p>按住右键横拖可绕角色旋转 360°，上下拖动可在 30°–80° 之间调整俯角。双击右键平滑回正视角，保留当前缩放。滚轮或双指捏合调远近，系统设置里也可以转动镜头或回正。</p>
-            <p>快捷键 1 使用药水、B 打开背包、M 开关音效。</p>
+            <p>快捷键 1 使用药水、B 打开背包、M 开关音效。按 Enter 或点「聊天」发言，按 Esc 收起聊天。</p>
           </details>
         </form>
       </div>

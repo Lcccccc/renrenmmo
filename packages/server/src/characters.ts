@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { bagTotals, cloneSlots, DROP_LIFETIME_MS, isFaction, readBag, readEquipment, readAppearance, readExpedition, sanitizeInventory } from '@mmo/shared';
+import { bagTotals, cloneSlots, DROP_LIFETIME_MS, isFaction, normalizeUsername, readBag, readEquipment, readAppearance, readExpedition, sanitizeInventory } from '@mmo/shared';
 import type { CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
 import { writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
@@ -89,6 +89,16 @@ export class CharacterStore {
   private readonly latestLootSave = new Map<number, QueuedLoot>();
 
   constructor(private readonly db: Queryable) {}
+
+  /** 和登录使用同一个账号唯一索引，由数据库决定哪些名字属于同一个角色。 */
+  async findChatCharacterId(name: string): Promise<number | undefined> {
+    const { rows } = await this.db.query(
+      `SELECT c.id FROM accounts a JOIN characters c ON c.account_id = a.id
+       WHERE lower(a.username) = lower($1)`, [normalizeUsername(name)],
+    );
+    const id = rows[0]?.id;
+    return typeof id === 'number' ? id : undefined;
+  }
 
   /** 还没写进库的角色数。 */
   get pendingCount(): number {

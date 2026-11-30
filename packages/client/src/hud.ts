@@ -3,6 +3,7 @@ import type { AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction,
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
+import { ChatPanel } from './chatPanel';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
 import type { GameSettings } from './settings';
@@ -68,6 +69,7 @@ class UnitFrame {
 
 /** 状态框、动作栏、小地图和窗口。所有操作同时提供屏幕按钮，输入仍由 Game 处理。 */
 export class Hud {
+  readonly chat = new ChatPanel();
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
@@ -220,7 +222,11 @@ export class Hud {
     this.quest.className = 'expedition-tracker';
     this.quest.setAttribute('aria-label', '寻火主线');
     this.quest.hidden = true;
-    el.replaceChildren(frames, this.minimap.element, dock, this.quest, panelLayer, status);
+    this.chat.onVisibility = () => this.syncPanels();
+    const lowerLeft = document.createElement('div');
+    lowerLeft.className = 'hud-status-area';
+    lowerLeft.append(this.chat.launcher, status);
+    el.replaceChildren(frames, this.minimap.element, dock, this.quest, panelLayer, lowerLeft);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
     this.setInventory({ gold: 0, slots: [] }, {});
@@ -229,6 +235,7 @@ export class Hud {
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
   private syncPanels(): void {
     const open = this.panelOpen;
+    this.chat.launcher.disabled = this.bag.open || this.shop.open || this.menuOpen;
     this.el.classList.toggle('panel-open', open);
     this.menuButton.classList.toggle('open', this.menuOpen);
     this.menuButton.setAttribute('aria-expanded', String(this.menuOpen));
@@ -239,7 +246,7 @@ export class Hud {
   }
 
   get panelOpen(): boolean {
-    return this.bag.open || this.shop.open || this.menuOpen;
+    return this.bag.open || this.shop.open || this.menuOpen || this.chat.open;
   }
 
   setCamera(camera: CameraRig | null): void {
@@ -294,6 +301,7 @@ export class Hud {
   }
 
   setCharacter(name: string, profile: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
+    this.chat.faction = profile.faction;
     this.bag.setCharacter(name, profile, assets, items);
     this.menu.setCharacter(name, profile);
   }
@@ -317,7 +325,7 @@ export class Hud {
   }
 
   toggleBag(): void {
-    if (this.menuOpen) return;
+    if (this.menuOpen || this.chat.open) return;
     if (this.bag.open) {
       this.closeBag();
       return;
@@ -342,7 +350,7 @@ export class Hud {
   }
 
   openShop(): void {
-    if (this.shop.open || this.menuOpen) return;
+    if (this.shop.open || this.menuOpen || this.chat.open) return;
     this.shop.show();
     this.syncPanels();
     this.shop.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -361,7 +369,7 @@ export class Hud {
   }
 
   private openMenu(): void {
-    if (this.menuOpen) return;
+    if (this.menuOpen || this.chat.open) return;
     if (this.bag.open) this.bag.hide();
     if (this.shop.open) this.shop.hide();
     this.menu.show();

@@ -221,7 +221,7 @@ export class Game {
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
       if (open) this.input.cancelRotation();
-      if (this.hud.menuOpen) this.headingToShop = null;
+      if (this.hud.menuOpen || this.hud.chat.open) this.headingToShop = null;
     };
     this.hud.onEquip = (item, index) => {
       if (!this.selfDead) this.net.send({ t: 'equip', item, index });
@@ -551,12 +551,16 @@ export class Game {
   }
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
-    if (this.hud.menuOpen) return;
+    if (this.hud.menuOpen || this.hud.chat.open || ev.isComposing || ev.keyCode === 229) return;
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const target = ev.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-    if (ev.key === '1') this.usePotion();
+    if (ev.key === 'Enter' && !this.hud.panelOpen && !this.hud.chat.launcher.hidden &&
+        !(target instanceof Element && target.closest('button, select, summary, a, [contenteditable="true"]'))) {
+      ev.preventDefault();
+      this.hud.chat.show();
+    } else if (ev.key === '1') this.usePotion();
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {

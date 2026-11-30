@@ -1,7 +1,10 @@
-import type { Appearance, Bag, Equipment, ExpeditionProgress, Faction, ItemId, combatStats, Mover, Point, ServerMsg } from '@mmo/shared';
+import type { Appearance, Bag, CHAT_VERSION, Equipment, ExpeditionProgress, Faction, ItemId, combatStats, Mover, Point, ServerMsg } from '@mmo/shared';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
 export interface Connection {
+  readonly chatVersion?: typeof CHAT_VERSION;
+  /** 传输层在投递前检查连接。纯内存连接总是可写。 */
+  canSend?(): boolean;
   send(msg: ServerMsg): void;
 }
 

@@ -3,7 +3,7 @@
  * 捡到武器就拿在手里，离商人不远时去卖掉多余的武器、买药水，
  * 统计每个机器人收到的同步量，以及命中、击杀、死亡、拾取、喝药水、装备武器和买卖的次数。
  *
- * 用法：pnpm bots [--count 200] [--duration 30] [--url ws://localhost:8080/ws] [--password ...] [--peaceful]
+ * 用法：pnpm bots [--count 200] [--duration 30] [--url ws://localhost:8080/ws] [--password ...] [--peaceful] [--chat]
  * duration 为 0 时一直运行，直到按 Ctrl+C。加 --peaceful 时机器人只走路、不主动打怪（怪物仍然会打它们）。
  *
  * 机器人用的账号是“机器人1”“机器人2”……，第一次运行时自动注册，之后直接登录。
@@ -12,7 +12,7 @@
 import { parseArgs } from 'node:util';
 import { WebSocket } from 'ws';
 import {
-  API_PATH, bagTotals,
+  API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS,
   CLIENT_ATTACK_RANGE,
   CLIENT_MOVE_DISTANCE,
   CLIENT_SHOP_RANGE,
@@ -56,6 +56,7 @@ const { values } = parseArgs({
     url: { type: 'string', default: `ws://localhost:${SERVER_PORT}${WS_PATH}` },
     password: { type: 'string', default: 'local-bots-only' },
     peaceful: { type: 'boolean', default: false },
+    chat: { type: 'boolean', default: false },
   },
   allowPositionals: true,
 });
@@ -144,6 +145,10 @@ interface Seen {
 }
 
 class Bot {
+  chatReceived = 0;
+  chatErrors = 0;
+  private nextChatAt = Infinity;
+  private chatSeq = 0;
   selfId = -1;
   x = 0;
   z = 0;
@@ -197,9 +202,10 @@ class Bot {
   private destination: Point | null = null;
   private readonly ws: WebSocket;
 
-  constructor(index: number, token: string) {
+  constructor(private readonly index: number, token: string) {
     this.ws = new WebSocket(URL_WS);
-    this.ws.on('open', () => this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION }));
+    this.ws.on('open', () => this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION,
+      ...(values.chat ? { chatVersion: CHAT_VERSION } : {}) }));
     this.ws.on('message', (data) => this.onMessage(data.toString()));
     this.ws.on('close', (code) => {
       if (code === CLOSE_MAP_MISMATCH) console.error(`[bot ${index}] 地图版本不一致`);
@@ -234,9 +240,16 @@ class Bot {
           return;
         }
         this.selfId = msg.selfId;
+        if (values.chat && msg.chatVersion === CHAT_VERSION) this.nextChatAt = Date.now() + 800 + this.index % 100 * 11;
         map ??= generateMap(msg.seed);
         // 刚进入世界时，服务器那边药水先走一轮冷却。
         this.nextPotionAt = Date.now() + POTION_COOLDOWN_MS;
+        break;
+      case 'chatMessage':
+        this.chatReceived++;
+        break;
+      case 'chatError':
+        this.chatErrors++;
         break;
       case 'enter':
         for (const e of msg.entities) {
@@ -350,7 +363,14 @@ class Bot {
    * 离商人不远又有东西要买卖就去找他，附近有怪物就打，否则随机走动。
    */
   act(now: number): void {
-    if (!this.ready || !map || this.dead) return;
+    if (!this.ready || !map) return;
+    if (now >= this.nextChatAt) {
+      const channel = (['nearby', 'world', 'whisper'] as const)[this.chatSeq % 3];
+      const dest = channel === 'whisper' ? { channel, to: '机器人' + (this.index % COUNT + 1) } : { channel };
+      this.send({ ...dest, t: 'chatSend', requestId: ++this.chatSeq, text: '机器人通信测试' });
+      this.nextChatAt = now + Math.ceil(CHAT_WINDOW_MS / 3) + 250;
+    }
+    if (this.dead) return;
     this.drink(now);
     this.arm(now);
     if (this.targetId === 0 && this.loot(now, map)) return;
@@ -615,7 +635,8 @@ function report(label: string): void {
       `每个机器人 ${((snaps - lastSnaps) / seconds / n).toFixed(1)} 快照/秒 ${((bytes - lastBytes) / seconds / n / 1024).toFixed(2)} KB/秒 | ` +
       `快照里的未知实体 ${unknown} | 累计 命中 ${hitsDealt} 被命中 ${hitsTaken} 击杀 ${kills} 死亡 ${deaths} ` +
       `拾取 ${pickups} 堆（金币 ${gold}，武器 ${weapons}）喝药水 ${potionsUsed} 装备武器 ${equips} 次（现在 ${armed} 个拿着武器）` +
-      ` 找商人 买 ${buys} 次 卖 ${sells} 次`,
+      ` 找商人 买 ${buys} 次 卖 ${sells} 次` +
+      (values.chat ? ` | 聊天收到 ${bots.reduce((n, b) => n + b.chatReceived, 0)} 次，拒绝 ${bots.reduce((n, b) => n + b.chatErrors, 0)} 次` : ''),
   );
   lastReportAt = now;
   lastSnaps = snaps;

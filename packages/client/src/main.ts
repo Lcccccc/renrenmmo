@@ -1,5 +1,6 @@
 import './style.css';
 import {
+  CHAT_VERSION,
   CLOSE_AUTH_FAILED,
   CLOSE_MAP_MISMATCH,
   CLOSE_REPLACED,
@@ -145,6 +146,7 @@ function switchAccount(): void {
   const previous = connection;
   connection = null;
   previous?.close();
+  hud.chat.reset();
   game?.stop();
   game = null;
   if (token) logout(token);
@@ -184,7 +186,7 @@ async function authenticate(action: 'login' | 'register'): Promise<void> {
 
 function enterWorld(): void {
   if (!session) return;
-  const token = session.token;
+  const { token, name } = session;
   setBusy(true);
   message.textContent = '正在连接服务器…';
   const net = new Net();
@@ -219,11 +221,17 @@ function enterWorld(): void {
       message.textContent = '角色暂时无法保存，请重试。';
       return;
     }
+    if (msg.t === 'chatMessage' || msg.t === 'chatError') {
+      hud.chat.receive(msg);
+      return;
+    }
     if (msg.t !== 'welcome') {
       if (game) game.handleMessage(msg);
       else if (loading && msg.t !== 'snap' && msg.t !== 'hit' && msg.t !== 'heal') buffered.push(msg);
       return;
     }
+    if (msg.chatVersion === CHAT_VERSION) hud.chat.start(name, request => net.send(request));
+    else hud.chat.reset();
     if (!creationRoot.hidden) creator?.close();
     loading = true;
     message.textContent = '正在加载场景…';
@@ -249,6 +257,7 @@ function enterWorld(): void {
     if (connection !== net) return;
     connection = null;
     const entered = game !== null;
+    hud.chat.reset();
     game?.stop();
     game = null;
     if (startupFailed) return;

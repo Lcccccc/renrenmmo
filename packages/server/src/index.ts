@@ -2,12 +2,12 @@ import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  CHAT_VERSION,
   CLOSE_AUTH_FAILED,
   CLOSE_MAP_MISMATCH,
   CLOSE_REPLACED,
   CLOSE_SERVER_FULL,
   decodeClientMsg,
-  encode,
   generateMap,
   isWalkable,
   MAP_LAYOUT_VERSION,
@@ -18,12 +18,13 @@ import {
   villagePosition,
   WS_PATH,
 } from '@mmo/shared';
-import type { CharacterProfile, ServerMsg } from '@mmo/shared';
+import type { CharacterProfile } from '@mmo/shared';
 import { Auth } from './auth';
 import type { Session } from './auth';
 import { CharacterStore, spawnFromSave } from './characters';
 import type { CharacterState, SavedCharacter } from './characters';
 import { loadConfig } from './config';
+import { createConnection } from './connection';
 import { createPool, migrate } from './db';
 import { errorText } from './errors';
 import { createHttpHandler } from './http';
@@ -38,9 +39,6 @@ const MAX_PAYLOAD_BYTES = 1024;
 /** 每个连接每秒允许的消息数，以及允许的突发量。 */
 const MESSAGES_PER_SECOND = 30;
 const MESSAGE_BURST = 40;
-/** 发送缓冲超过这个值时先丢快照、命中和回血消息，超过上限时断开连接。 */
-const SNAPSHOT_DROP_BYTES = 1 << 20;
-const DISCONNECT_BYTES = 8 << 20;
 /** 落后太多时一次最多补几个 tick，再多就直接跳过。 */
 const MAX_CATCHUP_TICKS = 5;
 const STATS_WINDOW_MS = 5000;
@@ -56,7 +54,7 @@ const SHUTDOWN_FLUSH_TIMEOUT_MS = 5000;
 /** 一个 WebSocket 连接。进入世界之前 player 为空。 */
 interface Client {
   readonly ws: WebSocket;
-  readonly conn: Connection;
+  conn: Connection;
   joining: boolean;
   creation: Session | null;
   choosing: boolean;
@@ -104,6 +102,7 @@ async function main(): Promise<void> {
   const map = generateMap(config.mapSeed);
   const auth = new Auth(pool, redis);
   const characters = new CharacterStore(pool);
+  const findChatCharacter = (name: string) => characters.findChatCharacterId(name);
   /** 在线玩家，按账号索引。同一个账号同一时间只能有一个连接在世界里。 */
   const online = new Map<number, OnlinePlayer>();
   const detached = new Set<OnlinePlayer>();
@@ -123,31 +122,6 @@ async function main(): Promise<void> {
   const monsters = world.spawnMonsters(MONSTER_COUNT);
   for (const stack of await loadLootStacks(pool, Date.now())) {
     if (isWalkable(map, stack.x, stack.z)) world.restoreLoot({ ...stack, settledAt: stack.settledAt - performance.timeOrigin });
-  }
-
-  // 同一个消息对象常常发给很多玩家（比如同一格的快照），只序列化一次。
-  const encoded = new WeakMap<ServerMsg, string>();
-
-  function createConnection(ws: WebSocket): Connection {
-    return {
-      send(msg) {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        const buffered = ws.bufferedAmount;
-        if (buffered > DISCONNECT_BYTES) {
-          ws.terminate();
-          return;
-        }
-        // 快照可以丢，下一个快照会补上；命中和回血消息只用来播放动作和飘字，血量以快照为准，也可以丢。
-        // enter、leave、背包和换武器的消息不能丢。
-        if ((msg.t === 'snap' || msg.t === 'hit' || msg.t === 'heal') && buffered > SNAPSHOT_DROP_BYTES) return;
-        let data = encoded.get(msg);
-        if (data === undefined) {
-          data = encode(msg);
-          encoded.set(msg, data);
-        }
-        ws.send(data);
-      },
-    };
   }
 
   // ---- 角色位置、血量和背包的保存 ----
@@ -316,6 +290,7 @@ async function main(): Promise<void> {
       unsavedCharacters: characters.pendingCount,
       pendingPvpTransfers: characters.pendingLootCount,
       ...world.stats,
+      chat: world.chat.stats,
       monsterPathfinds: world.monsterPathfinds,
     };
   }
@@ -357,6 +332,7 @@ async function main(): Promise<void> {
             ws.close(CLOSE_MAP_MISMATCH, '游戏版本不一致，请刷新页面');
             break;
           }
+          if (msg.chatVersion === CHAT_VERSION) client.conn = createConnection(ws, CHAT_VERSION);
           void enter(client, msg.token);
           break;
         case 'chooseCharacter':
@@ -364,6 +340,9 @@ async function main(): Promise<void> {
           break;
         case 'expedition':
           if (client.player) world.explore(client.player.playerId, msg);
+          break;
+        case 'chatSend':
+          if (client.player) void world.chat.send(client.player.playerId, client.player.accountId, msg, now, findChatCharacter);
           break;
         case 'moveTo':
           if (client.player) world.moveTo(client.player.playerId, msg.x, msg.z);

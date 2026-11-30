@@ -72,6 +72,7 @@ import type {
   Village,
 } from '@mmo/shared';
 import { AoiGrid } from './aoi';
+import { WorldChat } from './chat';
 import type { CellChange } from './aoi';
 import { DropGrid } from './drops';
 import type { Character, Connection, Drop, Entity, Monster, MonsterAiState, Player } from './entity';
@@ -160,6 +161,7 @@ const DISCONNECTED: Connection = { send() {} };
  * 客户端只能提交“想去哪”“想打谁”“想用什么”“想拿哪件武器”“想买卖什么”。
  */
 export class World {
+  readonly chat: WorldChat;
   readonly map: GameMap;
   readonly stats: WorldStats = {
     pathfinds: 0,
@@ -205,6 +207,7 @@ export class World {
     this.pathfinder = new Pathfinder(map);
     this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
+    this.chat = new WorldChat(this.players, this.aoi);
     this.dropGrid = new DropGrid(map.size, DROP_CELL_SIZE);
     const host: AiHost = {
       pathfinder: this.monsterPathfinder,
@@ -335,6 +338,7 @@ export class World {
       nextPotionAt: now + POTION_COOLDOWN_MS,
     };
     this.players.set(id, player);
+    this.chat.add(player);
     this.entities.set(id, player);
     this.sendWelcome(player, now);
     this.addToView(player);
@@ -381,7 +385,8 @@ export class World {
   }
 
   private sendWelcome(p: Player, now: number): void {
-    p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION, serverTime: now });
+    p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION, serverTime: now,
+      ...(p.conn.chatVersion ? { chatVersion: p.conn.chatVersion } : {}) });
     this.sendInventory(p);
     if (p.faction) this.sendExpedition(p);
   }
@@ -391,6 +396,7 @@ export class World {
     if (!player) return;
     this.removeFromView(player, false);
     this.players.delete(id);
+    this.chat.remove(player);
     this.entities.delete(id);
   }
 

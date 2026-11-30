@@ -1,4 +1,5 @@
-import { MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT } from './constants';
+import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT } from './constants';
+import { isValidUsername, normalizeUsername } from './account';
 import { appearanceAvailable, readAppearance } from './appearance';
 import type { Appearance, CharacterProfile } from './appearance';
 import { isFaction } from './villages';
@@ -57,9 +58,30 @@ export type EntityInfo = CharacterInfo | DropInfo;
 /** 快照里的一个玩家或怪物，用元组以减小体积。 */
 export type SnapEntity = [id: number, x: number, z: number, state: EntityState, hp: number];
 
+export type ChatDestination = { channel: 'nearby' | 'world' } | { channel: 'whisper'; to: string };
+export type ChatChannel = ChatDestination['channel'];
+export type ChatSend = ChatDestination & { t: 'chatSend'; requestId: number; text: string };
+export type ChatMessage = ChatDestination & {
+  t: 'chatMessage'; id: number; time: number; from: string; faction: Faction; text: string;
+  /** 只有发给发送者的回显带请求号，用于确认相应的草稿。 */
+  requestId?: number;
+};
+export type ChatError = { t: 'chatError'; requestId: number } & (
+  { reason: 'unavailable' } | { reason: 'rateLimited'; retryMs: number }
+);
+
+/** 单行纯文本，按码点计数，保留表情的连接符，避免方向控制字符伪造署名。 */
+export function readChatText(value: unknown): string | null {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value)) return null;
+  const text = value.trim();
+  if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(text)) return null;
+  return Array.from(text).length <= CHAT_TEXT_LIMIT ? text : null;
+}
+
 export type ClientMsg =
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
-  | { t: 'join'; token: string; mapVersion: number }
+  | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION }
+  | ChatSend
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | ({ t: 'expedition' } & ExpeditionAction)
   | { t: 'moveTo'; x: number; z: number }
@@ -75,7 +97,8 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
-  | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; serverTime: number }
+  | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
+  | ChatMessage | ChatError
   | { t: 'createCharacter' }
   | { t: 'creationError' }
   | { t: 'expedition'; progress: ExpeditionProgress }
@@ -118,7 +141,19 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       if (typeof m.token !== 'string' || m.token.length === 0 || m.token.length > MAX_TOKEN_LENGTH) return null;
       if (m.mapVersion === undefined) return { t: 'join', token: m.token };
       if (typeof m.mapVersion !== 'number' || !Number.isSafeInteger(m.mapVersion) || m.mapVersion < 1) return null;
-      return { t: 'join', token: m.token, mapVersion: m.mapVersion };
+      if (m.chatVersion !== undefined && !(typeof m.chatVersion === 'number' && Number.isSafeInteger(m.chatVersion) && m.chatVersion > 0)) return null;
+      return { t: 'join', token: m.token, mapVersion: m.mapVersion, ...(m.chatVersion === CHAT_VERSION ? { chatVersion: CHAT_VERSION } : {}) };
+    case 'chatSend': {
+      const text = readChatText(m.text);
+      const requestId = m.requestId;
+      if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
+      if ((m.channel === 'nearby' || m.channel === 'world') && m.to === undefined) {
+        return { t: 'chatSend', channel: m.channel, requestId, text };
+      }
+      if (m.channel !== 'whisper' || typeof m.to !== 'string') return null;
+      const to = normalizeUsername(m.to);
+      return isValidUsername(to) ? { t: 'chatSend', channel: 'whisper', to, requestId, text } : null;
+    }
     case 'moveTo':
       return isFiniteNumber(m.x) && isFiniteNumber(m.z) ? { t: 'moveTo', x: m.x, z: m.z } : null;
     case 'chooseCharacter': {

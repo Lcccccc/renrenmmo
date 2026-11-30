@@ -1,4 +1,4 @@
-import { CLOSE_MAP_MISMATCH, decodeServerMsg, encode, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
+import { CHAT_VERSION, CLOSE_MAP_MISMATCH, decodeServerMsg, encode, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
 import type { ClientMsg, ServerMsg } from '@mmo/shared';
 
 interface ClockSample {
@@ -37,7 +37,7 @@ export class Net {
     this.ws = ws;
 
     ws.onopen = () => {
-      this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION });
+      this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION, chatVersion: CHAT_VERSION });
       this.ping();
     };
     ws.onmessage = (ev) => {
@@ -69,8 +69,10 @@ export class Net {
     this.ws?.close();
   }
 
-  send(msg: ClientMsg): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(encode(msg));
+  send(msg: ClientMsg): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(encode(msg));
+    return true;
   }
 
   /** 估算的当前服务器时间（毫秒，和快照里的 time 是同一个时钟）。 */
