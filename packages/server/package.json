@@ -8,6 +8,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "bots": "tsx scripts/bots.ts",
+    "capacity": "tsx scripts/capacity.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

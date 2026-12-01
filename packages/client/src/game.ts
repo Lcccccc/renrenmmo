@@ -53,6 +53,8 @@ import type { Net } from './net';
 import { pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
 import { RenderQuality } from './renderQuality';
+import { detailedCrowd } from './crowd';
+import type { CrowdMember } from './crowd';
 import type { QualityMode } from './settings';
 import { WorldScene } from './scene';
 import { distanceVolume, inventorySound } from './sound';
@@ -118,6 +120,10 @@ export class Game {
   private readonly targeting: Targeting;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
+  private nextCrowdAt = 0;
+  private detailedPlayers = new Set<number>();
+  private attackerId = 0;
+  private attackerUntil = 0;
   private targetSeq = 0;
   private readonly marker = new MoveMarker();
   private readonly ring = new TargetRing();
@@ -408,7 +414,7 @@ export class Game {
     if (!remote) {
       remote = {
         view: new EntityView(info, false, this.assets, this.itemAssets, this.world.reflections,
-          Boolean(this.selfFaction && info.faction && this.selfFaction !== info.faction)),
+          Boolean(this.selfFaction && info.faction && this.selfFaction !== info.faction), info.kind === 'player'),
         buffer: new SnapshotBuffer(),
         kind: info.kind,
         name: info.name,
@@ -479,9 +485,12 @@ export class Game {
   }
 
   private onHit(from: number, to: number, damage: number): void {
+    if (to === this.selfId) { this.attackerId = from; this.attackerUntil = performance.now() + 6000; }
     const attacker = this.viewOf(from);
     const target = this.viewOf(to);
     if (!target) return;
+    if (to !== this.selfId && from !== this.selfId && to !== this.selectedId && from !== this.selectedId &&
+        !target.detailed && !attacker?.detailed) return;
     const { x, z } = target.root.position;
     const swing = attacker?.attack(x, z) ?? false;
     this.sparks.hit({
@@ -829,9 +838,21 @@ export class Game {
 
     // 其他实体显示的是稍早一点的状态，这样总有前后两个快照可以插值。
     const renderTime = this.net.serverNow() - INTERP_DELAY_MS;
+    if (now >= this.nextCrowdAt) {
+      this.nextCrowdAt = now + 250;
+      const people: CrowdMember[] = [];
+      for (const [id, r] of this.remotes) if (r.kind === 'player') people.push({
+        id, distance2: (r.x - this.local.x) ** 2 + (r.z - this.local.z) ** 2, detailed: r.view.detailed,
+        pinned: id === this.selectedId || (id === this.attackerId && now < this.attackerUntil),
+      });
+      this.detailedPlayers = detailedCrowd(people, this.quality.lowDetail);
+    }
+    let upgrades = 2;
     let monsters = 0;
-    for (const remote of this.remotes.values()) {
+    for (const [id, remote] of this.remotes) {
       if (remote.kind === 'monster') monsters++;
+      else if (!this.detailedPlayers.has(id)) remote.view.setCompact(true);
+      else if (!remote.view.detailed && upgrades > 0) { remote.view.setCompact(false); upgrades--; }
       if (remote.buffer.sample(renderTime, this.sample)) {
         remote.view.setPose(this.sample.x, this.sample.z, this.sample.moving && !remote.dead);
       }

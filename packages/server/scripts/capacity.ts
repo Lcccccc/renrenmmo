@@ -1,0 +1,224 @@
+/** 发压机进程。通过 IPC 等所有分组进场后同时计时，统计区间只覆盖本档。 */
+import { fork } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+import { DROP_LIFETIME_MS } from '@mmo/shared';
+import { Pool } from 'pg';
+import { connectRedis, KEY_PREFIX } from '../src/redis';
+import { loadConfig } from '../src/config';
+
+const { values } = parseArgs({ options: {
+  url: { type: 'string', default: 'ws://127.0.0.1:8080/ws' },
+  count: { type: 'string', default: '1000' }, duration: { type: 'string', default: '600' },
+  scenario: { type: 'string', default: 'mixed' }, suite: { type: 'boolean' },
+  'egress-mbps': { type: 'string' }, 'local-cleanup': { type: 'boolean' },
+} });
+const limit = Number(values.count), duration = Number(values.duration), bandwidth = Number(values['egress-mbps']);
+if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(duration) || duration < 1 ||
+    !['mixed', 'battle', 'village'].includes(values.scenario) ||
+    (values['egress-mbps'] !== undefined && (!Number.isFinite(bandwidth) || bandwidth <= 0))) throw new Error('请检查人数（1–1000）、稳态时长、出口带宽和场景。');
+const endpoint = new URL(values.url), url = new URL(values.url);
+url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+url.pathname = '/stats'; url.search = '?hist=1';
+const prefix = '演练' + randomBytes(4).toString('hex');
+const password = randomBytes(24).toString('base64url');
+const created = new Set<string>();
+let db: Pool | undefined;
+let cleanupRedis: string | undefined;
+if (values['local-cleanup']) {
+  const config = loadConfig();
+  if (!['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname) || endpoint.port === '5173' ||
+      new URL(config.redisUrl).pathname !== '/1' || new URL(config.databaseUrl).searchParams.get('options') !== '-c search_path=dev') {
+    throw new Error('本地清理限开发端口、dev schema 和 Redis 1。');
+  }
+  db = new Pool({ connectionString: config.databaseUrl });
+  if ((await db.query('SELECT current_schema() AS schema')).rows[0]?.schema !== 'dev') throw new Error('数据库未隔离');
+  cleanupRedis = config.redisUrl;
+}
+
+interface Stats {
+  players: number; drops: number; skippedTicks: number; unsavedCharacters: number;
+  histograms: Record<'tick' | 'lag' | 'move', [number, number][]>;
+  network: { bytes: number; bytesPerSecond: number; bufferedBytes: number; slowDisconnects: number; skippedSnapshots: number };
+  sync: { peakOthers: number; busyFrames: number; coalescedFrames: number; repairedFrames: number };
+  process: { rssBytes: number; cpuMs: number };
+}
+async function stats(): Promise<Stats> {
+  const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error('读取压测统计失败');
+  const s = await r.json() as Stats;
+  if (!s.histograms) throw new Error('目标服务未提供本版本的统计');
+  return s;
+}
+function percentile(before: [number, number][], after: [number, number][], fraction: number) {
+  const old = new Map(before);
+  const samples = after.map(([ms, n]) => [ms, n - (old.get(ms) ?? 0)]);
+  let rank = Math.ceil(samples.reduce((n, [, count]) => n + count, 0) * fraction);
+  if (rank === 0) return 0;
+  for (const [ms, count] of samples) if ((rank -= count) <= 0) return ms;
+  throw new Error('测试期间服务统计重置');
+}
+
+async function cleanAccounts(pool: Pool, redisUrl: string): Promise<void> {
+  if (!created.size) return;
+  const names = [...created];
+  const rows = await pool.query<{ id: number; character_id: number }>(
+    `SELECT a.id, c.id AS character_id FROM dev.accounts a JOIN dev.characters c ON c.account_id=a.id
+     WHERE a.username=ANY($1::text[])`, [names]);
+  const owners = new Set(rows.rows.map(a => a.id));
+  // 子进程在登录后意外退出时可能来不及注销，只清理这批自建账号在开发库的会话。
+  const redis = await connectRedis(redisUrl);
+  try {
+    for await (const keys of redis.scanIterator({ MATCH: KEY_PREFIX + 'session:*', COUNT: 128 })) {
+      if (!keys.length) continue;
+      const values = await redis.mGet(keys);
+      const stale = keys.filter((_, i) => {
+        try { return owners.has(JSON.parse(values[i] ?? 'null')?.accountId); }
+        catch { return false; }
+      });
+      if (stale.length) await redis.del(stale);
+    }
+  } finally { await redis.close(); }
+  await pool.query('DELETE FROM dev.pvp_drops WHERE owner_id=ANY($1::int[])', [rows.rows.map(a => a.character_id)]);
+  await pool.query('DELETE FROM dev.accounts WHERE id=ANY($1::int[]) AND username=ANY($2::text[])', [[...owners], names]);
+}
+type Result = { online: number; seconds: number; unknown: number; brokenFrames: number; hits: number; pvpHits: number;
+  pickups: number; snapshots: number; chat: number; atRally: number; maxOtherPlayers: number };
+async function drain(waitForDrops = false): Promise<void> {
+  const deadline = Date.now() + 40_000 + (waitForDrops ? DROP_LIFETIME_MS : 0);
+  while (Date.now() < deadline) {
+    const s = await stats();
+    if (!s.players && !s.unsavedCharacters && (!waitForDrops || !s.drops)) return;
+    await delay(1000);
+  }
+  throw new Error(waitForDrops ? '测试角色、存档或地面掉落尚未排空' : '上轮玩家或存档尚未排空');
+}
+
+async function stage(count: number, seconds: number, scenario: string): Promise<boolean> {
+  await drain();
+  console.log(`[容量] ${count} 人 ${scenario}，全员进场后计时 ${seconds} 秒，测试账号前缀 ${prefix}`);
+  const children: ChildProcess[] = [];
+  let baseline: Stats | undefined, finish: Stats | undefined, sampleTimer: NodeJS.Timeout | undefined;
+  let ready = 0, peakBytes = 0, peakRss = 0, backlogWindows = 0, congested = false, sampling = false;
+  const results: Result[] = [];
+  for (let offset = 0; offset < count; offset += 125) {
+    children.push(fork(new URL('./bots.ts', import.meta.url), [
+      '--url', values.url, '--prefix', prefix, '--offset', String(offset), '--count', String(Math.min(125, count - offset)),
+      '--scenario', scenario, '--duration', String(seconds), '--chat', '--chat-stride', '20',
+    ], { execArgv: ['--import','tsx'], env: { ...process.env, BENCH_PASSWORD: password }, stdio: ['ignore','ignore','inherit','ipc'] }));
+  }
+  const stop = () => { for (const child of children) if (child.exitCode === null) child.kill('SIGTERM'); };
+  let cancelled = false, failedChild = false;
+  const cancel = () => { cancelled = true; stop(); };
+  process.once('SIGINT', cancel);
+  process.once('SIGTERM', cancel);
+  let startupError: unknown;
+  const exits = children.map(child => new Promise<void>((resolve, reject) => {
+    child.on('message', async (m: { ready?: boolean; result?: Result; registered?: string }) => {
+      if (m.registered?.startsWith(prefix)) created.add(m.registered);
+      if (m.result) {
+        results.push(m.result);
+        if (results.length === children.length) {
+          clearInterval(sampleTimer);
+          try { finish = await stats(); }
+          catch (err) { startupError = err; }
+          finally { for (const c of children) if (c.connected) c.send('finish'); }
+        }
+      }
+      if (m.ready && ++ready === children.length) {
+        try {
+          baseline = await stats();
+          for (const c of children) c.send('start');
+          console.log(`[容量] ${count} 人全部就绪`);
+          sampleTimer = setInterval(async () => {
+            if (sampling) return;
+            sampling = true;
+            try {
+              const sample = await stats();
+              peakBytes = Math.max(peakBytes, sample.network.bytesPerSecond);
+              peakRss = Math.max(peakRss, sample.process.rssBytes);
+              backlogWindows = sample.network.bufferedBytes > 1 << 20 ? backlogWindows + 1 : 0;
+              if (backlogWindows >= 3) congested = true;
+            } catch (err) { startupError = err; stop(); }
+            finally { sampling = false; }
+          }, 5000);
+        } catch (err) { startupError = err; stop(); }
+      }
+    });
+    child.once('error', err => { stop(); reject(err); });
+    child.once('exit', code => { if (code !== 0) { failedChild = true; stop(); } resolve(); });
+  }));
+  try {
+    await Promise.all(exits);
+    if (cancelled) throw new Error('压测已中止');
+    if (startupError) throw startupError;
+    if (failedChild || !baseline || !finish || results.length !== children.length) {
+      console.log(`[容量] ${count} 人 ${scenario} 未完成，${ready}/${children.length} 个发压进程全员就绪。`);
+      return false;
+    }
+    const end = finish;
+    await drain();
+    const sum = (k: keyof Result) => results.reduce((n, r) => n + r[k], 0);
+    const startHist = baseline.histograms;
+    const pct = (k: 'tick' | 'move' | 'lag', p: number) => percentile(startHist[k], end.histograms[k], p);
+    const result = { count, scenario, seconds: Math.min(...results.map(r => r.seconds)), online: sum('online'),
+      tickP95: pct('tick', .95), tickP99: pct('tick', .99), loopP99: pct('lag', .99), moveP95: pct('move', .95),
+      skipped: end.skippedTicks - baseline.skippedTicks, unknown: sum('unknown'), brokenFrames: sum('brokenFrames'),
+      slowDisconnects: end.network.slowDisconnects - baseline.network.slowDisconnects, congested,
+      droppedSnapshots: end.network.skippedSnapshots - baseline.network.skippedSnapshots,
+      bytesPerPlayerSecond: Math.round((end.network.bytes - baseline.network.bytes) / count / seconds),
+      peakMbps: Math.max(peakBytes, end.network.bytesPerSecond) * 8 / 1e6,
+      peakRssMiB: Math.ceil(Math.max(peakRss, baseline.process.rssBytes, end.process.rssBytes) / 1048576),
+      cpuCores: Number(((end.process.cpuMs - baseline.process.cpuMs) / (1000 * seconds)).toFixed(2)),
+      snapshotsPerPlayerSecond: Number((sum('snapshots') / seconds / count).toFixed(2)), chatDeliveries: sum('chat'),
+      busySyncFrames: end.sync.busyFrames - baseline.sync.busyFrames, repairedFrames: end.sync.repairedFrames - baseline.sync.repairedFrames,
+      coalescedFrames: end.sync.coalescedFrames - baseline.sync.coalescedFrames,
+      hits: sum('hits'), pvpHits: sum('pvpHits'), pickups: sum('pickups'), atRally: sum('atRally'),
+      peakOthers: Math.max(...results.map(r => r.maxOtherPlayers)) };
+    const ok = result.seconds >= seconds && result.online === count && result.tickP95 <= 25 && result.tickP99 <= 40 &&
+      result.moveP95 <= 150 && result.skipped === 0 && result.unknown === 0 && result.brokenFrames === 0 &&
+      !result.slowDisconnects && !congested && result.peakOthers <= 96 && (!bandwidth || result.peakMbps < bandwidth * .7) &&
+      (scenario === 'mixed' ? result.hits > 0 && result.pickups > 0 :
+        result.atRally >= count * .7 && (scenario !== 'battle' || result.pvpHits > 0));
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+    console.log('[容量] ' + JSON.stringify({ ...result, ok, loopback,
+      withinEgressBudget: bandwidth > 0 ? result.peakMbps < bandwidth * .7 : null }));
+    return ok;
+  } finally {
+    clearInterval(sampleTimer);
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+    stop();
+  }
+}
+
+try {
+  if (values.suite) {
+    const ladder: number[] = [];
+    for (const n of [...new Set([50, 200, 500, limit].filter(n => n <= limit))]) {
+      if (!await stage(n, 600, 'mixed')) break;
+      ladder.push(n);
+    }
+    let passed = 0;
+    for (const n of ladder.reverse()) {
+      if (await stage(n, 600, 'village') && await stage(n, 3600, 'mixed') && await stage(n, 3600, 'battle')) {
+        passed = n;
+        break;
+      }
+    }
+    if (passed) console.log(`[容量] 两种长稳场景通过 ${passed} 人。` + (bandwidth
+      ? `游戏消息带宽通过，20% 余量对应 ${Math.floor(passed * .8)} 人。还需核验真实设备和出口链路。` : '出口带宽和真实设备帧率另行核验。'));
+    if (passed < limit) process.exitCode = 1;
+  } else if (!await stage(limit, duration, values.scenario)) process.exitCode = 1;
+} finally {
+  if (db) {
+    try {
+      // 战利品会在角色下线后继续留在世界中。提前删掉对应数据库行会让下一轮拾取无法确认。
+      await drain(true);
+      await cleanAccounts(db, cleanupRedis!);
+      console.log(`[容量] 已清理本次注册的 ${created.size} 个开发测试账号。`);
+    } finally { await db.end(); }
+  }
+}

@@ -17,7 +17,7 @@ import {
   CLIENT_MOVE_DISTANCE,
   CLIENT_SHOP_RANGE,
   CLOSE_MAP_MISMATCH,
-  decodeServerMsg,
+  decodeServerPacket, decodeSnapshot, mulberry32, villagePosition, isWalkable, Pathfinder,
   defaultAppearance,
   encode,
   generateMap,
@@ -46,7 +46,7 @@ import type {
   GameMap,
   Inventory,
   ItemId,
-  Point,
+  Point, Faction, ServerMsg,
 } from '@mmo/shared';
 
 const { values } = parseArgs({
@@ -54,17 +54,28 @@ const { values } = parseArgs({
     count: { type: 'string', default: '200' },
     duration: { type: 'string', default: '30' },
     url: { type: 'string', default: `ws://localhost:${SERVER_PORT}${WS_PATH}` },
-    password: { type: 'string', default: 'local-bots-only' },
+    password: { type: 'string', default: process.env.BENCH_PASSWORD || 'local-bots-only' },
+    prefix: { type: 'string', default: '机器人' },
+    offset: { type: 'string', default: '0' },
+    scenario: { type: 'string', default: 'mixed' },
+    seed: { type: 'string', default: '20261127' },
+    'chat-stride': { type: 'string', default: '1' },
     peaceful: { type: 'boolean', default: false },
     chat: { type: 'boolean', default: false },
   },
   allowPositionals: true,
 });
 
-const COUNT = Math.max(1, Number(values.count) || 200);
+const COUNT = Number(values.count);
+const OFFSET = Number(values.offset), SCENARIO = values.scenario;
+if (!Number.isInteger(COUNT) || COUNT < 1 || COUNT > 1000 || !Number.isSafeInteger(OFFSET) || OFFSET < 0 ||
+    !['mixed', 'village', 'battle'].includes(SCENARIO)) throw new Error('人数范围 1–1000，场景可选 mixed、village、battle。');
 const DURATION_S = Math.max(0, Number(values.duration) || 0);
 const URL_WS = values.url;
 const PASSWORD = values.password;
+if (PASSWORD === 'local-bots-only' && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(URL_WS).hostname)) {
+  throw new Error('默认测试密码只用于本机。');
+}
 const FIGHT = !values.peaceful;
 const REPORT_EVERY_MS = 5000;
 /** 这么近的怪物才会去打。 */
@@ -112,8 +123,9 @@ async function postAuth(action: 'register' | 'login', body: AuthRequest): Promis
 
 /** 拿到第 index 个机器人的会话令牌：先注册，账号已经存在（之前压测留下的）就改为登录。 */
 async function obtainToken(index: number): Promise<string> {
-  const body: AuthRequest = { username: `机器人${index}`, password: PASSWORD };
+  const body: AuthRequest = { username: `${values.prefix}${index}`, password: PASSWORD };
   let res = await postAuth('register', body);
+  if (res.status === 200) process.send?.({ registered: body.username });
   if (res.status === 409) res = await postAuth('login', body);
   if (typeof res.data.token !== 'string') {
     throw new Error(`${body.username} 登录失败（${res.status}）：${res.data.message ?? '没有返回令牌'}`);
@@ -127,7 +139,7 @@ async function obtainTokens(count: number): Promise<string[]> {
   const worker = async (): Promise<void> => {
     while (next < count) {
       const i = next++;
-      tokens[i] = await obtainToken(i + 1);
+      tokens[i] = await obtainToken(OFFSET + i + 1);
     }
   };
   await Promise.all(Array.from({ length: Math.min(LOGIN_CONCURRENCY, count) }, worker));
@@ -135,6 +147,19 @@ async function obtainTokens(count: number): Promise<string[]> {
 }
 
 let map: GameMap | null = null;
+let finder: Pathfinder | undefined;
+let rally: Point | undefined;
+
+function rallyPoint(map: GameMap): Point {
+  const a = villagePosition(map.size, 'stonewatch'), b = villagePosition(map.size, 'tidebound');
+  if (SCENARIO === 'village') return { x: a.x + 0.5, z: a.z + 0.5 };
+  const mid = Math.floor((a.x + b.x) / 2);
+  for (let r = 0; r < 10; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+    const x = mid + dx + 0.5, z = a.z + dz + 0.5;
+    if (isWalkable(map, x, z)) return { x, z };
+  }
+  throw new Error('找不到团战集合点');
+}
 
 /** 机器人视野里的一个玩家或怪物。 */
 interface Seen {
@@ -142,6 +167,7 @@ interface Seen {
   x: number;
   z: number;
   state: EntityState;
+  faction?: Faction;
 }
 
 class Bot {
@@ -156,9 +182,17 @@ class Bot {
   closed = false;
   /** 视野内的玩家和怪物，包括自己。 */
   readonly visible = new Map<number, Seen>();
+  private visiblePlayers = 0;
+  maxOtherPlayers = 0;
   /** 视野内地上的物品。 */
   readonly drops = new Map<number, Point>();
   snaps = 0;
+  lastSnapshotAt = 0;
+  brokenFrames = 0;
+  pvpHits = 0;
+  private lastFrame = 0;
+  private faction: Faction;
+  private readonly random: () => number;
   bytes = 0;
   /** 快照里出现、但没有先收到 enter 的实体数。应该一直是 0。 */
   unknownInSnap = 0;
@@ -203,10 +237,30 @@ class Bot {
   private readonly ws: WebSocket;
 
   constructor(private readonly index: number, token: string) {
+    this.random = mulberry32(Number(values.seed) ^ Math.imul(index, 2654435761));
+    this.faction = SCENARIO === 'village' || index % 2 ? 'stonewatch' : 'tidebound';
     this.ws = new WebSocket(URL_WS);
     this.ws.on('open', () => this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION,
       ...(values.chat ? { chatVersion: CHAT_VERSION } : {}) }));
-    this.ws.on('message', (data) => this.onMessage(data.toString()));
+    this.ws.on('message', (data, binary) => {
+      if (binary) {
+        const bytes = Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+        this.bytes += bytes.byteLength;
+        const frame = decodeSnapshot(bytes);
+        if (!frame || (frame.base && frame.base !== this.lastFrame)) {
+          this.brokenFrames++;
+          this.lastFrame = 0;
+          this.send({ t: 'syncReady' });
+          return;
+        }
+        this.lastFrame = frame.seq;
+        this.onMessage({ t: 'snap', time: frame.time, entities: frame.entities });
+      } else {
+        const raw = data.toString();
+        this.bytes += Buffer.byteLength(raw);
+        for (const msg of decodeServerPacket(raw)) this.onMessage(msg);
+      }
+    });
     this.ws.on('close', (code) => {
       if (code === CLOSE_MAP_MISMATCH) console.error(`[bot ${index}] 地图版本不一致`);
       this.closed = true;
@@ -226,13 +280,10 @@ class Bot {
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(encode(msg));
   }
 
-  private onMessage(raw: string): void {
-    this.bytes += Buffer.byteLength(raw);
-    const msg = decodeServerMsg(raw);
-    if (!msg) return;
+  private onMessage(msg: ServerMsg): void {
     switch (msg.t) {
       case 'createCharacter':
-        this.send({ t: 'chooseCharacter', faction: 'stonewatch', appearance: defaultAppearance('male') });
+        this.send({ t: 'chooseCharacter', faction: this.faction, appearance: defaultAppearance(this.index % 3 ? 'male' : 'female') });
         break;
       case 'welcome':
         if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
@@ -240,8 +291,12 @@ class Bot {
           return;
         }
         this.selfId = msg.selfId;
-        if (values.chat && msg.chatVersion === CHAT_VERSION) this.nextChatAt = Date.now() + 800 + this.index % 100 * 11;
+        if (values.chat && msg.chatVersion === CHAT_VERSION && this.index % Math.max(1, Number(values['chat-stride'])) === 0)
+          this.nextChatAt = Date.now() + 800 + this.index % 100 * 11;
         map ??= generateMap(msg.seed);
+        finder ??= new Pathfinder(map);
+        rally ??= rallyPoint(map);
+        this.send({ t: 'syncReady' });
         // 刚进入世界时，服务器那边药水先走一轮冷却。
         this.nextPotionAt = Date.now() + POTION_COOLDOWN_MS;
         break;
@@ -257,12 +312,19 @@ class Bot {
             this.drops.set(e.id, { x: e.x, z: e.z });
             continue;
           }
-          this.visible.set(e.id, { kind: e.kind, x: e.x, z: e.z, state: e.state });
-          if (e.id === this.selfId) this.onSelfState(e.x, e.z, e.state, e.hp);
+          if (e.kind === 'player' && e.id !== this.selfId && !this.visible.has(e.id)) {
+            this.maxOtherPlayers = Math.max(this.maxOtherPlayers, ++this.visiblePlayers);
+          }
+          this.visible.set(e.id, { kind: e.kind, x: e.x, z: e.z, state: e.state, faction: e.faction });
+          if (e.id === this.selfId) {
+            if (e.faction) this.faction = e.faction;
+            this.onSelfState(e.x, e.z, e.state, e.hp);
+          }
         }
         break;
       case 'leave':
         for (const id of msg.ids) {
+          if (id !== this.selfId && this.visible.get(id)?.kind === 'player') this.visiblePlayers--;
           this.visible.delete(id);
           this.drops.delete(id);
           this.ignoredDrops.delete(id);
@@ -271,6 +333,7 @@ class Bot {
         break;
       case 'snap':
         this.snaps++;
+        this.lastSnapshotAt = Date.now();
         for (const [id, x, z, state, hp] of msg.entities) {
           const seen = this.visible.get(id);
           if (!seen) {
@@ -288,6 +351,7 @@ class Bot {
         break;
       case 'hit':
         if (msg.from === this.selfId) this.hitsDealt++;
+        if (msg.from === this.selfId && this.visible.get(msg.to)?.kind === 'player') this.pvpHits++;
         if (msg.to === this.selfId) this.hitsTaken++;
         this.lastAttacker.set(msg.to, msg.from);
         break;
@@ -366,13 +430,21 @@ class Bot {
     if (!this.ready || !map) return;
     if (now >= this.nextChatAt) {
       const channel = (['nearby', 'world', 'whisper'] as const)[this.chatSeq % 3];
-      const dest = channel === 'whisper' ? { channel, to: '机器人' + (this.index % COUNT + 1) } : { channel };
+      const dest = channel === 'whisper' ? { channel, to: values.prefix + (OFFSET + (this.index - OFFSET + 1) % COUNT + 1) } : { channel };
       this.send({ ...dest, t: 'chatSend', requestId: ++this.chatSeq, text: '机器人通信测试' });
       this.nextChatAt = now + Math.ceil(CHAT_WINDOW_MS / 3) + 250;
     }
     if (this.dead) return;
     this.drink(now);
     this.arm(now);
+    if (SCENARIO !== 'mixed') {
+      if (SCENARIO === 'battle' && rally && Math.hypot(this.x - rally.x, this.z - rally.z) < 14) {
+        if (!this.targetId && this.loot(now, map)) return;
+        if (FIGHT && this.fight(now, map)) return;
+      }
+      this.assemble(now, map);
+      return;
+    }
     if (this.targetId === 0 && this.loot(now, map)) return;
     if (this.targetId === 0 && this.shop(now, map)) return;
     if (FIGHT && this.fight(now, map)) return;
@@ -423,7 +495,7 @@ class Bot {
    */
   private shop(now: number, map: GameMap): boolean {
     if (!this.inventory) return false;
-    const merchant = merchantPosition(map.size);
+    const merchant = merchantPosition(map.size, this.faction);
     const distance = Math.hypot(merchant.x - this.x, merchant.z - this.z);
     if (distance > SHOP_TRIP_RADIUS) return false;
     const trade = this.nextTrade(this.inventory);
@@ -494,7 +566,7 @@ class Bot {
       if (now < this.restUntil) return false;
       let bestDistance = ENGAGE_RADIUS;
       for (const [id, e] of this.visible) {
-        if (e.kind !== 'monster' || e.state === STATE_DEAD) continue;
+        if (e.state === STATE_DEAD || (e.kind !== 'monster' && !(SCENARIO === 'battle' && e.faction && e.faction !== this.faction))) continue;
         const d = Math.hypot(e.x - this.x, e.z - this.z);
         if (d < bestDistance) {
           bestDistance = d;
@@ -530,21 +602,43 @@ class Bot {
     return true;
   }
 
+  private assemble(now: number, map: GameMap): void {
+    if (!rally || !finder || now < this.nextMoveAt) return;
+    this.nextMoveAt = now + 700 + this.random() * 1500;
+    const angle = this.random() * Math.PI * 2, radius = this.random() * 5;
+    const proposed = { x: rally.x + Math.cos(angle) * radius, z: rally.z + Math.sin(angle) * radius };
+    const goal = isWalkable(map, proposed.x, proposed.z) ? proposed : rally;
+    const path = finder.findPath(this.x, this.z, goal.x, goal.z);
+    if (!path) return;
+    let target: Point = this;
+    for (const p of path.slice(1)) {
+      if (isValidMoveTarget(map, this.x, this.z, p.x, p.z, CLIENT_MOVE_DISTANCE)) target = p;
+      else {
+        const dx = p.x - target.x, dz = p.z - target.z;
+        const fraction = Math.min(1, 25 / Math.hypot(dx, dz));
+        const x = target.x + dx * fraction, z = target.z + dz * fraction;
+        if (isValidMoveTarget(map, this.x, this.z, x, z, CLIENT_MOVE_DISTANCE)) target = { x, z };
+        break;
+      }
+    }
+    if (target !== this) this.send({ t: 'moveTo', x: target.x, z: target.z });
+  }
+
   /** 朝一个随机的远处目的地走，每次走一段，到了再换目的地。 */
   private wander(now: number, map: GameMap): void {
     if (now < this.nextMoveAt) return;
-    this.nextMoveAt = now + 500 + Math.random() * 2500;
+    this.nextMoveAt = now + 500 + this.random() * 2500;
 
     if (!this.destination || Math.hypot(this.destination.x - this.x, this.destination.z - this.z) < 6) {
-      this.destination = { x: Math.random() * map.size, z: Math.random() * map.size };
+      this.destination = { x: this.random() * map.size, z: this.random() * map.size };
     }
     const dx = this.destination.x - this.x;
     const dz = this.destination.z - this.z;
     const dist = Math.hypot(dx, dz);
-    const step = Math.min(dist, 20 + Math.random() * 30);
+    const step = Math.min(dist, 20 + this.random() * 30);
     for (let attempt = 0; attempt < 8; attempt++) {
-      const x = this.x + (dx / dist) * step + (Math.random() - 0.5) * 8;
-      const z = this.z + (dz / dist) * step + (Math.random() - 0.5) * 8;
+      const x = this.x + (dx / dist) * step + (this.random() - 0.5) * 8;
+      const z = this.z + (dz / dist) * step + (this.random() - 0.5) * 8;
       if (isValidMoveTarget(map, this.x, this.z, x, z, CLIENT_MOVE_DISTANCE)) {
         this.send({ t: 'moveTo', x, z });
         return;
@@ -567,22 +661,46 @@ console.log(`[bots] 登录完成，用时 ${((Date.now() - loginStartedAt) / 100
 
 const bots: Bot[] = [];
 const startedAt = Date.now();
+let steadyAt = 0, announced = false, finishing = false;
+let endTimer: NodeJS.Timeout | undefined;
 let lastReportAt = startedAt;
 let lastSnaps = 0;
 let lastBytes = 0;
+const totals = () => bots.reduce((sum, b) => ({
+  hits: sum.hits + b.hitsDealt, pvpHits: sum.pvpHits + b.pvpHits, pickups: sum.pickups + b.pickups,
+  snapshots: sum.snapshots + b.snaps, chat: sum.chat + b.chatReceived,
+}), { hits: 0, pvpHits: 0, pickups: 0, snapshots: 0, chat: 0 });
+let initial = totals();
 
 console.log(`[bots] 连接 ${COUNT} 个机器人到 ${URL_WS}` + (DURATION_S > 0 ? `，运行 ${DURATION_S} 秒` : ''));
 
 // 分批连接，避免一瞬间建立几百个连接。
 const spawnTimer = setInterval(() => {
-  for (let i = 0; i < 20 && bots.length < COUNT; i++) bots.push(new Bot(bots.length + 1, tokens[bots.length]));
+  for (let i = 0; i < 20 && bots.length < COUNT; i++) bots.push(new Bot(OFFSET + bots.length + 1, tokens[bots.length]));
   if (bots.length >= COUNT) clearInterval(spawnTimer);
 }, 100);
 
 const moveTimer = setInterval(() => {
   const now = Date.now();
   for (const bot of bots) bot.act(now);
+  if (finishing) return;
+  if (bots.some(b => b.closed || (steadyAt && now - b.lastSnapshotAt > 5000)) || (!announced && now - startedAt > 120000)) {
+    void finish(true);
+  } else if (!announced && bots.length === COUNT && bots.every(b => b.ready && b.snaps > 0)) {
+    announced = true;
+    if (process.send) process.send({ ready: true });
+    else startMeasurement();
+  }
 }, 100);
+
+function startMeasurement(): void {
+  if (steadyAt || !announced) return;
+  steadyAt = Date.now();
+  initial = totals();
+  report('全员就绪');
+  if (DURATION_S > 0) endTimer = setTimeout(() => void finish(), DURATION_S * 1000);
+}
+process.on('message', msg => { if (msg === 'start') startMeasurement(); });
 
 function report(label: string): void {
   const now = Date.now();
@@ -647,11 +765,33 @@ const reportTimer = setInterval(() => {
   report(`${Math.round((Date.now() - startedAt) / 1000)}s`);
 }, REPORT_EVERY_MS);
 
-async function finish(): Promise<void> {
+async function finish(failed = false): Promise<void> {
+  if (finishing) return;
+  finishing = true;
+  clearTimeout(endTimer);
   clearInterval(spawnTimer);
   clearInterval(moveTimer);
   clearInterval(reportTimer);
   report('结束');
+  const final = totals();
+  const result = {
+    online: bots.filter(b => b.ready && !b.closed).length, seconds: steadyAt ? Math.round((Date.now() - steadyAt) / 1000) : 0,
+    unknown: bots.reduce((n, b) => n + b.unknownInSnap, 0), brokenFrames: bots.reduce((n, b) => n + b.brokenFrames, 0),
+    hits: final.hits - initial.hits, pvpHits: final.pvpHits - initial.pvpHits,
+    pickups: final.pickups - initial.pickups, snapshots: final.snapshots - initial.snapshots, chat: final.chat - initial.chat,
+    maxOtherPlayers: Math.max(0, ...bots.map(b => b.maxOtherPlayers)),
+    atRally: rally ? bots.filter(b => Math.hypot(b.x - rally!.x, b.z - rally!.z) <= 16).length : 0,
+  };
+  console.log('[bots] 结果', JSON.stringify(result));
+  if (process.send && !failed) {
+    // 等总控在所有连接仍在场时读完最终统计，退出产生的离场广播不计入稳态。
+    await new Promise<void>(resolve => {
+      const release = () => { clearTimeout(timer); process.off('message', release); resolve(); };
+      const timer = setTimeout(release, 6500);
+      process.on('message', release);
+      process.send!({ result });
+    });
+  } else process.send?.({ result });
   try {
     const res = await fetch(httpUrl('/stats'), { signal: AbortSignal.timeout(2000) });
     if (res.ok) console.log(`[bots] 服务端统计 ${JSON.stringify(await res.json())}`);
@@ -659,8 +799,11 @@ async function finish(): Promise<void> {
     // 统计接口只是辅助信息，取不到不影响结果。
   }
   for (const bot of bots) bot.close();
-  setTimeout(() => process.exit(0), 300);
+  for (let i = 0; i < tokens.length; i += 12) await Promise.allSettled(tokens.slice(i, i + 12).map(token =>
+    fetch(httpUrl(`${API_PATH}/logout`), { method: 'POST', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(3000) })));
+  process.exitCode = failed || result.online !== COUNT || result.unknown || result.brokenFrames ? 1 : 0;
+  process.disconnect?.();
 }
 
-if (DURATION_S > 0) setTimeout(() => void finish(), DURATION_S * 1000);
-process.on('SIGINT', () => void finish());
+process.on('SIGINT', () => void finish(true));
+process.on('SIGTERM', () => void finish(true));

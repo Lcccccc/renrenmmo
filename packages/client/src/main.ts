@@ -246,6 +246,7 @@ function enterWorld(): void {
         game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed, settings.quality);
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;
+        net.send({ t: 'syncReady' });
         overlay.hidden = true;
       } catch (err) {
         failStartup(err, err instanceof WebGLContextError ? err.message : '游戏场景初始化失败，请重新进入。');

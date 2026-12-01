@@ -9,6 +9,7 @@ import type { ItemAssets } from './drops';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { SpeechBubble } from './speechBubble';
+import { crowdFigure } from './crowd';
 import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
@@ -227,6 +228,10 @@ export class EntityView {
   private readonly look: Look;
   private model: THREE.Object3D | null = null;
   private disposed = false;
+  private readonly appearance: Appearance;
+  private readonly faction?: Faction;
+  private compactElapsed = 0;
+  private travelPhase = 0;
   /** 这个角色自己的材质，以及各自平时的自发光颜色（受击闪烁之后要恢复）。 */
   private readonly ownedMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; emissive: THREE.Color }[] = [];
   /** 没有模型时用的胶囊体，倒地时整体放平。 */
@@ -264,10 +269,11 @@ export class EntityView {
   constructor(
     info: EntityViewInfo,
     isSelf: boolean,
-    assets: CharacterAssets,
+    private readonly assets: CharacterAssets,
     private readonly itemAssets: ItemAssets,
     private readonly reflections?: WorldReflections,
     hostile = false,
+    private compact = false,
   ) {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
@@ -303,12 +309,37 @@ export class EntityView {
     this.root.add(this.label);
     this.setHp(info.hp);
 
-    const appearance = info.appearance ?? defaultAppearance(look.model);
-    const cached = assets.cached(appearance, look.bald);
+    this.appearance = info.appearance ?? defaultAppearance(look.model);
+    this.faction = info.faction;
+    this.showDetail();
+  }
+
+  get detailed(): boolean { return !this.compact; }
+
+  setCompact(compact: boolean): void {
+    if (this.compact === compact) return;
+    this.compact = compact;
+    this.showDetail();
+  }
+
+  private showDetail(): void {
+    this.label.element.classList.toggle('crowd-compact', this.compact);
+    this.label.visible = !this.compact || !!this.speech?.active;
+    if (this.compact) {
+      this.clearOutfit();
+      this.height = FALLBACK_HEIGHT * this.look.size;
+      this.fallback = new THREE.Group();
+      this.fallback.add(crowdFigure(this.faction, this.appearance.model));
+      this.fallback.scale.setScalar(this.look.size);
+      if (this.dead) { this.fallback.rotation.x = -Math.PI / 2; this.fallback.position.y = .4 * this.look.size; }
+      this.root.add(this.fallback);
+      return;
+    }
+    const cached = this.assets.cached(this.appearance, this.look.bald);
     this.installOutfit(cached);
     if (!cached) {
-      void assets.load(appearance, look.bald).then((outfit) => {
-        if (outfit && !this.disposed) this.installOutfit(outfit);
+      void this.assets.load(this.appearance, this.look.bald).then((outfit) => {
+        if (outfit && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
       });
     }
   }
@@ -564,6 +595,17 @@ export class EntityView {
   }
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
+    if (this.compact) {
+      this.compactElapsed += dt;
+      if (this.compactElapsed < 1 / 12) return;
+      dt = this.compactElapsed;
+      this.compactElapsed = 0;
+      this.label.visible = !!this.speech?.active;
+      if (this.fallback && !this.dead) {
+        this.travelPhase += dt * 16;
+        this.fallback.position.y = this.moving ? .035 * Math.abs(Math.sin(this.travelPhase)) : 0;
+      }
+    }
     if (!this.dead) {
       // 沿最短的方向转向目标朝向。
       const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
@@ -596,6 +638,7 @@ export class EntityView {
   say(message: string): void {
     this.speech ??= new SpeechBubble(this.label.element);
     this.speech.show(message);
+    this.label.visible = true;
   }
 
   clearSpeech(): void {

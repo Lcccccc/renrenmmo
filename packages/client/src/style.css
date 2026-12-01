@@ -1782,3 +1782,4 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .chat-panel :is(.chat-channel, .chat-open, .chat-compose button, .chat-notices button, .chat-failure button) { min-width: calc(44px / var(--hud-scale)); }
   .chat-panel input, .chat-panel select { font-size: max(16px, calc(16px / var(--hud-scale))); }
 }
+.name-label.crowd-compact .name-text, .name-label.crowd-compact .hp-bar { display: none; }

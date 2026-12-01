@@ -1,4 +1,4 @@
-import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT } from './constants';
+import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT, SNAPSHOT_VERSION } from './constants';
 import { isValidUsername, normalizeUsername } from './account';
 import { appearanceAvailable, readAppearance } from './appearance';
 import type { Appearance, CharacterProfile } from './appearance';
@@ -58,6 +58,53 @@ export type EntityInfo = CharacterInfo | DropInfo;
 /** 快照里的一个玩家或怪物，用元组以减小体积。 */
 export type SnapEntity = [id: number, x: number, z: number, state: EntityState, hp: number];
 
+export interface SnapshotFrame {
+  seq: number;
+  /** 0 表示关键帧，其他帧依赖同一连接实际收到的上一帧。 */
+  base: number;
+  time: number;
+  entities: SnapEntity[];
+}
+
+const HEADER_BYTES = 20;
+const ENTITY_BYTES = 11;
+
+/** 坐标沿用原来的百分位精度。长度从消息边界推导，长时间运行的服务器时钟保留双精度。 */
+export function encodeSnapshot(frame: SnapshotFrame): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(HEADER_BYTES + frame.entities.length * ENTITY_BYTES);
+  const view = new DataView(bytes.buffer);
+  view.setUint8(0, 0x53);
+  view.setUint8(1, SNAPSHOT_VERSION);
+  view.setUint32(4, frame.seq, true);
+  view.setUint32(8, frame.base, true);
+  view.setFloat64(12, frame.time, true);
+  let at = HEADER_BYTES;
+  for (const [id, x, z, state, hp] of frame.entities) {
+    view.setUint32(at, id, true);
+    view.setUint16(at + 4, Math.round(x * 100), true);
+    view.setUint16(at + 6, Math.round(z * 100), true);
+    view.setUint8(at + 8, state);
+    view.setUint16(at + 9, hp, true);
+    at += ENTITY_BYTES;
+  }
+  return bytes;
+}
+
+export function decodeSnapshot(bytes: Uint8Array): SnapshotFrame | null {
+  if (bytes.byteLength < HEADER_BYTES || (bytes.byteLength - HEADER_BYTES) % ENTITY_BYTES !== 0 ||
+      bytes[0] !== 0x53 || bytes[1] !== SNAPSHOT_VERSION || bytes[2] !== 0 || bytes[3] !== 0) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const time = view.getFloat64(12, true), seq = view.getUint32(4, true), base = view.getUint32(8, true);
+  if (!Number.isFinite(time) || !seq || (base && base >= seq)) return null;
+  const entities: SnapEntity[] = [];
+  for (let at = HEADER_BYTES; at < bytes.byteLength; at += ENTITY_BYTES) {
+    const state = view.getUint8(at + 8), id = view.getUint32(at, true);
+    if (!id || (state !== STATE_IDLE && state !== STATE_MOVING && state !== STATE_DEAD)) return null;
+    entities.push([id, view.getUint16(at + 4, true) / 100, view.getUint16(at + 6, true) / 100, state, view.getUint16(at + 9, true)]);
+  }
+  return { time, seq, base, entities };
+}
+
 export type ChatDestination = { channel: 'nearby' | 'world' } | { channel: 'whisper'; to: string };
 export type ChatChannel = ChatDestination['channel'];
 export type ChatSend = ChatDestination & { t: 'chatSend'; requestId: number; text: string };
@@ -81,6 +128,7 @@ export function readChatText(value: unknown): string | null {
 export type ClientMsg =
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
   | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION }
+  | { t: 'syncReady' }
   | ChatSend
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | ({ t: 'expedition' } & ExpeditionAction)
@@ -156,6 +204,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     }
     case 'moveTo':
       return isFiniteNumber(m.x) && isFiniteNumber(m.z) ? { t: 'moveTo', x: m.x, z: m.z } : null;
+    case 'syncReady':
+      return { t: 'syncReady' };
     case 'chooseCharacter': {
       const appearance = readAppearance(m.appearance);
       return isFaction(m.faction) && appearance && appearanceAvailable(appearance)
@@ -208,6 +258,18 @@ export function decodeServerMsg(raw: string): ServerMsg | null {
   } catch {
     return null;
   }
+}
+
+/** 同一次模拟产生的控制消息可合成一次写入，单条消息沿用原格式与顺序。 */
+export function decodeServerPacket(raw: string): ServerMsg[] {
+  if (raw[0] !== '[') {
+    const msg = decodeServerMsg(raw);
+    return msg ? [msg] : [];
+  }
+  try {
+    const entries: unknown = JSON.parse(raw);
+    return Array.isArray(entries) && entries.every(m => m && typeof m.t === 'string') ? entries : [];
+  } catch { return []; }
 }
 
 /** 去掉控制字符和首尾空白，并限制长度。结果为空时用 fallback。 */

@@ -8,6 +8,8 @@ export interface Config {
   staticDir: string | undefined;
   mapSeed: number;
   maxPlayers: number;
+  pathWorkers: number;
+  syncWorker: boolean;
   databaseUrl: string;
   redisUrl: string;
 }
@@ -26,9 +28,18 @@ export function loadConfig(): Config {
     staticDir: process.env.STATIC_DIR || undefined,
     mapSeed: Number(process.env.MAP_SEED) || 20261127,
     maxPlayers: Number(process.env.MAX_PLAYERS) || 2000,
+    pathWorkers: workerCount('PATH_WORKERS', 2, 8),
+    syncWorker: workerCount('SYNC_WORKER', 1, 1) === 1,
     databaseUrl: required('DATABASE_URL'),
     redisUrl: required('REDIS_URL'),
   };
+}
+
+function workerCount(name: string, fallback: number, max: number): number {
+  if (process.env[name] === undefined) return fallback;
+  const n = Number(process.env[name]);
+  if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`${name} 必须是 0 到 ${max} 的整数`);
+  return n;
 }
 
 function required(name: string): string {

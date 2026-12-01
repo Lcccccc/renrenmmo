@@ -16,6 +16,7 @@ export interface CharacterState {
   equipment?: Equipment;
   expedition?: ExpeditionProgress;
 }
+export type Vitals = Pick<CharacterState, 'x' | 'z' | 'hp'>;
 
 /** 从库里读出来的存档。hp 为 null 表示这个角色还没存过血量。 */
 export interface SavedCharacter {
@@ -87,6 +88,8 @@ export class CharacterStore {
   private flushCount = 0;
   private readonly lootQueue: QueuedLoot[] = [];
   private readonly latestLootSave = new Map<number, QueuedLoot>();
+  private vitals = new Map<number, Vitals>();
+  private flushingVitals?: Map<number, Vitals>;
 
   constructor(private readonly db: Queryable) {}
 
@@ -102,7 +105,7 @@ export class CharacterStore {
 
   /** 还没写进库的角色数。 */
   get pendingCount(): number {
-    return this.dirty.size + (this.flushing?.size ?? 0) + this.latestLootSave.size;
+    return this.dirty.size + (this.flushing?.size ?? 0) + this.latestLootSave.size + this.vitals.size + (this.flushingVitals?.size ?? 0);
   }
 
   get pendingLootCount(): number {
@@ -110,12 +113,20 @@ export class CharacterStore {
   }
 
   markDirty(characterId: number, state: CharacterState): void {
+    this.vitals.delete(characterId);
     this.dirty.set(characterId, copyState(state));
+  }
+
+  markVitals(characterId: number, state: Vitals): void {
+    const full = this.dirty.get(characterId);
+    if (full) Object.assign(full, state);
+    else this.vitals.set(characterId, { ...state });
   }
 
   queueLoot(characterId: number, state: CharacterState, transfer: LootTransfer, confirm: QueuedLoot['confirm']): void {
     const action = { id: randomUUID(), characterId, state: copyState(state), transfer, confirm };
     this.dirty.delete(characterId);
+    this.vitals.delete(characterId);
     this.lootQueue.push(action);
     this.latestLootSave.set(characterId, action);
   }
@@ -157,7 +168,8 @@ export class CharacterStore {
       const profile = appearance && isFaction(row?.faction) ? { faction: row.faction, appearance } : undefined;
       if (row?.appearance != null && !profile) throw new Error('角色阵营或造型存档无效');
       const pending = this.dirty.get(characterId) ?? this.latestLootSave.get(characterId)?.state ?? this.flushing?.get(characterId);
-      if (pending) return { ...copyState(pending), ...(profile ? { profile } : {}) };
+      const moving = this.vitals.get(characterId) ?? (!pending ? this.flushingVitals?.get(characterId) : undefined);
+      if (pending) return { ...copyState(pending), ...moving, ...(profile ? { profile } : {}) };
       // 查询期间有一批写入刚完成，这次读到的可能是写入之前的值，重读一次。
       if (flushCount !== this.flushCount) continue;
       if (!row) return undefined;
@@ -172,9 +184,9 @@ export class CharacterStore {
       const bag = readBag(counts, row.bag_slots);
       const equipment = readEquipment(row.equipment, row.weapon);
       return {
-        x: row.x,
-        z: row.z,
-        hp: typeof row.hp === 'number' ? row.hp : null,
+        x: moving?.x ?? row.x,
+        z: moving?.z ?? row.z,
+        hp: moving?.hp ?? (typeof row.hp === 'number' ? row.hp : null),
         // 库里存的是 JSON，这里只留下认识的物品和合法的数量。
         items: bagTotals(bag),
         // 物品表里已经没有这种武器（或者它不再是武器）时，当作空手。
@@ -189,7 +201,7 @@ export class CharacterStore {
   /** 把记下的状态写进库。同一时间只有一批在写；写失败时抛出错误，数据保留到下次。 */
   async flush(): Promise<void> {
     while (this.flushPromise) await this.flushPromise.catch(() => {});
-    if (this.dirty.size === 0 && this.lootQueue.length === 0) return;
+    if (this.dirty.size === 0 && this.lootQueue.length === 0 && this.vitals.size === 0) return;
     this.flushPromise = this.writePending();
     try {
       await this.flushPromise;
@@ -209,6 +221,27 @@ export class CharacterStore {
       confirm(result.id, result.settledAt);
     }
     if (this.dirty.size > 0) await this.writeBatch();
+    if (this.vitals.size > 0) await this.writeVitals();
+  }
+
+  private async writeVitals(): Promise<void> {
+    const batch = this.vitals;
+    this.vitals = new Map();
+    this.flushingVitals = batch;
+    const rows = [...batch.values()];
+    try {
+      await this.db.query(`UPDATE characters c SET x = v.x, z = v.z, hp = v.hp, updated_at = now()
+        FROM unnest($1::int[], $2::real[], $3::real[], $4::int[]) v(id,x,z,hp) WHERE c.id = v.id`,
+        [[...batch.keys()], rows.map(v => v.x), rows.map(v => v.z), rows.map(v => v.hp)]);
+      this.flushCount++;
+    } catch (err) {
+      for (const [id, state] of batch) {
+        if (!this.vitals.has(id) && !this.dirty.has(id) && !this.latestLootSave.has(id)) this.vitals.set(id, state);
+      }
+      throw err;
+    } finally {
+      this.flushingVitals = undefined;
+    }
   }
 
   private async writeBatch(): Promise<void> {

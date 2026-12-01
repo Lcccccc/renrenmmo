@@ -40,6 +40,14 @@ describe('SnapshotBuffer', () => {
     expect(sampleAt(buffer, 1200)?.moving).toBe(false);
   });
 
+  it('久站后的第一帧增量只在最后一个同步周期起步', () => {
+    const buffer = new SnapshotBuffer();
+    buffer.push(100, 0, 0, false);
+    buffer.push(1600, 0.6, 0, true);
+    expect(sampleAt(buffer, 1200)).toEqual({ x: 0, z: 0, moving: false });
+    expect(sampleAt(buffer, 1550)).toEqual({ x: .3, z: 0, moving: true });
+  });
+
   it('时间没有前进的快照覆盖最后一个，而不是乱序插入', () => {
     const buffer = new SnapshotBuffer();
     buffer.push(1000, 0, 0, false);

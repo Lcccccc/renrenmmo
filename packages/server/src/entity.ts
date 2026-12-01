@@ -5,6 +5,8 @@ export interface Connection {
   readonly chatVersion?: typeof CHAT_VERSION;
   /** 传输层在投递前检查连接。纯内存连接总是可写。 */
   canSend?(): boolean;
+  /** 返回 true 表示已进入此连接的有序发送队列。 */
+  sendSnapshot?(frame: Uint8Array): boolean;
   send(msg: ServerMsg): void;
 }
 
@@ -31,12 +33,22 @@ export interface Player extends EntityBase {
   /** null 表示有连接。断线后的截止时间固定，后续命中不延长留场。 */
   disconnectedUntil: number | null;
   lastPvpAt: number;
+  lastAttacker: number;
+  attackedAt: number;
+  enteredWorldAt: number;
+  readonly visiblePlayers: Set<number>;
+  readonly observers: Set<Player>;
+  viewRevision: number;
+  sentViewRevision: number;
+  lastFrame: number;
+  nextKeyframe: number;
+  moveSeq: number;
+  requestedAt: number;
   expedition: ExpeditionProgress;
   carriedFire: number;
   lootWrites: number;
   /** 倒地时保留死因，重连的玩家也能收到这次全掉落的提示。 */
   diedInPvp: boolean;
-  gearDropped: boolean;
   targetSeq?: number;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */
   pendingTarget: Point | null;
@@ -47,6 +59,7 @@ export interface Player extends EntityBase {
   nextRegenAt: number;
   bag: Bag;
   equipment: Equipment;
+  publishedEquipment: Equipment;
   stats: ReturnType<typeof combatStats>;
   /** 下一次能喝药水的时间。 */
   nextPotionAt: number;

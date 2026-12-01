@@ -20,7 +20,7 @@ class HttpError extends Error {
 
 export interface HttpDeps {
   auth: Auth;
-  stats: () => unknown;
+  stats: (histograms: boolean) => unknown;
   /** 构建好的客户端页面。不提供时（比如开发时页面由 Vite 提供）只有接口可用。 */
   staticFiles?: StaticFiles;
 }
@@ -50,7 +50,7 @@ async function handle(deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
   const path = (req.url ?? '').split('?', 1)[0];
 
   if (req.method === 'GET' && path === '/stats') {
-    sendJson(res, 200, deps.stats());
+    sendJson(res, 200, deps.stats(new URLSearchParams(req.url?.split('?')[1]).get('hist') === '1'));
     return;
   }
   if (req.method === 'POST' && path === `${API_PATH}/register`) {

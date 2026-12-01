@@ -21,6 +21,7 @@ pnpm typecheck    # 三个包的类型检查
 pnpm test         # Vitest，不需要数据库和 Redis
 pnpm build        # 构建客户端
 pnpm bots --count 50 --duration 15   # 机器人压测，需要服务器在运行
+pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测试服；档位和验收指标见 README
 deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“线上环境”）
 ```
 
@@ -50,6 +51,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 **怪物和玩家是同一种实体**
 
 - 怪物和玩家共用 id 空间、AOI、`enter`、`leave` 和快照。实体进出视野统一走 `World` 的 `addToView`、`removeFromView`，玩家复活、怪物尸体消失和重生都是用它们实现的“离开再进入”，没有专门的消息。
+- 每个观察者最多同步 96 名其他玩家。更新名单时同步维护 `visiblePlayers` 与对方的 `observers`，先投递可靠的进出场，再发送引用这些编号的二进制快照。慢连接和重新进场的连接有各自的关键帧基线。
 - 怪物 AI（`server/src/monsterAi.ts`）是同步的状态机，通过 `AiHost` 接口访问世界。怪物寻路有单独的每 tick 上限（`MAX_MONSTER_PATHFINDS_PER_TICK`），不占玩家的额度。
 - 怪物用的是另一个寻路器，安全区里的格子在它眼里是障碍，所以怪物的任何路线都不会穿过安全区。安全区按格子判定（`World.inSafeZone`），判定玩家是否安全和怪物能不能走进去必须用同一个边界。
 
@@ -96,7 +98,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 **游戏循环里不能等待 I/O**
 
 - `World.tick` 及它调用的代码必须是同步的，不能访问数据库或 Redis。
-- 要保存角色数据（位置、血量、背包）时，调用 `CharacterStore.markDirty` 记在内存里，由定时的 `flush` 批量写库。
+- 位置和血量通过 `CharacterStore.markVitals` 分批落库，退出时通过 `markDirty` 保存完整角色。拾取、交易、用药与换装通过 `queueLoot` 在确认写库后发布背包和装备。后台寻路和视野线程只计算数据，由主线程校验结果的命令序号和视野版本，再应用到世界。
 - `World` 不依赖 `ws`、`pg`、`redis`，只通过 `Connection` 接口发消息；`CharacterStore` 只依赖 `Queryable` 接口。保持这一点，它们才能脱离外部服务做单测。
 
 **进入世界的流程**

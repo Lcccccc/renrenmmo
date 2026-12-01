@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
 import { DROP_LIFETIME_MS, generateMap, isWalkable, SPAWN_RADIUS, Terrain } from '@mmo/shared';
-import type { Inventory, ItemId } from '@mmo/shared';
+import type { Inventory, ItemId, ServerMsg } from '@mmo/shared';
 import { CharacterStore, spawnFromSave } from '../src/characters';
 import type { CharacterState, Queryable, SavedCharacter } from '../src/characters';
 import { World } from '../src/world';
@@ -387,6 +389,80 @@ describe('CharacterStore 的武器', () => {
 });
 
 describe('格子、装备与旧角色', () => {
+  it.runIf(process.env.MMO_TEST_DATABASE_URL)('写入成功后丢失回执，新连接仍能读取装备，重试不会重复扣除物品', async () => {
+    const connectionString = process.env.MMO_TEST_DATABASE_URL;
+    const writer = new Client({ connectionString }), reader = new Client({ connectionString });
+    const name = '存档验收' + randomUUID().replaceAll('-', '');
+    let accountId: number | undefined;
+    try {
+      await writer.connect();
+      await reader.connect();
+      const created = await writer.query(
+        `WITH a AS (INSERT INTO accounts (username, password_hash) VALUES ($1, $2) RETURNING id)
+         INSERT INTO characters (account_id, name, x, z) SELECT id, $1, 60, 60 FROM a RETURNING id, account_id`,
+        [name, randomUUID()]);
+      const characterId = created.rows[0].id;
+      accountId = created.rows[0].account_id;
+      let loseAck = true, confirmations = 0;
+      const store = new CharacterStore({ async query(sql, params) {
+        const result = await writer.query(sql, params);
+        if (loseAck) { loseAck = false; throw new Error('模拟回执丢失'); }
+        return result;
+      } });
+      store.queueLoot(characterId, state(61, 62, 83, { gold: 9, potion: 1 }, 'sword'), { kind: 'inventory' }, () => { confirmations++; });
+      await expect(store.flush()).rejects.toThrow('模拟回执丢失');
+      expect(confirmations).toBe(0);
+      const next = new CharacterStore(reader);
+      expect(await next.load(characterId)).toMatchObject({ x: 61, items: { gold: 9, potion: 1 }, equipment: { mainHand: 'sword' } });
+      store.markVitals(characterId, { x: 63, z: 64, hp: 79 });
+      await store.flush();
+      expect(confirmations).toBe(1);
+      expect((await reader.query('SELECT id FROM pvp_loot_transfers WHERE character_id=$1', [characterId])).rowCount).toBe(1);
+      expect(await next.load(characterId)).toMatchObject({ x: 63, z: 64, hp: 79, items: { gold: 9, potion: 1 }, equipment: { mainHand: 'sword' } });
+    } finally {
+      try {
+        if (accountId !== undefined) await writer.query('DELETE FROM accounts WHERE id=$1 AND username=$2', [accountId, name]);
+      } finally { await Promise.allSettled([writer.end(), reader.end()]); }
+    }
+  });
+
+  it('普通装备写错后沿用同一凭据，重连只看到已确认的装备，位置批次只写位置与血量', async () => {
+    const ids: unknown[] = [], writes: string[] = [];
+    const store = new CharacterStore({ async query(sql, params) {
+      if (sql.startsWith('WITH reserved')) {
+        ids.push(params[0]);
+        if (ids.length === 1) throw new Error('连接中断');
+        return { rows: [{ settled_at: 500 }] };
+      }
+      writes.push(sql);
+      return { rows: [] };
+    } });
+    const w = new World(generateMap(20261127), () => 0.5, {
+      save: (id, s) => store.markDirty(id, s),
+      transfer: (id, s, change, cb) => store.queueLoot(id, s, change, cb),
+    });
+    const spawn = { x: 60.5, z: 60.5 };
+    const heard: ServerMsg[] = [];
+    const conn = { send: (m: ServerMsg) => heard.push(m) };
+    const id = w.join('旅人', conn, 0, spawn, 80, { sword: 1 });
+    heard.length = 0;
+    expect(w.equip(id, 'sword')).toBe(true);
+    await expect(store.flush()).rejects.toThrow('连接中断');
+    w.disconnect(id); w.reconnect(id, conn, 100);
+    const entered = heard.flatMap(m => m.t === 'enter' ? m.entities : []).find(e => e.id === id);
+    expect(entered).toBeDefined();
+    expect(entered).not.toHaveProperty('equipment');
+    expect(heard.some(m => m.t === 'inv' || m.t === 'equipment')).toBe(false);
+    store.markVitals(id, { x: 61, z: 62, hp: 78 });
+    await store.flush();
+    expect(ids).toEqual([ids[0], ids[0]]);
+    expect(heard.filter(m => m.t === 'inv')).toMatchObject([{ equipment: { mainHand: 'sword' } }]);
+    expect(heard.filter(m => m.t === 'equipment')).toHaveLength(1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).not.toMatch(/equipment|bag_slots|weapon|items/);
+    expect(store.pendingCount).toBe(0);
+  });
+
   it('旧剑与已穿戴的主手各自保留，重试写入时冻结空格、堆叠与所有装备', async () => {
     let writes: unknown[] | undefined;
     let fail = true;

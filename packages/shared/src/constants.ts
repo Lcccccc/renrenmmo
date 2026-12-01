@@ -1,7 +1,7 @@
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
 /** 地图布局或入场协议不兼容时递增，让旧页面在建角和预测移动前刷新。 */
-export const MAP_LAYOUT_VERSION = 5;
+export const MAP_LAYOUT_VERSION = 6;
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */
@@ -12,6 +12,10 @@ export const TICK_RATE = 20;
 export const TICK_MS = 1000 / TICK_RATE;
 /** 每隔几个 tick 下发一次快照（2 即每秒 10 次）。 */
 export const SNAPSHOT_EVERY_TICKS = 2;
+export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_KEYFRAME_MS = 2000;
+/** 自己另外同步。怪物和掉落各自按空间范围处理。 */
+export const MAX_VISIBLE_PLAYERS = 96;
 
 /** 移动速度（单位/秒）。 */
 export const MOVE_SPEED = 6;
@@ -37,6 +41,8 @@ export const CLIENT_MOVE_DISTANCE = 56;
 export const MOVE_MIN_INTERVAL_MS = 100;
 /** 每个 tick 最多做几次寻路，超出的排到后面的 tick。 */
 export const MAX_PATHFINDS_PER_TICK = 16;
+/** 开启寻路线程时，一个模拟步内最多检查这么多条直线路径。 */
+export const MAX_DIRECT_MOVES_PER_TICK = 512;
 /** 单次 A* 最多展开的格子数，超出视为找不到路。 */
 export const MAX_PATH_EXPANSIONS = 4000;
 

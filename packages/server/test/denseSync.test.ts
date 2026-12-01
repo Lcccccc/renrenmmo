@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+import { AOI_CELL_SIZE, decodeSnapshot, defaultAppearance, emptyMap, MAX_DIRECT_MOVES_PER_TICK, MAX_VISIBLE_PLAYERS, PLAYER_RESPAWN_MS, STATE_DEAD } from '@mmo/shared';
+import type { Faction, ServerMsg, SnapshotFrame } from '@mmo/shared';
+import { World } from '../src/world';
+import type { Connection } from '../src/entity';
+import type { WorldCompute } from '../src/compute';
+import { SnapshotPlanner } from '../src/snapshots';
+import type { SyncActor } from '../src/snapshots';
+
+function recorder() {
+  const known = new Set<number>(), frames: SnapshotFrame[] = [], controls: ServerMsg[] = [];
+  const socket = { blocked: false };
+  const conn: Connection = {
+    send(m) {
+      controls.push(m);
+      if (m.t === 'enter') for (const e of m.entities) known.add(e.id);
+      if (m.t === 'leave') for (const id of m.ids) known.delete(id);
+    },
+    sendSnapshot(bytes) {
+      if (socket.blocked) return false;
+      const frame = decodeSnapshot(bytes)!;
+      for (const [id] of frame.entities) expect(known.has(id)).toBe(true);
+      frames.push(frame);
+      return true;
+    },
+  };
+  return { conn, known, frames, socket, controls };
+}
+const profile = (characterId: number, faction: Faction = 'stonewatch') => ({ characterId, faction, appearance: defaultAppearance('male') });
+
+describe('单世界同步', () => {
+  it('格子中心涌入人群后，站在自己脚边的老邻居还能留下', () => {
+    const planner = new SnapshotPlanner(), cols = Math.ceil(256 / AOI_CELL_SIZE);
+    const actor = (id: number, at: number): SyncActor => ({ snap: [id, at, at, 0, 100],
+      player: true, cell: Math.floor(at / AOI_CELL_SIZE) * (cols + 1) });
+    const self = actor(1, 128.1), friend = actor(2, 128.1);
+    self.viewer = { base: 0, revision: 1, target: 0, attacker: 0 };
+    planner.build({ seq: 1, time: 100, cols, actors: [self, friend] });
+    const center = 128 + AOI_CELL_SIZE / 16;
+    const crowd = Array.from({ length: MAX_VISIBLE_PLAYERS * 3 }, (_, i) => actor(i + 3, center));
+    const result = planner.build({ seq: 4, time: 400, cols, actors: [self, friend, ...crowd] });
+    const r = result.recipients[0];
+    expect(result.ids.subarray(r.first, r.first + r.count)).toContain(2);
+    expect(r.count).toBe(MAX_VISIBLE_PLAYERS);
+  });
+  it('自己独立计数，拥挤时点选与首次受击优先进入名单，掉落单独进入', () => {
+    const w = new World(emptyMap()), a = recorder();
+    const spawn = { x: 70, z: 70 };
+    const self = w.join('自己', a.conn, 0, spawn, undefined, undefined, undefined, profile(1));
+    for (let i = 0; i < 130; i++) w.join('邻人', { send() {} }, 0, spawn);
+    const enemy = w.join('敌人', { send() {} }, 0, spawn, undefined, undefined, undefined, profile(999,'tidebound'));
+    expect(a.known.size).toBe(MAX_VISIBLE_PLAYERS + 1);
+    expect(a.known.has(enemy)).toBe(false);
+    w.setTarget(enemy, self);
+    w.tick(50);
+    expect(a.known.has(enemy)).toBe(true);
+    expect(a.controls.at(-1)).toMatchObject({ t: 'hit', from: enemy });
+    w.setTarget(self, enemy);
+    const drop = w.spawnDrop('potion', 1, 70, 70, 50);
+    w.tick(100);
+    expect(a.known.size).toBe(MAX_VISIBLE_PLAYERS + 2);
+    expect(a.known.has(drop)).toBe(true);
+    expect(a.frames.at(-1)!.entities.some(([id]) => id === drop)).toBe(false);
+  });
+
+  it('静止邻居只随关键帧发送，被跳过的帧不成为基线，重连与加载完成可独立恢复', () => {
+    const w = new World(emptyMap()), a = recorder(), at = { x: 60, z: 60 };
+    const self = w.join('自己', a.conn, 0, at);
+    w.join('邻人', { send() {} }, 0, at);
+    const step = (n: number) => { w.tick(n - 50); w.tick(n); };
+    step(100); step(200);
+    expect(a.frames[0].base).toBe(0);
+    expect(a.frames[1].entities.map(s => s[0])).toEqual([self]);
+    expect(a.frames[1].base).toBe(a.frames[0].seq);
+    a.socket.blocked = true; step(300); a.socket.blocked = false; step(400);
+    expect(a.frames.at(-1)).toMatchObject({ base: 0, entities: expect.any(Array) });
+    expect(a.frames.at(-1)!.entities).toHaveLength(2);
+    w.requestKeyframe(self); step(500);
+    expect(a.frames.at(-1)!.base).toBe(0);
+    const b = recorder();
+    w.disconnect(self); w.reconnect(self, b.conn, 510); step(600);
+    expect(b.frames[0].base).toBe(0);
+    expect(b.known.size).toBe(2);
+  });
+
+  it('离场和再次接入期间完成的后台快照按当前视野修复', () => {
+    const planner = new SnapshotPlanner();
+    let release!: () => void;
+    const workers: WorldCompute = { hasPaths: false, pathCapacity: 0, submit() {},
+      sync: { status: 'idle', run(input, done) { release = () => done(planner.build(input)); } } };
+    const w = new World(emptyMap(), Math.random, undefined, workers), a = recorder();
+    const self = w.join('甲', a.conn, 0, { x: 70, z: 70 });
+    const other = w.join('乙', { send() {} }, 0, { x: 71, z: 70 });
+    w.tick(50); w.tick(100);
+    w.leave(other); w.disconnect(self);
+    const b = recorder(); w.reconnect(self, b.conn, 101); release();
+    expect(a.frames).toHaveLength(0);
+    expect(b.frames[0].entities.map(s => s[0])).toEqual([self]);
+    expect(b.frames[0].base).toBe(0);
+  });
+
+  it('人群重复点击脚下时，后来需要移动的人仍能在本步出发', () => {
+    const workers: WorldCompute = { hasPaths: true, pathCapacity: 0, submit() { throw new Error('直线路径无须绕墙'); } };
+    const w = new World(emptyMap(), Math.random, undefined, workers), conn = { send() {} };
+    for (let i = 0; i < MAX_DIRECT_MOVES_PER_TICK; i++) {
+      const id = w.join(String(i), conn, 0, { x: 70.5, z: 70.5 });
+      w.moveTo(id, 70.5, 70.5);
+    }
+    const last = w.join('后来者', conn, 0, { x: 70.5, z: 70.5 });
+    w.moveTo(last, 74.5, 70.5);
+    w.tick(50);
+    expect(w.getVitals(last)!.x).toBeGreaterThan(70.5);
+  });
+
+  it('新移动意图或顶号使旧的后台绕墙结果失效', () => {
+    const map = emptyMap(); map.blocked[70 * map.size + 72] = 1;
+    let release!: () => void;
+    const workers: WorldCompute = { hasPaths: true, pathCapacity: 16, submit(jobs, done) {
+      release = () => done(jobs, jobs.map(j => ({ ...j, path: [j.from, { x: 70, z: 65 }, j.to] })));
+    } };
+    const w = new World(map, Math.random, undefined, workers);
+    const id = w.join('甲', { send() {} }, 0, { x: 70.5, z: 70.5 });
+    w.moveTo(id, 74.5, 70.5); w.tick(50);
+    w.moveTo(id, 68.5, 70.5); release(); w.tick(150);
+    expect(w.getPlayer(id)!.x).toBeLessThan(70.5);
+    w.moveTo(id, 74.5, 70.5); w.tick(300);
+    w.disconnect(id); w.reconnect(id, { send() {} }, 301);
+    const before = w.getVitals(id);
+    release(); w.tick(350);
+    expect(w.getVitals(id)).toEqual(before);
+  });
+
+  it('计算线程中途离线，仍有效的寻路命令回到主线程，快照继续推进', () => {
+    const map = emptyMap(); map.blocked[70 * map.size + 72] = 1;
+    let online = true, fail!: () => void;
+    const workers: WorldCompute = {
+      get hasPaths() { return online; }, get pathCapacity() { return online ? 16 : 0; },
+      sync: { status: 'offline', run() { throw new Error('离线线程不能接任务'); } },
+      submit(jobs, done) { fail = () => { online = false; done(jobs, null); }; },
+    };
+    const w = new World(map, Math.random, undefined, workers), a = recorder();
+    const id = w.join('旅人', a.conn, 0, { x: 70.5, z: 70.5 });
+    w.moveTo(id, 74.5, 70.5); w.tick(50); fail();
+    for (let now = 100; now <= 2000; now += 50) w.tick(now);
+    expect(w.getVitals(id)).toMatchObject({ x: 74.5, z: 70.5 });
+    expect(a.frames.at(-1)!.seq).toBeGreaterThan(1);
+  });
+
+  it('计算稍慢时在释放线程后立即取最新世界，多次错过的同步时刻只排一次', () => {
+    const planner = new SnapshotPlanner(), times: number[] = [];
+    let release: (() => void) | undefined;
+    const workers: WorldCompute = { hasPaths: false, pathCapacity: 0, submit() {}, sync: {
+      get status() { return release ? 'busy' : 'idle'; },
+      run(input, done) {
+        times.push(input.time);
+        release = () => { release = undefined; done(planner.build(input)); };
+      },
+    } };
+    const w = new World(emptyMap(), Math.random, undefined, workers), a = recorder();
+    w.join('旅人', a.conn, 0, { x: 70, z: 70 });
+    for (let now = 50; now <= 350; now += 50) w.tick(now);
+    expect(times).toEqual([100]);
+    release!();
+    expect(times).toEqual([100, 350]);
+    release!();
+    expect(a.frames.map(s => s.seq)).toEqual([1, 2]);
+    expect(w.syncStats).toMatchObject({ busyFrames: 2, coalescedFrames: 1 });
+  });
+
+  it('后台刚选中的陌生人已用同一 id 回村时，旧帧的尸体不会覆盖新造型', () => {
+    const planner = new SnapshotPlanner();
+    let release: (() => void) | undefined;
+    const workers: WorldCompute = { hasPaths: false, pathCapacity: 0, submit() {}, sync: {
+      get status() { return release ? 'busy' : 'idle'; },
+      run(input, done) { const batch = planner.build(input); release = () => { release = undefined; done(batch); }; },
+    } };
+    const w = new World(emptyMap(), () => .5, undefined, workers), a = recorder(), at = { x: 111.5, z: 111.5 };
+    w.join('观察者', a.conn, 0, at);
+    for (let i = 0; i < MAX_VISIBLE_PLAYERS; i++) w.join('邻人', { send() {} }, 0, { x: 91.5, z: 91.5 });
+    const target = w.join('守卫', { send() {} }, 0, at, 1, undefined, undefined, profile(301));
+    const enemy = w.join('对手', { send() {} }, 0, at, 100, undefined, undefined, profile(302, 'tidebound'));
+    w.setTarget(enemy, target); w.tick(50); w.tick(100);
+    expect(w.getPlayer(target)!.dead).toBe(true);
+    expect(a.known.has(target)).toBe(false);
+    w.tick(50 + PLAYER_RESPAWN_MS);
+    expect(w.getPlayer(target)!.dead).toBe(false);
+    release!();
+    expect(a.frames[0].entities.some(s => s[0] === target && s[3] === STATE_DEAD)).toBe(false);
+  });
+});

@@ -1,4 +1,4 @@
-import { CHAT_VERSION, CLOSE_MAP_MISMATCH, decodeServerMsg, encode, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
+import { CHAT_VERSION, CLOSE_MAP_MISMATCH, decodeServerPacket, decodeSnapshot, encode, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
 import type { ClientMsg, ServerMsg } from '@mmo/shared';
 
 interface ClockSample {
@@ -34,6 +34,9 @@ export class Net {
     // 始终连同源地址：开发时由 Vite 代理到游戏服务器，上线时由反向代理转发。
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${protocol}://${location.host}${WS_PATH}`);
+    ws.binaryType = 'arraybuffer';
+    let lastFrame = 0;
+    let awaitingKeyframe = false;
     this.ws = ws;
 
     ws.onopen = () => {
@@ -41,22 +44,31 @@ export class Net {
       this.ping();
     };
     ws.onmessage = (ev) => {
-      if (typeof ev.data !== 'string') return;
-      const msg = decodeServerMsg(ev.data);
-      if (!msg) return;
-      if (msg.t === 'pong') {
-        this.onPong(msg.c, msg.s);
-        return;
-      }
-      if (msg.t === 'welcome') {
-        if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
-          ws.close(CLOSE_MAP_MISMATCH, '地图版本不一致');
+      if (ev.data instanceof ArrayBuffer) {
+        const frame = decodeSnapshot(new Uint8Array(ev.data));
+        if (!frame || (frame.base !== 0 && frame.base !== lastFrame)) {
+          if (!awaitingKeyframe) this.send({ t: 'syncReady' });
+          awaitingKeyframe = true;
+          lastFrame = 0;
           return;
         }
-        // 第一个 pong 回来之前，先用 welcome 里的时间粗略对时。
-        if (this.samples.length === 0) this.offset = msg.serverTime - performance.now();
+        lastFrame = frame.seq;
+        awaitingKeyframe = false;
+        this.onMessage({ t: 'snap', time: frame.time, entities: frame.entities });
+        return;
       }
-      this.onMessage(msg);
+      if (typeof ev.data !== 'string') return;
+      for (const msg of decodeServerPacket(ev.data)) {
+        if (msg.t === 'pong') { this.onPong(msg.c, msg.s); continue; }
+        if (msg.t === 'welcome') {
+          if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
+            ws.close(CLOSE_MAP_MISMATCH, '地图版本不一致');
+            return;
+          }
+          if (this.samples.length === 0) this.offset = msg.serverTime - performance.now();
+        }
+        this.onMessage(msg);
+      }
     };
     ws.onclose = (ev) => {
       clearTimeout(this.pingTimer);

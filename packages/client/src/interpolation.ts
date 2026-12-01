@@ -1,3 +1,5 @@
+import { SNAPSHOT_EVERY_TICKS, TICK_MS } from '@mmo/shared';
+
 export interface Sample {
   x: number;
   z: number;
@@ -28,8 +30,12 @@ export class SnapshotBuffer {
       last.moving = moving;
       return;
     }
+    // 静止的角色可能几秒没有增量，刚起步的这段位移只发生在最后一个同步周期。
+    if (last && !last.moving && (last.x !== x || last.z !== z) && time - last.time > 2 * SNAPSHOT_EVERY_TICKS * TICK_MS) {
+      this.snaps.push({ ...last, time: time - SNAPSHOT_EVERY_TICKS * TICK_MS });
+    }
     this.snaps.push({ time, x, z, moving });
-    if (this.snaps.length > MAX_SNAPS) this.snaps.shift();
+    if (this.snaps.length > MAX_SNAPS) this.snaps.splice(0, this.snaps.length - MAX_SNAPS);
   }
 
   /** 取 renderTime 时刻的状态写入 out。缓冲为空时返回 false。 */

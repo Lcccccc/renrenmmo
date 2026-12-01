@@ -16,6 +16,7 @@ export interface SavedLootStack extends LootStack {
 }
 
 export type LootTransfer =
+  | { kind: 'inventory' }
   | { kind: 'death'; stacks: readonly LootStack[] }
   | { kind: 'pickup'; key: string; before: number; count: number };
 

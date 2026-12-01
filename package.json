@@ -21,7 +21,8 @@
     "build": "pnpm --filter @mmo/client build",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
-    "bots": "pnpm --filter @mmo/server bots"
+    "bots": "pnpm --filter @mmo/server bots",
+    "capacity": "pnpm --filter @mmo/server capacity"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

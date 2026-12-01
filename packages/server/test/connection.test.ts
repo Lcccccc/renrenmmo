@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import { describe, expect, it } from 'vitest';
-import { CHAT_VERSION, defaultAppearance, emptyMap } from '@mmo/shared';
+import { CHAT_VERSION, decodeServerPacket, defaultAppearance, emptyMap } from '@mmo/shared';
 import type { ChatDestination, ServerMsg } from '@mmo/shared';
 import { createConnection } from '../src/connection';
 import { World } from '../src/world';
@@ -21,6 +21,26 @@ function peer(world: World, name: string, characterId: number) {
 }
 
 describe('聊天连接的发送缓冲', () => {
+  it('同一轮的可靠消息一起发，在二进制快照前提交，慢连接也不会丢掉后续离场消息', async () => {
+    const packets: (string | Uint8Array)[] = [];
+    const ws = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: (data: string | Uint8Array) => packets.push(data), terminate() {} };
+    const counts = { bytes: 0, skippedSnapshots: 0, slowDisconnects: 0 };
+    const conn = createConnection(ws, CHAT_VERSION, counts, true);
+    conn.send({ t: 'enter', entities: [] });
+    conn.send({ t: 'equipment', id: 1, equipment: {} });
+    expect(packets).toHaveLength(0);
+    const frame = new Uint8Array([1, 2]);
+    expect(conn.sendSnapshot!(frame)).toBe(true);
+    expect(decodeServerPacket(packets[0] as string).map(m => m.t)).toEqual(['enter', 'equipment']);
+    expect(packets[1]).toBe(frame);
+    ws.bufferedAmount = 2 << 20;
+    conn.send({ t: 'leave', ids: [1] });
+    expect(conn.sendSnapshot!(frame)).toBe(false);
+    await Promise.resolve();
+    expect(decodeServerPacket(packets[2] as string)).toEqual([{ t: 'leave', ids: [1] }]);
+    expect(counts).toMatchObject({ skippedSnapshots: 1, bytes: Buffer.byteLength(packets[0] as string) + 2 + Buffer.byteLength(packets[2] as string) });
+  });
+
   const say = (world: World, id: number, dest: ChatDestination) => world.chat.send(id, 1,
     { t: 'chatSend', requestId: 1, text: '集合', ...dest }, 0, async () => 202);
 
