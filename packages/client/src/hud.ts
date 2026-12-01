@@ -1,4 +1,4 @@
-import { attackDamage, bagTotals, FACTION_NAMES, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
+import { attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
 import type { AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -92,6 +92,7 @@ export class Hud {
     uiText('stat-value', '—'),
     uiText('stat-value', '—'),
     uiText('stat-value', '—'),
+    uiText('stat-value', GAME_VERSION),
   ];
   private readonly gold = uiText('hud-gold-count', '0');
   private readonly weaponIcon = document.createElement('span');
@@ -193,7 +194,7 @@ export class Hud {
 
     const status = this.status;
     status.className = 'hud-status';
-    const statLabels = ['延迟', '视野', '坐标', '纠正', 'FPS'];
+    const statLabels = ['延迟', '视野', '坐标', '纠正', 'FPS', '版本'];
     for (const [index, label] of statLabels.entries()) {
       const stat = document.createElement('span');
       stat.className = 'hud-stat';
