@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { bagTotals, cloneSlots, DROP_LIFETIME_MS, isFaction, normalizeUsername, readBag, readEquipment, readAppearance, readExpedition, sanitizeInventory } from '@mmo/shared';
-import type { CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
+import type { Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
 import { writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
 
@@ -90,6 +90,9 @@ export class CharacterStore {
   private readonly latestLootSave = new Map<number, QueuedLoot>();
   private vitals = new Map<number, Vitals>();
   private flushingVitals?: Map<number, Vitals>;
+  /** 造型变化很少，仍走同一条延迟写回链，游戏消息处理不等待数据库。 */
+  private appearances = new Map<number, Appearance>();
+  private flushingAppearances?: Map<number, Appearance>;
 
   constructor(private readonly db: Queryable) {}
 
@@ -105,7 +108,12 @@ export class CharacterStore {
 
   /** 还没写进库的角色数。 */
   get pendingCount(): number {
-    return this.dirty.size + (this.flushing?.size ?? 0) + this.latestLootSave.size + this.vitals.size + (this.flushingVitals?.size ?? 0);
+    const ids = new Set<number>();
+    for (const states of [this.dirty, this.flushing, this.latestLootSave, this.vitals, this.flushingVitals,
+      this.appearances, this.flushingAppearances]) {
+      if (states) for (const id of states.keys()) ids.add(id);
+    }
+    return ids.size;
   }
 
   get pendingLootCount(): number {
@@ -121,6 +129,10 @@ export class CharacterStore {
     const full = this.dirty.get(characterId);
     if (full) Object.assign(full, state);
     else this.vitals.set(characterId, { ...state });
+  }
+
+  markAppearance(characterId: number, appearance: Appearance): void {
+    this.appearances.set(characterId, { ...appearance });
   }
 
   queueLoot(characterId: number, state: CharacterState, transfer: LootTransfer, confirm: QueuedLoot['confirm']): void {
@@ -164,7 +176,9 @@ export class CharacterStore {
       const flushCount = this.flushCount;
       const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
-      const appearance = readAppearance(row?.appearance);
+      const storedAppearance = readAppearance(row?.appearance);
+      const pendingAppearance = this.appearances.get(characterId) ?? this.flushingAppearances?.get(characterId);
+      const appearance = pendingAppearance ?? storedAppearance;
       const profile = appearance && isFaction(row?.faction) ? { faction: row.faction, appearance } : undefined;
       if (row?.appearance != null && !profile) throw new Error('角色阵营或造型存档无效');
       const pending = this.dirty.get(characterId) ?? this.latestLootSave.get(characterId)?.state ?? this.flushing?.get(characterId);
@@ -201,7 +215,7 @@ export class CharacterStore {
   /** 把记下的状态写进库。同一时间只有一批在写；写失败时抛出错误，数据保留到下次。 */
   async flush(): Promise<void> {
     while (this.flushPromise) await this.flushPromise.catch(() => {});
-    if (this.dirty.size === 0 && this.lootQueue.length === 0 && this.vitals.size === 0) return;
+    if (this.dirty.size === 0 && this.lootQueue.length === 0 && this.vitals.size === 0 && this.appearances.size === 0) return;
     this.flushPromise = this.writePending();
     try {
       await this.flushPromise;
@@ -222,6 +236,26 @@ export class CharacterStore {
     }
     if (this.dirty.size > 0) await this.writeBatch();
     if (this.vitals.size > 0) await this.writeVitals();
+    if (this.appearances.size > 0) await this.writeAppearances();
+  }
+
+  private async writeAppearances(): Promise<void> {
+    const batch = this.appearances;
+    this.appearances = new Map();
+    this.flushingAppearances = batch;
+    try {
+      await this.db.query(
+        `UPDATE characters AS c SET appearance = v.appearance::jsonb, updated_at = now()
+         FROM unnest($1::int[], $2::text[]) AS v(id, appearance) WHERE c.id = v.id`,
+        [[...batch.keys()], [...batch.values()].map((appearance) => JSON.stringify(appearance))],
+      );
+      this.flushCount++;
+    } catch (err) {
+      for (const [id, appearance] of batch) if (!this.appearances.has(id)) this.appearances.set(id, appearance);
+      throw err;
+    } finally {
+      this.flushingAppearances = undefined;
+    }
   }
 
   private async writeVitals(): Promise<void> {

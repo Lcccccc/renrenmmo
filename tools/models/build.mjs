@@ -3,11 +3,8 @@
 // 用法：
 //   node build.mjs <素材目录> [输出目录] [--complete]
 //
-// <素材目录> 里要有这两个解压后的文件夹（都是 CC0 授权，来源见 README）：
-//   Universal Base Characters[Standard]/
-//   Universal Animation Library[Standard]/
-//
-// 完整构建还需要 Universal Base Characters[Source] 的 glTF 导出。--complete 检查六个体型和二十款发型。
+// <素材目录> 里可以同时放 Standard 与 Source/Pro 版本（都是 CC0 授权，来源见 README）。
+// --complete 使用 Source 人物和 Pro 动作库，检查六个体型和三十二个发型导出。
 // 身体和发型分别输出为 GLB，浏览器可以共用配件。
 
 import fs from 'node:fs';
@@ -30,22 +27,42 @@ if (!sourceDir) {
 
 const BASE = path.join(sourceDir, 'Universal Base Characters[Standard]');
 const SOURCE = path.join(sourceDir, 'Universal Base Characters[Source]');
-const ANIMATIONS = path.join(sourceDir, 'Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb');
+const animationCandidates = [
+  path.join(sourceDir, 'Universal Animation Library[Pro]/Unreal-Godot/UAL1.glb'),
+  path.join(sourceDir, 'Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb'),
+];
+const ANIMATIONS = animationCandidates.find((file) => fs.existsSync(file));
+if (!ANIMATIONS) throw new Error('找不到无 Root Motion 的 Universal Animation Library glb');
 
 /** 游戏里用到的动作。 */
-const CLIPS = ['Idle_Loop', 'Jog_Fwd_Loop', 'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack', 'Death01'];
+const CLIPS = [
+  'Idle_Loop', 'Idle_LookAround_Loop', 'Idle_Talking_Loop', 'Idle_Tired_Loop', 'Jog_Fwd_Loop',
+  'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
+  'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
+  'Drink', 'Death01', 'Death02',
+];
 /** 这些骨头保留位移，其余骨头只保留旋转，骨头的长短以人物自己的为准。 */
 const TRANSLATED_BONES = new Set(['root', 'pelvis']);
 
 const AVATAR_MODELS = ['male', 'female'];
 const BODY_TYPES = ['superhero', 'regular', 'teen'];
-const HAIR_NAMES = {
-  beard: '络腮胡',
-  buns: '双丸子头',
-  buzzed: '寸头',
-  'buzzed-female': '短寸',
-  long: '披肩长发',
-  'simple-parted': '侧分短发',
+const HAIR_FAMILIES = {
+  balding: { label: '秃顶', model: 'male' },
+  beard: { label: '络腮胡', model: 'male' },
+  bob: { label: '波波头', model: 'female' },
+  buns: { label: '双丸子头', model: 'female' },
+  buzzed: { label: '寸头', model: 'male' },
+  'buzzed-female': { label: '短寸', model: 'female' },
+  dreads: { label: '脏辫', model: 'male' },
+  long: { label: '披肩长发', model: 'female' },
+  'long-dreads': { label: '长脏辫', model: 'female' },
+  mohawk: { label: '莫西干', model: 'male' },
+  moustache: { label: '小胡子', model: 'male' },
+  'mutton-chops': { label: '络腮鬓角', model: 'male' },
+  ponytail: { label: '马尾', model: 'male' },
+  'ponytail-2': { label: '高马尾', model: 'female' },
+  'simple-parted': { label: '侧分短发', model: 'male' },
+  'slick-back': { label: '背头', model: 'male' },
 };
 
 const SKIN_TEXTURE_SIZE = 1024;
@@ -101,11 +118,30 @@ function bodySpecs() {
 
 function hairSpecs() {
   const byId = new Map();
-  for (const file of gltfs) {
+  // 运行时会把静态发型挂到人物自己的 Head 挂点。必须优先无骨架的 Origin at 0，
+  // 否则发型附带的同名全身骨架会截获 AnimationMixer 的身体动作。
+  const candidates = [...gltfs].sort((a, b) => {
+    const score = (file) => (/origin at 0/i.test(file) ? 4 : 0) + (/godot/i.test(file) ? 2 : 0) -
+      (/rigged to head bone/i.test(file) ? 4 : 0);
+    return score(b) - score(a) || a.localeCompare(b);
+  });
+  for (const file of candidates) {
     const name = path.basename(file, '.gltf');
     if (!/^Hair_/i.test(name)) continue;
     const id = name.slice(5).replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/[_ ]+/g, '-').toLowerCase();
-    if (!byId.has(id)) byId.set(id, { id, file, label: HAIR_NAMES[id] ?? name.slice(5).replaceAll('_', ' ') });
+    const teen = id.endsWith('-teen');
+    const family = teen ? id.slice(0, -5) : id;
+    const metadata = HAIR_FAMILIES[family];
+    if (!metadata) throw new Error(`没有给发型 ${id} 配置名称和适用人物`);
+    if (!byId.has(id)) byId.set(id, {
+      id,
+      family,
+      file,
+      label: metadata.label,
+      model: metadata.model,
+      bodies: teen ? ['teen'] : ['superhero', 'regular'],
+      anchor: `${metadata.model}${teen ? '-teen' : ''}`,
+    });
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -259,18 +295,17 @@ function headMeasurements(doc) {
   const skin = doc.getRoot().listMeshes().find((mesh) => /^MI_(Superhero|Regular|Teen)/i.test(mesh.listPrimitives()[0]?.getMaterial()?.getName()));
   if (!skin) throw new Error('没有找到身体的模型');
   const top = skin.listPrimitives()[0].getAttribute('POSITION').getMax([])[1];
-  return { position, height: top - position[1] };
+  return { position, height: top - position[1], bodyHeight: top };
 }
 
-/** 发型以原素材的站立坐标导出，两个挂点把参考头型的坐标换成当前角色骨头的局部坐标。 */
+/** 发型以原素材的站立坐标导出，挂点把四种参考头型的坐标换成当前角色骨头的局部坐标。 */
 function addHairSockets(doc, referenceHeads, target) {
   const head = nodeByName(doc, 'Head');
   if (head.getWorldScale().some((s) => Math.abs(s - 1) > 1e-4)) throw new Error('头部骨头带缩放，没法直接挂头发');
   const inverse = conjugate(head.getWorldRotation());
-  for (const modelSeries of AVATAR_MODELS) {
-    const source = referenceHeads[modelSeries];
+  for (const [anchor, source] of Object.entries(referenceHeads)) {
     const ratio = target.height / source.height;
-    head.addChild(doc.createNode(`Hair_${modelSeries}`)
+    head.addChild(doc.createNode(`Hair_${anchor}`)
       .setRotation(inverse)
       .setScale([ratio, ratio, ratio])
       .setTranslation(rotate(inverse, scale(source.position, -ratio))));
@@ -279,27 +314,20 @@ function addHairSockets(doc, referenceHeads, target) {
 
 async function buildHair(spec) {
   const doc = await readWithoutTextures(spec.file);
-  const [node] = doc.getRoot().listScenes()[0].listChildren();
+  if (doc.getRoot().listSkins().length > 0) throw new Error(`${spec.id} 不是无骨架发型导出`);
   const texturePath = matchingTexture(spec.file, /^t_hair_\d+_basecolor(?:_png)?\.png$/i);
   if (!texturePath) throw new Error(`找不到 ${path.basename(spec.file)} 的贴图`);
   const map = doc.createTexture('Hair').setImage(await webp(texturePath, HAIR_TEXTURE_SIZE)).setMimeType('image/webp');
   doc.createExtension(EXTTextureWebP).setRequired(true);
   const material = doc.createMaterial('Hair').setRoughnessFactor(0.85).setBaseColorTexture(map);
-  let top = -Infinity;
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const primitive of mesh.listPrimitives()) {
       primitive.setMaterial(material);
       for (const semantic of primitive.listSemantics()) {
         if (!KEPT_ATTRIBUTES.has(semantic)) primitive.setAttribute(semantic, null);
       }
-      const positions = primitive.getAttribute('POSITION');
-      for (let i = 0; i < positions.getCount(); i++) {
-        const coord = positions.getElement(i, [0, 0, 0]).map((n, axis) => n * node.getWorldScale()[axis]);
-        top = Math.max(top, add(rotate(node.getWorldRotation(), coord), node.getWorldTranslation())[1]);
-      }
     }
   }
-  spec.anchor = spec.id === 'beard' || top > 1.785 ? 'male' : 'female';
   await doc.transform(prune(), quantize({ pattern: /^(NORMAL|TEXCOORD_\d+)$/ }));
   const file = path.join(outDir, 'hair', `${spec.id}.glb`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -482,6 +510,7 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
   );
 
   const bytes = await io.writeBinary(doc);
+  if (bytes.byteLength > 1.5 * 1024 * 1024) throw new Error(`${spec.out} 超过 1.5 MB 人物模型预算`);
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, spec.out), bytes);
   console.log(`${spec.out}  ${(bytes.byteLength / 1024).toFixed(0)} KB，动作按站立姿势最多修正了 ${largestCorrection.toFixed(1)}°`);
@@ -489,14 +518,22 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
 
 const bodies = bodySpecs();
 const hairs = hairSpecs();
-if (complete && (bodies.length !== 6 || hairs.length !== 20)) {
-  throw new Error(`完整素材应含 6 个体型和 20 款发型，当前找到 ${bodies.length} 个体型和 ${hairs.length} 款发型`);
+if (complete && (bodies.length !== 6 || hairs.length !== 32)) {
+  throw new Error(`完整素材应含 6 个体型和 32 款发型，当前找到 ${bodies.length} 个体型和 ${hairs.length} 款发型`);
 }
+const measurements = {};
+for (const spec of bodies) measurements[spec.id] = headMeasurements(await readWithoutTextures(spec.file));
 const referenceHeads = {};
 for (const modelSeries of AVATAR_MODELS) {
-  const reference = bodies.find((body) => body.modelSeries === modelSeries && body.body === 'superhero');
-  if (!reference) throw new Error(`找不到 ${modelSeries} 的健壮型参考模型`);
-  referenceHeads[modelSeries] = headMeasurements(await readWithoutTextures(reference.file));
+  const adult = `${modelSeries}-superhero`;
+  const teen = `${modelSeries}-teen`;
+  if (!measurements[adult] || !measurements[teen]) throw new Error(`找不到 ${modelSeries} 的完整参考模型`);
+  referenceHeads[modelSeries] = measurements[adult];
+  referenceHeads[`${modelSeries}-teen`] = measurements[teen];
+  const base = measurements[adult].bodyHeight;
+  for (const spec of bodies.filter((body) => body.modelSeries === modelSeries)) {
+    spec.scale = measurements[spec.id].bodyHeight / base;
+  }
 }
 const animationSource = await io.read(ANIMATIONS);
 for (const spec of bodies) await buildCharacter(spec, animationSource, referenceHeads);
@@ -511,5 +548,11 @@ export const AVATAR_BODIES = ${emit(bodies.map(({ id }) => id))} as const;
 export const AVATAR_HAIRSTYLES = ${emit(Object.fromEntries(hairs.map(({ id, label }) => [id, label])))} as const;
 
 export const AVATAR_HAIR_ANCHORS = ${emit(Object.fromEntries(hairs.map(({ id, anchor }) => [id, anchor])))} as const;
+
+export const AVATAR_HAIR_COMPATIBILITY = ${emit(Object.fromEntries(hairs.map(({ id, model, bodies }) => [id, { model, bodies }] )))} as const;
+
+export const AVATAR_HAIR_FAMILIES = ${emit(Object.fromEntries(hairs.map(({ id, family }) => [id, family])))} as const;
+
+export const AVATAR_BODY_SCALES = ${emit(Object.fromEntries(bodies.map(({ id, scale }) => [id, Number(scale.toFixed(5))])))} as const;
 `);
 console.log(`已输出 ${bodies.length} 个体型和 ${hairs.length} 款发型`);

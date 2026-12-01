@@ -1,7 +1,8 @@
 import { CharacterPreview } from './characterPreview';
 import {
-  AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable, defaultAppearance,
+  availableHairstyles, AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable, defaultAppearance,
   FACTIONS, FACTION_NAMES, MODEL_NAMES, VILLAGE_NAMES,
+  matchingHairstyle,
 } from '@mmo/shared';
 import type { AvatarModel, CharacterProfile, Faction } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
@@ -60,14 +61,17 @@ export class CharacterEditor {
     for (const model of AVATAR_MODELS) {
       if (BODY_TYPES.some((body) => bodyAvailable(model, body))) this.model.add(new Option(MODEL_NAMES[model], model));
     }
-    for (const [id, label] of Object.entries(AVATAR_HAIRSTYLES)) this.hair.add(new Option(label, id));
     this.model.addEventListener('change', () => {
       const model = AVATAR_MODELS.find((id) => id === this.model.value);
       if (model) this.selectModel(model);
     });
     this.body.addEventListener('change', () => {
       const body = BODY_TYPES.find((type) => type === this.body.value);
-      if (body) this.appearance.body = body;
+      if (body) {
+        this.appearance.body = body;
+        this.appearance.hair = matchingHairstyle(this.appearance.model, body, this.appearance.hair);
+        this.updateHairChoices();
+      }
       this.updatePreview();
     });
     this.hair.addEventListener('change', () => {
@@ -78,7 +82,7 @@ export class CharacterEditor {
     const options = element('div', 'avatar-options');
     const fields = element('div', 'avatar-fields');
     const note = element('p', 'avatar-note');
-    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。确认后阵营与造型固定。';
+    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。阵营确认后固定，造型可回本村修改。';
     fields.append(labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair));
     options.append(this.preview.surface, fields);
     this.root.append(heading, factions, note, options);
@@ -114,11 +118,19 @@ export class CharacterEditor {
     const choices = BODY_TYPES.filter((body) => bodyAvailable(model, body));
     const body = choices.includes(this.appearance.body) ? this.appearance.body : choices[0];
     this.appearance = { ...this.appearance, model, body };
+    this.appearance.hair = matchingHairstyle(model, body, this.appearance.hair);
     this.model.value = model;
     this.body.replaceChildren(...choices.map((id) => new Option(BODY_TYPE_NAMES[id], id)));
     this.body.value = body;
-    this.hair.value = this.appearance.hair;
+    this.updateHairChoices();
     this.updatePreview();
+  }
+
+  private updateHairChoices(): void {
+    const names: Readonly<Record<string, string>> = AVATAR_HAIRSTYLES;
+    const choices = availableHairstyles(this.appearance.model, this.appearance.body);
+    this.hair.replaceChildren(...choices.map((id) => new Option(names[id] ?? id, id)));
+    this.hair.value = this.appearance.hair;
   }
 
   private updatePreview(): void {

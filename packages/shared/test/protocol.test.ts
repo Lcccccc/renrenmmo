@@ -3,6 +3,7 @@ import {
   AVATAR_BODIES,
   AVATAR_HAIRSTYLES,
   AVATAR_MODELS,
+  appearanceAvailable,
   BODY_TYPES,
   decodeClientMsg,
   decodeServerMsg,
@@ -30,6 +31,8 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'unequip', slot: 'mainHand', item: 'sword' }))).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
     expect(decodeClientMsg(encode({ t: 'buy', item: 'potion', count: 2 }))).toEqual({ t: 'buy', item: 'potion', count: 2 });
     expect(decodeClientMsg(encode({ t: 'sell', item: 'sword', count: 1 }))).toEqual({ t: 'sell', item: 'sword', count: 1 });
+    const appearance = defaultAppearance('female', 'regular');
+    expect(decodeClientMsg(encode({ t: 'changeAppearance', appearance }))).toEqual({ t: 'changeAppearance', appearance });
   });
 
   it('服务端能认出没有地图版本的旧客户端', () => {
@@ -100,12 +103,12 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"buy","item":"potion","count":2,"price":0}')).toEqual({ t: 'buy', item: 'potion', count: 2 });
   });
 
-  it.each(FACTIONS)('%s 可以使用全部已导出的模型、体型和发型', (faction) => {
+  it.each(FACTIONS)('%s 可以使用全部兼容的模型、体型和发型组合', (faction) => {
     for (const model of AVATAR_MODELS) {
       for (const body of BODY_TYPES) {
         for (const hair of Object.keys(AVATAR_HAIRSTYLES)) {
           const msg = { t: 'chooseCharacter', faction, appearance: { model, body, hair } } as const;
-          const available = AVATAR_BODIES.some(id => id === `${model}-${body}`);
+          const available = AVATAR_BODIES.some(id => id === `${model}-${body}`) && appearanceAvailable(msg.appearance);
           expect(decodeClientMsg(encode(msg))).toEqual(available ? msg : null);
         }
       }
@@ -122,6 +125,7 @@ describe('protocol', () => {
       expect(decodeClientMsg(JSON.stringify({ t: 'chooseCharacter', faction: 'stonewatch', appearance: invalid }))).toBeNull();
     }
     expect(decodeClientMsg(JSON.stringify({ t: 'chooseAppearance', appearance }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'changeAppearance', appearance: { ...appearance, hair: 'beard' } }))).toBeNull();
   });
 
   it('寻火只接收已定义的行动', () => {

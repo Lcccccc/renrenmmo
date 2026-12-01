@@ -131,6 +131,7 @@ export type ClientMsg =
   | { t: 'syncReady' }
   | ChatSend
   | ({ t: 'chooseCharacter' } & CharacterProfile)
+  | { t: 'changeAppearance'; appearance: Appearance }
   | ({ t: 'expedition' } & ExpeditionAction)
   | { t: 'moveTo'; x: number; z: number }
   /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
@@ -163,6 +164,9 @@ export type ServerMsg =
   | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true }
   /** 已穿戴的完整外观同步给视野内玩家，不随快照丢弃。 */
   | { t: 'equipment'; id: number; equipment: Equipment }
+  /** 角色在己方新手村确认的新造型。和装备消息一样必须可靠投递。 */
+  | { t: 'appearance'; id: number; appearance: Appearance }
+  | { t: 'appearanceError'; reason: 'unavailable' | 'cooldown'; retryMs?: number }
   | { t: 'pong'; c: number; s: number };
 
 // 编解码都收在这里，以后换成二进制协议只需要改这个文件。
@@ -211,6 +215,10 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return isFaction(m.faction) && appearance && appearanceAvailable(appearance)
         ? { t: 'chooseCharacter', faction: m.faction, appearance }
         : null;
+    }
+    case 'changeAppearance': {
+      const appearance = readAppearance(m.appearance);
+      return appearance && appearanceAvailable(appearance) ? { t: 'changeAppearance', appearance } : null;
     }
     case 'expedition':
       if (m.action === 'start' || m.action === 'turnIn') return { t: 'expedition', action: m.action };

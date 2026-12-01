@@ -12,6 +12,7 @@ export class GameMenu {
   camera: Pick<CameraRig, 'rotateBy' | 'resetAngles'> | null = null;
   onClose?: () => void;
   onLogout?: () => void;
+  onEditAppearance?: () => void;
   onChange?: (change: Partial<GameSettings>) => void;
   private readonly muted: HTMLInputElement;
   private readonly volume: HTMLInputElement;
@@ -56,6 +57,7 @@ export class GameMenu {
       this.button('#menu-switch').focus();
     };
     this.button('#menu-logout').onclick = () => this.onLogout?.();
+    this.button('#menu-appearance').onclick = () => this.onEditAppearance?.();
     element.querySelector('#menu-pvp-note')!.textContent =
       `PvP 交战后退出，角色最多仍会在场上停留 ${PVP_DISCONNECT_MS / 1000} 秒。`;
 
@@ -86,6 +88,13 @@ export class GameMenu {
     this.element.querySelector('#menu-body')!.textContent = `${MODEL_NAMES[model]} · ${BODY_TYPE_NAMES[body]}`;
     const styles: Readonly<Record<string, string>> = AVATAR_HAIRSTYLES;
     this.element.querySelector('#menu-hair')!.textContent = Object.hasOwn(styles, hair) ? styles[hair] : '旧版发型';
+  }
+
+  setAppearanceAvailability(available: boolean, note: string): void {
+    const button = this.button('#menu-appearance');
+    if (button.disabled === available) button.disabled = !available;
+    const message = this.element.querySelector('#menu-appearance-note')!;
+    if (message.textContent !== note) message.textContent = note;
   }
 
   setSettings(settings: GameSettings): void {

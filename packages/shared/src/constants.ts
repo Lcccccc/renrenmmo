@@ -1,5 +1,5 @@
 /** 面向玩家显示的游戏版本。发布新版本时只改这里。 */
-export const GAME_VERSION = '0.2.0';
+export const GAME_VERSION = '0.5.0';
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -134,6 +134,8 @@ export const SWORD_DROP_CHANCE = 0.05;
 /** 一瓶治疗药水回复的血量，以及两次喝药之间的最短间隔。 */
 export const POTION_HEAL = 40;
 export const POTION_COOLDOWN_MS = 5000;
+/** 在己方新手村修改一次造型后，要等这么久才能再次保存。 */
+export const APPEARANCE_CHANGE_COOLDOWN_MS = 10000;
 
 // ---- 商人 ----
 

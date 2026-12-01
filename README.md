@@ -6,11 +6,12 @@
 
 ## 已有的功能
 
-- **角色与画面**：首次进入时选择阵营，再自由搭配人物模型、体型和发型，支持拖动 3D 预览，确认后固定。Three.js（WebGL 2）渲染骨骼动画，斜俯视镜头跟随角色，头顶显示阵营徽记、名字和血条。角色资料和村旗也使用同一徽记，点选玩家可在目标栏查看友方或敌对关系。
+- **角色与画面**：首次进入时选择阵营，再从 6 种身体和 32 种发型中搭配造型，支持拖动 3D 预览。已有角色回到己方新手村、存活并站定后也能修改造型，修改会同步给附近玩家并保存。Three.js（WebGL 2）渲染待机变化、交谈、饮用、五种受击、两种倒地等 17 段骨骼动画。斜俯视镜头跟随角色，头顶显示阵营徽记、名字和血条。
+- **精细地图**：地形、河流、建筑和远景植被由程序化场景渲染；镜头附近按区块换成 Quaternius 精细树木、岩石、灌木、蘑菇与花草。远处或低画质模式自动使用轻量模型，地图碰撞和服务端规则不变。
 - **移动与镜头**：左键点击或按住地面移动，服务端寻路并绕开障碍物。按住右键横拖可向左或向右连续绕角色旋转 360°，上下拖动可在 30°–80° 之间调整俯角。松开右键保留视角，双击右键沿最近方向平滑恢复默认朝向和俯角。滚轮调节远近，回正时保留所选缩放。低于 45° 时会暂时限制最远距离，抬回镜头后恢复所选缩放。遇到浏览器限制光标锁定时，松开右键再拖即可接着转。
 - **手机**：手机浏览器里可以直接玩，所有操作都有按钮。单指点和按住是移动，双指捏合调镜头远近；竖屏时镜头会自动拉远一些，横屏时人物和行囊左右并排，竖屏时可切换页签。
 - **声音**：出拳、挥剑、挨打、怪物和玩家倒下、复活、捡金币和物品、喝药水、换武器、买卖、脚步和面板开关都有声效。别人打怪的声音按距离变小，并且偏向它在画面上的那一侧。点动作栏的「音效」或按 M 可开关声音。
-- **游戏菜单**：点背包旁的齿轮，在「账号」查看角色资料或退出并切换账号。「系统设置」中的音量、画质、HUD 大小和性能信息开关保存在当前浏览器。「镜头」按钮每次调整 5°，可点「回正」恢复默认角度。「关于」提供项目来源、开源许可和源码入口。重新进入世界时也从默认角度开始。
+- **游戏菜单**：点背包旁的齿轮，在「账号」查看角色资料、进入村庄造型编辑器或退出并切换账号。「系统设置」中的音量、画质、HUD 大小和性能信息开关保存在当前浏览器。「镜头」按钮每次调整 5°，可点「回正」恢复默认角度。「关于」提供项目来源、开源许可和源码入口。重新进入世界时也从默认角度开始。
 - **战斗**：点击怪物或可交战的敌方角色后，角色会追到近战距离并站定攻击。剑和斧挥过时，刃口会留下短暂的刀光。重锤命中的碎光更大，空手出拳的反馈更轻。受击时角色会闪烁并显示伤害数字。同阵营免伤，双方都在村外时可以交战。
 - **怪物**：地图上有 120 只怪物（行尸：灰绿色皮肤、光头、红眼睛的人形）。玩家走近或者打了它，它会追上来攻击；被带离出生位置太远时放弃，回满血走回去，回去的路上不受伤害；死后 20 秒在原地重生。几只怪物追同一个玩家时会并排走、围着玩家散开站，不会叠成一只。
 - **掉落和拾取**：行尸死后掉 3–8 个金币，有四分之一的概率掉一瓶药水、5% 的概率掉一把剑，所有人可捡。被敌方玩家击杀会掉出金币、背包和所有已穿戴的装备，击杀者优先拾取 30 秒，其后公开。物品落地后 60 秒消失。走到物品旁即可自动拾取，可按剩余容量部分拾取，余量留在地上。
@@ -134,8 +135,8 @@ tools/
 浏览器 ──POST /api/register、/api/login──▶ 服务器 ──▶ PostgreSQL（账号）
         ◀────────── 会话令牌 ──────────             ──▶ Redis（会话）
 
-浏览器 ──WebSocket /ws：建角、寻火互动、移动、选目标、用药、装备、交易──▶ 服务器（每秒 20 次模拟）
-        ◀── 角色状态、探险进度、背包和视野内实体 ──
+浏览器 ──WebSocket /ws：建角、改造型、寻火互动、移动、选目标、用药、装备、交易──▶ 服务器（每秒 20 次模拟）
+        ◀── 角色状态、造型、探险进度、背包和视野内实体 ──
 ```
 
 - **服务器说了算**。客户端只提交“想去哪”“想打谁”“想用什么”“想拿哪件武器”和“想买卖什么”，寻路、位置、伤害、血量、掉落、拾取、背包、装备和买卖都由服务器计算，客户端改不了自己的位置、血量、物品、金币和攻击力。
@@ -250,15 +251,16 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 
 登录背景采用美国国家美术馆公开的公有领域画作 [The Departure](https://www.nga.gov/artworks/166439-departure)（Thomas Cole，1837 年）。界面头像从下方的人物模型渲染。
 
-`packages/client/public/models/` 里的人物与 32 种道具模型来自 [Quaternius](https://quaternius.com)。人物模型和 `hair/` 下的发型按需下载。仓库中的 Standard 素材提供健壮体型男女各一个和六款发型。完整体型与发型库需要 Universal Base Characters Source 版的 glTF 导出。
+`packages/client/public/models/` 里的人物、部分道具和精选自然模型来自 [Quaternius](https://quaternius.com)。人物身体与 `hair/` 下的发型按需下载；自然资源合并成树木、岩石、植被三个压缩包，并只在镜头附近显示。
 
 | 素材包 | 用到的内容 | 授权 |
 | --- | --- | --- |
-| [Universal Base Characters（Standard）](https://quaternius.itch.io/universal-base-characters) | 男女人物的身体、眼睛、眉毛、头发和皮肤贴图 | CC0 1.0 |
-| [Universal Animation Library（Standard）](https://quaternius.itch.io/universal-animation-library) | 待机、跑步、两种出拳、持剑站立、挥剑、倒地这七个动作 | CC0 1.0 |
+| [Universal Base Characters（Source）](https://quaternius.itch.io/universal-base-characters) | 男女各三种身体、32 种成人与少年发型、眼睛和皮肤贴图 | CC0 1.0 |
+| [Universal Animation Library（Pro）](https://quaternius.itch.io/universal-animation-library) | 17 段无根位移动作：待机变化、跑步、攻击、受击、饮用和倒地 | CC0 1.0 |
+| [Stylized Nature MegaKit（Pro）](https://quaternius.itch.io/stylized-nature-megakit) | 15 种树、12 种岩石及 29 种灌木、蘑菇、花草 | CC0 1.0 |
 | [Fantasy Props MegaKit（Standard）](https://quaternius.itch.io/fantasy-props-megakit) | 32 种游戏道具：金币、药水、剑斧战镐、木盾、食物、钥匙、书卷、炼金器皿和旅行用品等 | CC0 1.0 |
 
-授权以压缩包里的 `License_Standard.txt` 和 `License.txt` 为准（2026-11-27 下载的版本写的都是 CC0 1.0 Universal，可以随意使用和修改，不要求署名）。
+授权以素材包内的 `License_Source.txt`、`License_Pro.txt`、`License_Standard.txt` 和 `License.txt` 为准；本次使用的文件均声明为 CC0 1.0 Universal。
 
 人物的加工由 `tools/models/build.mjs` 完成，它做了这些事：
 
@@ -266,27 +268,30 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 - 身体和发型分开导出。客户端把共用的发型挂到对应头部节点，身体带有换算到自身骨架的动作。
 - 在右手的骨头下面加一个叫 `Weapon_R` 的空节点，位置在握拳的手心，方向顺着手里握的东西。客户端把武器模型挂在这个节点下面，武器就跟着手动。
 - 贴图缩小并转成 WebP，去掉用不到的数据。脚本生成共享的造型目录，选角界面和服务端都从中读取实际存在的造型。
+- 从动作库只抽取游戏会用到的 17 段无根位移动作，避免动画自己改变权威位置。
 
 怪物用的是男性模型，只是换了颜色、去掉了头发。
 
 32 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。其余 46 种装备及补给由同目录的 `armory.mjs` 原创生成。每种物品都有一个按需载入的 GLB；穿戴部件跟随角色骨骼，同一模型生成地面外观和行囊图标。地图与人物预览都使用天光反射，金属刃口、皮质握柄和布料各自有不同的光泽。
 
+自然资源由 `tools/models/build-nature.mjs` 精选、合并、量化，并把贴图缩放后转为 WebP。生成的三个 GLB 共设 8 MB 上限；客户端按 16 米区块切换近景精细模型与原有程序化远景，加载失败时也会自动使用原场景。
+
 想换发型、换动作、调整衣服的范围，或者换别的道具，改脚本后重新生成：
 
 ```bash
-# 1. 从上面的页面下载 Standard 版压缩包，各自解压到同一个目录下以压缩包名字命名的文件夹里，例如
-#    ~/quaternius/Universal Base Characters[Standard]/
-#    ~/quaternius/Universal Animation Library[Standard]/
+# 1. 从上面的页面下载对应素材包，各自解压到同一个目录下以压缩包名字命名的文件夹里，例如
+#    ~/quaternius/Universal Base Characters[Source]/
+#    ~/quaternius/Universal Animation Library[Pro]/
+#    ~/quaternius/Stylized Nature MegaKit[Pro]/
 #    ~/quaternius/Fantasy Props MegaKit[Standard]/
 # 2. 生成模型（输出到 packages/client/public/models/）
 cd tools/models
 npm install --no-package-lock
-node build.mjs ~/quaternius         # 导出已备齐的体型和发型
-node build-items.mjs ~/quaternius   # 物品，只需要第三个素材包
+node build.mjs ~/quaternius --complete # 六种身体、32 种发型和 17 段动作
+node build-nature.mjs ~/quaternius  # 三个精细自然资源包
+node build-items.mjs ~/quaternius   # 物品，只需要 Fantasy Props MegaKit
 node build-items.mjs --armory       # 仅重新生成原创装备模型和图标
 ```
-
-完整素材的 glTF 导出放在 `~/quaternius/Universal Base Characters[Source]/`。运行 `node build.mjs ~/quaternius --complete` 检查并导出六个体型和二十款发型。
 
 `tools/models` 不在 pnpm 工作区里，平时开发和部署都不需要安装它的依赖。
 

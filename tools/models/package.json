@@ -6,7 +6,8 @@
   "type": "module",
   "description": "把下载的人物素材处理成游戏里用的模型文件。只在更换素材时用，不属于 pnpm 工作区。",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "build:nature": "node build-nature.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",

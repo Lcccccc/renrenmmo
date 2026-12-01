@@ -29,7 +29,8 @@ export interface Player extends EntityBase {
   conn: Connection;
   readonly characterId: number;
   readonly faction?: Faction;
-  readonly appearance?: Appearance;
+  appearance?: Appearance;
+  nextAppearanceAt: number;
   /** null 表示有连接。断线后的截止时间固定，后续命中不延长留场。 */
   disconnectedUntil: number | null;
   lastPvpAt: number;

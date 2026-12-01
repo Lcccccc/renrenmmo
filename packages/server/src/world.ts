@@ -1,5 +1,5 @@
 import {
-  advanceExpedition, EQUIP_SLOTS,
+  APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, advanceExpedition, EQUIP_SLOTS,
   decodeSnapshot, encodeSnapshot, MAX_VISIBLE_PLAYERS, SNAPSHOT_KEYFRAME_MS,
   AOI_CELL_SIZE,
   ATTACK_RANGE,
@@ -57,7 +57,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  CharacterProfile, BagSlots, Equipment, EquipSlot,
+  Appearance, CharacterProfile, BagSlots, Equipment, EquipSlot,
   CharacterInfo,
   EntityInfo,
   EntityState,
@@ -133,6 +133,7 @@ interface PlayerProfile extends CharacterProfile {
 
 export interface WorldPersistence {
   save(characterId: number, state: CharacterState): void;
+  appearance?(characterId: number, appearance: Appearance): void;
   transfer(
     characterId: number,
     state: CharacterState,
@@ -295,6 +296,31 @@ export class World {
     return Boolean(villageAt(this.villages, x, z));
   }
 
+  /** 造型只在己方新手村、活着且站定时修改；位置和移动仍完全由普通 moveTo 驱动。 */
+  changeAppearance(id: number, appearance: Appearance, now: number): boolean {
+    const p = this.players.get(id);
+    const home = p && villageAt(this.villages, p.x, p.z);
+    if (!p || p.dead || p.moving || p.path || p.pendingTarget || home?.faction !== p.faction ||
+      !appearanceAvailable(appearance)) {
+      p?.conn.send({ t: 'appearanceError', reason: 'unavailable' });
+      return false;
+    }
+    if (p.appearance?.model === appearance.model && p.appearance.body === appearance.body &&
+      p.appearance.hair === appearance.hair) {
+      p.conn.send({ t: 'appearance', id: p.id, appearance: { ...appearance } });
+      return true;
+    }
+    if (now < p.nextAppearanceAt) {
+      p.conn.send({ t: 'appearanceError', reason: 'cooldown', retryMs: Math.ceil(p.nextAppearanceAt - now) });
+      return false;
+    }
+    p.appearance = { ...appearance };
+    p.nextAppearanceAt = now + APPEARANCE_CHANGE_COOLDOWN_MS;
+    this.broadcastNear(p.id, { t: 'appearance', id: p.id, appearance: { ...appearance } });
+    this.persistence?.appearance?.(p.characterId, appearance);
+    return true;
+  }
+
   /**
    * 玩家进入世界。spawn、hp、items、weapon 是存档里的位置、血量、背包和手里的武器；
    * 不传时在出生点附近随机一个位置、满血、空背包、空手。
@@ -321,6 +347,7 @@ export class World {
       characterId: profile?.characterId ?? id,
       faction: profile?.faction,
       appearance: profile?.appearance,
+      nextAppearanceAt: now,
       disconnectedUntil: null,
       lastPvpAt: -Infinity,
       lastAttacker: 0, attackedAt: -Infinity, enteredWorldAt: now,

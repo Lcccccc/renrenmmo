@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
-  AOI_CELL_SIZE, bagTotals, carriedItems,
+  AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems,
   CLIENT_EXPEDITION_RANGE,
   CLIENT_SHOP_RANGE,
   EMPTY_EXPEDITION,
@@ -22,7 +22,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Bag, Equipment, CharacterKind,
+  Appearance, Bag, Equipment, CharacterKind,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -35,6 +35,7 @@ import type {
   ServerMsg,
   Village,
 } from '@mmo/shared';
+import { AppearanceEditor } from './appearanceEditor';
 import { CameraRig } from './camera';
 import { DropView } from './drops';
 import type { ItemAssets } from './drops';
@@ -62,6 +63,7 @@ import type { SoundPlayer } from './sound';
 import type { SoundId } from './synth';
 import { Targeting } from './targeting';
 import type { LandscapeTextures } from './terrain';
+import type { NatureAssets } from './natureAssets';
 
 /** 视野里除自己以外的一个实体（其他玩家或怪物）。 */
 interface Remote {
@@ -140,6 +142,9 @@ export class Game {
   private headingToShop: Merchant | null = null;
   private activeShop: Merchant | null = null;
   private selfFaction: Faction | undefined;
+  private selfAppearance: Appearance | undefined;
+  private readonly appearanceEditor: AppearanceEditor;
+  private appearanceRetryAt = 0;
   private expedition: ExpeditionView | null = null;
   private expeditionProgress: ExpeditionProgress = EMPTY_EXPEDITION;
   private selfView: EntityView | null = null;
@@ -167,6 +172,7 @@ export class Game {
     private readonly assets: CharacterAssets,
     private readonly itemAssets: ItemAssets,
     landscape: LandscapeTextures,
+    nature: NatureAssets | null,
     private readonly selfId: number,
     seed: number,
     qualityMode: QualityMode,
@@ -179,10 +185,13 @@ export class Game {
     const pathfinder = this.pathfinder = new Pathfinder(map);
     this.targeting = new Targeting((ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
     this.renderer = createGameRenderer(false);
-    this.world = new WorldScene(map, landscape, this.renderer);
+    this.world = new WorldScene(map, landscape, this.renderer, nature);
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
+    this.appearanceEditor = new AppearanceEditor(assets);
+    this.appearanceEditor.onSave = (appearance) => this.net.send({ t: 'changeAppearance', appearance });
+    this.appearanceEditor.onClose = () => this.hud.setExternalPanel(false);
 
     this.merchants = this.villages.map((village, index) => {
       const id = -1 - index;
@@ -244,6 +253,7 @@ export class Game {
     this.hud.onSell = (item, count) => {
       if (!this.selfDead) this.net.send({ t: 'sell', item, count });
     };
+    this.hud.onEditAppearance = () => this.openAppearanceEditor();
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', this.onKeyDown);
@@ -341,6 +351,17 @@ export class Game {
         if (msg.id !== this.selfId || !this.lostInPvp) this.playAt(removing ? 'unequip' : 'equip', x, z, msg.id === this.selfId);
         break;
       }
+      case 'appearance':
+        this.onAppearance(msg.id, msg.appearance);
+        break;
+      case 'appearanceError': {
+        const seconds = msg.reason === 'cooldown' ? Math.max(1, Math.ceil((msg.retryMs ?? 0) / 1000)) : 0;
+        if (seconds > 0) this.appearanceRetryAt = performance.now() + (msg.retryMs ?? 0);
+        this.appearanceEditor.error(seconds > 0
+          ? `修改造型过于频繁，请等待 ${seconds} 秒后再试。`
+          : '现在无法修改造型，请确认角色已回到己方新手村、存活并站定。');
+        break;
+      }
       case 'welcome':
       case 'pong':
       case 'createCharacter':
@@ -364,6 +385,9 @@ export class Game {
     this.hud.onUnequip = null;
     this.hud.onBuy = null;
     this.hud.onSell = null;
+    this.hud.onEditAppearance = null;
+    this.hud.setExternalPanel(false);
+    this.appearanceEditor.dispose();
     this.hud.closePanels();
     this.hud.setBanner(null);
     this.hud.hideTarget();
@@ -389,6 +413,8 @@ export class Game {
     if (info.id === this.selfId) {
       // 进入世界，或者死亡后在出生点复活（服务端按“离开再进入”处理）。
       this.selfName = info.name;
+      this.selfFaction = info.faction;
+      if (info.appearance) this.selfAppearance = { ...info.appearance };
       this.local.place(info.x, info.z);
       if (!this.selfView) {
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
@@ -402,6 +428,7 @@ export class Game {
           this.expedition.setProgress(this.expeditionProgress);
         }
       } else this.selfView.clearSpeech();
+      if (info.appearance) this.selfView.setAppearance(info.appearance);
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
@@ -445,6 +472,58 @@ export class Game {
     const drop = new DropView(info, this.itemAssets, this.world.reflections);
     this.drops.set(info.id, drop);
     this.world.scene.add(drop.root);
+  }
+
+  private onAppearance(id: number, appearance: Appearance): void {
+    const view = this.viewOf(id);
+    if (!view) return;
+    view.setAppearance(appearance);
+    if (id === this.selfId) {
+      const changed = !this.selfAppearance || this.selfAppearance.model !== appearance.model ||
+        this.selfAppearance.body !== appearance.body || this.selfAppearance.hair !== appearance.hair;
+      this.selfAppearance = { ...appearance };
+      if (changed) this.appearanceRetryAt = performance.now() + APPEARANCE_CHANGE_COOLDOWN_MS;
+      if (this.selfName && this.selfFaction) {
+        const profile = { faction: this.selfFaction, appearance };
+        this.hud.setPlayer(this.selfName, appearance.model);
+        this.hud.setCharacter(this.selfName, profile, this.assets, this.itemAssets);
+      }
+      this.appearanceEditor.confirmed();
+      return;
+    }
+    const remote = this.remotes.get(id);
+    if (remote && id === this.selectedId && remote.faction) {
+      this.hud.showTarget(remote.name, remote.hp, remote.maxHp, {
+        faction: remote.faction,
+        portrait: view.portrait,
+        hostile: remote.faction !== this.selfFaction,
+      });
+    }
+  }
+
+  private appearanceAvailability(now = performance.now()): { available: boolean; note: string } {
+    if (!this.selfView || !this.selfFaction || !this.selfAppearance) {
+      return { available: false, note: '人物资料尚未加载完成。' };
+    }
+    if (this.selfDead) return { available: false, note: '角色倒下时不能修改造型。' };
+    if (this.local.moving) return { available: false, note: '请先让角色站定，再修改造型。' };
+    const village = villageAt(this.villages, this.local.x, this.local.z);
+    if (village?.faction !== this.selfFaction) {
+      return { available: false, note: '只有回到己方新手村才能修改造型。' };
+    }
+    if (now < this.appearanceRetryAt) {
+      return { available: false, note: `造型师正在准备，请等待 ${Math.ceil((this.appearanceRetryAt - now) / 1000)} 秒。` };
+    }
+    return { available: true, note: '可选择 6 种体型与 32 种发型；阵营不会改变。' };
+  }
+
+  private openAppearanceEditor(): void {
+    const state = this.appearanceAvailability();
+    this.hud.setAppearanceAvailability(state.available, state.note);
+    if (!state.available || !this.selfName || !this.selfAppearance) return;
+    this.hud.closePanels();
+    this.hud.setExternalPanel(true);
+    this.appearanceEditor.open(this.selfName, this.selfAppearance);
   }
 
   /** 服务器发来的自己的权威状态。 */
@@ -497,6 +576,7 @@ export class Game {
       target: target.root, height: target.height, from: attacker?.root.position, kind: attacker?.weaponKind, swing,
       onImpact: () => {
         target.flash();
+        target.reactToHit();
         const at = target.root.position;
         const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
         this.floating.spawn(at.x, target.height + 0.3, at.z, `-${damage}`, className);
@@ -527,6 +607,7 @@ export class Game {
   private onHeal(id: number, amount: number): void {
     const view = this.viewOf(id);
     if (!view) return;
+    view.drink();
     const { x, z } = view.root.position;
     this.floating.spawn(x, view.height + 0.3, z, `+${amount}`, 'heal-text');
     // 自己喝药水的声音跟着背包的变化走（见 onInventory），那个不会丢。
@@ -869,6 +950,9 @@ export class Game {
     this.rig.update(this.local.x, this.local.z, dt);
     this.world.followSun(this.local.x, this.local.z);
     this.world.update(this.rig.camera, now / 1000);
+
+    const appearance = this.appearanceAvailability(now);
+    this.hud.setAppearanceAvailability(appearance.available, appearance.note);
 
     this.renderer.render(this.world.scene, this.rig.camera);
     this.labels.render(this.world.scene, this.rig.camera);

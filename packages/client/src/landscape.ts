@@ -7,6 +7,7 @@ import { addCottage } from './cottages';
 import { Scenery } from './scenery';
 import { createTerrain } from './terrain';
 import type { LandscapeTextures } from './terrain';
+import type { NatureAssets } from './natureAssets';
 
 const FULL_TURN = Math.PI * 2;
 const FINE = { detail: true } as const;
@@ -15,14 +16,35 @@ const DARK_OAK = 0xb8a18b;
 const GRASS = [0x789448, 0x9eaa53, 0x6d8b4a, 0xa3a75c];
 const REEDS = [0x829656, 0x969c65, 0x778d54];
 const PETALS = [0xf3d972, 0xe9dec3, 0xc2a5cd, 0xebc77b];
+const PINE_MODELS = ['Pine_4', 'Pine_5', 'GiantPine_4'] as const;
+const BROADLEAF_MODELS = [
+  'CommonTree_3', 'CommonTree_4', 'CommonTree_5', 'Birch_3', 'Birch_4', 'Birch_5',
+  'DeadTree_3', 'DeadTree_4', 'DeadTree_5', 'CherryBlossom_4', 'TwistedTree_2', 'TallThick_2',
+] as const;
+const BIG_ROCK_MODELS = ['Rock_Big_1', 'Rock_Big_2'] as const;
+const MEDIUM_ROCK_MODELS = ['Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3', 'Rock_Medium_4'] as const;
+const PEBBLE_MODELS = [
+  'Pebble_Round_1', 'Pebble_Round_2', 'Pebble_Round_3',
+  'Pebble_Square_1', 'Pebble_Square_2', 'Pebble_Square_3',
+] as const;
+const FOREST_PLANTS = [
+  'Bush_Common', 'Bush_Common_Flowers', 'Bush_Large', 'Bush_Large_Flowers', 'Bush_Long_1',
+  'Fern_1', 'Fern_2', 'Mushroom_Common', 'Mushroom_Laetiporus', 'Mushroom_Oyster', 'Mushroom_RedCap',
+  'Plant_1', 'Plant_2', 'Plant_3', 'Plant_4', 'Plant_5', 'Plant_6', 'Plant_7',
+] as const;
+const MEADOW_PLANTS = [
+  'Flower_1_Single', 'Flower_2_Single', 'Flower_3_Single', 'Flower_4_Single',
+  'Flower_6', 'Flower_6_2', 'Flower_7_Single', 'Plant_2', 'Plant_4', 'Plant_6',
+] as const;
+const BANK_PLANTS = ['Grass_Common_Short', 'Grass_Common_Tall', 'Grass_Wide_Short', 'Grass_Wispy_Short'] as const;
 
 function pick<T>(palette: readonly T[], random: () => number): T {
   return palette[Math.floor(random() * palette.length)];
 }
 
-export function createLandscape(map: GameMap, textures: LandscapeTextures) {
+export function createLandscape(map: GameMap, textures: LandscapeTextures, nature: NatureAssets | null = null) {
   const group = new THREE.Group();
-  const scenery = new Scenery();
+  const scenery = new Scenery(nature);
   const surface = createTerrain(map, textures);
   group.add(surface.ground, surface.river, scenery.group);
 
@@ -74,12 +96,17 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
   const spruce = random();
   const pine = spruce < 0.72;
   const bark = pine ? 0x947c61 : 0xb29d7d;
+  const variants = pine ? PINE_MODELS : BROADLEAF_MODELS;
+  const variantAt = pine ? spruce / 0.72 : (spruce - 0.72) / 0.28;
+  const fallback = { fallback: 'tree' as const, fallbackOrigin: [x, z] as const };
+  scenery.addNature('tree', variants[Math.min(variants.length - 1, Math.floor(variantAt * variants.length))],
+    [x, 0, z], [height, height, height], yaw);
   scenery.add('contact', [x, 0.012, z], [1.75, 1, 1.46], 0xffffff);
-  scenery.add('bark', [x, height * 0.42, z], [0.58, height * 0.84, 0.53], bark, { yaw });
+  scenery.add('bark', [x, height * 0.42, z], [0.58, height * 0.84, 0.53], bark, { yaw, ...fallback });
   for (let i = 0; i < 4; i++) {
     const angle = yaw + i * 1.61;
     scenery.add('bark', [x + Math.cos(angle) * 0.19, 0.112, z + Math.sin(angle) * 0.19],
-      [0.24, 0.51, 0.25], bark, { yaw: -angle, roll: -1.21, detail: true });
+      [0.24, 0.51, 0.25], bark, { yaw: -angle, roll: -1.21, detail: true, ...fallback });
   }
   if (pine) {
     const palette = spruce < 0.48
@@ -92,7 +119,8 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
       const width = height * ((spruce < 0.48 ? 0.52 : 0.61) - 0.39 * upper) * (0.93 + random() * 0.17);
       const drift = (0.055 + upper * 0.13) * Math.sin(yaw + layer * 0.7);
       scenery.add('pine', [x + drift, height * (base + upper * (0.884 - base)), z - drift * 0.46],
-        [width, height * (0.30 - upper * 0.055), width * 0.95], palette[layer], { yaw: yaw + layer * 0.76 });
+        [width, height * (0.30 - upper * 0.055), width * 0.95], palette[layer],
+        { yaw: yaw + layer * 0.76, ...fallback });
     }
   } else {
     const palette = random() < 0.76 ? [0x66824b, 0x7e9b58, 0xa1ac61] : [0x8d7749, 0xb39959, 0xcdb56a];
@@ -104,13 +132,16 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
       const crownY = height * (0.65 + (branch % 3) * 0.067);
       const spread = height * (0.32 + random() * 0.092);
       scenery.add('leaves', [x + dx, crownY, z + dz],
-        [spread, height * (0.28 + random() * 0.09), spread * 0.99], palette[branch % palette.length], { yaw: angle });
+        [spread, height * (0.28 + random() * 0.09), spread * 0.99], palette[branch % palette.length],
+        { yaw: angle, ...fallback });
       const from = height * (0.37 + (branch % 3) * 0.039);
       const rise = crownY - from;
       scenery.add('bark', [x + dx * 0.47, from + rise / 2, z + dz * 0.47],
-        [0.22, Math.hypot(r, rise), 0.19], bark, { yaw: -angle, roll: -Math.atan2(r, rise), detail: true });
+        [0.22, Math.hypot(r, rise), 0.19], bark,
+        { yaw: -angle, roll: -Math.atan2(r, rise), detail: true, ...fallback });
     }
-    scenery.add('leaves', [x - 0.20, height * 0.88, z + 0.14], [height * 0.41, height * 0.34, height * 0.37], palette[2], { yaw });
+    scenery.add('leaves', [x - 0.20, height * 0.88, z + 0.14],
+      [height * 0.41, height * 0.34, height * 0.37], palette[2], { yaw, ...fallback });
   }
 }
 
@@ -126,17 +157,25 @@ function addRock(scenery: Scenery, { x, z, w, d, h }: Obstacle, ground: Terrain,
   const split = shape < (ground === Terrain.Meadow ? 0.69 : 0.46);
   const height = h * (split ? 0.77 : 0.92);
   const yaw = (detail() - 0.5) * 0.21;
+  const fallback = { fallback: 'rock' as const, fallbackOrigin: [cx, cz] as const };
+  const rockModels = Math.max(w, d) > 2.1 ? BIG_ROCK_MODELS : MEDIUM_ROCK_MODELS;
+  scenery.addNature('rock', rockModels[Math.floor(detail() * rockModels.length)], [cx, 0, cz],
+    [w * 0.94, height, d * 0.94], yaw);
   scenery.add('contact', [cx, 0.012, cz], [w * 1.55, 1, d * 1.42], 0xffffff);
   scenery.add(split ? 'slab' : 'rock', [cx, height * 0.43, cz], [w * 0.94, height, d * 0.94],
-    color, { yaw, roll: (detail() - 0.5) * 0.12 });
+    color, { yaw, roll: (detail() - 0.5) * 0.12, ...fallback });
 
   const side = detail() < 0.5 ? -1 : 1;
+  scenery.addNature('rock', PEBBLE_MODELS[Math.floor(detail() * PEBBLE_MODELS.length)],
+    [cx + side * w * 0.26, 0, cz + d * 0.24], [w * 0.43, height * 0.32, d * 0.42], yaw + side * 0.19);
   scenery.add('pebble', [cx + side * w * 0.26, height * 0.13, cz + d * 0.24],
-    [w * 0.43, height * 0.32, d * 0.42], pick(palette, detail), { yaw: yaw + side * 0.19, roll: side * 0.12 });
+    [w * 0.43, height * 0.32, d * 0.42], pick(palette, detail),
+    { yaw: yaw + side * 0.19, roll: side * 0.12, ...fallback });
   for (let i = 0; i < 2; i++) {
     const chip = Math.min(w, d) * (0.14 + detail() * 0.13);
     scenery.add('pebble', [cx - side * w * (0.26 + i * 0.08), chip * 0.16, cz + d * (0.37 - i * 0.16)],
-      [chip * 1.25, chip * 0.52, chip], pick(palette, detail), { yaw: detail() * FULL_TURN, detail: true });
+      [chip * 1.25, chip * 0.52, chip], pick(palette, detail),
+      { yaw: detail() * FULL_TURN, detail: true, ...fallback });
   }
 }
 
@@ -297,6 +336,12 @@ function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks }: Game
     const height = (reeds ? 0.47 : fern ? 0.42 : 0.30) * (0.72 + random() * 0.65);
     scenery.add(fern ? 'fern' : 'grass', [x, 0, z], [fern ? 0.95 : 0.6, height, fern ? 0.95 : 0.6],
       pick(reeds ? REEDS : GRASS, random), { yaw: random() * FULL_TURN, detail: fern });
+    if (random() < 0.085) {
+      const variants = reeds ? BANK_PLANTS : surface === Terrain.Forest ? FOREST_PLANTS : MEADOW_PLANTS;
+      const variant = pick(variants, random);
+      const scale = (reeds ? 0.42 : surface === Terrain.Forest ? 0.58 : 0.38) * (0.8 + random() * 0.62);
+      scenery.addNature('plant', variant, [x, 0.006, z], [scale, scale, scale], random() * FULL_TURN);
+    }
   }
 
   const meadow = landmarks.find(({ kind }) => kind === 'meadow');

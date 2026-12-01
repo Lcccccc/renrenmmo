@@ -107,6 +107,10 @@ async function main(): Promise<void> {
       characters.markDirty(characterId, state);
       scheduleSave(0);
     },
+    appearance(characterId, appearance) {
+      characters.markAppearance(characterId, appearance);
+      scheduleSave(0);
+    },
     transfer(characterId, state, change, confirm) {
       characters.queueLoot(characterId, state, change, (id, settledAt) => {
         confirm(id, settledAt - performance.timeOrigin);
@@ -344,6 +348,9 @@ async function main(): Promise<void> {
           break;
         case 'chooseCharacter':
           void chooseCharacter(client, msg);
+          break;
+        case 'changeAppearance':
+          if (client.player) world.changeAppearance(client.player.playerId, msg.appearance, now);
           break;
         case 'expedition':
           if (client.player) world.explore(client.player.playerId, msg);

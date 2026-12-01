@@ -5,9 +5,12 @@ import { rockMaterial, rockMesh, rockSurface } from './rockMeshes';
 import type { RockShape } from './rockMeshes';
 import { paintBark, paintFoliage, paintPlaster, paintRoofTiles } from './scenePaint';
 import { barkTrunk, broadleafCrown, pineBough } from './treeMeshes';
+import type { NatureAssets, NatureVariant } from './natureAssets';
 
-const CHUNK_SIZE = 32;
+const CHUNK_SIZE = 16;
 const CROWN_DETAIL_DISTANCE = 55;
+const NATURE_DISTANCE = 38;
+const PLANT_DISTANCE = 30;
 const LOD_MARGIN = 4;
 
 type Vec3 = [number, number, number];
@@ -19,6 +22,9 @@ interface Placement {
   pitch?: number;
   roll?: number;
   detail?: boolean;
+  fallback?: NatureLayer;
+  /** 同一棵树或同一组岩石的零件都按主体所在区块一起替换。 */
+  fallbackOrigin?: readonly [number, number];
 }
 
 interface Part extends Placement {
@@ -27,23 +33,50 @@ interface Part extends Placement {
   color: number;
 }
 
-type Batch = THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>;
+type Batch = THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+type NatureLayer = 'tree' | 'rock' | 'plant';
+
+interface NaturePlacement {
+  layer: NatureLayer;
+  variant: string;
+  position: Vec3;
+  size: Vec3;
+  yaw: number;
+}
+
+interface NatureChunk {
+  key: string;
+  layer: NatureLayer;
+  meshes: Batch[];
+  bounds: THREE.Sphere;
+}
 
 /** 按区块、几何及材质组织实例，远景只开简化模型。 */
 export class Scenery {
   readonly group = new THREE.Group();
-  private readonly parts = new Map<string, { shape: Shape; detail: boolean; entries: Part[] }>();
+  private readonly parts = new Map<string, { shape: Shape; detail: boolean; fallbackKey?: string; entries: Part[] }>();
   private readonly ornaments: Batch[] = [];
-  private readonly levels: { near: Batch; far: Batch; bounds: THREE.Sphere }[] = [];
+  private readonly fallbacks: { mesh: Batch; detail: boolean; key: string }[] = [];
+  private readonly levels: { near: Batch; far: Batch; bounds: THREE.Sphere; fallbackKey?: string }[] = [];
+  private readonly natureEntries: NaturePlacement[] = [];
+  private readonly natureChunks: NatureChunk[] = [];
   private reduced = false;
 
+  constructor(private readonly nature: NatureAssets | null = null) {}
+
   add(shape: Shape, position: Vec3, size: Vec3, color: number, placement: Placement = {}): void {
-    const { detail = false } = placement;
-    const key = `${shape}:${Math.floor(position[0] / CHUNK_SIZE)}:${Math.floor(position[2] / CHUNK_SIZE)}:${detail}`;
+    const { detail = false, fallback, fallbackOrigin } = placement;
+    const fallbackKey = fallback ? chunkKey(fallback, ...(fallbackOrigin ?? [position[0], position[2]])) : undefined;
+    const key = `${shape}:${Math.floor(position[0] / CHUNK_SIZE)}:${Math.floor(position[2] / CHUNK_SIZE)}:${detail}:${fallbackKey ?? ''}`;
     const part = { position, size, color, ...placement };
     const group = this.parts.get(key);
     if (group) group.entries.push(part);
-    else this.parts.set(key, { shape, detail, entries: [part] });
+    else this.parts.set(key, { shape, detail, fallbackKey, entries: [part] });
+  }
+
+  addNature(layer: NatureLayer, variant: string, position: Vec3, size: Vec3, yaw: number): void {
+    if (!this.natureVariant(layer, variant)) return;
+    this.natureEntries.push({ layer, variant, position, size, yaw });
   }
 
   build(wood: THREE.Texture, dust: THREE.Texture): void {
@@ -81,7 +114,7 @@ export class Scenery {
       return value;
     };
 
-    for (const { shape, detail, entries } of this.parts.values()) {
+    for (const { shape, detail, fallbackKey, entries } of this.parts.values()) {
       const plant = shape === 'grass' || shape === 'fern' || shape === 'bloom';
       const tree = shape === 'pine' || shape === 'leaves';
       const boulder = shape === 'rock' || shape === 'slab';
@@ -100,7 +133,7 @@ export class Scenery {
       });
       mesh.computeBoundingSphere();
       this.group.add(mesh);
-      if (detail) this.ornaments.push(mesh);
+      if (detail && !fallbackKey) this.ornaments.push(mesh);
       if (!detail && (tree || boulder || shape === 'bark' || shape === 'stone' || shape === 'grass' || shape === 'roof')) {
         const far: Batch = new THREE.InstancedMesh(geometry(shape, true), boulder ? distantRock : material, entries.length);
         far.instanceMatrix = mesh.instanceMatrix;
@@ -113,10 +146,12 @@ export class Scenery {
         far.receiveShadow = mesh.receiveShadow;
         far.visible = false;
         this.group.add(far);
-        this.levels.push({ near: mesh, far, bounds });
-      }
+        this.levels.push({ near: mesh, far, bounds, fallbackKey });
+      } else if (fallbackKey) this.fallbacks.push({ mesh, detail, key: fallbackKey });
     }
+    this.buildNature(transform);
     this.parts.clear();
+    this.natureEntries.length = 0;
   }
 
   setReducedDetail(reduced: boolean): void {
@@ -125,13 +160,77 @@ export class Scenery {
   }
 
   update(camera: THREE.Camera): void {
-    for (const { near, far, bounds } of this.levels) {
+    const active = new Set<string>();
+    for (const chunk of this.natureChunks) {
+      const distance = camera.position.distanceTo(chunk.bounds.center) - Math.min(chunk.bounds.radius, 10);
+      const threshold = (chunk.layer === 'plant' ? PLANT_DISTANCE : NATURE_DISTANCE) +
+        (chunk.meshes[0]?.visible ? LOD_MARGIN : -LOD_MARGIN);
+      const visible = !this.reduced && distance < threshold;
+      for (const mesh of chunk.meshes) mesh.visible = visible;
+      if (visible) active.add(chunk.key);
+    }
+    for (const mesh of this.ornaments) mesh.visible = !this.reduced;
+    for (const { mesh, detail, key } of this.fallbacks) mesh.visible = !active.has(key) && (!detail || !this.reduced);
+    for (const { near, far, bounds, fallbackKey } of this.levels) {
+      if (fallbackKey && active.has(fallbackKey)) {
+        near.visible = far.visible = false;
+        continue;
+      }
       const distance = camera.position.distanceTo(bounds.center) - Math.min(bounds.radius, 13);
       const threshold = CROWN_DETAIL_DISTANCE + (near.visible ? LOD_MARGIN : -LOD_MARGIN);
       near.visible = !this.reduced && distance < threshold;
       far.visible = !near.visible;
     }
   }
+
+  private natureVariant(layer: NatureLayer, name: string): NatureVariant | undefined {
+    if (layer === 'tree') return this.nature?.trees.get(name);
+    if (layer === 'rock') return this.nature?.rocks.get(name);
+    return this.nature?.plants.get(name);
+  }
+
+  private buildNature(transform: THREE.Object3D): void {
+    const batches = new Map<string, { chunk: string; layer: NatureLayer; variant: NatureVariant; entries: NaturePlacement[] }>();
+    for (const entry of this.natureEntries) {
+      const variant = this.natureVariant(entry.layer, entry.variant);
+      if (!variant) continue;
+      const chunk = chunkKey(entry.layer, entry.position[0], entry.position[2]);
+      const key = `${chunk}:${entry.variant}`;
+      const batch = batches.get(key);
+      if (batch) batch.entries.push(entry);
+      else batches.set(key, { chunk, layer: entry.layer, variant, entries: [entry] });
+    }
+    const chunks = new Map<string, NatureChunk>();
+    for (const { chunk: key, layer, variant, entries } of batches.values()) {
+      let chunk = chunks.get(key);
+      if (!chunk) {
+        chunk = { key, layer, meshes: [], bounds: new THREE.Sphere() };
+        chunks.set(key, chunk);
+      }
+      for (const part of variant.parts) {
+        const mesh: Batch = new THREE.InstancedMesh(part.geometry, part.material, entries.length);
+        mesh.castShadow = part.castsShadow && layer !== 'plant';
+        mesh.receiveShadow = layer !== 'plant';
+        entries.forEach((entry, index) => {
+          transform.position.set(...entry.position);
+          transform.scale.set(...entry.size);
+          transform.rotation.set(0, entry.yaw, 0);
+          transform.updateMatrix();
+          mesh.setMatrixAt(index, transform.matrix);
+        });
+        mesh.computeBoundingSphere();
+        mesh.visible = false;
+        this.group.add(mesh);
+        chunk.meshes.push(mesh);
+        if (mesh.boundingSphere) chunk.bounds.union(mesh.boundingSphere);
+      }
+    }
+    this.natureChunks.push(...chunks.values());
+  }
+}
+
+function chunkKey(layer: NatureLayer, x: number, z: number): string {
+  return `${layer}:${Math.floor(x / CHUNK_SIZE)}:${Math.floor(z / CHUNK_SIZE)}`;
 }
 
 function partGeometry(shape: Shape, low: boolean): THREE.BufferGeometry {

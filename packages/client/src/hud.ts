@@ -80,6 +80,7 @@ export class Hud {
   onToggleSound: (() => void) | null = null;
   onPanelSound: (() => void) | null = null;
   onPanelVisibility: ((open: boolean) => void) | null = null;
+  onEditAppearance: (() => void) | null = null;
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
   private readonly targetFaction = uiText('target-faction', '');
@@ -115,6 +116,7 @@ export class Hud {
   private hasIdleWeapon = false;
   private potionReadyAt = 0;
   private cooldownShown = -1;
+  private externalPanel = false;
 
   constructor(
     private readonly el: HTMLElement,
@@ -177,6 +179,7 @@ export class Hud {
     this.menuButton.append(uiIcon('settings'), uiText('hud-action-label', '菜单'));
     this.menuButton.onclick = () => this.openMenu();
     this.menu.onClose = () => this.closeMenu();
+    this.menu.onEditAppearance = () => this.onEditAppearance?.();
 
     this.soundButton.type = 'button';
     this.soundButton.className = 'hud-button hud-sound';
@@ -246,7 +249,14 @@ export class Hud {
   }
 
   get panelOpen(): boolean {
-    return this.bag.open || this.shop.open || this.menuOpen;
+    return this.bag.open || this.shop.open || this.menuOpen || this.externalPanel;
+  }
+
+  /** 由独立 dialog（例如修改造型）接入统一的输入拦截。 */
+  setExternalPanel(open: boolean): void {
+    if (this.externalPanel === open) return;
+    this.externalPanel = open;
+    this.syncPanels();
   }
 
   setCamera(camera: CameraRig | null): void {
@@ -306,6 +316,10 @@ export class Hud {
     this.chat.faction = profile.faction;
     this.bag.setCharacter(name, profile, assets, items);
     this.menu.setCharacter(name, profile);
+  }
+
+  setAppearanceAvailability(available: boolean, note: string): void {
+    this.menu.setAppearanceAvailability(available, note);
   }
 
   setInventory(bag: Bag, gear: Equipment): void {

@@ -27,6 +27,7 @@ import { SoundPlayer } from './sound';
 import { loadSettings, saveSettings, SETTINGS_KEY } from './settings';
 import type { GameSettings } from './settings';
 import { loadLandscapeTextures } from './terrain';
+import { loadNatureAssets } from './natureAssets';
 import { WebGLContextError } from './renderer';
 
 type View = 'login' | 'resume' | 'creation' | 'ended';
@@ -83,10 +84,10 @@ window.addEventListener('storage', (event) => {
 
 /** 模型与场景材质一起加载，缺少一项时用对应的默认样式。 */
 async function loadAssets() {
-  const [items, landscape, { Game }] = await Promise.all([
-    loadItemAssets(), loadLandscapeTextures(), import('./game'), characters.load(defaultAppearance('male')),
+  const [items, landscape, nature, { Game }] = await Promise.all([
+    loadItemAssets(), loadLandscapeTextures(), loadNatureAssets(), import('./game'), characters.load(defaultAppearance('male')),
   ]);
-  return { items, landscape, Game };
+  return { items, landscape, nature, Game };
 }
 
 show(session ? 'resume' : 'login');
@@ -243,7 +244,8 @@ function enterWorld(): void {
     void assetsPromise.then((assets) => {
       if (connection !== net) return;
       try {
-        game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, msg.selfId, msg.seed, settings.quality);
+        game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, assets.nature,
+          msg.selfId, msg.seed, settings.quality);
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;
         net.send({ t: 'syncReady' });

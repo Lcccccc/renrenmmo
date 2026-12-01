@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS } from '@mmo/shared';
+import {
+  AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
+} from '@mmo/shared';
 import type { Appearance, ArmorMaterial, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction, ItemId, WeaponKind } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
@@ -23,7 +25,7 @@ export interface CharacterModel {
 interface Outfit {
   model: CharacterModel;
   hair: CharacterModel | null;
-  anchor: AvatarModel;
+  anchor: string;
 }
 
 /** 创建一个角色的显示对象需要的信息。 */
@@ -56,7 +58,11 @@ const CLIP_PUNCHES = ['Punch_Jab', 'Punch_Cross'];
 const CLIP_SWING = 'Sword_Attack';
 /** 握着剑的戒备姿势。挥剑的动作从它开始、到它结束。 */
 const CLIP_GUARD = 'Sword_Idle';
-const CLIP_DEATH = 'Death01';
+const CLIP_DEATHS = ['Death01', 'Death02'];
+const CLIP_HITS = ['Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach'];
+const CLIP_IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_Tired_Loop'];
+const CLIP_TALK = 'Idle_Talking_Loop';
+const CLIP_DRINK = 'Drink';
 /** 模型里右手上挂武器的节点，见 tools/models/build.mjs。 */
 const WEAPON_NODE = 'Weapon_R';
 /**
@@ -71,6 +77,7 @@ const GUARD_SECONDS = 2.5;
 /** 跑步动作的播放速度：玩家跑得快，怪物慢一些，脚步和移动速度大致对得上。 */
 const PLAYER_RUN_RATE = 1.2;
 const MONSTER_RUN_RATE = 0.85;
+const TALK_SECONDS = 4.5;
 
 /** 模型里可以换色的材质的名字，见 tools/models/build.mjs。 */
 type TintSlot = 'Skin' | 'Shirt' | 'Pants' | 'Boots' | 'Hair';
@@ -172,10 +179,10 @@ export class CharacterAssets {
     return model && (bald || style) ? { model, hair: style, anchor } : null;
   }
 
-  private files(appearance: Appearance): { body: string; hair: string; anchor: AvatarModel } {
+  private files(appearance: Appearance): { body: string; hair: string; anchor: string } {
     const { model } = appearance;
     const body = bodyAvailable(model, appearance.body) ? appearance.body : 'superhero';
-    const anchors: Partial<Record<string, AvatarModel>> = AVATAR_HAIR_ANCHORS;
+    const anchors: Readonly<Record<string, string>> = AVATAR_HAIR_ANCHORS;
     const hair = Object.hasOwn(anchors, appearance.hair) ? appearance.hair : defaultAppearance(model).hair;
     return {
       body: body === 'superhero' ? `human_${model}.glb` : `human_${model}_${body}.glb`,
@@ -218,7 +225,7 @@ let noseGeometry: THREE.BoxGeometry | undefined;
  */
 export class EntityView {
   readonly root = new THREE.Group();
-  readonly portrait: AvatarModel;
+  portrait: AvatarModel;
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
   private readonly label: CSS2DObject;
@@ -228,7 +235,7 @@ export class EntityView {
   private readonly look: Look;
   private model: THREE.Object3D | null = null;
   private disposed = false;
-  private readonly appearance: Appearance;
+  private appearance: Appearance;
   private readonly faction?: Faction;
   private compactElapsed = 0;
   private travelPhase = 0;
@@ -238,7 +245,12 @@ export class EntityView {
   private fallback: THREE.Group | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private idle: THREE.AnimationAction | null = null;
+  private idleVariants: THREE.AnimationAction[] = [];
   private run: THREE.AnimationAction | null = null;
+  private talk: THREE.AnimationAction | null = null;
+  private drinkAction: THREE.AnimationAction | null = null;
+  private hitActions: THREE.AnimationAction[] = [];
+  private transient: THREE.AnimationAction | null = null;
   /** 出拳的几个动作轮流用。 */
   private punches: THREE.AnimationAction[] = [];
   /** 挥剑只有一个动作，这里放的是它的两份，轮流播放，这样连续挥剑时前一下能渐变到后一下。 */
@@ -263,6 +275,11 @@ export class EntityView {
   private dead = false;
   private punching = false;
   private flashLeft = 0;
+  private talkLeft = 0;
+  private idleElapsed = 0;
+  private idleCount = 0;
+  private loadRevision = 0;
+  private readonly animationSeed: number;
   private yaw = 0;
   private targetYaw = 0;
 
@@ -279,6 +296,7 @@ export class EntityView {
     const isNpc = info.kind === 'npc';
     const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance?.model);
     this.look = look;
+    this.animationSeed = info.id;
     this.portrait = look.model;
     this.maxHp = info.maxHp;
 
@@ -322,7 +340,17 @@ export class EntityView {
     this.showDetail();
   }
 
+  setAppearance(appearance: Appearance): void {
+    if (this.appearance.model === appearance.model && this.appearance.body === appearance.body &&
+      this.appearance.hair === appearance.hair) return;
+    this.appearance = { ...appearance };
+    this.portrait = appearance.model;
+    this.look.model = appearance.model;
+    this.showDetail();
+  }
+
   private showDetail(): void {
+    const revision = ++this.loadRevision;
     this.label.element.classList.toggle('crowd-compact', this.compact);
     this.label.visible = !this.compact || !!this.speech?.active;
     if (this.compact) {
@@ -339,7 +367,7 @@ export class EntityView {
     this.installOutfit(cached);
     if (!cached) {
       void this.assets.load(this.appearance, this.look.bald).then((outfit) => {
-        if (outfit && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
+        if (outfit && revision === this.loadRevision && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
       });
     }
   }
@@ -388,8 +416,12 @@ export class EntityView {
         return found ? mixer.clipAction(found) : null;
       };
       this.idle = clip(CLIP_IDLE);
+      this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
       this.run = clip(CLIP_RUN);
       this.run?.setEffectiveTimeScale(look.runRate);
+      this.talk = clip(CLIP_TALK);
+      this.drinkAction = clip(CLIP_DRINK);
+      this.hitActions = CLIP_HITS.map(clip).filter((action) => action !== null);
       this.punches = CLIP_PUNCHES.map(clip).filter((action) => action !== null);
       const swing = THREE.AnimationClip.findByName(source.animations, CLIP_SWING);
       if (swing) {
@@ -398,13 +430,21 @@ export class EntityView {
         for (const action of this.swings) action.setEffectiveTimeScale(SWING_RATE);
       }
       this.guard = clip(CLIP_GUARD);
-      this.death = clip(CLIP_DEATH);
-      for (const once of [...this.punches, ...this.swings, this.death]) once?.setLoop(THREE.LoopOnce, 1);
+      const deaths = CLIP_DEATHS.map(clip).filter((action) => action !== null);
+      this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
+      for (const once of [
+        ...this.punches, ...this.swings, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
+      ]) once?.setLoop(THREE.LoopOnce, 1);
       if (this.death) this.death.clampWhenFinished = true;
       mixer.addEventListener('finished', (ev) => {
-        if (ev.action !== this.punch) return;
-        this.punching = false;
-        this.refreshAction();
+        if (ev.action === this.punch) {
+          this.punching = false;
+          this.refreshAction();
+        }
+        if (ev.action === this.transient) {
+          this.transient = null;
+          this.refreshAction();
+        }
       });
     } else {
       capsuleGeometry ??= new THREE.CapsuleGeometry(0.4, FALLBACK_HEIGHT - 0.8, 4, 12);
@@ -450,7 +490,12 @@ export class EntityView {
     if (moving === this.moving) return;
     this.moving = moving;
     // 一迈步就中断出拳的动作。
-    if (moving) this.punching = false;
+    if (moving) {
+      this.punching = false;
+      this.transient = null;
+      this.talkLeft = 0;
+      this.idleElapsed = 0;
+    }
     this.refreshAction();
   }
 
@@ -474,6 +519,8 @@ export class EntityView {
     if (dead === this.dead) return;
     this.dead = dead;
     this.punching = false;
+    this.transient = null;
+    this.talkLeft = 0;
     this.label.element.classList.toggle('dead', dead);
     if (this.fallback) {
       this.fallback.rotation.x = dead ? -Math.PI / 2 : 0;
@@ -518,11 +565,14 @@ export class EntityView {
     for (const part of this.worn.get(slot) ?? []) part.removeFromParent();
     this.worn.delete(slot);
     const item = this.equipment[slot];
+    const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
+    const bodyScale = bodyScales[`${this.appearance.model}-${this.appearance.body}`] ?? 1;
     if (slot === 'mainHand') {
       this.weaponObject?.removeFromParent();
       this.weaponObject = item && this.weaponSocket ? createHeldWeapon(item, this.itemAssets) : null;
       if (item && this.weaponObject) {
         this.weaponObject.name = 'item_' + item;
+        this.weaponObject.scale.multiplyScalar(Math.max(0.88, bodyScale));
         this.reflections?.lightItem(this.weaponObject);
         this.weaponSocket?.add(this.weaponObject);
       }
@@ -550,11 +600,13 @@ export class EntityView {
       const mesh = piece.clone();
       this.reflections?.lightItem(mesh);
       mesh.position.set(0, 0, 0);
+      mesh.scale.multiplyScalar(bodyScale);
       if (shield) {
         mesh.position.set(0.048, 0.046, 0.045);
         mesh.rotation.set(0.0, -0.35, Math.PI / 2);
       } else if (this.portrait === 'female' && (slot === 'chest' || slot === 'head')) {
-        mesh.scale.set(slot === 'head' ? 0.97 : 0.86, 0.96, 1.01);
+        const x = slot === 'head' ? 0.97 : 0.86;
+        mesh.scale.multiply(new THREE.Vector3(x, 0.96, 1.01));
       }
       mount.add(mesh);
       bone.add(mount);
@@ -572,6 +624,8 @@ export class EntityView {
     const armed = this.weapon !== null && this.swings.length > 0;
     const moves = armed ? this.swings : this.punches;
     if (moves.length === 0 || this.moving) return false;
+    this.transient = null;
+    this.talkLeft = 0;
     this.punching = true;
     this.punch = moves[this.punchCount++ % moves.length];
     if (this.current === this.punch) this.punch.reset().play();
@@ -592,6 +646,16 @@ export class EntityView {
   flash(): void {
     this.flashLeft = FLASH_SECONDS;
     for (const { material } of this.ownedMaterials) material.emissive.copy(FLASH_COLOR);
+  }
+
+  reactToHit(): void {
+    if (this.dead || this.moving || this.punching || this.hitActions.length === 0) return;
+    this.playTransient(this.hitActions[this.idleCount++ % this.hitActions.length]);
+  }
+
+  drink(): void {
+    if (this.dead || this.moving || this.punching || !this.drinkAction) return;
+    this.playTransient(this.drinkAction);
   }
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
@@ -625,6 +689,22 @@ export class EntityView {
       this.guardLeft -= dt;
       if (this.guardLeft <= 0) this.refreshAction();
     }
+    if (this.talkLeft > 0) {
+      this.talkLeft = Math.max(0, this.talkLeft - dt);
+      if (this.talkLeft === 0) this.refreshAction();
+    }
+    const canVaryIdle = !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
+      this.guardLeft <= 0;
+    if (canVaryIdle) {
+      this.idleElapsed += dt;
+      const wait = 9 + Math.abs(this.animationSeed % 7);
+      if (this.idleElapsed >= wait && this.idleVariants.length > 0) {
+        this.idleElapsed = 0;
+        this.playTransient(this.idleVariants[this.idleCount++ % this.idleVariants.length]);
+      }
+    } else if (!this.transient) {
+      this.idleElapsed = 0;
+    }
     const edge = this.trail && this.weapon ? this.itemAssets[this.weapon]?.held?.edge : undefined;
     // 低帧率时在两帧之间也求几次挥击姿势，否则快速划过的弧线会被拉成直线。
     const steps = this.punching && this.trail?.sampling && edge ? Math.max(1, Math.ceil(dt * 60)) : 1;
@@ -639,6 +719,11 @@ export class EntityView {
     this.speech ??= new SpeechBubble(this.label.element);
     this.speech.show(message);
     this.label.visible = true;
+    if (!this.dead && !this.moving && !this.punching && this.talk) {
+      this.talkLeft = TALK_SECONDS;
+      this.transient = null;
+      this.refreshAction();
+    }
   }
 
   clearSpeech(): void {
@@ -666,10 +751,14 @@ export class EntityView {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
     }
-    this.mixer = this.idle = this.run = this.guard = this.death = this.current = this.punch = null;
+    this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.guard = this.death = this.current =
+      this.punch = this.transient = null;
+    this.idleVariants = [];
+    this.hitActions = [];
     this.punches = [];
     this.swings = [];
     this.punching = false;
+    this.talkLeft = this.idleElapsed = 0;
     this.weaponSocket = this.weaponObject = null;
     for (const { material } of this.ownedMaterials) material.dispose();
     this.ownedMaterials.length = 0;
@@ -679,7 +768,8 @@ export class EntityView {
   private refreshAction(): void {
     // 拿着武器刚打完的一小段时间里，站着时用戒备姿势代替普通的站立。
     const standing = this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
-    const next = this.dead ? this.death : this.punching ? this.punch : this.moving ? this.run : standing;
+    const next = this.dead ? this.death : this.punching ? this.punch : this.transient ? this.transient :
+      this.moving ? this.run : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
       this.current.fadeOut(FADE_SECONDS);
@@ -690,5 +780,12 @@ export class EntityView {
       this.mixer?.update(0);
     }
     this.current = next;
+  }
+
+  private playTransient(action: THREE.AnimationAction): void {
+    this.transient = action;
+    this.idleElapsed = 0;
+    if (this.current === action) action.reset().play();
+    else this.refreshAction();
   }
 }
