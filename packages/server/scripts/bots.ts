@@ -361,7 +361,14 @@ class Bot {
         break;
       case 'equipment':
       case 'creationError':
-      case 'expedition':
+      case 'progression':
+      case 'quests':
+      case 'skillState':
+      case 'skillError':
+      case 'level':
+      case 'effects':
+      case 'bossStatus':
+      case 'bossCast':
       case 'targetCleared':
       case 'heal':
       case 'pong':

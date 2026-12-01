@@ -349,6 +349,22 @@ button, input, select, summary {
   text-shadow: 0 1px 2px #000, 0 0 3px #000;
 }
 
+.unit-xp {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 8px;
+  margin-top: -2px;
+  border: 1px solid #15130f;
+  background: #251d2d;
+  box-shadow: 0 0 0 1px #655270;
+  overflow: visible;
+}
+.unit-xp-fill { display: block; height: 100%; background: linear-gradient(90deg, #5d3b88, #b77de1); }
+.unit-xp-value {
+  position: absolute; right: 0; bottom: 7px; color: #dec7f2; font-size: 10px; line-height: 1;
+  text-shadow: 0 1px 2px #000;
+}
+
 .hud-gold {
   grid-row: 1;
   grid-column: 2;
@@ -439,9 +455,7 @@ button, input, select, summary {
 
 .name-label.hostile .name-text, .unit-target.pvp-target .unit-name { color: #ffb4a0; }
 .name-label.hostile .hp-fill { background: linear-gradient(#ec8766, #9c3a2a); }
-.expedition-landmark { color: #ffe3a1; }
-
-.expedition-tracker {
+.quest-tracker {
   position: absolute;
   top: calc(var(--hud-top) + var(--map-size) + 13px);
   right: var(--hud-right);
@@ -454,7 +468,7 @@ button, input, select, summary {
   font-size: 12px;
 }
 
-.expedition-tracker > div:first-child {
+.quest-tracker > div:first-child {
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -462,43 +476,25 @@ button, input, select, summary {
   gap: 4px 8px;
 }
 
-.expedition-tracker strong { color: #f5d798; font: 700 15px var(--font-display); }
-.expedition-region { color: #a1dec3; white-space: nowrap; }
-.expedition-region.danger { color: #ffc1a6; }
-.expedition-counts { display: block; margin-top: 5px; color: #f4e9ce; }
-.expedition-instruction { margin: 4px 0 0; color: #c6c9af; line-height: 1.4; }
-.expedition-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-.expedition-actions:has(button:not([hidden])) { margin-top: 7px; }
-.expedition-actions button {
-  min-height: 31px;
-  padding: 3px 8px;
-  border: 1px solid #a1804a;
-  border-radius: 3px;
-  background: linear-gradient(#594026, #2e281c);
-  color: #ffe2a4;
-  box-shadow: var(--inset);
-  cursor: pointer;
-  pointer-events: auto;
+.quest-tracker strong { color: #f5d798; font: 700 15px var(--font-display); }
+.quest-landmark { color: #ffd783; }
+.quest-story { margin-top: 6px; color: #f2e3bd; line-height: 1.4; }
+.quest-active, .quest-offers { display: grid; gap: 4px; margin-top: 6px; }
+.quest-offers { max-height: 176px; overflow-y: auto; scrollbar-color: #8d714b #181f1a; }
+.quest-tracker details { margin-top: 6px; pointer-events: auto; }
+.quest-tracker summary { color: #d8bc82; cursor: pointer; }
+.quest-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+.quest-row.active { grid-template-columns: minmax(0, 1fr) auto auto; }
+.quest-row span { min-width: 0; color: #d7d1ba; line-height: 1.35; }
+.quest-row button, .quest-tracker > button {
+  min-height: 27px; padding: 2px 6px; border: 1px solid #947342; border-radius: 2px;
+  background: linear-gradient(#584326, #2b281c); color: #ffe2a4; box-shadow: var(--inset);
+  cursor: pointer; pointer-events: auto;
 }
+.quest-row button:disabled, .quest-tracker > button:disabled { opacity: .48; cursor: default; }
+.quest-instruction { margin: 4px 0 0; color: #c6c9af; line-height: 1.4; }
 
-#hud.panel-open .expedition-tracker { visibility: hidden; }
-.expedition-warning {
-  position: fixed;
-  top: 24%;
-  left: 50%;
-  width: max-content;
-  max-width: min(420px, calc(100vw - 32px));
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid #ad684f;
-  border-radius: 4px;
-  background: #331d18ed;
-  box-shadow: var(--hud-shadow);
-  color: #ffcfb6;
-  line-height: 1.5;
-  text-align: center;
-  transform: translateX(-50%);
-}
+#hud.panel-open .quest-tracker { visibility: hidden; }
 
 /* 底部动作栏：高辨识度的物品图标，数量和键位分别锚在角上。 */
 .hud-dock {
@@ -622,12 +618,38 @@ button, input, select, summary {
 .hud-potion.empty > .item-icon { opacity: 0.42; }
 .hud-potion.empty .hud-potion-count { color: var(--muted); }
 
-.hud-potion.cooling::before {
+.hud-potion.cooling::before, .hud-skill.cooling::before {
   content: '';
   position: absolute;
   inset: 0;
   background: conic-gradient(#050708bf var(--cooldown), transparent 0);
 }
+
+.hud-skill { --slot-glow: #8358a65c; }
+.hud-skill.skill-guard { --slot-glow: #427ba260; }
+.hud-skill.skill-battleFury { --slot-glow: #a24e355e; }
+.hud-skill-glyph { grid-area: 1 / 1; color: #f1cf82; font: 800 28px/1 var(--font-display); text-shadow: 0 0 7px #c88940; }
+.hud-skill.locked { filter: grayscale(.8); opacity: .5; }
+.hud-skill-seconds {
+  position: absolute; top: 36%; left: 50%; z-index: 2; color: #ffe9aa; font-size: 18px; font-weight: 800;
+  text-shadow: 0 1px 2px #000, 0 0 6px #000; transform: translate(-50%, -50%);
+}
+
+.boss-status {
+  position: absolute; top: max(10px, env(safe-area-inset-top)); left: 50%; z-index: 3;
+  display: grid; justify-items: center; min-width: min(360px, calc(100vw - 180px)); padding: 5px 16px;
+  border: 1px solid #9b6351; border-radius: 3px; color: #e7c0ad; pointer-events: none;
+  background: linear-gradient(90deg, transparent, #241715e8 18% 82%, transparent); transform: translateX(-50%);
+  text-shadow: 0 1px 2px #000;
+}
+.boss-status-name { color: #ffb18c; font: 700 14px var(--font-display); }
+.boss-status-text { font-size: 11px; }
+.boss-status.alive { border-color: #b1784f; box-shadow: 0 0 14px #d3583036; }
+#hud:has(.unit-target:not([hidden])) .boss-status { top: calc(var(--hud-top) + 91px); }
+@media (max-width: 899px) and (orientation: portrait) {
+  .boss-status { top: calc(var(--hud-top) + 91px); }
+}
+.skill-error-text { color: #ffd083; font: 800 14px var(--font-display); text-shadow: 0 1px 3px #000; }
 
 .hud-potion-seconds {
   position: absolute;
@@ -1292,8 +1314,8 @@ button.bag-cell { cursor: pointer; }
 
   .game-panel { width: 100%; max-height: none; overflow: visible; }
   #banner { top: 19%; font-size: 15px; }
-  .expedition-tracker { width: min(177px, calc(48vw - var(--hud-right))); padding: 6px 7px; font-size: 11px; }
-  .expedition-tracker strong { font-size: 14px; }
+  .quest-tracker { width: min(177px, calc(48vw - var(--hud-right))); padding: 6px 7px; font-size: 11px; }
+  .quest-tracker strong { font-size: 14px; }
 
   #overlay {
     background:
@@ -1320,7 +1342,7 @@ button.bag-cell { cursor: pointer; }
   .panel-close, .shop-bulk { min-width: 44px; min-height: 44px; }
   .shop-row, .weapon-slot { min-height: 49px; }
   .auth-actions button, #controls-guide summary { min-height: 44px; }
-  .avatar-fields select, .avatar-rotate, .expedition-actions button { min-height: 44px; min-width: 44px; }
+  .avatar-fields select, .avatar-rotate { min-height: 44px; min-width: 44px; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
@@ -1374,7 +1396,7 @@ button.bag-cell { cursor: pointer; }
   .avatar-preview { min-height: 185px; }
   .avatar-fields { gap: 6px; grid-template-columns: 1fr; }
   #character-creation h2 { margin-bottom: 7px; }
-  .expedition-tracker { width: var(--quest-width); padding: 6px 8px; }
+  .quest-tracker { width: var(--quest-width); padding: 6px 8px; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) and (min-width: 670px) {
@@ -1559,10 +1581,10 @@ button.bag-cell { cursor: pointer; }
 }
 
 /* 只缩放常驻 HUD，菜单和行囊始终按屏幕可用空间排版。 */
-#hud { --hud-scale: 1; --dock-max-width: 480px; }
+#hud { --hud-scale: 1; --dock-max-width: 790px; }
 .hud-units { transform: scale(var(--hud-scale)); transform-origin: top left; }
 .minimap { transform: scale(var(--hud-scale)); transform-origin: top right; }
-.expedition-tracker { top: calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px); }
+.quest-tracker { top: calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px); }
 .hud-dock {
   width: max-content; max-width: min(var(--dock-max-width), 100%);
 }
@@ -1682,10 +1704,29 @@ button.bag-cell { cursor: pointer; }
 
 @media (max-width: 690px) and (orientation: portrait) {
   .hud-units { width: min(230px, calc((100vw - var(--hud-left) - var(--hud-right) - 14px) / var(--hud-scale) - var(--map-size))); }
-  .hud-button { width: clamp(44px, 12vw, 54px); }
+  .hud-button { width: clamp(42px, 11.4vw, 50px); padding-inline: 2px; }
   .hud-dock { gap: 4px; }
-  #hud:has(.unit-target:not([hidden])) .expedition-tracker {
+  .hud-weapon { display: none; }
+  .hud-actions { gap: 3px; }
+  .hud-action-label { font-size: 10px; }
+  .boss-status {
+    top: calc(var(--hud-top) + 66px * var(--hud-scale) + 8px);
+    left: var(--hud-left);
+    width: min(180px, calc(52vw - 26px));
+    min-width: 0;
+    padding-inline: 6px;
+    transform: none;
+  }
+  .boss-status-name { font-size: 11px; }
+  .boss-status-text { font-size: 9px; }
+  .quest-row { grid-template-columns: 1fr; }
+  .quest-row.active { grid-template-columns: 1fr 1fr; }
+  .quest-row.active span { grid-column: 1 / -1; }
+  #hud:has(.unit-target:not([hidden])) .quest-tracker {
     top: max(calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px), calc(var(--hud-top) + 153px * var(--hud-scale)));
+  }
+  #hud:has(.unit-target:not([hidden])) .boss-status {
+    top: calc(var(--hud-top) + 137px * var(--hud-scale) + 8px);
   }
 }
 @media (pointer: coarse) {
@@ -1697,7 +1738,15 @@ button.bag-cell { cursor: pointer; }
   .menu-about-links > div { min-height: 44px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  #hud { --dock-max-width: 380px; }
+  #hud { --dock-max-width: 570px; }
+  .hud-weapon { display: none; }
+  .hud-actions { gap: 3px; }
+  .hud-action-label { font-size: 10px; }
+  .boss-status { top: 4px; min-width: 250px; padding-block: 2px; }
+  #hud:has(.unit-target:not([hidden])) .boss-status {
+    top: calc(var(--hud-top) + 66px * var(--hud-scale) + 8px);
+  }
+  .boss-status-name { font-size: 11px; }
   .game-menu { width: min(585px, calc(100vw - 24px)); padding: 5px 10px; }
   .game-menu .panel-header { margin-bottom: 4px; padding-bottom: 4px; }
   .menu-tabs { margin-bottom: 5px; }

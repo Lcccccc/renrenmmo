@@ -62,6 +62,7 @@ const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
   bronze_vase: quaterniusLook(0.85, FINE_GLOW, 0.08),
   sealed_scroll: quaterniusLook(2.2, RARE_GLOW, 0.42),
   royal_vase: quaterniusLook(1.1, RARE_GLOW, 0.08),
+  battle_sigil: quaterniusLook(3.4, FINE_GLOW, 0.22),
 };
 
 function itemLook(id: ItemId): ItemLook {

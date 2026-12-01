@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
-  AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems,
-  CLIENT_EXPEDITION_RANGE,
+  ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems,
+  CLIENT_QUEST_INTERACTION_RANGE,
   CLIENT_SHOP_RANGE,
-  EMPTY_EXPEDITION,
   generateMap,
   INTERP_DELAY_MS,
   isWalkable,
@@ -12,8 +11,10 @@ import {
   ITEMS,
   MERCHANT_NAME,
   merchantPosition,
+  MONSTERS,
   Pathfinder,
   PLAYER_MAX_HP,
+  playerMaxHp,
   PLAYER_RESPAWN_MS,
   POTION_COOLDOWN_MS,
   STATE_DEAD,
@@ -22,16 +23,17 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, Bag, Equipment, CharacterKind,
+  Appearance, Bag, BossStatus, Equipment, CharacterKind,
   DropInfo,
   EntityInfo,
   EntityState,
-  ExpeditionProgress,
   Faction,
   GameMap,
   Inventory,
   ItemId,
+  MonsterKind,
   Point,
+  QuestSnapshot,
   ServerMsg,
   Village,
 } from '@mmo/shared';
@@ -39,12 +41,12 @@ import { AppearanceEditor } from './appearanceEditor';
 import { CameraRig } from './camera';
 import { DropView } from './drops';
 import type { ItemAssets } from './drops';
-import { FloatingTexts, TargetRing } from './effects';
+import { BossTelegraphs, FloatingTexts, TargetRing } from './effects';
 import { HitSparks } from './meleeEffects';
 import { createGameRenderer } from './renderer';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
-import { ExpeditionView } from './expeditionView';
+import { QuestView } from './questView';
 import type { Hud } from './hud';
 import { Input, MoveMarker } from './input';
 import { SnapshotBuffer } from './interpolation';
@@ -78,6 +80,8 @@ interface Remote {
   /** 最新快照里的位置。画面上显示的是插值后稍早一点的位置，追击要用最新的。 */
   x: number;
   z: number;
+  combatRadius: number;
+  monsterKind?: MonsterKind;
 }
 
 interface Merchant {
@@ -131,6 +135,7 @@ export class Game {
   private readonly ring = new TargetRing();
   private readonly floating: FloatingTexts;
   private readonly sparks: HitSparks;
+  private readonly telegraphs: BossTelegraphs;
   private readonly remotes = new Map<number, Remote>();
   /** 视野里掉在地上的物品。 */
   private readonly drops = new Map<number, DropView>();
@@ -145,13 +150,15 @@ export class Game {
   private selfAppearance: Appearance | undefined;
   private readonly appearanceEditor: AppearanceEditor;
   private appearanceRetryAt = 0;
-  private expedition: ExpeditionView | null = null;
-  private expeditionProgress: ExpeditionProgress = EMPTY_EXPEDITION;
+  private quest: QuestView | null = null;
+  private questState: QuestSnapshot | null = null;
   private selfView: EntityView | null = null;
   private selfName: string | null = null;
   private selfDead = false;
   private lostInPvp = false;
   private selfHp = PLAYER_MAX_HP;
+  private selfMaxHp = PLAYER_MAX_HP;
+  private bossStatus: BossStatus | null = null;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
   /** 服务器最近一次发来的背包。还没收到过时为 null。 */
@@ -189,6 +196,7 @@ export class Game {
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
+    this.telegraphs = new BossTelegraphs(this.world.scene);
     this.appearanceEditor = new AppearanceEditor(assets);
     this.appearanceEditor.onSave = (appearance) => this.net.send({ t: 'changeAppearance', appearance });
     this.appearanceEditor.onClose = () => this.hud.setExternalPanel(false);
@@ -234,6 +242,7 @@ export class Game {
     this.hud.setMap(map);
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
+    this.hud.onSkill = (skill) => { if (!this.selfDead) this.net.send({ t: 'skill', skill }); };
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
@@ -293,6 +302,7 @@ export class Game {
           }
           const remote = this.remotes.get(id);
           if (remote) {
+            this.telegraphs.remove(id);
             remote.view.dispose();
             this.remotes.delete(id);
             continue;
@@ -338,9 +348,51 @@ export class Game {
       case 'inv':
         this.onInventory(msg, msg.equipment, msg.lostInPvp);
         break;
-      case 'expedition':
-        this.expeditionProgress = msg.progress;
-        this.expedition?.setProgress(msg.progress);
+      case 'progression':
+        this.selfMaxHp = playerMaxHp(msg.level);
+        this.hud.setProgression(msg.level, msg.xp);
+        this.hud.setHp(this.selfHp, this.selfMaxHp);
+        break;
+      case 'quests':
+        this.questState = msg.state;
+        this.quest?.setState(msg.state);
+        break;
+      case 'skillState': {
+        const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
+          [skill, performance.now() + Math.max(0, until - this.net.serverNow())]));
+        this.hud.setSkillState({ cooldowns, effects: msg.effects });
+        this.selfView?.setEffects(msg.effects);
+        break;
+      }
+      case 'skillError':
+        this.showSkillError(msg.reason);
+        break;
+      case 'level': {
+        const view = this.viewOf(msg.id);
+        view?.setLevel(msg.level);
+        if (msg.id === this.selfId) {
+          this.selfMaxHp = msg.maxHp;
+          this.hud.setHp(this.selfHp, msg.maxHp);
+        } else {
+          const remote = this.remotes.get(msg.id);
+          if (remote) {
+            remote.maxHp = msg.maxHp;
+            view?.setMaxHp(msg.maxHp, remote.hp);
+            if (msg.id === this.selectedId) this.hud.setTargetHp(remote.hp, msg.maxHp);
+          }
+        }
+        break;
+      }
+      case 'effects':
+        this.viewOf(msg.id)?.setEffects(msg.effects);
+        break;
+      case 'bossCast':
+        this.telegraphs.set(msg.id, msg.cast);
+        if (msg.cast) this.viewOf(msg.id)?.cast(msg.cast.yaw);
+        break;
+      case 'bossStatus':
+        this.bossStatus = msg.status;
+        this.updateBossStatus();
         break;
       case 'equipment': {
         const view = this.viewOf(msg.id);
@@ -381,6 +433,7 @@ export class Game {
     this.hud.setCamera(null);
     this.hud.onSort = null;
     this.hud.onUsePotion = null;
+    this.hud.onSkill = null;
     this.hud.onEquip = null;
     this.hud.onUnequip = null;
     this.hud.onBuy = null;
@@ -390,14 +443,16 @@ export class Game {
     this.appearanceEditor.dispose();
     this.hud.closePanels();
     this.hud.setBanner(null);
+    this.hud.setBossStatus(null);
     this.hud.hideTarget();
     this.hud.hide();
-    this.expedition?.dispose();
+    this.quest?.dispose();
     for (const remote of this.remotes.values()) remote.view.dispose();
     for (const drop of this.drops.values()) drop.dispose();
     for (const merchant of this.merchants) merchant.view.dispose();
     this.selfView?.dispose();
     this.sparks.dispose();
+    this.telegraphs.dispose();
     this.world.dispose();
     this.labels.domElement.remove();
     this.renderer.domElement.remove();
@@ -413,6 +468,7 @@ export class Game {
     if (info.id === this.selfId) {
       // 进入世界，或者死亡后在出生点复活（服务端按“离开再进入”处理）。
       this.selfName = info.name;
+      this.selfMaxHp = info.maxHp;
       this.selfFaction = info.faction;
       if (info.appearance) this.selfAppearance = { ...info.appearance };
       this.local.place(info.x, info.z);
@@ -422,14 +478,16 @@ export class Game {
         this.hud.setPlayer(info.name, this.selfView.portrait);
         if (info.faction && info.appearance) {
           this.hud.setCharacter(info.name, { faction: info.faction, appearance: info.appearance }, this.assets, this.itemAssets);
-          this.expedition = new ExpeditionView(this.map, info.faction, this.hud, this.world.scene,
-            (action) => this.net.send({ t: 'expedition', ...action }),
+          this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
+            this.assets, this.itemAssets, this.world.reflections,
+            (message) => this.net.send(message),
             (x, z, point) => this.pathfinder.lineOfSight(x, z, point.x, point.z));
-          this.expedition.setProgress(this.expeditionProgress);
+          if (this.questState) this.quest.setState(this.questState);
         }
       } else this.selfView.clearSpeech();
       if (info.appearance) this.selfView.setAppearance(info.appearance);
       this.selfView.setEquipment(info.equipment ?? {});
+      this.selfView.setEffects(info.effects ?? []);
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
       this.hud.show();
@@ -451,6 +509,10 @@ export class Game {
         faction: info.faction,
         x: info.x,
         z: info.z,
+        combatRadius: info.monsterKind === 'ancientDragon'
+          ? ANCIENT_DRAGON.combatRadius
+          : info.monsterKind ? MONSTERS[info.monsterKind].combatRadius : 0,
+        monsterKind: info.monsterKind,
       };
       this.remotes.set(info.id, remote);
       this.world.scene.add(remote.view.root);
@@ -461,6 +523,8 @@ export class Game {
     remote.view.place(info.x, info.z);
     remote.view.setHp(info.hp);
     remote.view.setEquipment(info.equipment ?? {});
+    remote.view.setEffects(info.effects ?? []);
+    if (info.cast) this.telegraphs.set(info.id, info.cast);
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
     this.setRemoteDead(remote, info.state === STATE_DEAD, true);
     // 先放一个初始状态，之后的快照会接着它插值。
@@ -530,7 +594,7 @@ export class Game {
   private onSelfState(x: number, z: number, state: EntityState, hp: number, respawnAt?: number): void {
     this.selfHp = hp;
     this.selfView?.setHp(hp);
-    this.hud.setHp(hp, PLAYER_MAX_HP);
+    this.hud.setHp(hp, this.selfMaxHp);
 
     const dead = state === STATE_DEAD;
     if (!dead) this.lostInPvp = false;
@@ -614,6 +678,26 @@ export class Game {
     if (id !== this.selfId) this.playAt('drink', x, z, false);
   }
 
+  private showSkillError(reason: 'locked' | 'cooldown' | 'missingItem' | 'dead'): void {
+    if (!this.selfView) return;
+    const text = {
+      locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
+    }[reason];
+    const { x, z } = this.selfView.root.position;
+    this.floating.spawn(x, this.selfView.height + 1.1, z, text, 'skill-error-text');
+  }
+
+  private updateBossStatus(): void {
+    const status = this.bossStatus;
+    if (!status) return;
+    if (status.alive) {
+      this.hud.setBossStatus('中桥已苏醒 · 个人贡献达到 1% 可获奖励', true);
+      return;
+    }
+    const seconds = Math.max(0, Math.ceil(((status.respawnAt ?? this.net.serverNow()) - this.net.serverNow()) / 1000));
+    this.hud.setBossStatus(seconds > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后重生` : '正在重生…');
+  }
+
   /**
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
    * 药水少了说明刚喝了一瓶，开始冷却。
@@ -656,7 +740,7 @@ export class Game {
   private usePotion(item: ItemId = 'potion', index?: number): void {
     const now = performance.now();
     if (!this.selfView || this.selfDead || now < this.potionReadyAt) return;
-    if ((this.inventory?.[item] ?? 0) < 1 || this.selfHp >= PLAYER_MAX_HP) return;
+    if ((this.inventory?.[item] ?? 0) < 1 || this.selfHp >= this.selfMaxHp) return;
     this.potionReadyAt = now + USE_RETRY_MS;
     this.net.send({ t: 'use', item, index });
   }
@@ -672,7 +756,10 @@ export class Game {
         this.hud.chat.focusFromGame()) {
       ev.preventDefault();
       this.input.cancelRotation();
-    } else if (ev.key === '1') this.usePotion();
+    } else if (ev.key === '1' && !this.selfDead) this.net.send({ t: 'skill', skill: 'chargedStrike' });
+    else if (ev.key === '2' && !this.selfDead) this.net.send({ t: 'skill', skill: 'guard' });
+    else if (ev.key === '3' && !this.selfDead) this.net.send({ t: 'skill', skill: 'battleFury' });
+    else if (ev.key === '4') this.usePotion();
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
@@ -726,7 +813,7 @@ export class Game {
     for (const { id, at, view } of this.merchants) {
       if (view.root.visible) add(id, at.x, at.z, view.height);
     }
-    for (const site of this.expedition?.landmarks ?? []) {
+    for (const site of this.quest?.landmarks ?? []) {
       if (site.mesh.visible) add(site.pickId, site.x, site.z, 1.7);
     }
 
@@ -737,12 +824,12 @@ export class Game {
       this.visitMerchant(merchant);
       return true;
     }
-    const site = this.expedition?.landmarks.find((point) => point.pickId === id);
+    const site = this.quest?.landmarks.find((point) => point.pickId === id);
     if (site) {
       const dx = this.local.x - site.x;
       const dz = this.local.z - site.z;
       const distance = Math.hypot(dx, dz);
-      if (distance <= CLIENT_EXPEDITION_RANGE &&
+      if (distance <= CLIENT_QUEST_INTERACTION_RANGE &&
         this.pathfinder.lineOfSight(this.local.x, this.local.z, site.x, site.z)) return true;
       const scale = INTERACT_STAND_DISTANCE / distance;
       const x = site.x + dx * scale;
@@ -941,12 +1028,14 @@ export class Game {
     }
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
-    this.expedition?.update(this.local.x, this.local.z, now, this.selfDead);
+    this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt);
 
     this.marker.update(dt);
     this.ring.update(dt);
     this.floating.update(dt);
     this.sparks.update(dt);
+    this.telegraphs.update(this.net.serverNow());
+    this.updateBossStatus();
     this.rig.update(this.local.x, this.local.z, dt);
     this.world.followSun(this.local.x, this.local.z);
     this.world.update(this.rig.camera, now / 1000);

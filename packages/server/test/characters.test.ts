@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
-import { DROP_LIFETIME_MS, generateMap, isWalkable, SPAWN_RADIUS, Terrain } from '@mmo/shared';
+import { DROP_LIFETIME_MS, generateMap, isWalkable, readQuestState, SPAWN_RADIUS, Terrain } from '@mmo/shared';
 import type { Inventory, ItemId, ServerMsg } from '@mmo/shared';
 import { CharacterStore, spawnFromSave } from '../src/characters';
 import type { CharacterState, Queryable, SavedCharacter } from '../src/characters';
@@ -99,7 +99,7 @@ function saved(
   items: Inventory = {},
   weapon: ItemId | null = null,
 ): SavedCharacter {
-  return { x, z, hp, items, weapon };
+  return { x, z, hp, items, weapon, xp: 0, quests: readQuestState(undefined, 1) };
 }
 
 function setup() {
@@ -158,6 +158,32 @@ describe('spawnFromSave', () => {
 });
 
 describe('CharacterStore', () => {
+  it('经验与任务会和普通存档、幂等掉落交易一起写入', async () => {
+    const batchParams: unknown[][] = [];
+    const transferParams: unknown[][] = [];
+    const db: Queryable = {
+      async query(sql, params) {
+        if (sql.startsWith('WITH reserved')) {
+          transferParams.push(params);
+          return { rows: [{ settled_at: 1234 }] };
+        }
+        batchParams.push(params);
+        return { rows: [] };
+      },
+    };
+    const store = new CharacterStore(db);
+    const quests = readQuestState({ storyChapter: 2, storyCount: 3 }, 2);
+    store.markDirty(1, { ...state(5, 6, 90), xp: 777, quests });
+    await store.flush();
+    expect((batchParams[0][9] as number[])[0]).toBe(777);
+    expect(JSON.parse((batchParams[0][10] as string[])[0])).toMatchObject({ storyChapter: 2, storyCount: 3 });
+
+    store.queueLoot(1, { ...state(7, 8, 80), xp: 888, quests }, { kind: 'inventory' }, () => {});
+    await store.flush();
+    expect(transferParams[0][14]).toBe(888);
+    expect(JSON.parse(transferParams[0][15] as string)).toMatchObject({ storyChapter: 2, storyCount: 3 });
+  });
+
   it('未写回的状态仍从数据库取得已确认的阵营与造型，保留旧版发型', async () => {
     const appearance = { model: 'female', body: 'superhero', hair: 'retired-hairstyle' };
     const row = { ...state(5, 6, 100), faction: 'stonewatch', appearance };
@@ -185,7 +211,7 @@ describe('CharacterStore', () => {
     await store.flush();
     await store.pruneExpiredLoot(DROP_LIFETIME_MS + 40);
     expect(confirmedIds).toHaveLength(2);
-    expect(batches).toEqual([[35, ['旧掉落'], confirmedIds], [40, [], []]]);
+    expect(batches).toEqual([[DROP_LIFETIME_MS + 35, ['旧掉落'], confirmedIds], [DROP_LIFETIME_MS + 40, [], []]]);
   });
 
   it('战利品交易结果丢失后，用同一标识重试，再写入较新的普通存档', async () => {

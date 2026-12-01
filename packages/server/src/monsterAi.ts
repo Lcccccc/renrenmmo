@@ -1,15 +1,10 @@
 import {
+  ANCIENT_DRAGON,
   ATTACK_RANGE,
   MAX_MONSTER_PATHFINDS_PER_TICK,
-  fireAggroRadius,
-  MONSTER_ATTACK_DAMAGE,
-  MONSTER_ATTACK_INTERVAL_MS,
   MONSTER_CORPSE_MS,
   MONSTER_LEASH_RADIUS,
   MONSTER_LOSE_RADIUS,
-  MONSTER_RESPAWN_MS,
-  MONSTER_SPEED,
-  MONSTER_STOP_DISTANCE,
   MONSTER_THINK_MS,
   setPath,
   stepMover,
@@ -66,6 +61,7 @@ export class MonsterAi {
         this.updateDead(m, now);
         continue;
       }
+      if (m.monsterKind === 'ancientDragon') continue;
       if (now >= m.nextThinkAt) {
         // 第一次决策之后按 id 错开，不让所有怪物挤在同一个 tick 做决策。
         const stagger = m.nextThinkAt < 0 ? (m.id % THINK_TICKS) * TICK_MS : 0;
@@ -74,7 +70,7 @@ export class MonsterAi {
       }
       if (m.ai === 'chase') this.fight(m, now);
       if (m.path) {
-        m.moving = stepMover(m, MONSTER_SPEED * DT);
+        m.moving = stepMover(m, m.moveSpeed * DT);
         this.host.moved(m);
         if (m.ai === 'chase' && this.host.inSafeZone(m.x, m.z)) this.startReturn(m);
       } else {
@@ -100,7 +96,7 @@ export class MonsterAi {
     m.path = null;
     m.moving = false;
     m.hideAt = now + MONSTER_CORPSE_MS;
-    m.respawnAt = now + MONSTER_RESPAWN_MS;
+    m.respawnAt = now + m.respawnMs;
   }
 
   private think(m: Monster, now: number): void {
@@ -119,7 +115,7 @@ export class MonsterAi {
     let bestDistance = Infinity;
     for (const p of this.host.playersNear(m)) {
       const d = distance(m.x, m.z, p.x, p.z);
-      if (d <= bestDistance && d <= fireAggroRadius(p.carriedFire) && !this.host.inSafeZone(p.x, p.z)) {
+      if (d <= bestDistance && d <= m.aggroRadius && !this.host.inSafeZone(p.x, p.z)) {
         best = p;
         bestDistance = d;
       }
@@ -165,17 +161,17 @@ export class MonsterAi {
   private fight(m: Monster, now: number): void {
     const target = this.host.findPlayer(m.targetId);
     if (!target || target.dead || this.host.inSafeZone(target.x, target.z)) return;
-    if (distance(m.x, m.z, target.x, target.z) > ATTACK_RANGE) return;
+    if (distance(m.x, m.z, target.x, target.z) > ATTACK_RANGE + m.combatRadius) return;
     if (!this.host.pathfinder.lineOfSight(m.x, m.z, target.x, target.z)) return;
     if (this.closeEnough(m, target)) m.path = null;
     if (now < m.nextAttackAt) return;
-    m.nextAttackAt = now + MONSTER_ATTACK_INTERVAL_MS;
-    this.host.dealDamage(m, target, MONSTER_ATTACK_DAMAGE, now);
+    m.nextAttackAt = now + m.attackIntervalMs;
+    this.host.dealDamage(m, target, m.attackDamage, now);
   }
 
   private closeEnough(m: Monster, target: Player): boolean {
     return (
-      distance(m.x, m.z, target.x, target.z) <= MONSTER_STOP_DISTANCE &&
+      distance(m.x, m.z, target.x, target.z) <= m.stopDistance &&
       this.host.pathfinder.lineOfSight(m.x, m.z, target.x, target.z)
     );
   }
@@ -229,6 +225,12 @@ export class MonsterAi {
     m.path = null;
     m.moving = false;
     m.nextThinkAt = now + MONSTER_THINK_MS;
+    m.contributions.clear();
+    if (m.monsterKind === 'ancientDragon') {
+      m.nextBossSkillAt = now + ANCIENT_DRAGON.skillIntervalMs;
+      m.nextBossSkill = 'breath';
+      m.bossCast = null;
+    }
     this.host.show(m);
   }
 }

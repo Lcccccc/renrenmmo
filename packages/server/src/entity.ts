@@ -1,4 +1,7 @@
-import type { Appearance, Bag, CHAT_VERSION, Equipment, ExpeditionProgress, Faction, ItemId, combatStats, Mover, Point, ServerMsg } from '@mmo/shared';
+import type {
+  ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
+  MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg,
+} from '@mmo/shared';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
 export interface Connection {
@@ -13,7 +16,7 @@ export interface Connection {
 interface EntityBase extends Mover {
   readonly id: number;
   readonly name: string;
-  readonly maxHp: number;
+  maxHp: number;
   hp: number;
   moving: boolean;
   dead: boolean;
@@ -45,8 +48,15 @@ export interface Player extends EntityBase {
   nextKeyframe: number;
   moveSeq: number;
   requestedAt: number;
-  expedition: ExpeditionProgress;
-  carriedFire: number;
+  xp: number;
+  level: number;
+  quests: QuestState;
+  skillCooldowns: Partial<Record<SkillId, number>>;
+  chargedStrikeUntil: number;
+  guardUntil: number;
+  battleFuryUntil: number;
+  /** 背包事务改变了补给委托进度，等所有事务确认后再给客户端发一次最新任务状态。 */
+  supplyProgressDirty: boolean;
   lootWrites: number;
   /** 倒地时保留死因，重连的玩家也能收到这次全掉落的提示。 */
   diedInPvp: boolean;
@@ -78,6 +88,21 @@ export interface Monster extends EntityBase {
   readonly kind: 'monster';
   readonly homeX: number;
   readonly homeZ: number;
+  readonly monsterKind: MonsterKind;
+  readonly level: number;
+  readonly attackDamage: number;
+  readonly attackIntervalMs: number;
+  readonly moveSpeed: number;
+  readonly aggroRadius: number;
+  readonly stopDistance: number;
+  readonly combatRadius: number;
+  readonly separationRadius: number;
+  readonly respawnMs: number;
+  /** 最近 60 秒对它造成的伤害，首领按此判断个人奖励。 */
+  readonly contributions: Map<number, { damage: number; lastAt: number }>;
+  bossCast: BossCast | null;
+  nextBossSkillAt: number;
+  nextBossSkill: 'breath' | 'slam';
   ai: MonsterAiState;
   /** 是否在 AOI 里。死亡一段时间后尸体消失，到重生之前都不在。 */
   inWorld: boolean;
@@ -98,7 +123,9 @@ export interface Drop {
   readonly z: number;
   readonly item: ItemId;
   count: number;
-  pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean };
+  persistent?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly: boolean };
+  /** 旧进程升级期间的兼容别名；新代码统一写 persistent。 */
+  pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly?: boolean };
   /** 这个时间之前捡不起来，让客户端来得及把它显示出来。 */
   readonly pickableAt: number;
   /** 到这个时间还没人捡就消失。 */
@@ -109,3 +136,11 @@ export interface Drop {
 export type Character = Player | Monster;
 
 export type Entity = Character | Drop;
+
+export function activeEffects(p: Player, now: number): ActiveEffect[] {
+  const effects: ActiveEffect[] = [];
+  if (p.chargedStrikeUntil > now) effects.push({ id: 'chargedStrike', until: p.chargedStrikeUntil });
+  if (p.guardUntil > now) effects.push({ id: 'guard', until: p.guardUntil });
+  if (p.battleFuryUntil > now) effects.push({ id: 'battleFury', until: p.battleFuryUntil });
+  return effects;
+}

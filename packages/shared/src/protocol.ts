@@ -4,9 +4,13 @@ import { appearanceAvailable, readAppearance } from './appearance';
 import type { Appearance, CharacterProfile } from './appearance';
 import { isFaction } from './villages';
 import type { Faction } from './villages';
-import type { ExpeditionAction, ExpeditionProgress } from './expedition';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
 import type { Equipment, EquipSlot, ItemId } from './items';
+import { isSkillId } from './progression';
+import type { ActiveEffect, SkillId, SkillState } from './progression';
+import type { BossCast, BossStatus, MonsterKind } from './monsters';
+import { MAX_CONTRACT_OFFER_ID } from './quests';
+import type { QuestSnapshot } from './quests';
 
 import type { BagSlots } from './bag';
 
@@ -31,6 +35,12 @@ export interface CharacterInfo {
   state: EntityState;
   hp: number;
   maxHp: number;
+  level: number;
+  /** 只有怪物携带模型与生态类型。 */
+  monsterKind?: MonsterKind;
+  effects?: ActiveEffect[];
+  /** 中途进入视野时也能看到已经开始的首领预警。 */
+  cast?: BossCast;
   /** 玩家建角时确认的阵营和造型。 */
   faction?: Faction;
   appearance?: Appearance;
@@ -50,6 +60,8 @@ export interface DropInfo {
   count: number;
   /** PvP 战利品何时开放给其他玩家，使用服务器时钟。 */
   publicAt?: number;
+  /** 首领背包溢出奖励只会下发给所有者。 */
+  ownerOnly?: true;
 }
 
 /** 实体进入视野时下发的完整信息。 */
@@ -132,7 +144,9 @@ export type ClientMsg =
   | ChatSend
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
-  | ({ t: 'expedition' } & ExpeditionAction)
+  | { t: 'skill'; skill: SkillId }
+  | { t: 'storyClaim' }
+  | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'moveTo'; x: number; z: number }
   /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
   | { t: 'target'; id: number; seq?: number }
@@ -150,7 +164,14 @@ export type ServerMsg =
   | ChatMessage | ChatError
   | { t: 'createCharacter' }
   | { t: 'creationError' }
-  | { t: 'expedition'; progress: ExpeditionProgress }
+  | { t: 'progression'; level: number; xp: number }
+  | { t: 'quests'; state: QuestSnapshot }
+  | ({ t: 'skillState' } & SkillState)
+  | { t: 'skillError'; skill: SkillId; reason: 'locked' | 'cooldown' | 'missingItem' | 'dead' }
+  | { t: 'level'; id: number; level: number; maxHp: number }
+  | { t: 'effects'; id: number; effects: ActiveEffect[] }
+  | { t: 'bossStatus'; status: BossStatus }
+  | { t: 'bossCast'; id: number; cast: BossCast | null }
   | { t: 'enter'; entities: EntityInfo[] }
   | { t: 'leave'; ids: number[] }
   | { t: 'snap'; time: number; entities: SnapEntity[] }
@@ -220,15 +241,15 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       const appearance = readAppearance(m.appearance);
       return appearance && appearanceAvailable(appearance) ? { t: 'changeAppearance', appearance } : null;
     }
-    case 'expedition':
-      if (m.action === 'start' || m.action === 'turnIn') return { t: 'expedition', action: m.action };
-      if (m.action === 'unlock' && (m.route === 'north' || m.route === 'south')) {
-        return { t: 'expedition', action: m.action, route: m.route };
-      }
-      if (m.action === 'collect' && (m.site === 'outer' || m.site === 'inner' || m.site === 'north' || m.site === 'south')) {
-        return { t: 'expedition', action: m.action, site: m.site };
-      }
-      return null;
+    case 'skill':
+      return isSkillId(m.skill) ? { t: 'skill', skill: m.skill } : null;
+    case 'storyClaim':
+      return { t: 'storyClaim' };
+    case 'contract':
+      return (m.action === 'accept' || m.action === 'abandon' || m.action === 'turnIn') &&
+        Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_CONTRACT_OFFER_ID
+        ? { t: 'contract', action: m.action, offerId: m.offerId as number }
+        : null;
     case 'target':
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq === undefined) return { t: 'target', id: m.id as number };

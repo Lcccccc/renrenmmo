@@ -11,6 +11,7 @@ import {
   encode,
   FACTIONS,
   MAP_LAYOUT_VERSION,
+  MAX_CONTRACT_OFFER_ID,
   MAX_NAME_LENGTH,
   MAX_TOKEN_LENGTH,
   MAX_TRADE_COUNT,
@@ -128,11 +129,16 @@ describe('protocol', () => {
     expect(decodeClientMsg(JSON.stringify({ t: 'changeAppearance', appearance: { ...appearance, hair: 'beard' } }))).toBeNull();
   });
 
-  it('寻火只接收已定义的行动', () => {
-    expect(decodeClientMsg('{"t":"expedition","action":"collect","site":"outer","count":100}'))
-      .toEqual({ t: 'expedition', action: 'collect', site: 'outer' });
-    expect(decodeClientMsg('{"t":"expedition","action":"collect","site":1}')).toBeNull();
-    expect(decodeClientMsg('{"t":"expedition","action":"unlock","route":"outer"}')).toBeNull();
+  it('成长技能、主线和委托严格校验', () => {
+    expect(decodeClientMsg('{"t":"skill","skill":"guard","damage":999}')).toEqual({ t: 'skill', skill: 'guard' });
+    expect(decodeClientMsg('{"t":"skill","skill":"teleport"}')).toBeNull();
+    expect(decodeClientMsg('{"t":"storyClaim","chapter":99}')).toEqual({ t: 'storyClaim' });
+    expect(decodeClientMsg('{"t":"contract","action":"accept","offerId":7,"reward":999}'))
+      .toEqual({ t: 'contract', action: 'accept', offerId: 7 });
+    expect(decodeClientMsg('{"t":"contract","action":"finish","offerId":7}')).toBeNull();
+    expect(decodeClientMsg('{"t":"contract","action":"accept","offerId":0}')).toBeNull();
+    expect(decodeClientMsg(`{"t":"contract","action":"accept","offerId":${MAX_CONTRACT_OFFER_ID + 1}}`)).toBeNull();
+    expect(decodeClientMsg('{"t":"expedition","action":"collect","site":"outer"}')).toBeNull();
   });
 
   it('买卖的数量在 1 到单次上限之间', () => {

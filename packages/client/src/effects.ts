@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import type { BossCast } from '@mmo/shared';
 
 const FLOAT_SECONDS = 0.8;
 const FLOAT_RISE = 1.1;
@@ -77,4 +78,77 @@ export class FloatingTexts {
       item.object.element.style.opacity = String(1 - t * t);
     }
   }
+}
+
+interface Telegraph {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  resolvesAt: number;
+}
+
+/** 世界首领技能的地面预警。它只解释服务端下发的范围，不参与伤害判定。 */
+export class BossTelegraphs {
+  private readonly active = new Map<number, Telegraph>();
+
+  constructor(private readonly scene: THREE.Scene) {}
+
+  set(id: number, cast: BossCast | null): void {
+    this.remove(id);
+    if (!cast) return;
+    const geometry = cast.skill === 'slam' ? slamGeometry() : breathGeometry();
+    const material = new THREE.MeshBasicMaterial({
+      color: cast.skill === 'slam' ? 0xff382a : 0xff8a32,
+      transparent: true,
+      opacity: .42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(cast.x, .065, cast.z);
+    mesh.rotation.y = cast.yaw;
+    this.scene.add(mesh);
+    this.active.set(id, { mesh, resolvesAt: cast.resolvesAt });
+  }
+
+  update(serverNow: number): void {
+    for (const { mesh, resolvesAt } of this.active.values()) {
+      const left = Math.max(0, resolvesAt - serverNow);
+      mesh.material.opacity = .25 + .28 * (1 - Math.min(1, left / 1500));
+      mesh.visible = Math.floor(left / 110) % 2 === 0 || left > 650;
+    }
+  }
+
+  remove(id: number): void {
+    const telegraph = this.active.get(id);
+    if (!telegraph) return;
+    telegraph.mesh.removeFromParent();
+    telegraph.mesh.geometry.dispose();
+    telegraph.mesh.material.dispose();
+    this.active.delete(id);
+  }
+
+  dispose(): void {
+    for (const id of [...this.active.keys()]) this.remove(id);
+  }
+}
+
+function slamGeometry(): THREE.RingGeometry {
+  const geometry = new THREE.RingGeometry(.15, 4, 64);
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
+function breathGeometry(): THREE.BufferGeometry {
+  const vertices: number[] = [0, 0, 0];
+  const segments = 24;
+  for (let i = 0; i <= segments; i++) {
+    const angle = -Math.PI / 6 + (i / segments) * Math.PI / 3;
+    vertices.push(Math.sin(angle) * 8, 0, Math.cos(angle) * 8);
+  }
+  const indices: number[] = [];
+  for (let i = 1; i <= segments; i++) indices.push(0, i, i + 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }

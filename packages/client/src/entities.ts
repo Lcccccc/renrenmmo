@@ -5,7 +5,10 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
-import type { Appearance, ArmorMaterial, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction, ItemId, WeaponKind } from '@mmo/shared';
+import type {
+  ActiveEffect, Appearance, ArmorMaterial, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
+  ItemId, MonsterKind, WeaponKind,
+} from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
 import { factionCrest } from './ui';
@@ -38,6 +41,9 @@ export interface EntityViewInfo {
   maxHp: number;
   faction?: Faction;
   appearance?: Appearance;
+  level?: number;
+  monsterKind?: MonsterKind;
+  effects?: ActiveEffect[];
 }
 
 /** 没有模型、用胶囊体代替时的身高。 */
@@ -102,7 +108,7 @@ interface Look {
 const SKIN_TONES = [0xffffff, 0xeccfb8, 0xc0906c, 0x8f6247];
 const HAIR_COLORS = [0x3a2a1c, 0x1c1815, 0x6b4a2a, 0xb08a4e, 0x7a3b1e];
 
-/** 怪物是行尸：灰绿色的皮肤、光头、发红的眼睛，比玩家高一点，远远就能和玩家区分开。 */
+/** 怪物在真实生态模型加载前共用的基础显示参数；正式画面不会程序化拼装替代模型。 */
 const MONSTER_LOOK: Look = {
   model: 'male',
   size: 1.05,
@@ -179,6 +185,19 @@ export class CharacterAssets {
     return model && (bald || style) ? { model, hair: style, anchor } : null;
   }
 
+  cachedCreature(kind: MonsterKind): CharacterModel | null {
+    // 这里只能返回同种生态的缓存。否则软泥先加载完成时，随后进入视野的新生态会被永久装成软泥，
+    // 也不会再触发自身模型的异步加载；真正加载失败后的降级由 loadCreature 统一处理。
+    return this.ready.get(`monster_${kind}.glb`) ?? null;
+  }
+
+  async loadCreature(kind: MonsterKind): Promise<CharacterModel | null> {
+    const model = await this.loadFile(`monster_${kind}.glb`);
+    if (model || kind === 'slime') return model;
+    console.warn(`载入 ${kind} 怪物素材失败，改用软泥模型`);
+    return this.loadFile('monster_slime.glb');
+  }
+
   private files(appearance: Appearance): { body: string; hair: string; anchor: string } {
     const { model } = appearance;
     const body = bodyAvailable(model, appearance.body) ? appearance.body : 'superhero';
@@ -229,14 +248,19 @@ export class EntityView {
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
   private readonly label: CSS2DObject;
+  private readonly labelName: Text;
+  private readonly baseName: string;
+  private level: number;
   private speech?: SpeechBubble;
   private readonly hpFill: HTMLElement;
-  private readonly maxHp: number;
+  private maxHp: number;
   private readonly look: Look;
   private model: THREE.Object3D | null = null;
   private disposed = false;
   private appearance: Appearance;
   private readonly faction?: Faction;
+  private readonly monsterKind?: MonsterKind;
+  private readonly effectAura = new THREE.Group();
   private compactElapsed = 0;
   private travelPhase = 0;
   /** 这个角色自己的材质，以及各自平时的自发光颜色（受击闪烁之后要恢复）。 */
@@ -249,6 +273,7 @@ export class EntityView {
   private run: THREE.AnimationAction | null = null;
   private talk: THREE.AnimationAction | null = null;
   private drinkAction: THREE.AnimationAction | null = null;
+  private castAction: THREE.AnimationAction | null = null;
   private hitActions: THREE.AnimationAction[] = [];
   private transient: THREE.AnimationAction | null = null;
   /** 出拳的几个动作轮流用。 */
@@ -299,6 +324,9 @@ export class EntityView {
     this.animationSeed = info.id;
     this.portrait = look.model;
     this.maxHp = info.maxHp;
+    this.monsterKind = info.monsterKind;
+    this.baseName = info.name;
+    this.level = info.level ?? 0;
 
     const element = document.createElement('div');
     element.className = `name-label ${isMonster ? 'monster' : isNpc ? 'npc' : isSelf ? 'self' : 'player'}`;
@@ -310,7 +338,8 @@ export class EntityView {
       badge.alt = badge.title = FACTION_NAMES[info.faction];
       nameText.append(badge);
     }
-    nameText.append(info.name);
+    this.labelName = document.createTextNode(this.displayName());
+    nameText.append(this.labelName);
     const bar = document.createElement('div');
     bar.className = 'hp-bar';
     this.hpFill = document.createElement('div');
@@ -325,10 +354,12 @@ export class EntityView {
       if (this.speech?.active) this.speech.align(projectedSpeaker.setFromMatrixPosition(this.label.matrixWorld).project(camera).x);
     };
     this.root.add(this.label);
+    this.root.add(this.effectAura);
     this.setHp(info.hp);
 
     this.appearance = info.appearance ?? defaultAppearance(look.model);
     this.faction = info.faction;
+    this.setEffects(info.effects ?? []);
     this.showDetail();
   }
 
@@ -353,6 +384,16 @@ export class EntityView {
     const revision = ++this.loadRevision;
     this.label.element.classList.toggle('crowd-compact', this.compact);
     this.label.visible = !this.compact || !!this.speech?.active;
+    if (this.monsterKind) {
+      this.compact = false;
+      this.label.visible = true;
+      const cached = this.assets.cachedCreature(this.monsterKind);
+      this.installCreature(cached);
+      if (!cached) void this.assets.loadCreature(this.monsterKind).then((model) => {
+        if (model && revision === this.loadRevision && !this.disposed && !this.model) this.installCreature(model);
+      });
+      return;
+    }
     if (this.compact) {
       this.clearOutfit();
       this.height = FALLBACK_HEIGHT * this.look.size;
@@ -370,6 +411,80 @@ export class EntityView {
         if (outfit && revision === this.loadRevision && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
       });
     }
+  }
+
+  private installCreature(source: CharacterModel | null): void {
+    this.clearOutfit();
+    if (!source) {
+      // 正式模型尚未到达时只保留名字和血条；不临时拼一个程序化怪物。
+      this.height = this.monsterKind === 'ancientDragon' ? 4.8 : FALLBACK_HEIGHT;
+      return;
+    }
+    const model = cloneSkinned(source.scene);
+    this.height = source.height;
+    model.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      // 通用人物包围球只覆盖人形动作，巨龙的翼展和尾巴远大于它；场上只有一只，关闭裁剪更稳妥。
+      if (this.monsterKind === 'ancientDragon') mesh.frustumCulled = false;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const copies = materials.map((material) => {
+        const copy = (material as THREE.MeshStandardMaterial).clone();
+        copy.roughness = Math.min(copy.roughness, .68);
+        this.reflections?.light(copy);
+        this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
+        return copy;
+      });
+      mesh.material = Array.isArray(mesh.material) ? copies : copies[0];
+    });
+    this.root.add(model);
+    this.model = model;
+    const mixer = new THREE.AnimationMixer(model);
+    this.mixer = mixer;
+    const action = (name: string) => {
+      const clip = THREE.AnimationClip.findByName(source.animations, name);
+      return clip ? mixer.clipAction(clip) : null;
+    };
+    this.idle = action('Idle');
+    this.run = action('Move');
+    this.punches = [action('Attack')].filter((entry) => entry !== null);
+    this.hitActions = [action('Hit')].filter((entry) => entry !== null);
+    this.death = action('Death');
+    this.castAction = action('Cast');
+    for (const once of [...this.punches, ...this.hitActions, this.castAction, this.death]) once?.setLoop(THREE.LoopOnce, 1);
+    if (this.death) this.death.clampWhenFinished = true;
+    mixer.addEventListener('finished', (ev) => {
+      if (ev.action === this.punch) { this.punching = false; this.refreshAction(); }
+      if (ev.action === this.transient) { this.transient = null; this.refreshAction(); }
+    });
+    this.refreshAction();
+    if (this.dead && this.death) this.death.time = this.death.getClip().duration;
+  }
+
+  setEffects(effects: readonly ActiveEffect[]): void {
+    this.clearEffects();
+    for (const effect of effects) {
+      const color = effect.id === 'guard' ? 0x5db8ff : effect.id === 'battleFury' ? 0xff5b32 : 0xffd75d;
+      const geometry = new THREE.RingGeometry(.48, .58, 32);
+      geometry.rotateX(-Math.PI / 2);
+      const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .56, depthWrite: false });
+      const ring = new THREE.Mesh(geometry, material);
+      ring.position.y = .04 + this.effectAura.children.length * .025;
+      ring.userData.effectUntil = effect.until;
+      this.effectAura.add(ring);
+    }
+  }
+
+  private clearEffects(): void {
+    for (const child of this.effectAura.children) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        if (!Array.isArray(child.material)) child.material.dispose();
+      }
+    }
+    this.effectAura.clear();
   }
 
   private installOutfit(outfit: Outfit | null): void {
@@ -509,6 +624,21 @@ export class EntityView {
   setHp(hp: number): void {
     const ratio = this.maxHp > 0 ? Math.min(1, Math.max(0, hp / this.maxHp)) : 0;
     this.hpFill.style.width = `${Math.round(ratio * 100)}%`;
+  }
+
+  setMaxHp(maxHp: number, hp: number): void {
+    this.maxHp = maxHp;
+    this.setHp(hp);
+  }
+
+  setLevel(level: number): void {
+    if (level === this.level) return;
+    this.level = level;
+    this.labelName.data = this.displayName();
+  }
+
+  private displayName(): string {
+    return `${this.level > 0 ? `Lv.${this.level} ` : ''}${this.baseName}`;
   }
 
   /**
@@ -658,7 +788,14 @@ export class EntityView {
     this.playTransient(this.drinkAction);
   }
 
+  cast(yaw: number): void {
+    if (this.dead || !this.castAction) return;
+    this.targetYaw = yaw;
+    this.playTransient(this.castAction);
+  }
+
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
+    this.effectAura.rotation.y += dt * 1.8;
     if (this.compact) {
       this.compactElapsed += dt;
       if (this.compactElapsed < 1 / 12) return;
@@ -735,6 +872,7 @@ export class EntityView {
     this.clearSpeech();
     this.root.removeFromParent();
     this.label.element.remove();
+    this.clearEffects();
     this.clearOutfit();
   }
 
@@ -751,7 +889,7 @@ export class EntityView {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
     }
-    this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.guard = this.death = this.current =
+    this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
     this.idleVariants = [];
     this.hitActions = [];

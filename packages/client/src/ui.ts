@@ -36,8 +36,9 @@ const QUATERNIUS_ATLAS_ITEMS: readonly ItemId[] = [
   'bottle', 'pouch', 'rope', 'whetstone', 'candle', 'wooden_bucket', 'mug', 'cutlery',
   'adventurer_bag', 'coin_relic', 'gold_key', 'chalice', 'spellbook', 'small_bottles', 'chain', 'torch',
   'metal_bucket', 'iron_pot', 'bronze_vase', 'sealed_scroll', 'royal_vase',
+  'battle_sigil',
 ];
-const atlasItems = ITEM_IDS.filter(id => !['gold', 'potion', 'sword'].includes(id));
+const atlasItems = ITEM_IDS.filter(id => !['gold', 'potion', 'sword', 'battle_sigil'].includes(id));
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;

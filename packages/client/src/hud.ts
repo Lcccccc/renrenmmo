@@ -1,5 +1,10 @@
-import { attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, PLAYER_MAX_HP, POTION_COOLDOWN_MS } from '@mmo/shared';
-import type { AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId } from '@mmo/shared';
+import {
+  attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
+  POTION_COOLDOWN_MS, SKILLS, totalXpForLevel, xpForNextLevel,
+} from '@mmo/shared';
+import type {
+  AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId, SkillId, SkillState,
+} from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
@@ -72,6 +77,7 @@ export class Hud {
   readonly chat = new ChatPanel();
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
+  onSkill: ((skill: SkillId) => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
   onUnequip: ((slot: EquipSlot, item: ItemId) => void) | null = null;
@@ -100,6 +106,10 @@ export class Hud {
   private readonly weaponName = uiText('hud-weapon-name', '');
   private readonly weaponPower = uiText('hud-weapon-power', '');
   private readonly potionButton = document.createElement('button');
+  private readonly skillButtons = new Map<SkillId, HTMLButtonElement>();
+  private readonly skillSeconds = new Map<SkillId, HTMLElement>();
+  private readonly xpFill = document.createElement('span');
+  private readonly xpText = uiText('unit-xp-value', 'Lv.1');
   private readonly potionCount = uiText('hud-potion-count', '0');
   private readonly potionSeconds = uiText('hud-potion-seconds', '');
   private readonly bagButton = document.createElement('button');
@@ -108,11 +118,17 @@ export class Hud {
   private readonly soundButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
   private readonly bannerText = uiText('banner-text', '');
+  private readonly boss = document.createElement('section');
+  private readonly bossText = uiText('boss-status-text', '');
   private frames = 0;
   private lastUpdate = 0;
   private currentHp = 0;
   private maxHp = PLAYER_MAX_HP;
   private potions = 0;
+  private sigils = 0;
+  private level = 1;
+  private currentWeapon: ItemId | null = null;
+  private skillCooldowns: Partial<Record<SkillId, number>> = {};
   private hasIdleWeapon = false;
   private potionReadyAt = 0;
   private cooldownShown = -1;
@@ -128,12 +144,20 @@ export class Hud {
     gold.title = ITEMS.gold.name;
     gold.append(itemIcon('gold'), this.gold);
     this.player.details.append(gold);
+    const xp = document.createElement('div');
+    xp.className = 'unit-xp';
+    this.xpFill.className = 'unit-xp-fill';
+    xp.append(this.xpFill, this.xpText);
+    this.player.details.append(xp);
     this.target.portrait.dataset.portrait = 'monster';
     this.target.details.append(this.targetFaction);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
     frames.append(this.player.element, this.target.element);
+    this.boss.className = 'boss-status';
+    this.boss.hidden = true;
+    this.boss.append(uiText('boss-status-name', '世界首领 · 远古巨龙'), this.bossText);
 
     const dock = document.createElement('div');
     dock.className = 'hud-dock';
@@ -152,16 +176,33 @@ export class Hud {
 
     this.potionButton.type = 'button';
     this.potionButton.className = 'hud-button hud-potion';
-    this.potionButton.title = '喝一瓶治疗药水（1 键）';
-    this.potionButton.setAttribute('aria-keyshortcuts', '1');
+    this.potionButton.title = '喝一瓶治疗药水（4 键）';
+    this.potionButton.setAttribute('aria-keyshortcuts', '4');
     this.potionButton.append(
       itemIcon('potion'),
       this.potionSeconds,
       this.potionCount,
-      keyHint('1'),
+      keyHint('4'),
       uiText('hud-action-label', '药水'),
     );
     this.potionButton.addEventListener('click', () => this.onUsePotion?.());
+
+    const skillGlyphs: Record<SkillId, string> = { chargedStrike: '⚔', guard: '◆', battleFury: '✦' };
+    (Object.keys(SKILLS) as SkillId[]).forEach((skill, index) => {
+      const definition = SKILLS[skill];
+      const button = document.createElement('button');
+      const seconds = uiText('hud-skill-seconds', '');
+      button.type = 'button';
+      button.className = `hud-button hud-skill skill-${skill}`;
+      button.title = `${definition.name}（${index + 1} 键）· 消耗 ${definition.cost} 战斗徽记`;
+      button.setAttribute('aria-keyshortcuts', String(index + 1));
+      button.append(uiText('hud-skill-glyph', skillGlyphs[skill]), seconds, keyHint(String(index + 1)),
+        uiText('hud-action-label', definition.name));
+      button.onclick = () => this.onSkill?.(skill);
+      this.skillButtons.set(skill, button);
+      this.skillSeconds.set(skill, seconds);
+      actions.append(button);
+    });
 
     this.bagButton.type = 'button';
     this.bagButton.className = 'hud-button hud-bag';
@@ -223,13 +264,13 @@ export class Hud {
 
     this.banner.setAttribute('role', 'status');
     this.banner.append(uiIcon('skull'), this.bannerText);
-    this.quest.className = 'expedition-tracker';
-    this.quest.setAttribute('aria-label', '寻火主线');
+    this.quest.className = 'quest-tracker';
+    this.quest.setAttribute('aria-label', '冒险日志');
     this.quest.hidden = true;
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
     bottom.append(this.chat.element, status, dock);
-    el.replaceChildren(frames, this.minimap.element, this.quest, panelLayer, bottom);
+    el.replaceChildren(frames, this.boss, this.minimap.element, this.quest, panelLayer, bottom);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
     this.setInventory({ gold: 0, slots: [] }, {});
@@ -292,6 +333,22 @@ export class Hud {
     this.player.setHp(hp, maxHp);
   }
 
+  setProgression(level: number, xp: number): void {
+    this.level = level;
+    const base = totalXpForLevel(level);
+    const needed = xpForNextLevel(level);
+    const current = Math.max(0, xp - base);
+    this.xpFill.style.width = `${needed ? Math.min(100, Math.round(current / needed * 100)) : 100}%`;
+    this.xpText.textContent = needed ? `Lv.${level} · ${current}/${needed}` : `Lv.${level} · 满级`;
+    this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(this.equipmentWeapon()), level)}`;
+    this.updateCooldown(performance.now());
+  }
+
+  setSkillState(state: SkillState): void {
+    this.skillCooldowns = { ...state.cooldowns };
+    this.updateCooldown(performance.now());
+  }
+
   showTarget(name: string, hp: number, maxHp: number, player?: { portrait: AvatarModel; faction: Faction; hostile: boolean }): void {
     this.target.name.textContent = name;
     this.target.portrait.dataset.portrait = player?.portrait ?? 'monster';
@@ -324,14 +381,16 @@ export class Hud {
 
   setInventory(bag: Bag, gear: Equipment): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
+    this.currentWeapon = weapon;
     this.gold.textContent = String(items.gold ?? 0);
     this.potions = items.potion ?? 0;
+    this.sigils = items.battle_sigil ?? 0;
     this.potionCount.textContent = String(this.potions);
     this.potionButton.classList.toggle('empty', this.potions === 0);
     this.potionButton.setAttribute('aria-label', `使用治疗药水，剩余 ${this.potions} 瓶`);
     this.weaponIcon.replaceChildren(weapon ? itemIcon(weapon) : uiIcon('fist'));
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
-    this.weaponPower.textContent = `攻击力 ${attackDamage(weapon)}`;
+    this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
     this.bag.setInventory(bag, gear);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
@@ -450,6 +509,23 @@ export class Hud {
     }
     const disabled = this.potions === 0 || left > 0;
     if (this.potionButton.disabled !== disabled) this.potionButton.disabled = disabled;
+    for (const [skill, button] of this.skillButtons) {
+      const definition = SKILLS[skill];
+      const left = Math.max(0, (this.skillCooldowns[skill] ?? 0) - now);
+      const percent = Math.min(100, Math.ceil(left / definition.cooldownMs * 100));
+      button.style.setProperty('--cooldown', `${percent}%`);
+      button.classList.toggle('cooling', left > 0);
+      button.classList.toggle('locked', this.level < definition.level);
+      this.skillSeconds.get(skill)!.textContent = left > 0 ? String(Math.ceil(left / 1000)) : '';
+      button.disabled = this.level < definition.level || this.sigils < definition.cost || left > 0 || this.currentHp <= 0;
+      button.setAttribute('aria-label', this.level < definition.level
+        ? `${definition.name}，${definition.level} 级解锁`
+        : `${definition.name}，消耗 ${definition.cost} 战斗徽记，持有 ${this.sigils}`);
+    }
+  }
+
+  private equipmentWeapon(): ItemId | null {
+    return this.currentWeapon;
   }
 
   setBanner(text: string | null): void {
@@ -457,6 +533,12 @@ export class Hud {
     if (next === this.bannerText.textContent) return;
     this.bannerText.textContent = next;
     this.banner.hidden = !next;
+  }
+
+  setBossStatus(text: string | null, alive = false): void {
+    this.bossText.textContent = text ?? '';
+    this.boss.hidden = !text;
+    this.boss.classList.toggle('alive', alive);
   }
 
   /** 地图自己节流重绘，诊断文字每半秒更新。 */

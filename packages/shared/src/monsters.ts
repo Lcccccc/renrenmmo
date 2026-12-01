@@ -1,0 +1,71 @@
+export const MONSTER_KINDS = [
+  'wolf', 'slime', 'mushroom', 'bull', 'ghost', 'skullGhost', 'demon', 'ancientDragon',
+] as const;
+export type MonsterKind = (typeof MONSTER_KINDS)[number];
+export type RegularMonsterKind = Exclude<MonsterKind, 'ancientDragon'>;
+
+export interface MonsterDefinition {
+  readonly name: string;
+  readonly minLevel: number;
+  readonly maxLevel: number;
+  readonly count: number;
+  readonly hpMultiplier: number;
+  readonly damageMultiplier: number;
+  readonly speed: number;
+  readonly separationRadius: number;
+  readonly combatRadius: number;
+}
+
+export const MONSTERS: Readonly<Record<RegularMonsterKind, MonsterDefinition>> = {
+  wolf: { name: '灰脊狼', minLevel: 1, maxLevel: 3, count: 24, hpMultiplier: 0.9, damageMultiplier: 0.9, speed: 3.5, separationRadius: 0.45, combatRadius: 0 },
+  slime: { name: '沼泽软泥', minLevel: 4, maxLevel: 6, count: 18, hpMultiplier: 1.15, damageMultiplier: 0.85, speed: 2.8, separationRadius: 0.45, combatRadius: 0 },
+  mushroom: { name: '孢子菇怪', minLevel: 7, maxLevel: 9, count: 16, hpMultiplier: 1, damageMultiplier: 1, speed: 3, separationRadius: 0.45, combatRadius: 0 },
+  bull: { name: '荒原蛮牛', minLevel: 10, maxLevel: 12, count: 16, hpMultiplier: 1.35, damageMultiplier: 1.1, speed: 3.2, separationRadius: 0.7, combatRadius: 0.25 },
+  ghost: { name: '游荡幽魂', minLevel: 13, maxLevel: 15, count: 16, hpMultiplier: 0.85, damageMultiplier: 1.2, speed: 3.8, separationRadius: 0.5, combatRadius: 0 },
+  skullGhost: { name: '骷髅幽魂', minLevel: 16, maxLevel: 18, count: 18, hpMultiplier: 1.1, damageMultiplier: 1.15, speed: 3.5, separationRadius: 0.55, combatRadius: 0.1 },
+  demon: { name: '裂隙恶魔', minLevel: 19, maxLevel: 20, count: 12, hpMultiplier: 1.3, damageMultiplier: 1.25, speed: 3.6, separationRadius: 0.65, combatRadius: 0.2 },
+};
+
+export const REGULAR_MONSTER_KINDS = Object.keys(MONSTERS) as RegularMonsterKind[];
+export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
+export const MONSTER_QUEST_CREDIT_RATIO = 0.2;
+export const ANCIENT_DRAGON = {
+  name: '远古巨龙', level: 20, maxHp: 18_000, damage: 32, attackIntervalMs: 1_600,
+  combatRadius: 1.8, aggroRadius: 18, respawnMs: 600_000, skillIntervalMs: 10_000,
+  breath: { warningMs: 1_200, range: 8, halfAngle: Math.PI / 6, damage: 28 },
+  slam: { warningMs: 1_500, radius: 4, damage: 36 },
+  reward: {
+    contributionRatio: 0.01, xp: 1_200, goldMin: 100, goldMax: 160, sigils: 6,
+    treasureChance: 0.35, privateDropMs: 120_000,
+  },
+} as const;
+
+export function isMonsterKind(value: unknown): value is MonsterKind {
+  return typeof value === 'string' && MONSTER_KINDS.some((kind) => kind === value);
+}
+
+export function monsterMaxHp(kind: RegularMonsterKind, level: number): number {
+  return Math.max(1, Math.round((54 + 13 * level) * MONSTERS[kind].hpMultiplier));
+}
+
+export function monsterDamage(kind: RegularMonsterKind, level: number): number {
+  return Math.max(1, Math.round((7.8 + 1.1 * level) * MONSTERS[kind].damageMultiplier));
+}
+
+export function monsterXp(level: number): number {
+  return 12 + 3 * Math.max(1, Math.floor(level));
+}
+
+export type BossSkill = 'breath' | 'slam';
+export interface BossCast {
+  skill: BossSkill;
+  x: number;
+  z: number;
+  yaw: number;
+  resolvesAt: number;
+}
+
+export interface BossStatus {
+  alive: boolean;
+  respawnAt?: number;
+}

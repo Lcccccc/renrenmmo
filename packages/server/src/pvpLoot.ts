@@ -1,4 +1,4 @@
-import { DROP_LIFETIME_MS, isItemId, readBag, readEquipment } from '@mmo/shared';
+import { isItemId, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
 import type { ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
 
@@ -8,11 +8,16 @@ export interface LootStack {
   count: number;
   x: number;
   z: number;
+  /** 省略时使用普通 PvP 掉落窗口；首领私有奖励用更长的存活时间。 */
+  exclusiveMs?: number;
+  lifetimeMs?: number;
 }
 
 export interface SavedLootStack extends LootStack {
   key: string;
   settledAt: number;
+  publicAt?: number;
+  expiresAt?: number;
 }
 
 export type LootTransfer =
@@ -39,7 +44,10 @@ export async function writeLootTransfer(
 ): Promise<TransferResult> {
   const pickup = transfer.kind === 'pickup' ? transfer : null;
   const stacks = transfer.kind === 'death'
-    ? transfer.stacks.map((stack) => ({ ...stack, id: lootKey(id, stack.item), owner_id: stack.ownerId }))
+    ? transfer.stacks.map((stack) => ({
+        ...stack, id: lootKey(id, stack.item), owner_id: stack.ownerId,
+        exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
+      }))
     : [];
   const result = await db.query(
     `WITH reserved AS MATERIALIZED (
@@ -50,13 +58,16 @@ export async function writeLootTransfer(
        ON CONFLICT (id) DO NOTHING RETURNING settled_at
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
-         expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb, updated_at = now()
+         expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb,
+         xp = $15, quests = $16::jsonb, updated_at = now()
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
      ), created AS (
-       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, settled_at)
-       SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, applied.settled_at
-       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real)
+       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, settled_at, public_at, expires_at)
+       SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, applied.settled_at,
+         applied.settled_at + make_interval(secs => COALESCE(d.exclusive_ms, 30000) / 1000.0),
+         applied.settled_at + make_interval(secs => COALESCE(d.lifetime_ms, 60000) / 1000.0)
+       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, exclusive_ms float8, lifetime_ms float8)
        CROSS JOIN applied CROSS JOIN saved
      ), picked AS (
        UPDATE pvp_drops SET count = $10::int WHERE id IN (SELECT id FROM reserved) AND EXISTS (SELECT 1 FROM saved)
@@ -69,6 +80,7 @@ export async function writeLootTransfer(
       pickup?.key ?? null, pickup?.before ?? null, pickup ? pickup.before - pickup.count : null,
       JSON.stringify(stacks), JSON.stringify(state.expedition ?? {}),
       JSON.stringify(state.slots ?? readBag(state.items).slots), JSON.stringify(readEquipment(state.equipment, state.weapon)),
+      sanitizeXp(state.xp), JSON.stringify(state.quests ?? {}),
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
@@ -78,16 +90,20 @@ export async function writeLootTransfer(
 
 export async function loadLootStacks(db: Queryable, now: number): Promise<SavedLootStack[]> {
   const result = await db.query(
-    `SELECT id, owner_id, item, count, x, z, extract(epoch FROM settled_at)::float8 * 1000 AS settled_at
-     FROM pvp_drops WHERE count > 0 AND settled_at > to_timestamp($1 / 1000.0)
+    `SELECT id, owner_id, item, count, x, z,
+       extract(epoch FROM settled_at)::float8 * 1000 AS settled_at,
+       extract(epoch FROM public_at)::float8 * 1000 AS public_at,
+       extract(epoch FROM expires_at)::float8 * 1000 AS expires_at
+     FROM pvp_drops WHERE count > 0 AND expires_at > to_timestamp($1 / 1000.0)
      ORDER BY settled_at, id`,
-    [now - DROP_LIFETIME_MS],
+    [now],
   );
   const stacks: SavedLootStack[] = [];
-  for (const { id, owner_id, item, count, x, z, settled_at } of result.rows) {
+  for (const { id, owner_id, item, count, x, z, settled_at, public_at, expires_at } of result.rows) {
     if (isItemId(item) && typeof id === 'string' && typeof owner_id === 'number' &&
-      typeof count === 'number' && typeof x === 'number' && typeof z === 'number' && typeof settled_at === 'number') {
-      stacks.push({ key: id, ownerId: owner_id, item, count, x, z, settledAt: settled_at });
+      typeof count === 'number' && typeof x === 'number' && typeof z === 'number' && typeof settled_at === 'number' &&
+      typeof public_at === 'number' && typeof expires_at === 'number') {
+      stacks.push({ key: id, ownerId: owner_id, item, count, x, z, settledAt: settled_at, publicAt: public_at, expiresAt: expires_at });
     }
   }
   return stacks;

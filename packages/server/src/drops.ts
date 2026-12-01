@@ -1,5 +1,9 @@
 import type { Drop } from './entity';
 
+function protection(drop: Drop) {
+  return drop.persistent ?? drop.pvp;
+}
+
 interface DropCell {
   shared: Drop[];
   owners: Map<number, Drop[]>;
@@ -31,8 +35,9 @@ export class DropGrid {
       cell = { shared: [], owners: new Map() };
       this.cells.set(key, cell);
     }
-    if (drop.pvp && now < drop.pvp.publicAt) {
-      const owner = drop.pvp.ownerId;
+    const protectedDrop = protection(drop);
+    if (protectedDrop && now < protectedDrop.publicAt) {
+      const owner = protectedDrop.ownerId;
       const mine = cell.owners.get(owner);
       if (mine) mine.push(drop);
       else cell.owners.set(owner, [drop]);
@@ -46,7 +51,7 @@ export class DropGrid {
     const key = this.keyAt(drop.x, drop.z);
     const cell = this.cells.get(key);
     if (!cell) return;
-    const owner = this.exclusive.delete(drop) ? drop.pvp!.ownerId : undefined;
+    const owner = this.exclusive.delete(drop) ? protection(drop)!.ownerId : undefined;
     const list = owner === undefined ? cell.shared : cell.owners.get(owner)!;
     const index = list.indexOf(drop);
     if (index < 0) return;
@@ -59,7 +64,7 @@ export class DropGrid {
   /** 开放时只移动一次索引，围在同一堆战利品旁的其他人不用逐人逐堆检查归属。 */
   publishDue(now: number): void {
     for (const drop of this.exclusive) {
-      if (drop.pvp!.publicAt > now) continue;
+      if (protection(drop)!.publicAt > now) continue;
       this.remove(drop);
       this.add(drop, now);
     }

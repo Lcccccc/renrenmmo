@@ -47,13 +47,16 @@ describe('World', () => {
     const conn = new FakeConn();
     const id = world.join('  小明 ', conn, 1000, { x: 100, z: 100 });
 
-    const [welcome, inv, enter, ...rest] = conn.take();
+    const [welcome, inv, progression, quests, skills, enter, ...rest] = conn.take();
     expect(rest).toEqual([]);
     expect(welcome).toEqual({ t: 'welcome', selfId: id, seed: 4242, mapVersion: MAP_LAYOUT_VERSION, serverTime: 1000 });
     expect(inv).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {} });
+    expect(progression).toEqual({ t: 'progression', level: 1, xp: 0 });
+    expect(quests).toMatchObject({ t: 'quests', state: { storyChapter: 0, active: [] } });
+    expect(skills).toEqual({ t: 'skillState', cooldowns: {}, effects: [] });
     expect(enter).toEqual({
       t: 'enter',
-      entities: [{ id, kind: 'player', name: '小明', x: 100, z: 100, state: 0, hp: 100, maxHp: 100 }],
+      entities: [{ id, kind: 'player', name: '小明', x: 100, z: 100, state: 0, hp: 100, maxHp: 100, level: 1 }],
     });
     expect(world.playerCount).toBe(1);
   });

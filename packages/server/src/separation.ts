@@ -1,13 +1,10 @@
 import {
-  MONSTER_SEPARATION_DISTANCE,
   MONSTER_SEPARATION_SPEED,
-  MONSTER_STOP_DISTANCE,
   TICK_RATE,
 } from '@mmo/shared';
 import type { Pathfinder, Point } from '@mmo/shared';
 import type { Monster } from './entity';
 
-const RANGE = MONSTER_SEPARATION_DISTANCE;
 /** 一个 tick 最多推这么远。 */
 const MAX_STEP = MONSTER_SEPARATION_SPEED / TICK_RATE;
 /** 该推的距离比这个还小就不推了。否则快分开时怪物会一点一点地蹭很久，客户端上一直是跑步的动作。 */
@@ -97,10 +94,11 @@ export class MonsterSeparation {
       if (n === m || n.dead || !n.inWorld) continue;
       const dx = m.x - n.x;
       const dz = m.z - n.z;
-      if (Math.abs(dx) >= RANGE || Math.abs(dz) >= RANGE) continue;
+      const range = m.separationRadius + n.separationRadius;
+      if (Math.abs(dx) >= range || Math.abs(dz) >= range) continue;
       const d = Math.hypot(dx, dz);
-      if (d >= RANGE) continue;
-      const weight = 1 - d / RANGE;
+      if (d >= range) continue;
+      const weight = 1 - d / range;
       if (d > EPSILON) {
         px += (dx / d) * weight;
         pz += (dz / d) * weight;
@@ -140,7 +138,7 @@ export class MonsterSeparation {
     const rz = m.z - target.z;
     const r = Math.hypot(rx, rz);
     // 比站定的距离还远，说明它不是“站在目标旁边”，只是暂时没有路（比如在等寻路的额度）。
-    if (r < MIN_ORBIT_RADIUS || r > MONSTER_STOP_DISTANCE) return false;
+    if (r < MIN_ORBIT_RADIUS || r > m.stopDistance) return false;
     // 绕目标逆时针转时的前进方向。
     const tx = -rz / r;
     const tz = rx / r;
@@ -150,10 +148,11 @@ export class MonsterSeparation {
       if (n === m || n.dead || !n.inWorld) continue;
       const dx = m.x - n.x;
       const dz = m.z - n.z;
-      if (Math.abs(dx) >= RANGE || Math.abs(dz) >= RANGE) continue;
+      const range = m.separationRadius + n.separationRadius;
+      if (Math.abs(dx) >= range || Math.abs(dz) >= range) continue;
       const d = Math.hypot(dx, dz);
-      if (d >= RANGE) continue;
-      const weight = 1 - d / RANGE;
+      if (d >= range) continue;
+      const weight = 1 - d / range;
       const along = d > EPSILON ? (dx * tx + dz * tz) / d : 0;
       if (Math.abs(along) >= RADIAL_LIMIT) {
         turn += along > 0 ? weight : -weight;

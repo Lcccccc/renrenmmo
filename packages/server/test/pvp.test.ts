@@ -193,7 +193,7 @@ describe('野外阵营战斗', () => {
     expect(world.dropCount).toBe(1);
   });
 
-  it('行尸击杀保留物品，已到期的 PvP 物品无法捡起', () => {
+  it('怪物击杀保留物品，已到期的 PvP 物品无法捡起', () => {
     const world = new World(emptyMap());
     const victim = put(world, 1, 'tidebound', 80.5, 80.5, 8, { potion: 2 }, 'sword');
     world.spawnMonster(80.6, 80.6);

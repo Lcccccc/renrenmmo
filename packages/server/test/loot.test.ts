@@ -154,8 +154,8 @@ describe('怪物掉落', () => {
   });
 
   it('怪物重生后再被打死，会再掉一次', () => {
-    // 每次死亡用掉六个数，最后一个决定额外装备掉落。
-    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0, 0.5, 0.5, 0.9, 0.9, 0.9));
+    // 每次死亡最后再读取一次战斗徽记掉落；这里两次都设为不掉。
+    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9));
     expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, 30000)).toBe(true);
     world.setTarget(playerId, monsterId);
     expect(sim.runUntil(() => world.getMonster(monsterId)!.dead, 10000)).toBe(true);

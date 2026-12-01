@@ -45,6 +45,7 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
       expect((await chooseLegacy(2, 'female')).rowCount).toBe(0);
       expect((await chooseLegacy(4, 'male')).rowCount).toBe(1);
       await store.chooseCharacter(4, tide, { x: 239.5, z: 128.5 });
+      await db.query(await readFile(new URL('009_progression_quests_and_private_drops.sql', migrations), 'utf8'));
 
       const result = await db.query('SELECT appearance FROM characters ORDER BY id');
       expect(result.rows.map(row => row.appearance)).toEqual([
@@ -56,7 +57,13 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
       ]);
       expect(await store.load(1)).toMatchObject({
         profile: { faction: 'tidebound', appearance: { model: 'female' } }, x: 239.5, hp: 72,
-        items: { gold: 41 }, expedition: { banked: 8, routes: 4, taken: 1 },
+        items: { gold: 41 }, expedition: {}, xp: 0,
+        quests: {
+          storyChapter: 0, storyCount: 0,
+          contractRevisions: [0, 0, 0, 0, 0],
+          contractLevels: [1, 1, 1, 1, 1],
+          active: [],
+        },
       });
       expect((await store.load(2))?.profile).toEqual(stone);
       expect((await store.load(3))?.profile).toEqual(tide);

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#fff1ad"/>
+      <stop offset=".5" stop-color="#b88d47"/>
+      <stop offset="1" stop-color="#745024"/>
+    </linearGradient>
+    <radialGradient id="enamel" cx=".38" cy=".27" r=".8">
+      <stop stop-color="#437b73"/>
+      <stop offset="1" stop-color="#142322"/>
+    </radialGradient>
+  </defs>
+  <path d="M32 2 61 23l-8 27-21 12L11 50 3 23z" fill="#171714" stroke="#3b2c19" stroke-width="2"/>
+  <path d="M32 5 57 24l-7 24-18 11-18-11-7-24z" fill="url(#enamel)" stroke="url(#metal)" stroke-width="3.5"/>
+  <path d="M32 10 52 25l-6 20-14 9-14-9-6-20z" fill="none" stroke="#d7bf7e" stroke-opacity=".5"/>
+  <path d="M32 13l4 14 12 5-12 4-4 14-4-14-12-4 12-5z" fill="url(#metal)" stroke="#3b2b1b" stroke-width="1.4"/>
+  <path d="M32 24l4 8-4 8-4-8z" fill="#96e0c4" stroke="#243d35"/>
+</svg>

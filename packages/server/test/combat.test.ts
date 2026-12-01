@@ -499,6 +499,8 @@ describe('怪物的生成和视野', () => {
       state: 0,
       hp: MONSTER_MAX_HP,
       maxHp: MONSTER_MAX_HP,
+      level: 1,
+      monsterKind: 'wolf',
     });
 
     sim.tick(2);

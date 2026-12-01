@@ -47,7 +47,7 @@ export class Minimap {
 
   constructor() {
     this.element.className = 'minimap';
-    this.element.setAttribute('aria-label', '附近地形。青色圆环是安全区，金色方块是商人，亮色三角是寻火目标');
+    this.element.setAttribute('aria-label', '附近地形。青色圆环是安全区，金色方块是商人，亮色三角是任务目标');
     this.canvas.width = SIDE;
     this.canvas.height = SIDE;
     this.canvas.setAttribute('aria-hidden', 'true');

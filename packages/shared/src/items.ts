@@ -21,6 +21,7 @@ export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有' 
 export type ItemId =
   | 'gold'
   | 'potion'
+  | 'battle_sigil'
   | 'sword'
   | 'bandage'
   | 'greater_potion'
@@ -89,6 +90,12 @@ function defineItems(): Record<ItemId, ItemDef> {
   };
   add('gold', '金币', { maxCount: 999_999_999 });
   add('potion', '治疗药水', { heal: POTION_HEAL, buyPrice: 15, sellPrice: 5 });
+  add('battle_sigil', '战技徽记', {
+    stackSize: 99,
+    buyPrice: 4,
+    sellPrice: 1,
+    description: '镌有古老战纹，施展战技时会消耗。',
+  });
   add('sword', '青铜剑', {
     slot: 'mainHand',
     weapon: { kind: 'blade', damage: 8, interval: PLAYER_ATTACK_INTERVAL_MS },
@@ -190,9 +197,9 @@ function defineItems(): Record<ItemId, ItemDef> {
 export const ITEMS: Readonly<Record<ItemId, ItemDef>> = defineItems();
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
 export const FIELD_LOOT = ITEM_IDS.filter(
-  (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && ITEMS[id].quality === 'common',
+  (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' && ITEMS[id].quality === 'common',
 );
-export const TREASURE_LOOT = ITEM_IDS.filter((id) => ITEMS[id].quality !== 'common');
+export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' && ITEMS[id].quality !== 'common');
 export function isItemId(value: unknown): value is ItemId {
   return typeof value === 'string' && Object.hasOwn(ITEMS, value);
 }

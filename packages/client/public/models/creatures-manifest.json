@@ -1,0 +1,143 @@
+{
+  "generatedBy": "tools/models/build-creatures.mjs",
+  "assets": [
+    {
+      "id": "wolf",
+      "output": "monster_wolf.glb",
+      "source": "Ultimate Animated Animal Pack[Standard]/glTF/Wolf.gltf",
+      "sourceSha256": "cc02e9d128b5715f352ee8bea086f97a35f1d875d240de99b0f9f2775c37d415",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 1962,
+      "bytes": 1297316
+    },
+    {
+      "id": "slime",
+      "output": "monster_slime.glb",
+      "source": "Ultimate Monsters/Blob/glTF/GreenBlob.gltf",
+      "sourceSha256": "e2d2049ebe8d243bd0f60a3f48a7e174444f641ebc40cbea2f6c23cb97a82519",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 1520,
+      "bytes": 62676
+    },
+    {
+      "id": "mushroom",
+      "output": "monster_mushroom.glb",
+      "source": "Ultimate Monsters/Blob/glTF/Mushnub.gltf",
+      "sourceSha256": "15e44e46e6c52ff677d946c70d41c4cbb1acb6598e7ec09f8642ee942d7751e2",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 1248,
+      "bytes": 54896
+    },
+    {
+      "id": "bull",
+      "output": "monster_bull.glb",
+      "source": "Ultimate Animated Animal Pack[Standard]/glTF/Bull.gltf",
+      "sourceSha256": "535da2992eb125d517725159a2eddeb520b72595bcb3021985fc43d2c84bff76",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 2418,
+      "bytes": 1384920
+    },
+    {
+      "id": "ghost",
+      "output": "monster_ghost.glb",
+      "source": "Ultimate Monsters/Flying/glTF/Ghost.gltf",
+      "sourceSha256": "40bea9d887874cc86b391b83e72cc5ac2cac340892e23f3d8068a568b6e61457",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 3192,
+      "bytes": 235600
+    },
+    {
+      "id": "skullGhost",
+      "output": "monster_skullGhost.glb",
+      "source": "Ultimate Monsters/Flying/glTF/Ghost_Skull.gltf",
+      "sourceSha256": "5bf24cf0f22aa94b0b58315e7d879afc53a0964a5b326aa0c844ba3278cae1da",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 3146,
+      "bytes": 255212
+    },
+    {
+      "id": "demon",
+      "output": "monster_demon.glb",
+      "source": "Ultimate Monsters/Big/glTF/Demon.gltf",
+      "sourceSha256": "9ce361b41a0e80d42a70f6325169b9c70a6e3304b8d856b8344a2b7f185067af",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 6712,
+      "bytes": 454328
+    },
+    {
+      "id": "ancientDragon",
+      "output": "monster_ancientDragon.glb",
+      "source": "Ultimate Monsters/Flying/glTF/Dragon_Evolved.gltf",
+      "sourceSha256": "39ba6ea24b5f27acf68bbf4c19fe80ba070dbec167ff14bbe933453303426f5c",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Cast",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 7440,
+      "bytes": 404584
+    },
+    {
+      "id": "contractStand",
+      "output": "quest_contract_stand.glb",
+      "source": "Fantasy Props MegaKit[Standard]/Exports/glTF/BookStand.gltf",
+      "sourceSha256": "c7b717e6388bc151cb026256aee8a0b611bf759d294f5070a1c11157483eb07e",
+      "license": "CC0-1.0",
+      "triangles": 1526,
+      "bytes": 77348
+    }
+  ]
+}

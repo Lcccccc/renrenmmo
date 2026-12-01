@@ -68,6 +68,7 @@ const items = [
   { id: 'bronze_vase', source: 'Vase_2.gltf' },
   { id: 'sealed_scroll', source: 'Scroll_2.gltf', iconLean: -0.45 },
   { id: 'royal_vase', source: 'Vase_4.gltf' },
+  { id: 'battle_sigil', source: 'Coin.gltf', iconLean: -0.25 },
 ];
 
 const BASE_ICONS = new Set(['gold', 'potion', 'sword']);

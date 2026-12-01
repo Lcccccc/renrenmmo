@@ -47,7 +47,7 @@ const armor: Equipment = {
 };
 
 describe('装备进入权威世界', () => {
-  it('玩家与行尸攻击共享护甲减伤，下一击使用武器间隔', () => {
+  it('玩家与怪物攻击共享护甲减伤，下一击使用武器间隔', () => {
     const pvp = new World(emptyMap(), () => 0.9);
     const a = join(pvp, 'stonewatch', { mainHand: 'axe_2' }),
       b = join(pvp, 'tidebound', armor);

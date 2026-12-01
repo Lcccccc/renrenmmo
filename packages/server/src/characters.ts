@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { bagTotals, cloneSlots, DROP_LIFETIME_MS, isFaction, normalizeUsername, readBag, readEquipment, readAppearance, readExpedition, sanitizeInventory } from '@mmo/shared';
-import type { Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point } from '@mmo/shared';
+import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readBag, readEquipment, readAppearance, readExpedition, readQuestState, sanitizeInventory, sanitizeXp } from '@mmo/shared';
+import type { Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState } from '@mmo/shared';
 import { writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
 
@@ -15,6 +15,8 @@ export interface CharacterState {
   slots?: BagSlots;
   equipment?: Equipment;
   expedition?: ExpeditionProgress;
+  xp?: number;
+  quests?: QuestState;
 }
 export type Vitals = Pick<CharacterState, 'x' | 'z' | 'hp'>;
 
@@ -29,6 +31,8 @@ export interface SavedCharacter {
   equipment?: Equipment;
   profile?: CharacterProfile;
   expedition?: ExpeditionProgress;
+  xp?: number;
+  quests?: QuestState;
 }
 
 /**
@@ -69,6 +73,8 @@ function copyState(state: CharacterState): CharacterState {
   if (state.slots) copy.slots = cloneSlots(state.slots);
   if (state.equipment) copy.equipment = { ...state.equipment };
   if (state.expedition) copy.expedition = { ...state.expedition };
+  copy.xp = sanitizeXp(state.xp);
+  copy.quests = readQuestState(state.quests, levelForXp(copy.xp));
   return copy;
 }
 
@@ -150,11 +156,11 @@ export class CharacterStore {
     await this.db.query(
       `WITH expired AS (
          DELETE FROM pvp_drops
-         WHERE settled_at <= to_timestamp($1 / 1000.0) AND id <> ALL($2::text[])
+         WHERE expires_at <= to_timestamp($1 / 1000.0) AND id <> ALL($2::text[])
        )
        DELETE FROM pvp_loot_transfers
        WHERE settled_at <= to_timestamp($1 / 1000.0) AND id <> ALL($3::uuid[])`,
-      [now - DROP_LIFETIME_MS, pendingDrops, pendingIds],
+      [now, pendingDrops, pendingIds],
     );
   }
 
@@ -174,7 +180,7 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment FROM characters WHERE id = $1', [characterId]);
+      const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment, xp, quests FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
       const storedAppearance = readAppearance(row?.appearance);
       const pendingAppearance = this.appearances.get(characterId) ?? this.flushingAppearances?.get(characterId);
@@ -197,6 +203,7 @@ export class CharacterStore {
       }
       const bag = readBag(counts, row.bag_slots);
       const equipment = readEquipment(row.equipment, row.weapon);
+      const xp = sanitizeXp(row.xp);
       return {
         x: moving?.x ?? row.x,
         z: moving?.z ?? row.z,
@@ -208,6 +215,8 @@ export class CharacterStore {
         ...(!legacy ? { slots: bag.slots } : {}),
         ...(row.equipment ? { equipment } : {}),
         ...(profile ? { profile, expedition: readExpedition(row.expedition) } : {}),
+        xp,
+        quests: readQuestState(row.quests, levelForXp(xp)),
       };
     }
   }
@@ -292,6 +301,8 @@ export class CharacterStore {
     const expeditions: string[] = [];
     const bags: string[] = [];
     const equipment: string[] = [];
+    const xps: number[] = [];
+    const quests: string[] = [];
     for (const [id, state] of batch) {
       ids.push(id);
       xs.push(state.x);
@@ -302,16 +313,19 @@ export class CharacterStore {
       bags.push(JSON.stringify(state.slots ?? readBag(state.items).slots));
       equipment.push(JSON.stringify(readEquipment(state.equipment, state.weapon)));
       expeditions.push(JSON.stringify(state.expedition ?? {}));
+      xps.push(sanitizeXp(state.xp));
+      quests.push(JSON.stringify(readQuestState(state.quests, levelForXp(sanitizeXp(state.xp)))));
     }
     try {
       await this.db.query(
         `UPDATE characters AS c
          SET x = v.x, z = v.z, hp = v.hp, items = v.items::jsonb, weapon = v.weapon,
-             expedition = v.expedition::jsonb, bag_slots = v.bag::jsonb, equipment = v.gear::jsonb, updated_at = now()
-         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[])
-           AS v(id, x, z, hp, items, weapon, expedition, bag, gear)
+             expedition = v.expedition::jsonb, bag_slots = v.bag::jsonb, equipment = v.gear::jsonb,
+             xp = v.xp, quests = v.quests::jsonb, updated_at = now()
+         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::int[], $11::text[])
+           AS v(id, x, z, hp, items, weapon, expedition, bag, gear, xp, quests)
          WHERE c.id = v.id`,
-        [ids, xs, zs, hps, items, weapons, expeditions, bags, equipment],
+        [ids, xs, zs, hps, items, weapons, expeditions, bags, equipment, xps, quests],
       );
       this.flushCount++;
     } catch (err) {

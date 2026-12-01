@@ -122,7 +122,7 @@ const RECIPES: Record<SoundId, Layer[]> = {
     { type: 'sine', from: 2350, at: 0.13, duration: 0.2, decay: 0.045, gain: 0.12 },
     { type: 'sine', from: 3730, at: 0.13, duration: 0.18, decay: 0.035, gain: 0.08 },
   ],
-  // 行尸打别人：低沉的一声嘶吼，加上抓挠的声音。
+  // 怪物打别人：低沉的一声嘶吼，加上抓挠的声音。
   claw: [
     { type: 'saw', from: 130, to: 75, lowpass: 700, vibrato: [30, 0.08], duration: 0.2, attack: 0.015, decay: 0.07, gain: 0.6 },
     { type: 'noise', pass: 'band', from: 700, to: 300, q: 1, duration: 0.12, decay: 0.03, gain: 0.7 },
@@ -133,7 +133,7 @@ const RECIPES: Record<SoundId, Layer[]> = {
     { type: 'noise', pass: 'low', from: 1400, to: 400, duration: 0.09, decay: 0.02, gain: 0.7 },
     { type: 'triangle', from: 330, to: 190, at: 0.02, duration: 0.2, attack: 0.01, decay: 0.06, gain: 0.35 },
   ],
-  // 行尸倒下：越来越低的呻吟，最后是身体倒地的一声。
+  // 怪物倒下：越来越低的呻吟，最后是身体倒地的一声。
   monsterDeath: [
     { type: 'saw', from: 150, to: 48, lowpass: 800, vibrato: [22, 0.06], duration: 0.6, attack: 0.03, decay: 0.22, gain: 0.7 },
     { type: 'saw', from: 226, to: 70, lowpass: 1000, duration: 0.5, attack: 0.03, decay: 0.18, gain: 0.3 },

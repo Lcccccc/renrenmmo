@@ -1,0 +1,188 @@
+import type { ItemId } from './items';
+import type { GameMap } from './map';
+import type { MonsterKind, RegularMonsterKind } from './monsters';
+import { MONSTERS, REGULAR_MONSTER_KINDS } from './monsters';
+import type { Point } from './pathfinding';
+import { MAX_LEVEL, xpForNextLevel } from './progression';
+import type { Faction } from './villages';
+import { villagePosition } from './villages';
+
+export const QUEST_INTERACTION_RANGE = 3;
+export const CLIENT_QUEST_INTERACTION_RANGE = 2.5;
+export const CONTRACT_SLOTS = 5;
+export const MAX_ACTIVE_CONTRACTS = 3;
+export const MAX_CONTRACT_REVISION = 1_000_000;
+export const MAX_CONTRACT_OFFER_ID = MAX_CONTRACT_REVISION * CONTRACT_SLOTS + CONTRACT_SLOTS;
+
+export interface StoryChapter {
+  readonly target: MonsterKind;
+  readonly count: number;
+  readonly xp: number;
+}
+
+export const STORY_CHAPTERS: readonly StoryChapter[] = [
+  { target: 'wolf', count: 8, xp: 600 },
+  { target: 'slime', count: 10, xp: 900 },
+  { target: 'mushroom', count: 12, xp: 1_400 },
+  { target: 'bull', count: 14, xp: 2_200 },
+  { target: 'ghost', count: 16, xp: 3_000 },
+  { target: 'skullGhost', count: 18, xp: 3_800 },
+  { target: 'demon', count: 20, xp: 4_800 },
+  { target: 'ancientDragon', count: 1, xp: 3_200 },
+] as const;
+
+export type ContractKind = 'hunt' | 'patrol' | 'supply';
+export type ContractDifficulty = 'easy' | 'normal' | 'hard';
+export const PATROL_SITE_IDS = ['forest', 'meadow', 'ruins', 'outpost', 'northBridge', 'middleBridge', 'southBridge'] as const;
+export type PatrolSiteId = (typeof PATROL_SITE_IDS)[number];
+
+const DIFFICULTY = {
+  easy: { required: 12, patrol: 2, supply: 2, xp: 0.12, gold: 30, sigils: 2 },
+  normal: { required: 18, patrol: 3, supply: 3, xp: 0.18, gold: 60, sigils: 3 },
+  hard: { required: 24, patrol: 4, supply: 4, xp: 0.25, gold: 100, sigils: 5 },
+} as const;
+
+const SUPPLY_ITEMS: readonly ItemId[] = ['carrot', 'old_book', 'scroll', 'bottle', 'pouch', 'rope', 'whetstone'];
+const SLOT_KINDS: readonly ContractKind[] = ['hunt', 'hunt', 'patrol', 'patrol', 'supply'];
+
+export interface ContractOffer {
+  id: number;
+  slot: number;
+  kind: ContractKind;
+  difficulty: ContractDifficulty;
+  required: number;
+  xp: number;
+  gold: number;
+  sigils: number;
+  target?: RegularMonsterKind;
+  sites?: PatrolSiteId[];
+  item?: ItemId;
+}
+
+export interface ContractProgress {
+  offerId: number;
+  slot: number;
+  count: number;
+  visited?: PatrolSiteId[];
+}
+
+export interface QuestState {
+  storyChapter: number;
+  storyCount: number;
+  contractRevisions: [number, number, number, number, number];
+  contractLevels: [number, number, number, number, number];
+  active: ContractProgress[];
+}
+
+export interface QuestSnapshot extends QuestState {
+  offers: ContractOffer[];
+}
+
+function safeInt(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
+
+function tuple(value: unknown, level: number, revisions: boolean): [number, number, number, number, number] {
+  const source = Array.isArray(value) ? value : [];
+  return Array.from({ length: CONTRACT_SLOTS }, (_, i) => safeInt(source[i], revisions ? 0 : 1, revisions ? MAX_CONTRACT_REVISION : MAX_LEVEL, revisions ? 0 : level)) as [number, number, number, number, number];
+}
+
+export function readQuestState(value: unknown, level: number): QuestState {
+  const input = value && typeof value === 'object' ? value as Partial<QuestState> : {};
+  const storyChapter = safeInt(input.storyChapter, 0, STORY_CHAPTERS.length, 0);
+  const story = STORY_CHAPTERS[storyChapter];
+  const contractRevisions = tuple(input.contractRevisions, level, true);
+  const contractLevels = tuple(input.contractLevels, level, false);
+  const active: ContractProgress[] = [];
+  if (Array.isArray(input.active)) {
+    for (const raw of input.active) {
+      if (!raw || typeof raw !== 'object' || active.length >= MAX_ACTIVE_CONTRACTS) continue;
+      const p = raw as Partial<ContractProgress>;
+      const slot = safeInt(p.slot, 0, CONTRACT_SLOTS - 1, -1);
+      if (slot < 0) continue;
+      const expected = contractRevisions[slot] * CONTRACT_SLOTS + slot + 1;
+      if (p.offerId !== expected || active.some((entry) => entry.slot === slot)) continue;
+      const visited = Array.isArray(p.visited)
+        ? PATROL_SITE_IDS.filter((id) => p.visited?.includes(id)).slice(0, PATROL_SITE_IDS.length)
+        : undefined;
+      active.push({ offerId: expected, slot, count: safeInt(p.count, 0, 1_000_000, 0), ...(visited ? { visited } : {}) });
+    }
+  }
+  return { storyChapter, storyCount: story ? safeInt(input.storyCount, 0, story.count, 0) : 0, contractRevisions, contractLevels, active };
+}
+
+function mix(seed: number): number {
+  let n = seed | 0;
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  return (n ^ (n >>> 16)) >>> 0;
+}
+
+function nearestMonster(level: number, roll: number): RegularMonsterKind {
+  const ranked = [...REGULAR_MONSTER_KINDS].sort((a, b) => {
+    const da = Math.abs((MONSTERS[a].minLevel + MONSTERS[a].maxLevel) / 2 - level);
+    const db = Math.abs((MONSTERS[b].minLevel + MONSTERS[b].maxLevel) / 2 - level);
+    return da - db;
+  });
+  return ranked[roll % Math.min(2, ranked.length)]!;
+}
+
+export function contractOffer(characterId: number, slot: number, revision: number, offerLevel: number): ContractOffer {
+  const seed = mix(characterId ^ Math.imul(slot + 1, 0x9e3779b1) ^ Math.imul(revision + 1, 0x85ebca6b));
+  const difficulties: readonly ContractDifficulty[] = ['easy', 'normal', 'hard'];
+  const difficulty = difficulties[seed % difficulties.length]!;
+  const values = DIFFICULTY[difficulty];
+  const kind = SLOT_KINDS[slot] ?? 'hunt';
+  const base: ContractOffer = {
+    id: revision * CONTRACT_SLOTS + slot + 1,
+    slot,
+    kind,
+    difficulty,
+    required: kind === 'hunt' ? values.required : kind === 'patrol' ? values.patrol : values.supply,
+    xp: Math.round(xpForNextLevel(offerLevel) * values.xp),
+    gold: values.gold,
+    sigils: values.sigils,
+  };
+  if (kind === 'hunt') return { ...base, target: nearestMonster(offerLevel, seed >>> 8) };
+  if (kind === 'supply') return { ...base, item: SUPPLY_ITEMS[(seed >>> 8) % SUPPLY_ITEMS.length] };
+  const sites = [...PATROL_SITE_IDS].sort((a, b) => mix(seed ^ a.length ^ a.charCodeAt(0)) - mix(seed ^ b.length ^ b.charCodeAt(0)));
+  return { ...base, sites: sites.slice(0, values.patrol) };
+}
+
+export function questSnapshot(state: QuestState, characterId: number): QuestSnapshot {
+  return {
+    ...state,
+    contractRevisions: [...state.contractRevisions],
+    contractLevels: [...state.contractLevels],
+    active: state.active.map((p) => ({ ...p, ...(p.visited ? { visited: [...p.visited] } : {}) })),
+    offers: state.contractRevisions.map((revision, slot) => contractOffer(characterId, slot, revision, state.contractLevels[slot])),
+  };
+}
+
+export function mentorPosition(size: number, faction: Faction): Point {
+  const home = villagePosition(size, faction);
+  return { x: home.x + (faction === 'stonewatch' ? -5.5 : 5.5), z: home.z - 4.5 };
+}
+
+export function contractBoardPosition(size: number, faction: Faction): Point {
+  const home = villagePosition(size, faction);
+  return { x: home.x, z: home.z + 5.5 };
+}
+
+export function patrolSites(map: GameMap): Record<PatrolSiteId, Point> {
+  const landmark = (kind: 'forest' | 'meadow' | 'ruins' | 'outpost') => map.landmarks.find((site) => site.kind === kind);
+  const fallback = { x: map.size / 2, z: map.size / 2 };
+  const bridge = (index: number) => {
+    const b = map.bridges[index];
+    return b ? { x: b.x + b.w / 2, z: b.z + b.d / 2 } : fallback;
+  };
+  return {
+    forest: landmark('forest') ?? fallback,
+    meadow: landmark('meadow') ?? fallback,
+    ruins: landmark('ruins') ?? fallback,
+    outpost: landmark('outpost') ?? fallback,
+    northBridge: bridge(0),
+    middleBridge: bridge(1),
+    southBridge: bridge(2),
+  };
+}

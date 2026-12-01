@@ -1,10 +1,10 @@
 /** 面向玩家显示的游戏版本。发布新版本时只改这里。 */
-export const GAME_VERSION = '0.5.0';
+export const GAME_VERSION = '0.6.0';
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
 /** 地图布局或入场协议不兼容时递增，让旧页面在建角和预测移动前刷新。 */
-export const MAP_LAYOUT_VERSION = 6;
+export const MAP_LAYOUT_VERSION = 7;
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */
@@ -77,7 +77,8 @@ export const SAFE_ZONE_RADIUS = SPAWN_CLEAR_RADIUS;
 // ---- 怪物 ----
 
 export const MONSTER_COUNT = 120;
-export const MONSTER_NAME = '行尸';
+/** 默认 1 级怪物的兼容常量；多生态的完整定义在 monsters.ts。 */
+export const MONSTER_NAME = '灰脊狼';
 export const MONSTER_MAX_HP = 60;
 export const MONSTER_ATTACK_DAMAGE = 8;
 export const MONSTER_ATTACK_INTERVAL_MS = 1500;
@@ -131,6 +132,8 @@ export const FIRE_TREASURE_CHANCE = 0.22;
 export const FIRE_LOOT_RADIUS = 12;
 /** 怪物掉落一把青铜剑的概率。 */
 export const SWORD_DROP_CHANCE = 0.05;
+/** 怪物掉落一枚战技徽记的概率。 */
+export const BATTLE_SIGIL_DROP_CHANCE = 0.35;
 /** 一瓶治疗药水回复的血量，以及两次喝药之间的最短间隔。 */
 export const POTION_HEAL = 40;
 export const POTION_COOLDOWN_MS = 5000;

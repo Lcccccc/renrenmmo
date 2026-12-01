@@ -75,8 +75,8 @@ interface OnlinePlayer {
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
 function toSave(state: PlayerState): CharacterState {
-  const { x, z, items, weapon, slots, equipment, expedition } = state;
-  return { x, z, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, expedition };
+  const { x, z, items, weapon, slots, equipment, xp, quests } = state;
+  return { x, z, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, xp, quests };
 }
 
 async function main(): Promise<void> {
@@ -119,8 +119,14 @@ async function main(): Promise<void> {
     },
   }, compute);
   const monsters = world.spawnMonsters(MONSTER_COUNT);
+  const boss = world.spawnWorldBoss();
   for (const stack of await loadLootStacks(pool, Date.now())) {
-    if (isWalkable(map, stack.x, stack.z)) world.restoreLoot({ ...stack, settledAt: stack.settledAt - performance.timeOrigin });
+    if (isWalkable(map, stack.x, stack.z)) world.restoreLoot({
+      ...stack,
+      settledAt: stack.settledAt - performance.timeOrigin,
+      ...(stack.publicAt === undefined ? {} : { publicAt: stack.publicAt - performance.timeOrigin }),
+      ...(stack.expiresAt === undefined ? {} : { expiresAt: stack.expiresAt - performance.timeOrigin }),
+    });
   }
 
   // ---- 角色位置、血量和背包的保存 ----
@@ -248,7 +254,7 @@ async function main(): Promise<void> {
     const { spawn, hp } = spawnFromSave(saved, (x, z) => isWalkable(map, x, z));
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
-      { characterId: session.characterId, ...profile, slots: saved.slots, equipment: saved.equipment, expedition: saved.expedition });
+      { characterId: session.characterId, ...profile, slots: saved.slots, equipment: saved.equipment, xp: saved.xp, quests: saved.quests });
     const player: OnlinePlayer = {
       client,
       playerId,
@@ -352,8 +358,14 @@ async function main(): Promise<void> {
         case 'changeAppearance':
           if (client.player) world.changeAppearance(client.player.playerId, msg.appearance, now);
           break;
-        case 'expedition':
-          if (client.player) world.explore(client.player.playerId, msg);
+        case 'skill':
+          if (client.player) world.useSkill(client.player.playerId, msg.skill, now);
+          break;
+        case 'storyClaim':
+          if (client.player) world.claimStory(client.player.playerId);
+          break;
+        case 'contract':
+          if (client.player) world.contract(client.player.playerId, msg.action, msg.offerId);
           break;
         case 'chatSend':
           if (client.player) void world.chat.send(client.player.playerId, client.player.accountId, msg, now, findChatCharacter);
@@ -537,7 +549,7 @@ async function main(): Promise<void> {
     const host = config.host?.includes(':') ? `[${config.host}]` : (config.host ?? 'localhost');
     console.log(
       `[server] listening on http://${host}:${config.port} (WebSocket path ${WS_PATH}), ` +
-        `map seed ${config.mapSeed}, ${monsters} monsters` +
+        `map seed ${config.mapSeed}, ${monsters} monsters${boss ? ' + world boss' : ''}` +
         (staticFiles ? `, serving client from ${config.staticDir}` : ''),
     );
     loop();
