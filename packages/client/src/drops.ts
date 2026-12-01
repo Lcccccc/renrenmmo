@@ -23,10 +23,45 @@ interface ItemLook {
   held?: { grip: number; scale: number };
 }
 
+const quaterniusLook = (scale: number, color: number, tilt = 0.16): ItemLook => ({
+  scale, tint: [1.08, 1.08, 1.08], color, tilt,
+});
+const COMMON_GLOW = 0xc5bd95;
+const FINE_GLOW = 0x89cd99;
+const RARE_GLOW = 0x7dbdeb;
 const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
-  gold: { scale: 4, tint: [1.1, 1.65, 1], color: 0xffcf4a },
-  potion: { scale: 3, tint: [2.6, 2.6, 2.6], color: 0xff5a5a },
-  sword: { scale: 1.2, tint: [1.35, 1.9, 1.95], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
+  gold: { scale: 4, tint: [1.1, 1.1, 1.1], color: 0xffcf4a },
+  potion: { scale: 3, tint: [1.15, 1.15, 1.15], color: 0xff5a5a },
+  sword: { scale: 1.2, tint: [1.1, 1.1, 1.1], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
+  axe_1: { ...quaterniusLook(1.2, COMMON_GLOW, 0.96), held: { grip: -0.3, scale: 1.05 } },
+  hammer_1: { ...quaterniusLook(0.85, COMMON_GLOW, 0.92), held: { grip: -0.38, scale: 0.75 } },
+  shield_1: quaterniusLook(1.3, COMMON_GLOW, 0.12),
+  greater_potion: quaterniusLook(3, FINE_GLOW),
+  carrot: quaterniusLook(1, COMMON_GLOW, 0.36),
+  iron_key: quaterniusLook(4.5, COMMON_GLOW, 0.55),
+  old_book: quaterniusLook(2, COMMON_GLOW, 0.24),
+  scroll: quaterniusLook(2.2, COMMON_GLOW, 0.42),
+  bottle: quaterniusLook(1.6, COMMON_GLOW),
+  pouch: quaterniusLook(2.4, COMMON_GLOW),
+  rope: quaterniusLook(0.9, COMMON_GLOW, 0.1),
+  whetstone: quaterniusLook(0.5, COMMON_GLOW, 0.08),
+  candle: quaterniusLook(2.1, COMMON_GLOW),
+  wooden_bucket: quaterniusLook(1.25, COMMON_GLOW, 0.08),
+  mug: quaterniusLook(2.7, COMMON_GLOW),
+  cutlery: quaterniusLook(2, COMMON_GLOW, 0.72),
+  adventurer_bag: quaterniusLook(0.75, COMMON_GLOW, 0.08),
+  coin_relic: quaterniusLook(2, FINE_GLOW, 0.1),
+  gold_key: quaterniusLook(4.5, FINE_GLOW, 0.55),
+  chalice: quaterniusLook(2.2, FINE_GLOW),
+  spellbook: quaterniusLook(1.7, FINE_GLOW, 0.24),
+  small_bottles: quaterniusLook(2.5, FINE_GLOW),
+  chain: quaterniusLook(0.55, FINE_GLOW, 0.08),
+  torch: quaterniusLook(0.9, FINE_GLOW, 0.64),
+  metal_bucket: quaterniusLook(1.2, FINE_GLOW, 0.08),
+  iron_pot: quaterniusLook(1.1, FINE_GLOW, 0.08),
+  bronze_vase: quaterniusLook(0.85, FINE_GLOW, 0.08),
+  sealed_scroll: quaterniusLook(2.2, RARE_GLOW, 0.42),
+  royal_vase: quaterniusLook(1.1, RARE_GLOW, 0.08),
 };
 
 function itemLook(id: ItemId): ItemLook {
@@ -34,7 +69,7 @@ function itemLook(id: ItemId): ItemLook {
   if (original) return original;
   const def = ITEMS[id];
   return { scale: def.weapon ? 1.2 : def.slot === 'chest' || def.slot === 'offHand' ? 1.6 : 2.8,
-    tint: [1, 1, 1], color: { common: 0xc5bd95, fine: 0x89cd99, rare: 0x7dbdeb }[def.quality],
+    tint: [1, 1, 1], color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW }[def.quality],
     tilt: def.weapon ? 0.94 : 0.16, held: def.weapon ? { grip: 0, scale: 0.94 } : undefined };
 }
 

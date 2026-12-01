@@ -250,13 +250,13 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 
 登录背景采用美国国家美术馆公开的公有领域画作 [The Departure](https://www.nga.gov/artworks/166439-departure)（Thomas Cole，1837 年）。界面头像从下方的人物模型渲染。
 
-`packages/client/public/models/` 里的人物与三件基础道具来自 [Quaternius](https://quaternius.com)。人物模型和 `hair/` 下的发型按需下载。仓库中的 Standard 素材提供健壮体型男女各一个和六款发型。完整体型与发型库需要 Universal Base Characters Source 版的 glTF 导出。
+`packages/client/public/models/` 里的人物与 32 种道具模型来自 [Quaternius](https://quaternius.com)。人物模型和 `hair/` 下的发型按需下载。仓库中的 Standard 素材提供健壮体型男女各一个和六款发型。完整体型与发型库需要 Universal Base Characters Source 版的 glTF 导出。
 
 | 素材包 | 用到的内容 | 授权 |
 | --- | --- | --- |
 | [Universal Base Characters（Standard）](https://quaternius.itch.io/universal-base-characters) | 男女人物的身体、眼睛、眉毛、头发和皮肤贴图 | CC0 1.0 |
 | [Universal Animation Library（Standard）](https://quaternius.itch.io/universal-animation-library) | 待机、跑步、两种出拳、持剑站立、挥剑、倒地这七个动作 | CC0 1.0 |
-| [Fantasy Props MegaKit（Standard）](https://quaternius.itch.io/fantasy-props-megakit) | 一堆金币（`Coin_Pile`）、一瓶红色药水（`Potion_2`）和一把青铜剑（`Sword_Bronze`）的模型 | CC0 1.0 |
+| [Fantasy Props MegaKit（Standard）](https://quaternius.itch.io/fantasy-props-megakit) | 32 种游戏道具：金币、药水、剑斧战镐、木盾、食物、钥匙、书卷、炼金器皿和旅行用品等 | CC0 1.0 |
 
 授权以压缩包里的 `License_Standard.txt` 和 `License.txt` 为准（2026-11-27 下载的版本写的都是 CC0 1.0 Universal，可以随意使用和修改，不要求署名）。
 
@@ -269,7 +269,7 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 
 怪物用的是男性模型，只是换了颜色、去掉了头发。
 
-金币、普通药水和青铜剑由 `tools/models/build-items.mjs` 处理。新增的 50 种装备及补给由同目录的 `armory.mjs` 原创生成，每种物品有一个按需载入的 GLB。穿戴部件跟随角色骨骼，同一模型生成地面外观和行囊图标。地图与人物预览都使用天光反射，金属刃口、皮质握柄和布料各自有不同的光泽。
+32 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。其余 46 种装备及补给由同目录的 `armory.mjs` 原创生成。每种物品都有一个按需载入的 GLB；穿戴部件跟随角色骨骼，同一模型生成地面外观和行囊图标。地图与人物预览都使用天光反射，金属刃口、皮质握柄和布料各自有不同的光泽。
 
 想换发型、换动作、调整衣服的范围，或者换别的道具，改脚本后重新生成：
 

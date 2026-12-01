@@ -27,8 +27,8 @@ import {
 import type { Equipment, ItemId } from '../src';
 
 describe('装备目录和战斗属性', () => {
-  it('53 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
-    expect(ITEM_IDS).toHaveLength(53);
+  it('78 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
+    expect(ITEM_IDS).toHaveLength(78);
     expect(new Set(['gold', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT])).toEqual(new Set(ITEM_IDS));
     expect(new Set(ITEM_IDS.flatMap((id) => ITEMS[id].slot ?? []))).toEqual(new Set(EQUIP_SLOTS));
     for (const material of ['cloth', 'leather', 'plate'] as const)
@@ -40,6 +40,25 @@ describe('装备目录和战斗属性', () => {
         expect(fine.armor!).toBeGreaterThan(base.armor!);
         expect(fine.buyPrice).toBeUndefined();
       }
+  });
+  it('新增的野外杂物可堆叠、可出售，并且都有掉落池与说明', () => {
+    const added: ItemId[] = [
+      'carrot', 'iron_key', 'old_book', 'scroll', 'bottle', 'pouch', 'rope', 'whetstone', 'candle',
+      'wooden_bucket', 'mug', 'cutlery', 'adventurer_bag', 'coin_relic', 'gold_key', 'chalice',
+      'spellbook', 'small_bottles', 'chain', 'torch', 'metal_bucket', 'iron_pot', 'bronze_vase',
+      'sealed_scroll', 'royal_vase',
+    ];
+    expect(added).toHaveLength(25);
+    for (const id of added) {
+      const def = ITEMS[id];
+      expect(def.stackSize).toBeGreaterThan(1);
+      expect(def.sellPrice).toBeGreaterThan(0);
+      expect(def.buyPrice).toBeUndefined();
+      expect(def.description).toBeTruthy();
+      expect([...FIELD_LOOT, ...TREASURE_LOOT]).toContain(id);
+    }
+    expect(ITEMS.carrot).toMatchObject({ usable: true, heal: 8, stackSize: 20 });
+    expect(ITEMS.royal_vase.quality).toBe('rare');
   });
   it('同阶剑、斧、锤的单击和间隔递增，持续伤害相差不到一成', () => {
     for (const tier of [1, 2, 3, 4, 5] as const) {

@@ -24,6 +24,31 @@ export type ItemId =
   | 'sword'
   | 'bandage'
   | 'greater_potion'
+  | 'carrot'
+  | 'coin_relic'
+  | 'iron_key'
+  | 'gold_key'
+  | 'chalice'
+  | 'old_book'
+  | 'spellbook'
+  | 'scroll'
+  | 'sealed_scroll'
+  | 'bottle'
+  | 'small_bottles'
+  | 'pouch'
+  | 'rope'
+  | 'chain'
+  | 'whetstone'
+  | 'torch'
+  | 'candle'
+  | 'metal_bucket'
+  | 'wooden_bucket'
+  | 'iron_pot'
+  | 'bronze_vase'
+  | 'royal_vase'
+  | 'mug'
+  | 'cutlery'
+  | 'adventurer_bag'
   | `${WeaponKind}_${1 | 2 | 3 | 4 | 5}`
   | `shield_${1 | 2 | 3}`
   | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`;
@@ -42,6 +67,7 @@ export interface ItemDef {
   readonly armor?: number;
   readonly regen?: number;
   readonly heal?: number;
+  readonly description?: string;
   readonly buyPrice?: number;
   readonly sellPrice?: number;
 }
@@ -49,7 +75,7 @@ export interface ItemDef {
 function defineItems(): Record<ItemId, ItemDef> {
   const table = {} as Record<ItemId, ItemDef>;
   const add = (id: ItemId, name: string, extra: Partial<ItemDef>) => {
-    const stackSize = extra.heal ? 20 : 1;
+    const stackSize = extra.stackSize ?? (extra.heal ? 20 : 1);
     table[id] = {
       id,
       name,
@@ -72,7 +98,7 @@ function defineItems(): Record<ItemId, ItemDef> {
   const weapons = {
     blade: ['巡路短剑', '细钢佩剑', '碧纹长剑', '赤焰军刀', '霜星之刃'],
     axe: ['林卫手斧', '镶铁战斧', '荒牙月斧', '烬锋裂斧', '苍狼之牙'],
-    hammer: ['守夜钉锤', '铸铁方锤', '山脊战锤', '熔心重锤', '雷鸣之誓'],
+    hammer: ['矿卫战镐', '铸铁方锤', '山脊战锤', '熔心重锤', '雷鸣之誓'],
   };
   for (const kind of ['blade', 'axe', 'hammer'] as const) {
     const interval = { blade: 700, axe: 900, hammer: 1100 }[kind];
@@ -115,6 +141,49 @@ function defineItems(): Record<ItemId, ItemDef> {
   add('shield_3', '黎明塔盾', { tier: 3, quality: 'rare', slot: 'offHand', armor: 20, sellPrice: 45 });
   add('bandage', '亚麻绷带', { heal: 20, buyPrice: 6, sellPrice: 2 });
   add('greater_potion', '强效治疗药水', { tier: 2, quality: 'fine', heal: 65, sellPrice: 14 });
+
+  // 野外杂物与珍藏品可堆叠，不占用稀缺的装备格。它们不带战斗属性，
+  // 但让怪物掉落不再只是装备；卖价是它们的主要用途。
+  const trade = (
+    id: ItemId,
+    name: string,
+    quality: Quality,
+    stackSize: number,
+    sellPrice: number,
+    description: string,
+  ) => add(id, name, { quality, stackSize, sellPrice, description });
+  add('carrot', '田园胡萝卜', {
+    stackSize: 20,
+    heal: 8,
+    sellPrice: 1,
+    description: '新鲜的野外食物，可以恢复少量生命。',
+  });
+  trade('iron_key', '旧铁钥匙', 'common', 10, 3, '不知道还能打开哪一扇锁。');
+  trade('old_book', '旧旅行笔记', 'common', 5, 3, '记着褪色的路线和旅人传闻。');
+  trade('scroll', '手抄卷轴', 'common', 10, 4, '写满难以辨认的手抄文字。');
+  trade('bottle', '旧玻璃瓶', 'common', 20, 1, '炼金术师会收购的空瓶。');
+  trade('pouch', '旅人皮袋', 'common', 10, 2, '结实的小皮袋，可以换些金币。');
+  trade('rope', '麻绳卷', 'common', 10, 2, '冒险者总能给它找到用途。');
+  trade('whetstone', '磨刀石', 'common', 10, 4, '表面留着金属刮痕的实用工具。');
+  trade('candle', '黄铜烛台', 'common', 10, 3, '能为旅店的夜晚增添一点光亮。');
+  trade('wooden_bucket', '箍木水桶', 'common', 5, 3, '村庄中常见的结实水桶。');
+  trade('mug', '旧木杯', 'common', 10, 2, '杯沿已被岁月磨得光滑。');
+  trade('cutlery', '旧餐刀', 'common', 10, 2, '刀口已钝，但仍有回收价值。');
+  trade('adventurer_bag', '旅行背囊', 'common', 5, 4, '布面缝补过多次，背带依然牢固。');
+
+  trade('coin_relic', '古币小堆', 'fine', 10, 12, '不再流通的古老铸币，收藏家愿意高价收购。');
+  trade('gold_key', '镀金秘钥', 'fine', 10, 15, '钥匙齿形复杂，像是来自某座宝库。');
+  trade('chalice', '白银圣杯', 'fine', 5, 18, '精心抛光的仪式器皿。');
+  trade('spellbook', '铜扣秘典', 'fine', 5, 14, '封面的铜扣锁着无人能读懂的符文。');
+  trade('small_bottles', '炼金瓶组', 'fine', 10, 8, '成套的小药瓶，玻璃完好无损。');
+  trade('chain', '锻造铁链', 'fine', 5, 10, '密实链环由铁匠逐个锻接。');
+  trade('torch', '卫队火把', 'fine', 10, 8, '金属灯篮能在风雨中保住火苗。');
+  trade('metal_bucket', '铸铁水桶', 'fine', 5, 7, '厚重耐用，金属表面有新鲜敲打痕。');
+  trade('iron_pot', '炼金铁釜', 'fine', 5, 7, '釜底残留着奇怪的药草气味。');
+  trade('bronze_vase', '铜纹花瓶', 'fine', 5, 11, '深色釉面下隐约可见铜质纹路。');
+
+  trade('sealed_scroll', '封印卷轴', 'rare', 5, 22, '蜡封仍然完整，没人知道里面记载了什么。');
+  trade('royal_vase', '王庭彩釉瓶', 'rare', 5, 28, '保存完好的王庭陈设，十分罕见。');
   return table;
 }
 

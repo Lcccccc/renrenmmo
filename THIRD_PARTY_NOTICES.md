@@ -4,7 +4,7 @@
 
 ## Quaternius 素材
 
-人物、发型、动画以及金币、药水和青铜剑模型来自 Quaternius，并依据 CC0 1.0 Universal 提供：
+人物、发型、动画以及 32 种道具模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。道具包括金币、药水、剑斧战镐、木盾、食物、钥匙、书卷、器皿和旅行用品：
 
 - [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html)
 - [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)

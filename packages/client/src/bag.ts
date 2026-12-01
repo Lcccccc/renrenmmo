@@ -15,7 +15,7 @@ import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
-const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给' } as const;
+const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给', loot: '战利品' } as const;
 type Filter = keyof typeof FILTERS;
 type Choice = { item: ItemId; index: number };
 type Portrait = { name: string; appearance: Appearance; assets: CharacterAssets; items: ItemAssets };
@@ -219,7 +219,8 @@ export class BagPanel {
       this.filter === 'all' ||
       (this.filter === 'weapon' && !!def.weapon) ||
       (this.filter === 'armor' && !!def.slot && !def.weapon) ||
-      (this.filter === 'supply' && def.usable)
+      (this.filter === 'supply' && def.usable) ||
+      (this.filter === 'loot' && !def.slot && !def.usable && id !== 'gold')
     );
   }
 
@@ -302,10 +303,10 @@ export class BagPanel {
       uiText('detail-title', (trying ? '试穿 · ' : '') + def.name),
       uiText(
         'detail-note',
-        [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : '补给', itemNote(id)].join(' · '),
+        [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : def.usable ? '补给' : '战利品', itemNote(id)].join(' · '),
       ),
     );
-    if (choice) {
+    if (choice && (def.slot || def.usable)) {
       const action = button(
         'armory-action primary',
         def.slot ? (trying ? '确认装备' : '已装备同款') : '使用',
@@ -322,6 +323,11 @@ export class BagPanel {
           this.render();
         }),
       );
+    } else if (choice) {
+      actions.append(button('armory-action', '收起详情', () => {
+        this.choice = undefined;
+        this.render();
+      }));
     } else if (slot) {
       const room = bagRoom(this.bag, id);
       const remove = button('armory-action', room ? '卸下' : '背包已满', () => this.onUnequip?.(slot, id));

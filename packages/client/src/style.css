@@ -1393,6 +1393,7 @@ button.bag-cell { cursor: pointer; }
 
 /* 人物装备窗口：带包边的绿呢陈列台、铜制装备座和独立滚动的行囊。 */
 .armory-art { display: block; width: 100%; height: 100%; background: url('/ui/armory.webp') no-repeat; background-size: 1000% 500%; }
+.quaternius-item-art { display: block; width: 100%; height: 100%; background: url('/ui/quaternius-items.webp') no-repeat; background-size: 800% 400%; }
 #hud:has(.armory:not([hidden])) .hud-panel-layer {
   inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
