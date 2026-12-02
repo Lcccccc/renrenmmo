@@ -87,7 +87,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - `buyProblem`、`sellProblem`、`maxBuy` 在 `shared/src/shop.ts`，服务器靠它们决定买卖成不成，客户端靠它们决定按钮能不能点、Shift 一次买几个。改规则只改这一处。
 - 客户端打开商店的距离 `CLIENT_SHOP_RANGE` 故意比 `SHOP_RANGE` 小，和攻击距离是同一个道理；改其中一个时保持这个关系。商人的位置加上 `SHOP_RANGE` 必须还在出生点的空地（`SPAWN_CLEAR_RADIUS`）里面，这样不用判断中间有没有墙（`shared/test/shop.test.ts` 里有检查）。
 - 价格写在 `ITEMS` 的 `buyPrice`（商人卖多少钱，没有就是不卖）和 `sellPrice`（商人收多少钱，没有就是不收）里。`sellPrice` 必须比 `buyPrice` 低，否则可以倒手刷金币。
-- 一笔买卖要么全成要么不成，不会只买一部分。拿在手里的武器不在背包里，所以卖不掉，要先收回背包。
+- 一笔买卖要么全成要么不成，不会只买一部分。已经穿戴的装备不在行囊里，所以卖不掉，要先卸下放回行囊。
 
 **共用的规则放在 shared**
 
@@ -157,6 +157,6 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - 单测里要放障碍物时，在 `new World(map)` 之前改 `map.blocked`。`World` 在构造时为怪物复制了一份地图，之后再改，怪物看不到。
 - 数据库和 Redis 可能和别的项目共用同一个实例。只操作 `DATABASE_URL` 指向的库和带 `mmo:` 前缀的键，不要停止或重启这些服务，不要执行 `DROP`、`TRUNCATE`、`FLUSHALL`。
 - 测试时创建的账号用完要删掉。压测脚本的“机器人N”账号用的是公开的默认密码，只能出现在本地环境。
-- `packages/client/public/models/` 里的人物模型是 `tools/models/build.mjs` 生成的，不要手工改。客户端按名字找模型里的材质（`Skin`、`Shirt`、`Pants`、`Boots`、`Hair`、`Eyes`）、节点（`Hair`、`Weapon_R`）和动作（`Idle_Loop`、`Jog_Fwd_Loop`、`Punch_Jab`、`Punch_Cross`、`Sword_Idle`、`Sword_Attack`、`Death01`），改脚本里的名字要同时改 `packages/client/src/entities.ts`。物品模型 `item_<物品名>.glb` 是 `tools/models/build-items.mjs` 生成的，客户端按文件名加载。重新生成的步骤和素材的来源、授权见 README 的“素材”。
-- 存档只在角色进过世界之后才读：`CharacterStore.load` 对位置为空的角色返回 `null`，这时 `items` 列也不会被读。测试时想预先给角色放物品或武器，要把 `x`、`z` 一起填上。
+- `packages/client/public/models/` 里的生成文件不要手工改。人物由 `tools/models/build.mjs` 生成，客户端按名字找材质（`Skin`、`Shirt`、`Pants`、`Boots`、`Hair`、`Eyes`）、节点（`Hair`、`Weapon_R`）和动作（`Idle_Loop`、`Jog_Fwd_Loop`、`Punch_Jab`、`Punch_Cross`、`Sword_Idle`、`Sword_Attack`、`Death01`），改脚本里的名字要同时改 `packages/client/src/entities.ts`。普通道具、武器和蒙皮服装分别由 `build-items.mjs`、`build-weapons.mjs` 和 `build-outfits.mjs` 生成；客户端按 `item_<物品名>.glb` 或 `outfits/<体型>_<套装>.glb` 加载。重新生成的步骤和素材来源、授权见 README 的“素材”。
+- 存档只在角色进过世界之后才读：`CharacterStore.load` 对位置为空的角色返回 `null`，这时 `items` 列也不会被读。测试时想预先给角色放物品或装备，要把 `x`、`z` 一起填上。
 - `packages/client/vite.config.ts` 的 `allowedHosts` 里放行了一个远程预览域名，换预览环境时要在这里加新的域名。
