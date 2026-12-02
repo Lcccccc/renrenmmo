@@ -8,7 +8,10 @@
   "scripts": {
     "build": "node build.mjs",
     "build:creatures": "node build-creatures.mjs",
-    "build:nature": "node build-nature.mjs"
+    "build:items": "node build-items.mjs",
+    "build:nature": "node build-nature.mjs",
+    "build:outfits": "node build-outfits.mjs",
+    "build:weapons": "node build-weapons.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",

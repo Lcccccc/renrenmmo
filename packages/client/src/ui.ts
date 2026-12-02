@@ -32,17 +32,40 @@ export function uiIcon(name: UiIcon, extraClass = ''): SVGSVGElement {
 
 // 图集按 tools/models/build-items.mjs 中的顺序排布，基础三件仍用手工 SVG 图标。
 const QUATERNIUS_ATLAS_ITEMS: readonly ItemId[] = [
-  'axe_1', 'hammer_1', 'shield_1', 'greater_potion', 'carrot', 'iron_key', 'old_book', 'scroll',
-  'bottle', 'pouch', 'rope', 'whetstone', 'candle', 'wooden_bucket', 'mug', 'cutlery',
-  'adventurer_bag', 'coin_relic', 'gold_key', 'chalice', 'spellbook', 'small_bottles', 'chain', 'torch',
-  'metal_bucket', 'iron_pot', 'bronze_vase', 'sealed_scroll', 'royal_vase',
-  'battle_sigil',
+  'greater_potion', 'carrot', 'iron_key', 'old_book', 'scroll', 'bottle', 'pouch', 'rope',
+  'whetstone', 'candle', 'wooden_bucket', 'mug', 'cutlery', 'adventurer_bag', 'coin_relic', 'gold_key',
+  'chalice', 'spellbook', 'small_bottles', 'chain', 'torch', 'metal_bucket', 'iron_pot', 'bronze_vase',
+  'sealed_scroll', 'royal_vase', 'battle_sigil',
 ];
-const atlasItems = ITEM_IDS.filter(id => !['gold', 'potion', 'sword', 'battle_sigil'].includes(id));
+const QUATERNIUS_WEAPON_ITEMS: readonly ItemId[] = [
+  'blade_1', 'blade_2', 'blade_3', 'blade_4', 'blade_5',
+  'axe_1', 'axe_2', 'axe_3', 'axe_4', 'axe_5',
+  'hammer_1', 'hammer_2', 'hammer_3', 'hammer_4', 'hammer_5',
+  'shield_1', 'shield_2', 'shield_3',
+];
+const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material);
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
-  const quaternius = QUATERNIUS_ATLAS_ITEMS.indexOf(item);
+  const weapon = QUATERNIUS_WEAPON_ITEMS.indexOf(item);
+  if (weapon >= 0) {
+    const art = document.createElement('span');
+    art.className = 'quaternius-weapon-art';
+    art.style.backgroundPosition = `${(weapon % 6) * 20}% ${Math.floor(weapon / 6) * 50}%`;
+    icon.append(art);
+    return icon;
+  }
+  const outfit = QUATERNIUS_OUTFIT_ITEMS.indexOf(item);
+  if (outfit >= 0) {
+    const art = document.createElement('span');
+    art.className = 'quaternius-outfit-art';
+    art.style.backgroundPosition = `${(outfit % 6) * 20}% ${Math.floor(outfit / 6) * 25}%`;
+    icon.append(art);
+    return icon;
+  }
+  // 绷带复用同一 Quaternius 卷轴模型的图标，不再保留旧程序化图集。
+  const visual = item === 'bandage' ? 'scroll' : item;
+  const quaternius = QUATERNIUS_ATLAS_ITEMS.indexOf(visual);
   if (quaternius >= 0) {
     const art = document.createElement('span');
     art.className = 'quaternius-item-art';
@@ -50,14 +73,7 @@ export function itemIcon(item: ItemId): HTMLElement {
     icon.append(art);
     return icon;
   }
-  const index = atlasItems.indexOf(item);
-  if (index < 0) icon.append(uiIcon(item));
-  else {
-    const art = document.createElement('span');
-    art.className = 'armory-art';
-    art.style.backgroundPosition = `${(index % 10) * 100 / 9}% ${Math.floor(index / 10) * 25}%`;
-    icon.append(art);
-  }
+  icon.append(uiIcon(item));
   return icon;
 }
 

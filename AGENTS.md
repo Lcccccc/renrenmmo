@@ -68,7 +68,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - 地上的物品（`Drop`）是第三种实体，和玩家、怪物共用 id 空间、AOI、`enter` 和 `leave`，但它不会动，**不出现在快照里**。`EntityInfo` 是 `CharacterInfo | DropInfo`，用到 `name`、`hp`、`state` 之前先按 `kind` 区分。
 - 拾取没有客户端消息：`World.tick` 里每个活着的玩家检查脚边 `PICKUP_RADIUS` 内的物品（`server/src/drops.ts` 的小格子索引），捡到就移出视野。客户端点地上的物品只是发一次普通的 `moveTo`。
 - 背包只有服务器能改，每次变化都把整个背包用 `inv` 发给玩家自己。客户端拿前后两次的背包比较，得出“捡到了什么”“是不是刚喝了药水”，不要为这些再加消息。`heal` 和 `hit` 一样只用来飘字，积压时会被丢掉。
-- 物品定义和价格在 `shared/src/items.ts`。原创装备由 `tools/models/build-items.mjs --armory` 调用 `armory.mjs` 生成模型及图标，图集按目录顺序排布。客户端 `drops.ts` 根据装备类别设置握点、掉落姿态和尺寸，有特殊造型时可覆盖 `ITEM_LOOKS`。
+- 物品定义和价格在 `shared/src/items.ts`。普通道具、武器和蒙皮服装分别由 `tools/models/build-items.mjs`、`build-weapons.mjs`、`build-outfits.mjs` 从 Quaternius 素材生成；运行时映射集中在客户端 `equipmentModels.ts`，不要重新加入程序化替代网格。`drops.ts` 只负责握点、掉落姿态、尺寸和表面校色，有特殊造型时可覆盖 `ITEM_LOOKS`。
 - `shared/src/bag.ts` 管理 40 个真实格子。金币单列计数，拾取优先补同种堆栈，装不下的余量留在地上并重新通知观察者。数据库的 `bag_slots` 保存格子顺序和空位，`items` 保留数量汇总与金币。旧档的格子为空值，首次读取时展开，后续随正常存档写回。
 - 掉什么、掉在哪用的是 `World` 构造函数的第二个参数（默认 `Math.random`）。单测里只要有怪物被打死，就传一个固定的函数进去，否则掉落的位置和拾取的时机每次都不一样。`dropLoot` 取随机数的顺序是固定的（金币数量、方向、金币的距离、药水、药水的距离、剑、剑的距离），单测按这个顺序给数；新增的掉落放在最后，否则已有的单测都要重排。
 

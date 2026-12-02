@@ -1,0 +1,163 @@
+{
+  "generatedBy": "tools/models/build-outfits.mjs",
+  "sourcePack": "Modular Character Outfits - Fantasy[Standard]",
+  "license": {
+    "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/License_Standard.txt",
+    "sha256": "2202cc2f608c4210790b112e5f121bc2e7f8dced7b5b1c7f4be6203461bdebbb",
+    "id": "CC0-1.0"
+  },
+  "assets": [
+    {
+      "output": "male_peasant.glb",
+      "sources": [
+        {
+          "part": "chest",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Peasant_Body.gltf",
+          "gltfSha256": "daaa452abe8762c3bee7b1b30066c76d62077873c72cbf826de1a0f575ac3cb0",
+          "binSha256": "d9b380153cbac7850ab3c65c95e831164873f1f7ff696cf8d20a9532c8a45e0f"
+        },
+        {
+          "part": "hands",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Peasant_Arms.gltf",
+          "gltfSha256": "4eb0fff5637cb65909103fee86c799f13883c9fa18a0118cc5233a77b67db1d2",
+          "binSha256": "d24f6475c4edf51fe9383eca73a0cff76762c54df3a4cc96506533a20617f660"
+        },
+        {
+          "part": "legs",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Peasant_Legs.gltf",
+          "gltfSha256": "207933393b7a2ef436c0ffea65b70e35feaee084992e798c3eb31e0c771fabb0",
+          "binSha256": "529bfc210a2de7e7ef6e704b59a11f88704068726cdda7d3b8db8e705273d5dc"
+        },
+        {
+          "part": "feet",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Peasant_Feet.gltf",
+          "gltfSha256": "191a2d70d6c2e550669bb7b1fc1c07be650d7168512e18eb2acb0e55d0535c52",
+          "binSha256": "cb35f50fb3e784cac5e3193ed82034454af550a9e7f33d01345ce615d7b05add"
+        }
+      ],
+      "license": "CC0-1.0",
+      "triangles": 12894,
+      "bytes": 648316
+    },
+    {
+      "output": "female_peasant.glb",
+      "sources": [
+        {
+          "part": "chest",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Peasant_Body.gltf",
+          "gltfSha256": "9c4edd8d18a028ee721fbaa5431a42e6ae1b579ac3bd756604bf888b387d4529",
+          "binSha256": "f1346372e81f9e906709b3adb84320c8f86f520efcbfa0292323fabecd2f4f22"
+        },
+        {
+          "part": "hands",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Peasant_Arms.gltf",
+          "gltfSha256": "7f2446a7bab93b882e4095a9583219de3f381962551e8a7d451c287d74a8987e",
+          "binSha256": "b79abe12089d1894fa5349fbc29d2864f8c1e6f976665eb74edb328204872565"
+        },
+        {
+          "part": "legs",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Peasant_Legs.gltf",
+          "gltfSha256": "1369d75a8197e9e9fdbaf9491b276e7a31c08944377145ff5e497a7c1ac81ea3",
+          "binSha256": "4a86e2896a6efec9c72828b0fd9a0c8d483495061c45ef1f3e434a6951823abb"
+        },
+        {
+          "part": "feet",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Peasant_Feet.gltf",
+          "gltfSha256": "1c8cfde62c44e578d10194f769a568dd40a7f0523d0d286661660141704715de",
+          "binSha256": "0e1f7ac2f5a349dbeb3560c820f9b8588ab5c205fc2b0b70f852c153a19c6262"
+        }
+      ],
+      "license": "CC0-1.0",
+      "triangles": 13568,
+      "bytes": 684800
+    },
+    {
+      "output": "male_ranger.glb",
+      "sources": [
+        {
+          "part": "head",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Head_Hood.gltf",
+          "gltfSha256": "57affa34c145d2c1a02a3d9b17066e22b84eb4ce2bb79c6c7b90588af00846b6",
+          "binSha256": "d126c2e0438508983ca092847b772691c3cd6a80fc355c7ea7921324c1ff8053"
+        },
+        {
+          "part": "chest",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Body.gltf",
+          "gltfSha256": "c5bb520006116222bad30533bd39e0f215abbf8d44e3fa1769ebad12043eac57",
+          "binSha256": "e3ebad21b1865c37e46b93c9249d0eb58949498ad99773e9db415b48d8df925e"
+        },
+        {
+          "part": "hands",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Arms.gltf",
+          "gltfSha256": "437d71553d79dbf4583351718b5cb5c6d342f5e0682b287a7cd806630ed2b349",
+          "binSha256": "d630f5cd806c8edce8c48f807d64468ef4207d317baf238d942fe630afd4c023"
+        },
+        {
+          "part": "legs",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Legs.gltf",
+          "gltfSha256": "c415a01384d34b77a98ff4b0d01d42453dfe98bee259e58a328a803d36ac9df2",
+          "binSha256": "74691dd17e15f755436fafdc75da25ddc156c7c7811c43f08a4b9f55eba90666"
+        },
+        {
+          "part": "feet",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Feet_Boots.gltf",
+          "gltfSha256": "e71cd92792aeabca0dd1621556c54945dd97d154147790a5cb1afd75415a4e02",
+          "binSha256": "8079ffa4ac2c9a3522a6aa08386e6df92f2de900ece8102d12cdeb96e4476625"
+        },
+        {
+          "part": "shoulders",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Acc_Pauldron.gltf",
+          "gltfSha256": "967bd4e8d85821fbc7116269440b9a90904f6c7eeb0fc17b86349ee1fa3a7aa9",
+          "binSha256": "e8ccb52c8e2bc771ffa53d03dd6bda9e13680b91f3feec78e2d6451f8d3a20be"
+        }
+      ],
+      "license": "CC0-1.0",
+      "triangles": 23346,
+      "bytes": 1175236
+    },
+    {
+      "output": "female_ranger.glb",
+      "sources": [
+        {
+          "part": "head",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Head_Hood.gltf",
+          "gltfSha256": "3ac6867e32cba7793d9393d4844cc21f38c53e833d468d7d5adebfb42bba7d0e",
+          "binSha256": "ad02a4529f77562e248a2de6f5f69e3625ae18740c1abb975d957b28017959f3"
+        },
+        {
+          "part": "chest",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Body.gltf",
+          "gltfSha256": "7215f19c1c31fa8f19286357f93e6e043b0dd162d4418fdc73f530a88717db35",
+          "binSha256": "3c9ce3dfc1511ab2a44a1f5050dc0c3ffd67d8814fd8a87dcdf0c8150839f01b"
+        },
+        {
+          "part": "hands",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Arms.gltf",
+          "gltfSha256": "98a1b7a5d5d98b6de2f914f810cf75b359d7e11c62f33197948cf4c17c2c95eb",
+          "binSha256": "55592d6a2c47f120f76fd84a5caa6728fb8ec169c9b19d71f8132d32f8bedf12"
+        },
+        {
+          "part": "legs",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Legs.gltf",
+          "gltfSha256": "804932b0e0b49601a565aef57422bc7ca17e526656518e399ef5d72f7134db6c",
+          "binSha256": "aeab54821bec8c817b519af10129f5a8c5d71c10d9800c60922470fc00c5e81e"
+        },
+        {
+          "part": "feet",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Feet.gltf",
+          "gltfSha256": "11fef23ffa6099722f44f7411622f24db8728e9b7b5c028d5c40f980f5f97501",
+          "binSha256": "35c4350bed0931ad015cd959d9750de0d103d7575deb3ac4c257488daf294b54"
+        },
+        {
+          "part": "shoulders",
+          "file": "Modular Character Outfits - Fantasy[Standard]/Modular Character Outfits - Fantasy[Standard]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Acc_Pauldrons.gltf",
+          "gltfSha256": "9ebbd79c8cf2316f0edf1ab76c6613ff8f7c5842d9faf98825b9afc205f6ce1e",
+          "binSha256": "32213f8f5d44bc2a060c21e822db501e92ae3c9782d01df68bc670958c7a312c"
+        }
+      ],
+      "license": "CC0-1.0",
+      "triangles": 26966,
+      "bytes": 1412496
+    }
+  ]
+}

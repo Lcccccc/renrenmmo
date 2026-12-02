@@ -1,10 +1,10 @@
 # 第三方内容与许可证
 
-仓库根目录的 Apache License 2.0 适用于本项目原创代码、原创界面素材、合成声效实现，以及由原创生成脚本直接生成的装备模型。以下第三方内容继续适用各自的授权。
+仓库根目录的 Apache License 2.0 适用于本项目原创代码、原创界面素材和合成声效实现。以下第三方内容继续适用各自的授权。
 
 ## Quaternius 素材
 
-六种人物身体、32 种发型、17 段人物动画、精选自然模型、动物、怪物以及道具模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。自然模型包括树木、岩石、灌木、蘑菇和花草；动物与怪物包括狼、蛮牛、软泥、菇怪、幽魂、恶魔和巨龙；道具包括金币、药水、剑斧战镐、木盾、食物、钥匙、书卷、器皿、旅行用品、战技徽记和冒险者告示牌：
+六种人物身体、32 种发型、17 段人物动画、精选自然模型、动物、怪物、蒙皮服装以及全部三维道具和装备模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。自然模型包括树木、岩石、灌木、蘑菇和花草；动物与怪物包括狼、蛮牛、软泥、菇怪、幽魂、恶魔和巨龙；道具和装备包括金币、药水、剑斧锤盾、男女农夫与游侠服装、食物、钥匙、书卷、器皿、旅行用品、战技徽记和冒险者告示牌：
 
 - [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html)
 - [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
@@ -12,6 +12,8 @@
 - [Ultimate Animated Animal Pack](https://quaternius.com/packs/ultimateanimatedanimals.html)
 - [Ultimate Monsters](https://quaternius.com/packs/ultimatemonsters.html)
 - [Fantasy Props MegaKit](https://quaternius.com/packs/fantasypropsmegakit.html)
+- [LowPoly Medieval Weapons](https://quaternius.itch.io/lowpoly-medieval-weapons)
+- [Modular Character Outfits - Fantasy](https://quaternius.itch.io/modular-character-outfits-fantasy)
 
 本仓库包含经过压缩、拆分或格式转换的派生文件。CC0 允许复制、修改、分发和商业使用，使用者仍可直接依据 CC0 使用这些第三方素材。
 

@@ -11,6 +11,7 @@ import type {
 } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
+import { equipmentTint, isOutfitSkinMaterial, outfitTargetBoneName, wornModelRef } from './equipmentModels';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { SpeechBubble } from './speechBubble';
@@ -29,6 +30,12 @@ interface Outfit {
   model: CharacterModel;
   hair: CharacterModel | null;
   anchor: string;
+}
+
+interface WornSource {
+  model: CharacterModel;
+  part: string;
+  shoulders: boolean;
 }
 
 /** 创建一个角色的显示对象需要的信息。 */
@@ -185,6 +192,20 @@ export class CharacterAssets {
     return model && (bald || style) ? { model, hair: style, anchor } : null;
   }
 
+  cachedEquipment(item: ItemId, model: AvatarModel): WornSource | null {
+    const ref = wornModelRef(item, model);
+    if (!ref) return null;
+    const source = this.ready.get(ref.file);
+    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders } : null;
+  }
+
+  async loadEquipment(item: ItemId, model: AvatarModel): Promise<WornSource | null> {
+    const ref = wornModelRef(item, model);
+    if (!ref) return null;
+    const source = await this.loadFile(ref.file);
+    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders } : null;
+  }
+
   cachedCreature(kind: MonsterKind): CharacterModel | null {
     // 这里只能返回同种生态的缓存。否则软泥先加载完成时，随后进入视野的新生态会被永久装成软泥，
     // 也不会再触发自身模型的异步加载；真正加载失败后的降级由 loadCreature 统一处理。
@@ -288,6 +309,7 @@ export class EntityView {
   private punch: THREE.AnimationAction | null = null;
   /** 右手上挂武器的节点。没有模型、用胶囊体代替时没有。 */
   private weaponSocket: THREE.Object3D | null = null;
+  private hairAnchor: THREE.Object3D | null = null;
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
   private bindPose: THREE.Object3D | null = null;
@@ -495,7 +517,8 @@ export class EntityView {
     if (outfit && source) {
       const model = cloneSkinned(source.scene);
       model.scale.setScalar(look.size);
-      if (outfit.hair) model.getObjectByName(`Hair_${outfit.anchor}`)?.add(outfit.hair.scene.clone(true));
+      this.hairAnchor = model.getObjectByName(`Hair_${outfit.anchor}`) ?? null;
+      if (outfit.hair) this.hairAnchor?.add(outfit.hair.scene.clone(true));
       // 每个角色用自己的一份材质，这样换色和受击闪烁互不影响；贴图仍然是共用的。
       const copies = new Map<THREE.Material, THREE.MeshStandardMaterial>();
       model.traverse((child) => {
@@ -692,8 +715,7 @@ export class EntityView {
   get equipmentCount(): number { return Object.keys(this.equipment).length; }
 
   private attachItem(slot: EquipSlot): void {
-    for (const part of this.worn.get(slot) ?? []) part.removeFromParent();
-    this.worn.delete(slot);
+    this.removeWorn(slot);
     const item = this.equipment[slot];
     const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
     const bodyScale = bodyScales[`${this.appearance.model}-${this.appearance.body}`] ?? 1;
@@ -706,6 +728,22 @@ export class EntityView {
         this.reflections?.lightItem(this.weaponObject);
         this.weaponSocket?.add(this.weaponObject);
       }
+    }
+    if (item && ITEMS[item].material && slot !== 'mainHand' && slot !== 'offHand') {
+      const avatarModel = this.appearance.model;
+      const revision = this.loadRevision;
+      const cached = this.assets.cachedEquipment(item, avatarModel);
+      if (cached) this.attachSkinnedEquipment(slot, item, cached);
+      else void this.assets.loadEquipment(item, avatarModel).then(source => {
+        // 换体型或从简模恢复时会重建整个人物。旧请求即使晚到，也不能挂到新骨架上。
+        if (source && revision === this.loadRevision && this.appearance.model === avatarModel &&
+          !this.disposed && this.model && this.equipment[slot] === item) {
+          this.removeWorn(slot);
+          this.attachSkinnedEquipment(slot, item, source);
+        }
+      });
+      this.refreshBaseLayers();
+      return;
     }
     if (!item || !this.model || !this.bindPose) return;
     const asset = this.itemAssets[item];
@@ -743,6 +781,110 @@ export class EntityView {
       parts.push(mount);
     }
     this.worn.set(slot, parts);
+    this.refreshBaseLayers();
+  }
+
+  private attachSkinnedEquipment(slot: EquipSlot, item: ItemId, source: WornSource): void {
+    const target = this.model;
+    if (!target) return;
+    source.model.scene.updateMatrixWorld(true);
+    target.updateMatrixWorld(true);
+    const group = new THREE.Group();
+    group.name = `item_${item}`;
+    const tint = new THREE.Color().setRGB(...equipmentTint(item));
+    const wrappers = [source.model.scene.getObjectByName(source.part)];
+    if (source.shoulders) wrappers.push(source.model.scene.getObjectByName('Outfit_shoulders'));
+    for (const wrapper of wrappers) wrapper?.traverse(child => {
+      const original = child as THREE.SkinnedMesh;
+      if (!original.isSkinnedMesh) return;
+      const bones: THREE.Bone[] = [];
+      const sourceRoot = original.skeleton.bones[0]?.name ?? '';
+      for (const bone of original.skeleton.bones) {
+        const targetBone = target.getObjectByName(outfitTargetBoneName(bone.name, sourceRoot));
+        if (!(targetBone instanceof THREE.Bone)) return;
+        bones.push(targetBone);
+      }
+      const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
+      const materials = sourceMaterials.map(entry => {
+        const material = (entry as THREE.MeshStandardMaterial).clone();
+        const skin = isOutfitSkinMaterial(material.name);
+        if (skin) {
+          material.color.setHex(this.look.colors.Skin ?? 0xffffff);
+          material.roughness = Math.max(material.roughness, 0.5);
+          material.metalness = 0;
+        } else {
+          material.color.multiply(tint);
+          // 原 Ranger 贴图的 ORM 仍负责细节和遮蔽，但装备类别必须有清楚的整体表面差异。
+          // 板甲去掉逐像素金属遮罩后才会整体反射天光；布和皮革则明确保持非金属。
+          material.metalnessMap = null;
+          if (ITEMS[item].material === 'plate') {
+            material.roughness = 0.3;
+            material.metalness = 0.72;
+          } else if (ITEMS[item].material === 'leather') {
+            material.roughness = 0.58;
+            material.metalness = 0;
+          } else {
+            material.roughness = 0.82;
+            material.metalness = 0;
+          }
+        }
+        this.reflections?.light(material);
+        material.userData.entityEquipment = true;
+        this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
+        return material;
+      });
+      // 服装与人物的骨骼名字和顺序一致。沿用服装的逆绑定矩阵、换成当前人物的骨头，
+      // 常规服装会自然适配健壮和少年体型，同时完整复用人物动作。
+      const skeleton = new THREE.Skeleton(
+        bones,
+        original.skeleton.boneInverses.map(matrix => matrix.clone()),
+      );
+      const mesh = new THREE.SkinnedMesh(original.geometry, Array.isArray(original.material) ? materials : materials[0]!);
+      mesh.name = original.name;
+      original.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      mesh.bindMode = original.bindMode;
+      mesh.bind(skeleton, original.bindMatrix.clone());
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.boundingSphere = CULLING_SPHERE;
+      group.add(mesh);
+    });
+    if (!group.children.length) return;
+    target.add(group);
+    this.worn.set(slot, [group]);
+    this.refreshBaseLayers();
+  }
+
+  private removeWorn(slot: EquipSlot): void {
+    for (const part of this.worn.get(slot) ?? []) {
+      part.traverse(child => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const material of materials) {
+          const owned = material as THREE.MeshStandardMaterial;
+          if (!owned.userData.entityEquipment) continue;
+          const index = this.ownedMaterials.findIndex(entry => entry.material === owned);
+          if (index >= 0) this.ownedMaterials.splice(index, 1);
+          owned.dispose();
+        }
+      });
+      part.removeFromParent();
+    }
+    this.worn.delete(slot);
+    this.refreshBaseLayers();
+  }
+
+  private refreshBaseLayers(): void {
+    const hidden = {
+      Shirt: this.worn.has('chest'),
+      Pants: this.worn.has('legs'),
+      Boots: this.worn.has('feet'),
+    } as const;
+    for (const { material } of this.ownedMaterials) {
+      if (Object.hasOwn(hidden, material.name)) material.visible = !hidden[material.name as keyof typeof hidden];
+    }
+    if (this.hairAnchor) this.hairAnchor.visible = !this.worn.has('head');
   }
 
   /** 朝目标攻击一次，返回是否播出了需要等到接触帧的持械挥击。 */
@@ -898,6 +1040,7 @@ export class EntityView {
     this.punching = false;
     this.talkLeft = this.idleElapsed = 0;
     this.weaponSocket = this.weaponObject = null;
+    this.hairAnchor = null;
     for (const { material } of this.ownedMaterials) material.dispose();
     this.ownedMaterials.length = 0;
   }

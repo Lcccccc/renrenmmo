@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { ITEMS } from '@mmo/shared';
 import type { DropInfo, ItemId } from '@mmo/shared';
+import { equipmentTint, isOutfitSkinMaterial, itemModelRef } from './equipmentModels';
 import type { WeaponEdge } from './meleeEffects';
 import type { WorldReflections } from './daylight';
 
@@ -33,8 +35,8 @@ const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
   gold: { scale: 4, tint: [1.1, 1.1, 1.1], color: 0xffcf4a },
   potion: { scale: 3, tint: [1.15, 1.15, 1.15], color: 0xff5a5a },
   sword: { scale: 1.2, tint: [1.1, 1.1, 1.1], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
-  axe_1: { ...quaterniusLook(1.2, COMMON_GLOW, 0.96), held: { grip: -0.3, scale: 1.05 } },
-  hammer_1: { ...quaterniusLook(0.85, COMMON_GLOW, 0.92), held: { grip: -0.38, scale: 0.75 } },
+  axe_1: { ...quaterniusLook(1.2, COMMON_GLOW, 0.96), held: { grip: 0, scale: 1 } },
+  hammer_1: { ...quaterniusLook(1.05, COMMON_GLOW, 0.92), held: { grip: 0, scale: 1 } },
   shield_1: quaterniusLook(1.3, COMMON_GLOW, 0.12),
   greater_potion: quaterniusLook(3, FINE_GLOW),
   carrot: quaterniusLook(1, COMMON_GLOW, 0.36),
@@ -69,9 +71,12 @@ function itemLook(id: ItemId): ItemLook {
   const original = ITEM_LOOKS[id];
   if (original) return original;
   const def = ITEMS[id];
+  const held = def.weapon?.kind === 'blade' ? { grip: 0, scale: 1 } :
+    def.weapon?.kind === 'axe' ? { grip: 0, scale: 1 } :
+      def.weapon?.kind === 'hammer' ? { grip: 0, scale: 1 } : undefined;
   return { scale: def.weapon ? 1.2 : def.slot === 'chest' || def.slot === 'offHand' ? 1.6 : 2.8,
-    tint: [1, 1, 1], color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW }[def.quality],
-    tilt: def.weapon ? 0.94 : 0.16, held: def.weapon ? { grip: 0, scale: 0.94 } : undefined };
+    tint: equipmentTint(id), color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW }[def.quality],
+    tilt: def.weapon ? 0.94 : 0.16, held };
 }
 
 /** 一种物品的模型。所有同种的掉落物共用它的几何体和材质。 */
@@ -90,6 +95,34 @@ export type ItemAssets = Partial<Record<ItemId, ItemModel>>;
 
 const loader = new GLTFLoader();
 const loads = new WeakMap<ItemAssets, Map<ItemId, Promise<ItemModel | null>>>();
+const fileLoads = new Map<string, Promise<THREE.Object3D>>();
+
+function loadFile(file: string): Promise<THREE.Object3D> {
+  let pending = fileLoads.get(file);
+  if (!pending) {
+    pending = loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`).then(({ scene }) => scene).catch((err: unknown) => {
+      // 短暂断网不能把失败结果永久留在共享缓存里；下一次进入视野时应当重新请求。
+      fileLoads.delete(file);
+      throw err;
+    });
+    fileLoads.set(file, pending);
+  }
+  return pending;
+}
+
+function cloneModel(source: THREE.Object3D): THREE.Object3D {
+  let skinned = false;
+  source.traverse(child => { if ((child as THREE.SkinnedMesh).isSkinnedMesh) skinned = true; });
+  return skinned ? cloneSkinned(source) : source.clone(true);
+}
+
+async function itemSource(id: ItemId): Promise<THREE.Object3D> {
+  const ref = itemModelRef(id);
+  const scene = await loadFile(ref.file);
+  const selected = ref.part ? scene.getObjectByName(ref.part) : scene;
+  if (!selected) throw new Error(`${ref.file} 缺少 ${ref.part}`);
+  return cloneModel(selected);
+}
 
 /** 新装备第一次进入视野或试穿时才下载，同种物品共享一次请求。 */
 export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel | null> {
@@ -98,31 +131,52 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
   if (!pending) loads.set(assets, pending = new Map());
   const existing = pending.get(id);
   if (existing) return existing;
-  const loading = loader.loadAsync(`${import.meta.env.BASE_URL}models/item_${id}.glb`).then(({ scene: source }) => {
+  const loading = itemSource(id).then((source) => {
     const look = itemLook(id);
+    const def = ITEMS[id];
+    const materials = new Map<THREE.Material, THREE.Material>();
     source.traverse(child => {
       const mesh = child as THREE.Mesh;
-      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      if (!mesh.isMesh) return;
       mesh.castShadow = true;
-      (mesh.material as THREE.MeshStandardMaterial).color.setRGB(...look.tint);
+      const originals = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const copies = originals.map(original => {
+        let copy = materials.get(original);
+        if (!copy) {
+          copy = original.clone();
+          const standard = copy as THREE.MeshStandardMaterial;
+          if (standard.color && !isOutfitSkinMaterial(standard.name)) {
+            standard.color.multiply(new THREE.Color().setRGB(...look.tint));
+            if (def.material) {
+              standard.metalnessMap = null;
+              standard.metalness = def.material === 'plate' ? 0.72 : 0;
+              standard.roughness = def.material === 'plate' ? 0.3 : def.material === 'leather' ? 0.58 : 0.82;
+            }
+          }
+          materials.set(original, copy);
+        }
+        return copy;
+      });
+      mesh.material = Array.isArray(mesh.material) ? copies : copies[0]!;
     });
-    const placed = source.clone();
+    const placed = cloneModel(source);
     placed.scale.setScalar(look.scale);
     placed.rotation.z = look.tilt ?? 0;
+    placed.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(placed);
     const height = box.max.y - box.min.y;
     if (!(height > 0)) throw new Error('模型没有高度');
     placed.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
     const model: ItemModel = { object: new THREE.Group().add(placed), height, source };
     if (look.held) {
-      const held = source.clone();
+      const held = cloneModel(source);
       held.scale.setScalar(look.held.scale);
       held.position.y = -look.held.grip * look.held.scale;
       const object = new THREE.Group().add(held);
       held.updateMatrix();
       const ends = source.userData.cuttingEdge as [number[], number[]] | undefined;
       const reach = box.setFromObject(object).max.y;
-      // 原素材的青铜剑沿 Y 轴，原创武器则由模型给出真实的刃根和刃尖（斧刃在柄的侧面）。
+      // 直刃武器沿 Y 轴；斧头由生成脚本记录侧向刃口，拖尾才不会画到斧柄上。
       const edge = ends ? {
         inner: new THREE.Vector3().fromArray(ends[0]).applyMatrix4(held.matrix),
         tip: new THREE.Vector3().fromArray(ends[1]).applyMatrix4(held.matrix),

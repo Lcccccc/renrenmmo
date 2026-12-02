@@ -2,7 +2,6 @@
 //
 // 用法：
 //   node build-items.mjs <素材目录> [输出目录]
-//   node build-items.mjs --armory [输出目录]
 //
 // <素材目录> 可以直接指向解压后的素材包，也可以是包含下面文件夹的父目录：
 //   Fantasy Props MegaKit[Standard]/
@@ -10,8 +9,8 @@
 // 原始图集不会被复制进每个 GLB。脚本在顶点上烘焙底色，把金属度和粗糙度
 // 归入一张极小的表面调色板，然后量化几何体。
 
-import { buildArmory } from './armory.mjs';
 import { applyFinishPalette, finishes, finishU } from './finishes.mjs';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,23 +24,21 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceDir = process.argv[2];
 const outDir = process.argv[3] ?? path.join(here, '../../packages/client/public/models');
 if (!sourceDir) {
-  console.error('用法：node build-items.mjs <素材目录或 --armory> [输出目录]');
+  console.error('用法：node build-items.mjs <素材目录> [输出目录]');
   process.exit(1);
 }
 
 const directPack = path.join(sourceDir, 'Exports/glTF');
 const packDir = fs.existsSync(directPack) ? sourceDir : path.join(sourceDir, 'Fantasy Props MegaKit[Standard]');
 const modelDir = path.join(packDir, 'Exports/glTF');
+const licenseFile = path.join(packDir, 'License_Standard.txt');
 
 /** 文件名里的物品名要和 shared/items.ts 里的 ItemId 一致。 */
 const items = [
   { id: 'gold', source: 'Coin_Pile.gltf' },
   { id: 'potion', source: 'Potion_2.gltf' },
-  // 剑、斧和战镐同时会挂在右手：主要长度沿 Y 轴，柄尾在原点附近。
+  // 青铜剑保留为初始武器；其余武器由 build-weapons.mjs 从中世纪武器包生成。
   { id: 'sword', source: 'Sword_Bronze.gltf' },
-  { id: 'axe_1', source: 'Axe_Bronze.gltf', iconLean: -0.68 },
-  { id: 'hammer_1', source: 'Pickaxe_Bronze.gltf', iconLean: -0.68 },
-  { id: 'shield_1', source: 'Shield_Wooden.gltf' },
   { id: 'greater_potion', source: 'Potion_4.gltf' },
   { id: 'carrot', source: 'Carrot.gltf' },
   { id: 'iron_key', source: 'Key_Metal.gltf', iconLean: -0.5 },
@@ -79,6 +76,10 @@ const ICON_COLUMNS = 8;
 const io = new NodeIO().registerExtensions([KHRMeshQuantization]);
 const decodedImages = new Map();
 const finishNames = Object.keys(finishes);
+
+function sha256(file) {
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
 
 async function readSource(file) {
   const json = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -316,7 +317,20 @@ async function buildItem(spec) {
   const output = `item_${spec.id}.glb`;
   fs.writeFileSync(path.join(outDir, output), bytes);
   console.log(`${output}  ${(bytes.byteLength / 1024).toFixed(1)} KB，${triangles} 个三角形`);
-  return icon && { id: spec.id, input: icon };
+  const bufferUri = json.buffers?.[0]?.uri;
+  return {
+    icon: icon && { id: spec.id, input: icon },
+    asset: {
+      id: spec.id,
+      output,
+      source: path.relative(sourceDir, file),
+      gltfSha256: sha256(file),
+      bufferSha256: bufferUri ? sha256(path.join(dir, decodeURIComponent(bufferUri))) : null,
+      license: 'CC0-1.0',
+      triangles,
+      bytes: bytes.byteLength,
+    },
+  };
 }
 
 async function writeIconAtlas(icons) {
@@ -342,15 +356,28 @@ async function writeIconAtlas(icons) {
   console.log(`quaternius-items.webp  ${icons.length} 枚图标，${ICON_COLUMNS} 列 ${rows} 行`);
 }
 
-if (sourceDir === '--armory') {
-  await buildArmory(outDir);
-} else {
-  // 先生成原创装备，再让 Quaternius 模型覆盖其中的基础斧、战镐、木盾和强效药水。
-  await buildArmory(outDir);
-  const icons = [];
-  for (const spec of items) {
-    const icon = await buildItem(spec);
-    if (icon) icons.push(icon);
-  }
-  await writeIconAtlas(icons);
+const redirected = [
+  ...['cloth', 'leather', 'plate'].flatMap(material =>
+    [1, 2].flatMap(tier => ['head', 'chest', 'hands', 'legs', 'feet'].map(slot => `${material}_${slot}_${tier}`))),
+  'bandage',
+];
+// 这些物品现在映射到 Quaternius 的共享模型或模块化服装；只清理明确列出的旧生成文件。
+for (const id of redirected) {
+  const file = path.join(outDir, `item_${id}.glb`);
+  if (fs.existsSync(file)) fs.unlinkSync(file);
 }
+const icons = [];
+const assets = [];
+if (!fs.existsSync(licenseFile)) throw new Error(`缺少素材许可证：${licenseFile}`);
+for (const spec of items) {
+  const built = await buildItem(spec);
+  assets.push(built.asset);
+  if (built.icon) icons.push(built.icon);
+}
+await writeIconAtlas(icons);
+fs.writeFileSync(path.join(outDir, 'items-manifest.json'), JSON.stringify({
+  generatedBy: 'tools/models/build-items.mjs',
+  sourcePack: 'Fantasy Props MegaKit[Standard]',
+  license: { file: path.relative(sourceDir, licenseFile), sha256: sha256(licenseFile), id: 'CC0-1.0' },
+  assets,
+}, null, 2) + '\n');

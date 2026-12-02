@@ -1,0 +1,188 @@
+{
+  "generatedBy": "tools/models/build-weapons.mjs",
+  "sourcePack": "Medieval Weapons Pack by Quaternius",
+  "sourcePage": "https://quaternius.itch.io/lowpoly-medieval-weapons",
+  "license": "CC0-1.0",
+  "assets": [
+    {
+      "id": "blade_1",
+      "output": "item_blade_1.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Sword.obj",
+      "objSha256": "c5f220e6a9789cb9817f42244aba39d1cbc00c12ac0ccdaf76020a8e28099de1",
+      "mtlSha256": "85ce3fdeb7fa7986021ce67a1854d96028826aa6a02767f8484341b46ae74a7b",
+      "license": "CC0-1.0",
+      "triangles": 872,
+      "bytes": 50872
+    },
+    {
+      "id": "blade_2",
+      "output": "item_blade_2.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Sword_2.obj",
+      "objSha256": "d3e10256a3a5541e80bab94f61cb05588ae5318360989247201c1f6ae640f6e4",
+      "mtlSha256": "a0fcffc108e684693695def3546b2f6593921a47f4d04917e34c603e21318a3d",
+      "license": "CC0-1.0",
+      "triangles": 942,
+      "bytes": 54652
+    },
+    {
+      "id": "blade_3",
+      "output": "item_blade_3.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Sword_Big.obj",
+      "objSha256": "c9bb4c82e6e2c210e8ee94a253195909a927f4269ffb822f1b04a46460413523",
+      "mtlSha256": "2f50be137b21d52b1fdbbfa53cb9e0a1c91ad6ce65bec34779793bef458e4f64",
+      "license": "CC0-1.0",
+      "triangles": 830,
+      "bytes": 48588
+    },
+    {
+      "id": "blade_4",
+      "output": "item_blade_4.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Claymore.obj",
+      "objSha256": "5c9c86c87a9808c93b3c40d467f1b6026bc808b07c2dbca772c4613a5704fd4d",
+      "mtlSha256": "ef11e878ef847919f83cc04d51d0bceb706e257b6890a21c420a0c90fff818ad",
+      "license": "CC0-1.0",
+      "triangles": 1033,
+      "bytes": 59548
+    },
+    {
+      "id": "blade_5",
+      "output": "item_blade_5.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Sword_Golden.obj",
+      "objSha256": "bd8fb1b63c0ef0290cecbdf78a5b3a5c6b47cfcf6859a0daa5a12c2b47e1f477",
+      "mtlSha256": "90f24eeff4ec14c458dfa6b303dd6377e16c1e19c8a5c419f21b6703532f9e46",
+      "license": "CC0-1.0",
+      "triangles": 1006,
+      "bytes": 58084
+    },
+    {
+      "id": "axe_1",
+      "output": "item_axe_1.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Axe_Small.obj",
+      "objSha256": "abd21484db77cba402ede809be0f8da4d66a2a43a6a786d9da34ab5f7c11d270",
+      "mtlSha256": "fece08d5e3094c72f4c16e0fbd1d81dba70e0c9b3a48aa388c49489231975b4a",
+      "license": "CC0-1.0",
+      "triangles": 966,
+      "bytes": 55404
+    },
+    {
+      "id": "axe_2",
+      "output": "item_axe_2.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Axe.obj",
+      "objSha256": "30c85452b3a6dc70e6c1d60d6792dc2100bbb6bee47a7ae6153dfde6f71b57d1",
+      "mtlSha256": "aa32f5ac1fe1c751b5ec6af77fd8ef297e5c427c82148f8ede3357b5b32451a5",
+      "license": "CC0-1.0",
+      "triangles": 1130,
+      "bytes": 64272
+    },
+    {
+      "id": "axe_3",
+      "output": "item_axe_3.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Axe_Double.obj",
+      "objSha256": "1bc962c64c66a09f7b6f4f07324b40105c0fd1f1b307e1c8462863e058679a3f",
+      "mtlSha256": "b1f610d5c55c8305143d489ebcd4e5284b766800b0d0b15cd0a0efc210247898",
+      "license": "CC0-1.0",
+      "triangles": 1892,
+      "bytes": 105412
+    },
+    {
+      "id": "axe_4",
+      "output": "item_axe_4.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Axe_Double.obj",
+      "objSha256": "1bc962c64c66a09f7b6f4f07324b40105c0fd1f1b307e1c8462863e058679a3f",
+      "mtlSha256": "b1f610d5c55c8305143d489ebcd4e5284b766800b0d0b15cd0a0efc210247898",
+      "license": "CC0-1.0",
+      "triangles": 1892,
+      "bytes": 105412
+    },
+    {
+      "id": "axe_5",
+      "output": "item_axe_5.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Axe_Double.obj",
+      "objSha256": "1bc962c64c66a09f7b6f4f07324b40105c0fd1f1b307e1c8462863e058679a3f",
+      "mtlSha256": "b1f610d5c55c8305143d489ebcd4e5284b766800b0d0b15cd0a0efc210247898",
+      "license": "CC0-1.0",
+      "triangles": 1892,
+      "bytes": 105412
+    },
+    {
+      "id": "hammer_1",
+      "output": "item_hammer_1.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Hammer_Small.obj",
+      "objSha256": "712a18108823221851cad428eed84c6d2fab812605356527a092ac9369dc300a",
+      "mtlSha256": "abc14d2fe50249e12ae4bdb85e0766ec661f9754d49f1bc1ca672e481d3ccd20",
+      "license": "CC0-1.0",
+      "triangles": 1474,
+      "bytes": 82764
+    },
+    {
+      "id": "hammer_2",
+      "output": "item_hammer_2.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Hammer_Double.obj",
+      "objSha256": "da05c99fd4ee08a8a20388096adca8299995f22762a0d439eeae962cfe85d806",
+      "mtlSha256": "cc04072c61d2038213e83a4ef923c6bebf3c4c88df81b233a59f9e47b7124b76",
+      "license": "CC0-1.0",
+      "triangles": 1918,
+      "bytes": 106748
+    },
+    {
+      "id": "hammer_3",
+      "output": "item_hammer_3.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Hammer_Double.obj",
+      "objSha256": "da05c99fd4ee08a8a20388096adca8299995f22762a0d439eeae962cfe85d806",
+      "mtlSha256": "cc04072c61d2038213e83a4ef923c6bebf3c4c88df81b233a59f9e47b7124b76",
+      "license": "CC0-1.0",
+      "triangles": 1918,
+      "bytes": 106748
+    },
+    {
+      "id": "hammer_4",
+      "output": "item_hammer_4.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Hammer_Double.obj",
+      "objSha256": "da05c99fd4ee08a8a20388096adca8299995f22762a0d439eeae962cfe85d806",
+      "mtlSha256": "cc04072c61d2038213e83a4ef923c6bebf3c4c88df81b233a59f9e47b7124b76",
+      "license": "CC0-1.0",
+      "triangles": 1918,
+      "bytes": 106748
+    },
+    {
+      "id": "hammer_5",
+      "output": "item_hammer_5.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Hammer_Double.obj",
+      "objSha256": "da05c99fd4ee08a8a20388096adca8299995f22762a0d439eeae962cfe85d806",
+      "mtlSha256": "cc04072c61d2038213e83a4ef923c6bebf3c4c88df81b233a59f9e47b7124b76",
+      "license": "CC0-1.0",
+      "triangles": 1918,
+      "bytes": 106748
+    },
+    {
+      "id": "shield_1",
+      "output": "item_shield_1.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Shield_Round.obj",
+      "objSha256": "dfac2f9b2b160a99cb6cd24f68aabc82b957cb88e9a49e43b6dbd6366faf8472",
+      "mtlSha256": "fb80906ca24e17fca64e2d051839d4216bcb86a843661f04bc229eb91aedbf4e",
+      "license": "CC0-1.0",
+      "triangles": 1056,
+      "bytes": 60120
+    },
+    {
+      "id": "shield_2",
+      "output": "item_shield_2.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Shield_Heater_2.obj",
+      "objSha256": "5aadb5de55dcbbe89fe045780f12d585ee4b3965b91d5668c328bca12bb22a8c",
+      "mtlSha256": "251b2125d713bee8576d0a267382282041a5b3c19b4b7bda35c923f3882ef7e2",
+      "license": "CC0-1.0",
+      "triangles": 1292,
+      "bytes": 72860
+    },
+    {
+      "id": "shield_3",
+      "output": "item_shield_3.glb",
+      "source": "Medieval Weapons Pack by Quaternius/OBJ/Shield_Celtic_Golden.obj",
+      "objSha256": "8d1c7e9e93ef7feb2289fe26d217dd3a9a04ebb11b56d110ac2fc88c1a84c3d5",
+      "mtlSha256": "6c283188db76c2b4422151e1006b41f94d87a9ab0876b1acead4c73e9d9ec1cb",
+      "license": "CC0-1.0",
+      "triangles": 832,
+      "bytes": 60492
+    }
+  ]
+}

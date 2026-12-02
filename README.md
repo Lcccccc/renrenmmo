@@ -253,7 +253,7 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 
 登录背景采用美国国家美术馆公开的公有领域画作 [The Departure](https://www.nga.gov/artworks/166439-departure)（Thomas Cole，1837 年）。界面头像从下方的人物模型渲染。
 
-`packages/client/public/models/` 里的人物、怪物、部分道具和精选自然模型来自 [Quaternius](https://quaternius.com)。人物身体、`hair/` 下的发型和各类怪物按需下载；自然资源合并成树木、岩石、植被三个压缩包，并只在镜头附近显示。
+`packages/client/public/models/` 里的人物、怪物、装备、道具和精选自然模型来自 [Quaternius](https://quaternius.com)。人物身体、`hair/` 下的发型、穿戴部件和各类怪物按需下载；自然资源合并成树木、岩石、植被三个压缩包，并只在镜头附近显示。
 
 | 素材包 | 用到的内容 | 授权 |
 | --- | --- | --- |
@@ -262,17 +262,19 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 | [Stylized Nature MegaKit（Pro）](https://quaternius.itch.io/stylized-nature-megakit) | 15 种树、12 种岩石及 29 种灌木、蘑菇、花草 | CC0 1.0 |
 | [Ultimate Animated Animal Pack（Standard）](https://quaternius.com/packs/ultimateanimatedanimals.html) | 灰脊狼、荒原蛮牛及其骨骼动作 | CC0 1.0 |
 | [Ultimate Monsters](https://quaternius.com/packs/ultimatemonsters.html) | 软泥、菇怪、两种幽魂、恶魔、远古巨龙及其骨骼动作 | CC0 1.0 |
-| [Fantasy Props MegaKit（Standard）](https://quaternius.com/packs/fantasypropsmegakit.html) | 33 种物品（含战技徽记）和冒险者告示牌 | CC0 1.0 |
+| [Fantasy Props MegaKit（Standard）](https://quaternius.com/packs/fantasypropsmegakit.html) | 30 种物品（含初始青铜剑、战技徽记）和冒险者告示牌 | CC0 1.0 |
+| [LowPoly Medieval Weapons](https://quaternius.itch.io/lowpoly-medieval-weapons) | 13 种剑、斧、锤和盾的源造型，映射为 18 个装备等级 | CC0 1.0 |
+| [Modular Character Outfits - Fantasy（Standard）](https://quaternius.itch.io/modular-character-outfits-fantasy) | 男女农夫、游侠的兜帽、上衣、手套、裤装、靴子和肩甲 | CC0 1.0 |
 
-生成文件不手工编辑。人物使用 `tools/models/build.mjs`，自然资源使用 `build-nature.mjs`，怪物与告示牌使用 `build-creatures.mjs`，物品使用 `build-items.mjs`。例如从本机素材目录重建怪物资源：
+生成文件不手工编辑。人物使用 `tools/models/build.mjs`，自然资源使用 `build-nature.mjs`，怪物与告示牌使用 `build-creatures.mjs`，物品、武器和服装分别使用 `build-items.mjs`、`build-weapons.mjs` 和 `build-outfits.mjs`。例如从本机素材目录重建怪物资源：
 
 ```bash
 pnpm --dir tools/models build:creatures /root/workspace/material
 ```
 
-`packages/client/public/models/creatures-manifest.json` 记录每个怪物/告示牌的源文件、SHA-256、动作名、三角形数、体积与 CC0 标记，便于复现和审计。
+`packages/client/public/models/creatures-manifest.json`、`items-manifest.json`、`weapons-manifest.json` 和 `outfits/manifest.json` 记录源文件、SHA-256、三角形数、体积与 CC0 标记，便于复现和审计。
 
-授权以素材包内的 `License_Source.txt`、`License_Pro.txt`、`License_Standard.txt` 和 `License.txt` 为准；本次使用的文件均声明为 CC0 1.0 Universal。
+授权以素材包内的 `License_Source.txt`、`License_Pro.txt`、`License_Standard.txt`、`License.txt` 及官方素材页标注为准；本次使用的文件均声明为 CC0 1.0 Universal。
 
 人物的加工由 `tools/models/build.mjs` 完成，它做了这些事：
 
@@ -284,7 +286,9 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 
 怪物脚本直接读取动物包和怪物包里的真实骨骼模型，只保留游戏需要的待机、移动、攻击、受击、施法和死亡动作，再统一尺寸、去重并量化；不会用程序拼装替代怪物。委托台同样来自 Fantasy Props MegaKit，并把贴图缩小后转换成 WebP。
 
-33 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。其余 46 种装备及补给由同目录的 `armory.mjs` 原创生成。每种物品都有一个按需载入的 GLB；穿戴部件跟随角色骨骼，同一模型生成地面外观和行囊图标。地图与人物预览都使用天光反射，金属刃口、皮质握柄和布料各自有不同的光泽。
+30 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。武器脚本把官方 OBJ/MTL 转成保留原网格和材质分区的 GLB；剑、斧、锤和盾各等级都有 Quaternius 源模型，不再使用程序拼出的替代物。
+
+护甲来自免费版 Modular Character Outfits 的男女农夫和游侠套装。四个压缩包保留真实蒙皮和 Quaternius PBR 贴图，运行时把同名骨骼绑定到玩家当前体型；布甲、皮甲、板甲及其等级通过原模型部件、肩甲、材质色调和金属表面区分。免费版没有农夫帽，所以头部统一使用游侠兜帽。地面掉落、人物穿戴和背包图标都从这些真实素材生成，旧的程序化装备模型和图标集已移除。地图与人物预览继续使用天光反射，金属刃口、皮质握柄和布料各自有不同的光泽。
 
 自然资源由 `tools/models/build-nature.mjs` 精选、合并、量化，并把贴图缩放后转为 WebP。生成的三个 GLB 共设 8 MB 上限；客户端按 16 米区块切换近景精细模型与原有程序化远景，加载失败时也会自动使用原场景。
 
@@ -298,14 +302,17 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 #    ~/quaternius/Ultimate Animated Animal Pack[Standard]/
 #    ~/quaternius/Ultimate Monsters/
 #    ~/quaternius/Fantasy Props MegaKit[Standard]/
+#    ~/quaternius/Medieval Weapons Pack by Quaternius/
+#    ~/quaternius/Modular Character Outfits - Fantasy[Standard]/
 # 2. 生成模型（输出到 packages/client/public/models/）
 cd tools/models
 npm install --no-package-lock
 node build.mjs ~/quaternius --complete # 六种身体、32 种发型和 17 段动作
 node build-nature.mjs ~/quaternius  # 三个精细自然资源包
 node build-creatures.mjs ~/quaternius # 七种普通怪物、远古巨龙和告示牌
-node build-items.mjs ~/quaternius   # 物品，只需要 Fantasy Props MegaKit
-node build-items.mjs --armory       # 仅重新生成原创装备模型和图标
+node build-items.mjs ~/quaternius   # 道具，只需要 Fantasy Props MegaKit
+node build-weapons.mjs ~/quaternius # 18 件武器/盾牌及其图标
+node build-outfits.mjs ~/quaternius # 男女蒙皮服装、护甲图标和来源清单
 ```
 
 `tools/models` 不在 pnpm 工作区里，平时开发和部署都不需要安装它的依赖。
