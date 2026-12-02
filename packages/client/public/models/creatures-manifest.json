@@ -10,12 +10,13 @@
       "clips": [
         "Idle",
         "Move",
+        "Walk",
         "Attack",
         "Hit",
         "Death"
       ],
       "triangles": 1962,
-      "bytes": 1297316
+      "bytes": 1266364
     },
     {
       "id": "slime",
@@ -58,12 +59,13 @@
       "clips": [
         "Idle",
         "Move",
+        "Walk",
         "Attack",
         "Hit",
         "Death"
       ],
       "triangles": 2418,
-      "bytes": 1384920
+      "bytes": 1358160
     },
     {
       "id": "ghost",
@@ -106,12 +108,13 @@
       "clips": [
         "Idle",
         "Move",
+        "Walk",
         "Attack",
         "Hit",
         "Death"
       ],
       "triangles": 6712,
-      "bytes": 454328
+      "bytes": 463220
     },
     {
       "id": "ancientDragon",

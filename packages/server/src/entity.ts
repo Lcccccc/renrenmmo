@@ -78,11 +78,12 @@ export interface Player extends EntityBase {
 
 /**
  * 怪物的行为状态：
- * - idle：站在出生位置，等玩家靠近；
+ * - idle：停留并等待下次日常活动，同时索敌；
+ * - wander / patrol：在出生点附近闲逛或沿短路线巡逻；
  * - chase：追击并攻击 targetId 指向的玩家；
  * - return：放弃追击走回出生位置，途中不受伤害。
  */
-export type MonsterAiState = 'idle' | 'chase' | 'return';
+export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 
 export interface Monster extends EntityBase {
   readonly kind: 'monster';

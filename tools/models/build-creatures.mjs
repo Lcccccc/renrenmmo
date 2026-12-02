@@ -25,19 +25,19 @@ const props = path.join(sourceRoot, 'Fantasy Props MegaKit[Standard]/Exports/glT
 const io = new NodeIO().registerExtensions([KHRMeshQuantization, EXTTextureWebP]);
 const specs = [
   { id: 'wolf', file: path.join(animals, 'Wolf.gltf'), height: 1.2,
-    clips: { Idle: 'Idle', Move: 'Gallop', Attack: 'Attack', Hit: 'Idle_HitReact1', Death: 'Death' } },
+    clips: { Idle: 'Idle', Move: 'Gallop', Walk: 'Walk', Attack: 'Attack', Hit: 'Idle_HitReact1', Death: 'Death' } },
   { id: 'slime', file: path.join(monsters, 'Blob/glTF/GreenBlob.gltf'), height: 0.9,
     clips: { Idle: 'Idle', Move: 'Walk', Attack: 'Bite_Front', Hit: 'HitRecieve', Death: 'Death' } },
   { id: 'mushroom', file: path.join(monsters, 'Blob/glTF/Mushnub.gltf'), height: 1.1,
     clips: { Idle: 'Idle', Move: 'Walk', Attack: 'Bite_Front', Hit: 'HitRecieve', Death: 'Death' } },
   { id: 'bull', file: path.join(animals, 'Bull.gltf'), height: 1.5,
-    clips: { Idle: 'Idle', Move: 'Gallop', Attack: 'Attack_Headbutt', Hit: 'Idle_HitReact1', Death: 'Death' } },
+    clips: { Idle: 'Idle', Move: 'Gallop', Walk: 'Walk', Attack: 'Attack_Headbutt', Hit: 'Idle_HitReact1', Death: 'Death' } },
   { id: 'ghost', file: path.join(monsters, 'Flying/glTF/Ghost.gltf'), height: 1.4, hover: 0.18,
     clips: { Idle: 'Flying_Idle', Move: 'Fast_Flying', Attack: 'Punch', Hit: 'HitReact', Death: 'Death' } },
   { id: 'skullGhost', file: path.join(monsters, 'Flying/glTF/Ghost_Skull.gltf'), height: 1.6, hover: 0.2,
     clips: { Idle: 'Flying_Idle', Move: 'Fast_Flying', Attack: 'Headbutt', Hit: 'HitReact', Death: 'Death' } },
   { id: 'demon', file: path.join(monsters, 'Big/glTF/Demon.gltf'), height: 1.9,
-    clips: { Idle: 'Idle', Move: 'Run', Attack: 'Punch', Hit: 'HitReact', Death: 'Death' } },
+    clips: { Idle: 'Idle', Move: 'Run', Walk: 'Walk', Attack: 'Punch', Hit: 'HitReact', Death: 'Death' } },
   { id: 'ancientDragon', file: path.join(monsters, 'Flying/glTF/Dragon_Evolved.gltf'), height: 3.8, hover: 0.12,
     clips: { Idle: 'Flying_Idle', Move: 'Fast_Flying', Attack: 'Headbutt', Cast: 'Punch', Hit: 'HitReact', Death: 'Death' } },
 ];

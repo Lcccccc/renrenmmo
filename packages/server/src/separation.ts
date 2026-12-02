@@ -1,5 +1,6 @@
 import {
   MONSTER_SEPARATION_SPEED,
+  MONSTER_AMBIENT,
   TICK_RATE,
 } from '@mmo/shared';
 import type { Pathfinder, Point } from '@mmo/shared';
@@ -122,6 +123,7 @@ export class MonsterSeparation {
     const z = m.z + (pz / strength) * step;
     // 挪过去之后还要能直线走到下一个路径点，不然它接下来会蹭着墙走。
     if (!pathfinder.lineOfSight(m.x, m.z, x, z) || !pathfinder.lineOfSight(x, z, next.x, next.z)) return false;
+    if ((m.ai === 'wander' || m.ai === 'patrol') && m.monsterKind !== 'ancientDragon' && Math.hypot(x - m.homeX, z - m.homeZ) > MONSTER_AMBIENT[m.monsterKind].radius) return false;
     this.outX = x;
     this.outZ = z;
     return true;

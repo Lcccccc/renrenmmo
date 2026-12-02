@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
+  MONSTERS,
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
@@ -319,6 +320,10 @@ export class EntityView {
   private death: THREE.AnimationAction | null = null;
   private current: THREE.AnimationAction | null = null;
   private moving = false;
+  private walk: THREE.AnimationAction | null = null;
+  private walking = false;
+  private motionDistance = 0;
+  private motionRatio = 1;
   private dead = false;
   private punching = false;
   private flashLeft = 0;
@@ -471,6 +476,7 @@ export class EntityView {
     };
     this.idle = action('Idle');
     this.run = action('Move');
+    this.walk = action('Walk');
     this.punches = [action('Attack')].filter((entry) => entry !== null);
     this.hitActions = [action('Hit')].filter((entry) => entry !== null);
     this.death = action('Death');
@@ -616,6 +622,7 @@ export class EntityView {
 
   /** 直接放到某个位置，不改变朝向。 */
   place(x: number, z: number): void {
+    this.motionDistance = 0; this.motionRatio = 1; this.walking = false;
     this.root.position.set(x, 0, z);
   }
 
@@ -623,6 +630,7 @@ export class EntityView {
   setPose(x: number, z: number, moving: boolean): void {
     const dx = x - this.root.position.x;
     const dz = z - this.root.position.z;
+    if (this.monsterKind) this.motionDistance += Math.hypot(dx, dz);
     if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
     this.root.position.set(x, 0, z);
     if (moving === this.moving) return;
@@ -937,6 +945,15 @@ export class EntityView {
   }
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
+    if (this.monsterKind && this.monsterKind !== 'ancientDragon' && dt > 0) {
+      const ratio = Math.min(1.5, this.motionDistance / dt / MONSTERS[this.monsterKind].speed);
+      this.motionDistance = 0;
+      this.motionRatio += (ratio - this.motionRatio) * (1 - Math.exp(-10 * dt));
+      const walking = this.moving && (this.walking ? this.motionRatio < .85 : this.motionRatio < .75);
+      if (walking !== this.walking) { this.walking = walking; this.refreshAction(); }
+      const action = this.walking && this.walk ? this.walk : this.run;
+      action?.setEffectiveTimeScale(Math.max(.4, Math.min(1.4, this.motionRatio / (this.walking && this.walk ? .65 : 1))));
+    }
     this.effectAura.rotation.y += dt * 1.8;
     if (this.compact) {
       this.compactElapsed += dt;
@@ -1033,6 +1050,7 @@ export class EntityView {
     }
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
+    this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
     this.idleVariants = [];
     this.hitActions = [];
     this.punches = [];
@@ -1050,7 +1068,7 @@ export class EntityView {
     // 拿着武器刚打完的一小段时间里，站着时用戒备姿势代替普通的站立。
     const standing = this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
     const next = this.dead ? this.death : this.punching ? this.punch : this.transient ? this.transient :
-      this.moving ? this.run : this.talkLeft > 0 && this.talk ? this.talk : standing;
+      this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
       this.current.fadeOut(FADE_SECONDS);

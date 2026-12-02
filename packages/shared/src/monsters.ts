@@ -69,3 +69,18 @@ export interface BossStatus {
   alive: boolean;
   respawnAt?: number;
 }
+
+/** 日常活动使用独立配置，追击速度和战斗规则保持独立。 */
+export const MONSTER_AMBIENT: Record<RegularMonsterKind, { mode: 'wander' | 'patrol'; radius: number; speed: number; pause: readonly [number, number] }> = {
+  wolf: { mode: 'wander', radius: 6, speed: .65, pause: [2000, 5000] },
+  slime: { mode: 'wander', radius: 3, speed: .6, pause: [3000, 6000] },
+  mushroom: { mode: 'wander', radius: 3, speed: .6, pause: [4000, 7000] },
+  bull: { mode: 'wander', radius: 4, speed: .6, pause: [4000, 8000] },
+  ghost: { mode: 'wander', radius: 6, speed: .65, pause: [2000, 4000] },
+  skullGhost: { mode: 'patrol', radius: 6, speed: .65, pause: [1000, 3000] },
+  demon: { mode: 'patrol', radius: 5, speed: .6, pause: [2000, 4000] },
+};
+export const AMBIENT_PATH_BUDGET = 2;
+export const AMBIENT_PATH_EXPANSIONS = 500;
+export const AMBIENT_PATH_TIMEOUT = 15_000;
+export const AMBIENT_CANDIDATES = 6;

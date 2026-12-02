@@ -1,5 +1,6 @@
 import {
   ANCIENT_DRAGON,
+  MONSTER_AMBIENT, AMBIENT_PATH_BUDGET, AMBIENT_PATH_EXPANSIONS, AMBIENT_PATH_TIMEOUT, AMBIENT_CANDIDATES, mulberry32,
   ATTACK_RANGE,
   MAX_MONSTER_PATHFINDS_PER_TICK,
   MONSTER_CORPSE_MS,
@@ -11,7 +12,7 @@ import {
   TICK_MS,
   TICK_RATE,
 } from '@mmo/shared';
-import type { Pathfinder } from '@mmo/shared';
+import type { Pathfinder, Point } from '@mmo/shared';
 import type { Character, Monster, Player } from './entity';
 import { MonsterSeparation } from './separation';
 
@@ -43,7 +44,7 @@ export interface AiHost {
 }
 
 /**
- * 怪物的行为：发现玩家、追击、攻击、脱战回家、死亡和重生。
+ * 怪物的行为：闲逛、巡逻、发现玩家、追击、攻击、脱战回家、死亡和重生。
  * 全部是同步计算，每个 tick 由世界调用一次 update。
  */
 export class MonsterAi {
@@ -52,7 +53,65 @@ export class MonsterAi {
   private pathBudget = 0;
   private readonly separation = new MonsterSeparation();
 
-  constructor(private readonly host: AiHost) {}
+  private readonly ambient = new WeakMap<Monster, { random: () => number; next: number; started: number; points: Point[]; index: number }>();
+  private cursor = 0;
+  constructor(private readonly host: AiHost, private readonly seed = 0) {}
+
+  private activity(m: Monster, now: number) {
+    let state = this.ambient.get(m);
+    if (!state) {
+      const random = mulberry32(this.seed ^ Math.imul(m.id, 0x9e3779b9) ^ Math.imul(Math.floor(m.homeX * 100), 31) ^ Math.floor(m.homeZ * 100));
+      state = { random, next: now + 1000 + random() * 4000, started: now, points: [], index: 0 };
+      this.ambient.set(m, state);
+    }
+    return state;
+  }
+
+  private rest(m: Monster, now: number): void {
+    if (m.monsterKind === 'ancientDragon') return;
+    const state = this.activity(m, now), config = MONSTER_AMBIENT[m.monsterKind];
+    m.ai = 'idle'; m.path = null; m.moving = false;
+    state.next = now + config.pause[0] + state.random() * (config.pause[1] - config.pause[0]);
+  }
+
+  /** 战斗和回家处理完后，才使用剩余额度；轮转起点避免饿死队尾。 */
+  private updateAmbient(monsters: readonly Monster[], now: number): void {
+    let budget = Math.min(AMBIENT_PATH_BUDGET, this.pathBudget);
+    for (let offset = 0; offset < monsters.length; offset++) {
+      const i = (this.cursor + offset) % monsters.length, m = monsters[i];
+      if (m.dead || !m.inWorld || m.monsterKind === 'ancientDragon' || m.ai !== 'idle') continue;
+      if (this.host.playersNear(m).length === 0) continue;
+      const state = this.activity(m, now), config = MONSTER_AMBIENT[m.monsterKind];
+      if (now < state.next) continue;
+      if (budget <= 0) { this.cursor = i; return; }
+      let target: Point | undefined;
+      if (config.mode === 'patrol' && state.points.length >= 2 && !(state.points.length === 2 && state.index % 2 === 0)) target = state.points[state.index % state.points.length];
+      for (let attempt = 0; !target && attempt < AMBIENT_CANDIDATES; attempt++) {
+        const angle = state.random() * Math.PI * 2, radius = Math.sqrt(state.random()) * config.radius;
+        const candidate = { x: m.homeX + Math.cos(angle) * radius, z: m.homeZ + Math.sin(angle) * radius };
+        if (distance(m.x, m.z, candidate.x, candidate.z) >= 1 && this.host.pathfinder.lineOfSight(candidate.x, candidate.z, candidate.x, candidate.z)) target = candidate;
+      }
+      state.next = now + 2000 + state.random() * 2000;
+      if (!target) {
+        if (config.mode === 'patrol' && state.points.length === 2) { state.points.push(...state.points); state.index = 0; }
+        continue;
+      }
+      budget--; this.pathBudget--; this.pathfinds++;
+      const path = this.host.pathfinder.findPath(m.x, m.z, target.x, target.z, AMBIENT_PATH_EXPANSIONS);
+      if (!path || path.some(p => distance(p.x, p.z, m.homeX, m.homeZ) > config.radius)) {
+        if (config.mode === 'patrol' && state.points.length === 2) { state.points.push(...state.points); state.index = 0; }
+        continue;
+      }
+      if (config.mode === 'patrol' && state.points.length < 2) {
+        state.points = [target, { x: m.homeX, z: m.homeZ }]; state.index = 0;
+      }
+      else if (config.mode === 'patrol' && state.points.length === 2 && state.index % 2 === 0) {
+        state.points.push(target, { x: m.homeX, z: m.homeZ }); state.index = 2;
+      }
+      state.index++; state.started = now; m.ai = config.mode; setPath(m, path);
+    }
+    this.cursor = monsters.length ? (this.cursor + 1) % monsters.length : 0;
+  }
 
   update(monsters: readonly Monster[], now: number): void {
     this.pathBudget = MAX_MONSTER_PATHFINDS_PER_TICK;
@@ -70,27 +129,33 @@ export class MonsterAi {
       }
       if (m.ai === 'chase') this.fight(m, now);
       if (m.path) {
-        m.moving = stepMover(m, m.moveSpeed * DT);
+        const ambient = m.ai === 'wander' || m.ai === 'patrol';
+        const scale = ambient ? MONSTER_AMBIENT[m.monsterKind].speed : 1;
+        m.moving = stepMover(m, m.moveSpeed * scale * DT);
         this.host.moved(m);
         if (m.ai === 'chase' && this.host.inSafeZone(m.x, m.z)) this.startReturn(m);
       } else {
         m.moving = false;
       }
-      if (m.ai === 'return' && !m.path && distance(m.x, m.z, m.homeX, m.homeZ) < HOME_DISTANCE) this.arriveHome(m);
+      if ((m.ai === 'wander' || m.ai === 'patrol') && (!m.path || now - this.activity(m, now).started >= AMBIENT_PATH_TIMEOUT)) this.rest(m, now);
+      if (m.ai === 'return' && !m.path && distance(m.x, m.z, m.homeX, m.homeZ) < HOME_DISTANCE) this.arriveHome(m, now);
     }
     // 所有怪物都走完这一步之后，再把挤在一起的推开。
+    this.updateAmbient(monsters, now);
     this.separation.update(monsters, this.host);
   }
 
   /** 怪物被玩家打了：闲着的话就去追打它的人。 */
   onDamaged(m: Monster, attacker: Player): void {
-    if (m.dead || m.ai !== 'idle') return;
+    if (m.dead || (m.ai !== 'idle' && m.ai !== 'wander' && m.ai !== 'patrol')) return;
+    m.path = null; m.moving = false; m.nextPathAt = 0;
     m.ai = 'chase';
     m.targetId = attacker.id;
     m.nextThinkAt = 0;
   }
 
   onDeath(m: Monster, now: number): void {
+    this.ambient.delete(m);
     m.ai = 'idle';
     m.targetId = 0;
     m.path = null;
@@ -100,14 +165,15 @@ export class MonsterAi {
   }
 
   private think(m: Monster, now: number): void {
-    if (m.ai === 'idle') {
+    if (m.ai === 'idle' || m.ai === 'wander' || m.ai === 'patrol') {
       const target = this.findTarget(m);
       if (!target) return;
       m.ai = 'chase';
+      m.path = null; m.moving = false; m.nextPathAt = 0;
       m.targetId = target.id;
     }
     if (m.ai === 'chase') this.thinkChase(m, now);
-    else if (!m.path) this.pathHome(m);
+    else if (m.ai === 'return' && !m.path) this.pathHome(m);
   }
 
   private findTarget(m: Monster): Player | null {
@@ -206,7 +272,8 @@ export class MonsterAi {
     this.host.show(m);
   }
 
-  private arriveHome(m: Monster): void {
+  private arriveHome(m: Monster, now: number): void {
+    this.rest(m, now);
     m.ai = 'idle';
     m.hp = m.maxHp;
     m.moving = false;

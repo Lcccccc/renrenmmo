@@ -267,7 +267,7 @@ export class World {
         if (m.monsterKind === 'ancientDragon') this.broadcastAll({ t: 'bossStatus', status: { alive: true } });
       },
     };
-    this.ai = new MonsterAi(host);
+    this.ai = new MonsterAi(host, map.seed);
   }
 
   get playerCount(): number {
