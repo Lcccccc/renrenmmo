@@ -1,0 +1,407 @@
+import {
+  combatStats,
+  ITEMS,
+  levelDamage,
+  QUALITY_NAMES,
+  SLOT_NAMES,
+} from '@mmo/shared';
+import type { Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
+import { itemIcon, uiText } from './ui';
+
+const HOVER_DELAY_MS = 120;
+const POINTER_OFFSET = 16;
+const EDGE_GAP = 8;
+const TOOLTIP_ID = 'item-tooltip';
+
+export type ItemTooltipTone = 'good' | 'bad' | 'muted';
+
+export interface ItemTooltipStat {
+  label: string;
+  value: string;
+}
+
+export interface ItemTooltipComparison {
+  label: string;
+  before: string;
+  after: string;
+  delta: string;
+  tone: Exclude<ItemTooltipTone, 'muted'>;
+}
+
+export interface ItemTooltipModel {
+  item: ItemId;
+  name: string;
+  quality: Quality;
+  meta: string;
+  count?: string;
+  stackSize?: string;
+  status?: string;
+  stats: ItemTooltipStat[];
+  description?: string;
+  comparisons: ItemTooltipComparison[];
+  buyPrice?: string;
+  sellPrice?: string;
+}
+
+export interface ItemTooltipRequest {
+  item: ItemId;
+  count?: number;
+  /** 只有人物纸娃娃和动作栏当前武器才是真正穿在身上的这一件。 */
+  equipped?: boolean;
+}
+
+/** 装备槽显示试穿候选时，浮层必须跟随画面里的物品，而不是仍读取实际装备。 */
+export function equipmentSlotTooltipRequest(
+  slot: EquipSlot,
+  equipment: Equipment,
+  candidate?: ItemId,
+): ItemTooltipRequest | null {
+  const preview = candidate && ITEMS[candidate].slot === slot ? candidate : equipment[slot];
+  return preview ? { item: preview, equipped: equipment[slot] === preview } : null;
+}
+
+type TooltipOwner = object | string | number;
+type Placement =
+  | { kind: 'pointer'; x: number; y: number }
+  | { kind: 'element'; element: HTMLElement };
+
+interface TooltipState {
+  owner: TooltipOwner;
+  request: ItemTooltipRequest;
+  placement: Placement;
+}
+
+function number(value: number, digits = 1): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(digits).replace(/\.0$/, '');
+}
+
+function signed(value: number, suffix = '', digits = 1): string {
+  const rounded = Number(value.toFixed(digits));
+  return `${rounded > 0 ? '+' : ''}${number(rounded, digits)}${suffix}`;
+}
+
+function reduction(armor: number): number {
+  return (100 * armor) / (100 + armor);
+}
+
+function category(item: ItemId): string {
+  const def = ITEMS[item];
+  if (item === 'gold') return '货币';
+  if (def.slot) return SLOT_NAMES[def.slot];
+  return def.usable ? '补给' : '战利品';
+}
+
+/** 只生成可测试的数据，DOM 提示框和背包详情共用相同的权威物品定义。 */
+export function buildItemTooltip(
+  request: ItemTooltipRequest,
+  equipment: Equipment = {},
+  level = 1,
+): ItemTooltipModel {
+  const { item } = request;
+  const def = ITEMS[item];
+  const stats: ItemTooltipStat[] = [];
+  if (def.weapon) {
+    stats.push({ label: '攻击力', value: `+${def.weapon.damage}` });
+    stats.push({ label: '攻击间隔', value: `${number(def.weapon.interval / 1000)} 秒` });
+  }
+  if (def.armor) stats.push({ label: '护甲', value: `+${def.armor}` });
+  if (def.regen) stats.push({ label: '脱战回复', value: `+${number(def.regen)}/秒` });
+  if (def.heal) {
+    stats.push({
+      label: '使用效果',
+      value: `${item === 'bandage' ? '脱战站定后' : ''}恢复 ${def.heal} 点生命`,
+    });
+  }
+
+  let status: string | undefined;
+  const comparisons: ItemTooltipComparison[] = [];
+  if (def.slot) {
+    const same = equipment[def.slot] === item;
+    if (request.equipped) status = '当前已装备';
+    else if (same) status = '已装备同款';
+    else {
+      const before = combatStats(equipment);
+      const after = combatStats({ ...equipment, [def.slot]: item });
+      const values = [
+        {
+          label: '攻击力', before: levelDamage(before.damage, level), after: levelDamage(after.damage, level),
+          format: (value: number) => number(value), suffix: '', lowerIsBetter: false,
+        },
+        {
+          label: '攻击间隔', before: before.interval / 1000, after: after.interval / 1000,
+          format: (value: number) => `${number(value)}秒`, suffix: '秒', lowerIsBetter: true,
+        },
+        {
+          label: '减伤', before: reduction(before.armor), after: reduction(after.armor),
+          format: (value: number) => `${number(value)}%`, suffix: '%', lowerIsBetter: false,
+        },
+        {
+          label: '脱战回复', before: before.regen, after: after.regen,
+          format: (value: number) => `${number(value)}/秒`, suffix: '/秒', lowerIsBetter: false,
+        },
+      ];
+      for (const value of values) {
+        const delta = value.after - value.before;
+        if (Math.abs(delta) < 0.001) continue;
+        const better = value.lowerIsBetter ? delta < 0 : delta > 0;
+        comparisons.push({
+          label: value.label,
+          before: value.format(value.before),
+          after: value.format(value.after),
+          delta: signed(delta, value.suffix),
+          tone: better ? 'good' : 'bad',
+        });
+      }
+      if (!comparisons.length) status = '战斗属性无变化';
+    }
+  }
+
+  return {
+    item,
+    name: def.name,
+    quality: def.quality,
+    meta: `${QUALITY_NAMES[def.quality]} · ${def.tier} 阶 · ${category(item)}`,
+    ...(request.count === undefined ? {} : { count: request.count.toLocaleString('zh-CN') }),
+    ...(def.stackSize <= 1 ? {} : { stackSize: String(def.stackSize) }),
+    ...(status ? { status } : {}),
+    stats,
+    ...(def.description ? { description: def.description } : {}),
+    comparisons,
+    ...(def.buyPrice === undefined ? {} : { buyPrice: `${def.buyPrice.toLocaleString('zh-CN')} 金币` }),
+    ...(def.sellPrice === undefined ? {} : { sellPrice: `${def.sellPrice.toLocaleString('zh-CN')} 金币` }),
+  };
+}
+
+function naturallyFocusable(element: HTMLElement): boolean {
+  return element.matches('button, a[href], input, select, textarea, summary, [tabindex]');
+}
+
+/** 全游戏共用一个提示框，避免面板与场景各自留下互相遮挡的浮层。 */
+export class ItemTooltip {
+  readonly element = document.createElement('aside');
+  private equipment: Equipment = {};
+  private level = 1;
+  private active?: TooltipState;
+  private pending?: TooltipState;
+  private timer?: number;
+  private describedElement?: HTMLElement;
+  private readonly boundRequests = new WeakMap<HTMLElement, () => ItemTooltipRequest | null>();
+
+  constructor() {
+    this.element.id = TOOLTIP_ID;
+    this.element.className = 'item-tooltip';
+    this.element.setAttribute('role', 'tooltip');
+    this.element.hidden = true;
+    document.body.append(this.element);
+    window.addEventListener('resize', this.hideAll);
+    window.addEventListener('scroll', this.hideAll, true);
+    document.addEventListener('keydown', this.onKeyDown, true);
+  }
+
+  setEquipment(equipment: Equipment): void {
+    this.equipment = { ...equipment };
+    this.refresh();
+  }
+
+  setLevel(level: number): void {
+    this.level = level;
+    this.refresh();
+  }
+
+  /** 给 DOM 物品入口接入鼠标悬停与键盘焦点；触摸产生的焦点不会弹提示。 */
+  bind(element: HTMLElement, request: () => ItemTooltipRequest | null, focusable = true): void {
+    this.boundRequests.set(element, request);
+    if (focusable && !naturallyFocusable(element)) element.tabIndex = 0;
+    element.addEventListener('pointerenter', event => {
+      if (!this.finePointer(event)) return;
+      const value = request();
+      if (value) this.hover(element, value, event.clientX, event.clientY);
+    });
+    element.addEventListener('pointermove', event => {
+      if (!this.finePointer(event)) return;
+      const value = request();
+      if (value) this.hover(element, value, event.clientX, event.clientY);
+    });
+    element.addEventListener('pointerleave', () => this.hide(element));
+    element.addEventListener('pointerdown', () => this.hide(element));
+    element.addEventListener('contextmenu', () => this.hide(element));
+    element.addEventListener('dragstart', () => this.hide(element));
+    element.addEventListener('focus', () => {
+      // 鼠标和触摸点击也会聚焦按钮，只有键盘焦点环出现时才补一份焦点提示。
+      queueMicrotask(() => {
+        if (!element.matches(':focus-visible')) return;
+        const value = request();
+        if (value) this.show({ owner: element, request: value, placement: { kind: 'element', element } });
+      });
+    });
+    element.addEventListener('blur', () => this.hide(element));
+  }
+
+  hover(owner: TooltipOwner, request: ItemTooltipRequest, x: number, y: number): void {
+    const placement: Placement = { kind: 'pointer', x, y };
+    if (this.active?.owner === owner) {
+      const changed = this.active.request.item !== request.item ||
+        this.active.request.count !== request.count || this.active.request.equipped !== request.equipped;
+      this.active = { owner, request, placement };
+      if (changed) this.render(buildItemTooltip(request, this.equipment, this.level));
+      this.position(placement);
+      return;
+    }
+    if (this.pending?.owner === owner) {
+      this.pending = { owner, request, placement };
+      return;
+    }
+    this.hide();
+    this.pending = { owner, request, placement };
+    this.timer = window.setTimeout(() => {
+      const pending = this.pending;
+      this.pending = undefined;
+      this.timer = undefined;
+      if (pending) this.show(pending);
+    }, HOVER_DELAY_MS);
+  }
+
+  hide(owner?: TooltipOwner): void {
+    if (owner !== undefined && this.pending?.owner !== owner && this.active?.owner !== owner) return;
+    if (this.timer !== undefined) window.clearTimeout(this.timer);
+    this.timer = undefined;
+    this.pending = undefined;
+    this.active = undefined;
+    this.element.hidden = true;
+    this.removeDescription();
+  }
+
+  readonly hideAll = (): void => this.hide();
+
+  private finePointer(event: PointerEvent): boolean {
+    return event.buttons === 0 && (event.pointerType === 'mouse' || event.pointerType === 'pen');
+  }
+
+  private show(state: TooltipState): void {
+    this.hide();
+    this.active = state;
+    this.render(buildItemTooltip(state.request, this.equipment, this.level));
+    if (state.owner instanceof HTMLElement) this.addDescription(state.owner);
+    this.element.style.visibility = 'hidden';
+    this.element.hidden = false;
+    this.position(state.placement);
+    this.element.style.visibility = '';
+  }
+
+  private refresh(): void {
+    if (!this.active) return;
+    if (this.active.owner instanceof HTMLElement) {
+      const request = this.boundRequests.get(this.active.owner)?.();
+      if (!request) {
+        this.hide();
+        return;
+      }
+      this.active = { ...this.active, request };
+    }
+    this.render(buildItemTooltip(this.active.request, this.equipment, this.level));
+    this.position(this.active.placement);
+  }
+
+  private render(model: ItemTooltipModel): void {
+    this.element.dataset.quality = model.quality;
+    const header = document.createElement('header');
+    const heading = document.createElement('div');
+    heading.className = 'item-tooltip-heading';
+    heading.append(uiText('item-tooltip-name', model.name), uiText('item-tooltip-meta', model.meta));
+    header.append(itemIcon(model.item), heading);
+
+    const facts = document.createElement('dl');
+    facts.className = 'item-tooltip-facts';
+    const fact = (label: string, value: string, tone?: ItemTooltipTone) => {
+      const row = document.createElement('div');
+      if (tone) row.dataset.tone = tone;
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const description = document.createElement('dd');
+      description.textContent = value;
+      row.append(term, description);
+      facts.append(row);
+    };
+    if (model.count !== undefined) fact('数量', model.count);
+    if (model.stackSize !== undefined) fact('堆叠上限', model.stackSize);
+    for (const stat of model.stats) fact(stat.label, stat.value);
+    if (model.status) fact('装备状态', model.status, 'muted');
+
+    const content: Node[] = [header];
+    if (facts.childElementCount) content.push(facts);
+    if (model.description) content.push(uiText('item-tooltip-description', model.description));
+    if (model.comparisons.length) {
+      const section = document.createElement('section');
+      section.className = 'item-tooltip-comparison';
+      const title = document.createElement('h4');
+      title.textContent = '装备后变化';
+      section.append(title);
+      for (const comparison of model.comparisons) {
+        const row = document.createElement('div');
+        row.dataset.tone = comparison.tone;
+        row.append(
+          uiText('item-tooltip-compare-label', comparison.label),
+          uiText('item-tooltip-compare-values', `${comparison.before} → ${comparison.after}`),
+          uiText('item-tooltip-compare-delta', comparison.delta),
+        );
+        section.append(row);
+      }
+      content.push(section);
+    }
+    if (model.buyPrice || model.sellPrice) {
+      const prices = document.createElement('footer');
+      prices.className = 'item-tooltip-prices';
+      if (model.buyPrice) prices.append(uiText('item-tooltip-price', `商店买价 ${model.buyPrice}`));
+      if (model.sellPrice) prices.append(uiText('item-tooltip-price', `商店售价 ${model.sellPrice}`));
+      content.push(prices);
+    }
+    this.element.replaceChildren(...content);
+  }
+
+  private position(placement: Placement): void {
+    if (this.element.hidden) return;
+    const bounds = this.element.getBoundingClientRect();
+    let left: number;
+    let top: number;
+    if (placement.kind === 'pointer') {
+      left = placement.x + POINTER_OFFSET;
+      top = placement.y + POINTER_OFFSET;
+      if (left + bounds.width > window.innerWidth - EDGE_GAP) left = placement.x - bounds.width - POINTER_OFFSET;
+      if (top + bounds.height > window.innerHeight - EDGE_GAP) top = placement.y - bounds.height - POINTER_OFFSET;
+    } else {
+      const anchor = placement.element.getBoundingClientRect();
+      left = anchor.right + EDGE_GAP;
+      top = anchor.top;
+      if (left + bounds.width > window.innerWidth - EDGE_GAP) left = anchor.left - bounds.width - EDGE_GAP;
+      if (top + bounds.height > window.innerHeight - EDGE_GAP) top = anchor.bottom - bounds.height;
+    }
+    const maxLeft = Math.max(EDGE_GAP, window.innerWidth - bounds.width - EDGE_GAP);
+    const maxTop = Math.max(EDGE_GAP, window.innerHeight - bounds.height - EDGE_GAP);
+    this.element.style.left = `${Math.max(EDGE_GAP, Math.min(left, maxLeft))}px`;
+    this.element.style.top = `${Math.max(EDGE_GAP, Math.min(top, maxTop))}px`;
+  }
+
+  private addDescription(element: HTMLElement): void {
+    this.removeDescription();
+    const ids = new Set((element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean));
+    ids.add(TOOLTIP_ID);
+    element.setAttribute('aria-describedby', [...ids].join(' '));
+    this.describedElement = element;
+  }
+
+  private removeDescription(): void {
+    const element = this.describedElement;
+    this.describedElement = undefined;
+    if (!element) return;
+    const ids = (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(id => id && id !== TOOLTIP_ID);
+    if (ids.length) element.setAttribute('aria-describedby', ids.join(' '));
+    else element.removeAttribute('aria-describedby');
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || !this.active) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.hide();
+  };
+}

@@ -15,6 +15,15 @@ interface RightClick {
   at: number;
 }
 
+export interface HoverPoint {
+  /** 相对画布左上角的坐标，用于场景命中。 */
+  px: number;
+  py: number;
+  /** 视口坐标，用于放置 fixed 提示框。 */
+  clientX: number;
+  clientY: number;
+}
+
 /**
  * 鼠标和触摸输入。按下时先问一下有没有点中怪物（onPick），
  * 没点中才把点击位置换算成地面上的坐标，当作移动处理。两根手指捏合是调镜头远近（onZoom）。
@@ -37,11 +46,14 @@ export class Input {
   private pressed = false;
   private lastFireAt = 0;
   private active = true;
+  private hoverPending?: HoverPoint;
+  private hoverActive = false;
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
    * @param onPick 按下时调用，参数是相对画布左上角的像素坐标。返回 true 表示点中了目标，这次按下不再当作移动。
    * @param onZoom 双指捏合时调用，参数是镜头距离要乘的倍数。角色死亡时也照常调用。
+   * @param onHover 鼠标无按键移动时按游戏帧合并调用；离开、按键或旋转时传 null。
    */
   constructor(
     private readonly dom: HTMLElement,
@@ -51,6 +63,7 @@ export class Input {
     onZoom: (factor: number) => void = () => {},
     onRotate: (yawDegrees: number, pitchDegrees: number) => void = () => {},
     private readonly onResetAngles: () => void = () => {},
+    private readonly onHover: (point: HoverPoint | null) => void = () => {},
   ) {
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
@@ -83,6 +96,7 @@ export class Input {
     dom.ownerDocument.addEventListener('pointerlockchange', this.onPointerLockChange);
     const startRotation = async (ev: PointerEvent) => {
       ev.preventDefault();
+      this.clearHover();
       const captured = capturePointer(ev.pointerId);
       const x = ev.clientX, y = ev.clientY;
       const click = ev.buttons === 2 && touchSource === 'idle' ? { x, y, at: ev.timeStamp, dx: 0, dy: 0 } : null;
@@ -98,6 +112,7 @@ export class Input {
       }
     };
     dom.addEventListener('pointerdown', (ev) => {
+      this.clearHover();
       if (ev.pointerType === 'mouse' && ev.button === 2) {
         void startRotation(ev);
         return;
@@ -151,6 +166,15 @@ export class Input {
         if (ev.button === 2 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev);
         return;
       }
+      if (this.active && ev.buttons === 0 && (ev.pointerType === 'mouse' || ev.pointerType === 'pen')) {
+        const rect = dom.getBoundingClientRect();
+        this.hoverPending = {
+          px: ev.clientX - rect.left,
+          py: ev.clientY - rect.top,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+        };
+      }
       if (!this.gestures.has(ev.pointerId)) return;
       const rect = dom.getBoundingClientRect();
       this.gestures.move(ev.pointerId, ev.clientX - rect.left, ev.clientY - rect.top);
@@ -170,6 +194,8 @@ export class Input {
       // 指针锁定会接管事件，即使原来的捕获被释放，右键拖动仍在继续。
       if (this.rotation?.id !== ev.pointerId || dom.ownerDocument.pointerLockElement !== dom) cancel(ev);
     });
+    dom.addEventListener('pointerleave', () => this.clearHover());
+    dom.addEventListener('wheel', () => this.clearHover());
     for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) {
       dom.addEventListener(type, (ev) => {
         // 阻止抬指后补发的兼容点击落到刚打开的商店商品上。
@@ -190,7 +216,10 @@ export class Input {
         if (ev.targetTouches.length === 0) touchSource = 'idle';
       }, { passive: type !== 'touchend' });
     }
-    dom.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    dom.addEventListener('contextmenu', (ev) => {
+      this.clearHover();
+      ev.preventDefault();
+    });
   }
 
   private readonly onPointerLockChange = (): void => {
@@ -221,6 +250,7 @@ export class Input {
 
   readonly cancelRotation = (): void => {
     this.lastRightClick = null;
+    this.clearHover();
     if (!this.rotation) return;
     const { id } = this.rotation;
     this.rotation = null;
@@ -241,11 +271,20 @@ export class Input {
 
   set enabled(value: boolean) {
     this.active = value;
-    if (!value) this.pressed = false;
+    if (!value) {
+      this.pressed = false;
+      this.clearHover();
+    }
   }
 
   /** 每帧调用。按住时持续朝指针位置移动。 */
   update(now: number): void {
+    const hover = this.hoverPending;
+    if (hover) {
+      this.hoverPending = undefined;
+      this.hoverActive = true;
+      this.onHover(hover);
+    }
     this.gestures.update(now);
     if (this.pressed && now - this.lastFireAt >= HOLD_REPEAT_MS) this.fire(now);
   }
@@ -261,6 +300,13 @@ export class Input {
     this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(this.ndc, this.camera);
     if (this.raycaster.ray.intersectPlane(this.ground, this.hit)) this.onMove(this.hit.x, this.hit.z);
+  }
+
+  private clearHover(): void {
+    this.hoverPending = undefined;
+    if (!this.hoverActive) return;
+    this.hoverActive = false;
+    this.onHover(null);
   }
 }
 

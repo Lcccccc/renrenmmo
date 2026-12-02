@@ -289,6 +289,8 @@ export class DropView {
   readonly root = new THREE.Group();
   readonly x: number;
   readonly z: number;
+  readonly item: ItemId;
+  readonly count: number;
   /** 物品顶端离地的高度，点选时用它确定范围。 */
   height: number;
   private readonly body = new THREE.Group();
@@ -302,6 +304,8 @@ export class DropView {
   constructor(info: DropInfo, assets: ItemAssets, reflections: WorldReflections) {
     this.x = info.x;
     this.z = info.z;
+    this.item = info.item;
+    this.count = info.count;
     this.publicAt = info.publicAt;
     this.text = labelText(info.item, info.count);
     // 按 id 错开，同时掉下来的几样东西不会整齐划一地浮动。

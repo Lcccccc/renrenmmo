@@ -15,6 +15,8 @@ import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { equipmentContextActions, itemContextActions } from './bagActions';
 import type { BagAction } from './bagActions';
+import { equipmentSlotTooltipRequest } from './itemTooltip';
+import type { ItemTooltip } from './itemTooltip';
 import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给', loot: '战利品' } as const;
@@ -74,7 +76,7 @@ export class BagPanel {
   private draggingFrom?: number;
   private contextMenu?: { element: HTMLElement; source: HTMLElement };
 
-  constructor() {
+  constructor(private readonly tooltip: ItemTooltip) {
     this.element.id = 'bag-panel';
     this.element.hidden = true;
     this.element.setAttribute('role', 'dialog');
@@ -85,8 +87,9 @@ export class BagPanel {
     title.id = 'bag-title';
     title.append(uiIcon('crest'), uiText('panel-title-text', '角色装备'));
     const coins = block('armory-wallet');
-    coins.title = '随身金币';
+    coins.setAttribute('aria-label', '随身金币');
     coins.append(itemIcon('gold'), this.wallet);
+    this.tooltip.bind(coins, () => ({ item: 'gold', count: this.bag.gold }));
     const close = button('panel-close', '', () => this.onClose?.());
     close.ariaLabel = '关上背包';
     close.append(uiIcon('close'));
@@ -112,6 +115,7 @@ export class BagPanel {
       const socket = button('gear-socket', '', () => this.selectSlot(slot));
       socket.dataset.slot = slot;
       socket.addEventListener('contextmenu', ev => this.openEquipmentMenu(ev, slot, socket));
+      this.tooltip.bind(socket, () => equipmentSlotTooltipRequest(slot, this.gear, this.choice?.item));
       this.sockets.set(slot, socket);
       stage.append(socket);
     }
@@ -173,6 +177,7 @@ export class BagPanel {
     this.render();
   }
   hide(): void {
+    this.tooltip.hide();
     this.closeContextMenu();
     this.element.hidden = true;
     this.choice = this.slot = undefined;
@@ -256,7 +261,7 @@ export class BagPanel {
       socket.ariaPressed = String(slot === this.slot || slot === def?.slot);
       socket.classList.toggle('trying', slot === def?.slot && selected !== this.gear[slot]);
       socket.ariaLabel = `${SLOT_NAMES[slot]}，${id ? ITEMS[id].name : '未装备'}`;
-      socket.title = socket.ariaLabel;
+      socket.title = id ? '' : socket.ariaLabel;
       socket.replaceChildren(id ? itemIcon(id) : uiIcon(slot), uiText('socket-label', SLOT_NAMES[slot]));
     }
     for (const el of this.filters.querySelectorAll('button')) {
@@ -374,6 +379,7 @@ export class BagPanel {
   }
 
   private renderGrid(): void {
+    this.tooltip.hide();
     const filtered = !!this.slot || this.filter !== 'all';
     const cells: HTMLElement[] = [];
     for (let index = 0; index < BAG_SIZE; index++) {
@@ -395,9 +401,9 @@ export class BagPanel {
       cell.dataset.quality = def.quality;
       cell.ariaPressed = String(index === this.choice?.index);
       cell.ariaLabel = `${def.name}，${QUALITY_NAMES[def.quality]}，${count} 件`;
-      cell.title = def.name;
       cell.classList.toggle('move-source', index === this.moveFrom);
       cell.addEventListener('contextmenu', ev => this.openItemMenu(ev, item, index, cell));
+      this.tooltip.bind(cell, () => ({ item, count }));
       this.addDragSource(cell, index, !filtered && this.alive && !this.pendingSwap);
       if (!filtered) this.addDropTarget(cell, index);
       cell.append(itemIcon(item));
@@ -460,6 +466,7 @@ export class BagPanel {
   ): void {
     ev.preventDefault();
     ev.stopPropagation();
+    this.tooltip.hide();
     this.closeContextMenu();
     if (!actions.length) return;
     const menu = block('bag-context-menu');

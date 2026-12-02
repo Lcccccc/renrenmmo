@@ -49,6 +49,7 @@ import type { CharacterAssets } from './entities';
 import { QuestView } from './questView';
 import type { Hud } from './hud';
 import { Input, MoveMarker } from './input';
+import type { HoverPoint } from './input';
 import { SnapshotBuffer } from './interpolation';
 import type { Sample } from './interpolation';
 import { LocalPlayer } from './localPlayer';
@@ -235,6 +236,7 @@ export class Game {
       (factor) => { if (!this.hud.menuOpen) this.rig.zoomBy(factor); },
       (yaw, pitch) => this.rig.rotateBy(yaw, pitch),
       () => this.rig.smoothResetAngles(),
+      (point) => this.onHover(point),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -312,6 +314,7 @@ export class Game {
           }
           const drop = this.drops.get(id);
           if (drop) {
+            this.hud.hideItemTooltip(id);
             drop.dispose();
             this.drops.delete(id);
           }
@@ -432,6 +435,7 @@ export class Game {
     window.removeEventListener('blur', this.input.cancelRotation);
     this.input.dispose();
     this.input.enabled = false;
+    this.hud.hideItemTooltip();
     this.hud.onPanelVisibility = null;
     this.hud.setCamera(null);
     this.hud.onSort = null;
@@ -790,9 +794,19 @@ export class Game {
     this.marker.show(x, z);
   }
 
-  /** 按下时先看有没有点中怪物或地上的物品。px、py 是相对画布左上角的像素坐标。 */
-  private onPick(px: number, py: number): boolean {
-    if (!this.selfView || this.selfDead) return false;
+  private onHover(point: HoverPoint | null): void {
+    if (!point || !this.selfView || this.selfDead) {
+      this.hud.hideItemTooltip();
+      return;
+    }
+    const id = this.pickAt(point.px, point.py);
+    const drop = this.drops.get(id);
+    if (drop) this.hud.showDropTooltip(id, drop.item, drop.count, point.clientX, point.clientY);
+    else this.hud.hideItemTooltip();
+  }
+
+  /** 点击与悬浮共用候选目标，实体重叠时才不会提示一件、点中另一件。 */
+  private pickAt(px: number, py: number): number {
     const canvas = this.renderer.domElement;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -821,7 +835,13 @@ export class Game {
       if (site.mesh.visible) add(site.pickId, site.x, site.z, 1.7);
     }
 
-    const id = pickEntity(candidates, px, py);
+    return pickEntity(candidates, px, py);
+  }
+
+  /** 按下时先看有没有点中怪物或地上的物品。px、py 是相对画布左上角的像素坐标。 */
+  private onPick(px: number, py: number): boolean {
+    if (!this.selfView || this.selfDead) return false;
+    const id = this.pickAt(px, py);
     if (id === 0) return false;
     const merchant = this.merchants.find((shop) => shop.id === id);
     if (merchant) {

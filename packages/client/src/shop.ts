@@ -1,5 +1,6 @@
 import { buyProblem, ITEM_IDS, ITEMS, maxBuy, MERCHANT_NAME, sellProblem, SHOP_GOODS } from '@mmo/shared';
 import type { BagSlots, Inventory, ItemId, TradeProblem } from '@mmo/shared';
+import type { ItemTooltip } from './itemTooltip';
 import { itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 /** 按住 Shift 点击、或者打开了“一次 5 个”时，一次买卖这么多个（不够就有多少算多少）。 */
@@ -40,7 +41,7 @@ export class ShopPanel {
   /** “一次 5 个”是不是亮着。 */
   private bulk = false;
 
-  constructor() {
+  constructor(private readonly tooltip: ItemTooltip) {
     this.element.className = 'shop game-panel';
     this.element.hidden = true;
     this.element.setAttribute('role', 'dialog');
@@ -112,6 +113,7 @@ export class ShopPanel {
   }
 
   hide(): void {
+    this.tooltip.hide();
     this.element.hidden = true;
     // 下次打开时回到一次一个，免得忘了它还亮着，一下买多了。
     this.setBulk(false);
@@ -155,6 +157,7 @@ export class ShopPanel {
     button.type = 'button';
     button.className = `bag-row shop-row ${kind} ${id}`;
     button.setAttribute('aria-label', `${action}${ITEMS[id].name}，价格 ${price} 金币`);
+    this.tooltip.bind(button, () => ({ item: id, count: this.items[id] ?? 0 }));
     const count = uiText('bag-count', '');
     const priceBox = document.createElement('span');
     priceBox.className = 'shop-price';

@@ -109,6 +109,39 @@ it('右键只旋转，之后左键按新视角命中同一个地面坐标', () =
   expect(z).toBeCloseTo(19);
 });
 
+it('鼠标悬浮按帧合并，触摸、离开和按键会立即清除场景提示', () => {
+  const canvas = makeCanvas();
+  const hover = vi.fn();
+  const input = new Input(
+    canvas,
+    new PerspectiveCamera(),
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    hover,
+  );
+  mouse(canvas, 'pointermove', 25, 28, -1, 0);
+  mouse(canvas, 'pointermove', 35, 48, -1, 0);
+  expect(hover).not.toHaveBeenCalled();
+  input.update(100);
+  expect(hover).toHaveBeenLastCalledWith({ px: 30, py: 40, clientX: 35, clientY: 48 });
+
+  canvas.dispatchEvent(Object.assign(new Event('pointermove'), {
+    pointerType: 'touch', pointerId: 2, clientX: 40, clientY: 50, button: 0, buttons: 0,
+  }));
+  input.update(110);
+  expect(hover).toHaveBeenCalledTimes(1);
+
+  canvas.dispatchEvent(new Event('pointerleave'));
+  expect(hover).toHaveBeenLastCalledWith(null);
+  mouse(canvas, 'pointermove', 45, 58, -1, 0);
+  input.update(120);
+  mouse(canvas, 'pointerdown', 45, 58, 2, 2);
+  expect(hover).toHaveBeenLastCalledWith(null);
+});
+
 it('双击右键在第二次松开时触发平滑回正，保留缩放和跟随位置，每对点击只触发一次', () => {
   const canvas = makeCanvas();
   const rig = new CameraRig(canvas, 1);

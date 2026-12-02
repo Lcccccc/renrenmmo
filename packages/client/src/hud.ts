@@ -12,6 +12,7 @@ import { ChatPanel } from './chatPanel';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
 import type { GameSettings } from './settings';
+import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
 import { ShopPanel } from './shop';
@@ -92,8 +93,9 @@ export class Hud {
   private readonly target = new UnitFrame('target', '当前目标');
   private readonly targetFaction = uiText('target-faction', '');
   private readonly minimap = new Minimap();
-  private readonly bag = new BagPanel();
-  private readonly shop = new ShopPanel();
+  private readonly itemTooltip = new ItemTooltip();
+  private readonly bag = new BagPanel(this.itemTooltip);
+  private readonly shop = new ShopPanel(this.itemTooltip);
   private readonly statusValues = [
     uiText('stat-value', '—'),
     uiText('stat-value', '—'),
@@ -126,6 +128,7 @@ export class Hud {
   private currentHp = 0;
   private maxHp = PLAYER_MAX_HP;
   private potions = 0;
+  private goldCount = 0;
   private sigils = 0;
   private level = 1;
   private currentWeapon: ItemId | null = null;
@@ -142,8 +145,9 @@ export class Hud {
   ) {
     const gold = document.createElement('div');
     gold.className = 'hud-gold';
-    gold.title = ITEMS.gold.name;
+    gold.setAttribute('aria-label', ITEMS.gold.name);
     gold.append(itemIcon('gold'), this.gold);
+    this.itemTooltip.bind(gold, () => ({ item: 'gold', count: this.goldCount }));
     this.player.details.append(gold);
     const xp = document.createElement('div');
     xp.className = 'unit-xp';
@@ -169,6 +173,9 @@ export class Hud {
     weaponInfo.className = 'hud-weapon-info';
     weaponInfo.append(this.weaponName, this.weaponPower);
     weapon.append(this.weaponIcon, weaponInfo);
+    this.itemTooltip.bind(weapon, () => this.currentWeapon
+      ? { item: this.currentWeapon, equipped: true }
+      : null);
 
     const actions = document.createElement('div');
     actions.className = 'hud-actions';
@@ -177,7 +184,7 @@ export class Hud {
 
     this.potionButton.type = 'button';
     this.potionButton.className = 'hud-button hud-potion';
-    this.potionButton.title = '喝一瓶治疗药水（4 键）';
+    this.potionButton.setAttribute('aria-label', '喝一瓶治疗药水（4 键）');
     this.potionButton.setAttribute('aria-keyshortcuts', '4');
     this.potionButton.append(
       itemIcon('potion'),
@@ -186,6 +193,7 @@ export class Hud {
       keyHint('4'),
       uiText('hud-action-label', '药水'),
     );
+    this.itemTooltip.bind(this.potionButton, () => ({ item: 'potion', count: this.potions }));
     this.potionButton.addEventListener('click', () => this.onUsePotion?.());
 
     const skillGlyphs: Record<SkillId, string> = { chargedStrike: '⚔', guard: '◆', battleFury: '✦' };
@@ -314,6 +322,7 @@ export class Hud {
   }
 
   hide(): void {
+    this.itemTooltip.hide();
     this.el.hidden = true;
     this.chat.setHudVisible(false);
   }
@@ -339,6 +348,7 @@ export class Hud {
 
   setProgression(level: number, xp: number): void {
     this.level = level;
+    this.itemTooltip.setLevel(level);
     const base = totalXpForLevel(level);
     const needed = xpForNextLevel(level);
     const current = Math.max(0, xp - base);
@@ -386,7 +396,8 @@ export class Hud {
   setInventory(bag: Bag, gear: Equipment): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.currentWeapon = weapon;
-    this.gold.textContent = String(items.gold ?? 0);
+    this.goldCount = items.gold ?? 0;
+    this.gold.textContent = String(this.goldCount);
     this.potions = items.potion ?? 0;
     this.sigils = items.battle_sigil ?? 0;
     this.potionCount.textContent = String(this.potions);
@@ -395,6 +406,7 @@ export class Hud {
     this.weaponIcon.replaceChildren(weapon ? itemIcon(weapon) : uiIcon('fist'));
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
     this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
+    this.itemTooltip.setEquipment(gear);
     this.bag.setInventory(bag, gear);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
@@ -449,6 +461,7 @@ export class Hud {
 
   private openMenu(): void {
     if (this.menuOpen) return;
+    this.itemTooltip.hide();
     if (this.bag.open) this.bag.hide();
     if (this.shop.open) this.shop.hide();
     this.menu.show();
@@ -540,6 +553,14 @@ export class Hud {
     if (next === this.bannerText.textContent) return;
     this.bannerText.textContent = next;
     this.banner.hidden = !next;
+  }
+
+  showDropTooltip(id: number, item: ItemId, count: number, x: number, y: number): void {
+    this.itemTooltip.hover(id, { item, count }, x, y);
+  }
+
+  hideItemTooltip(owner?: number): void {
+    this.itemTooltip.hide(owner);
   }
 
   setBossStatus(text: string | null, alive = false): void {

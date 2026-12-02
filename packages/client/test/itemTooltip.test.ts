@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { buildItemTooltip, equipmentSlotTooltipRequest } from '../src/itemTooltip';
+
+describe('物品属性提示数据', () => {
+  it('补给展示数量、堆叠、治疗和买卖价格', () => {
+    expect(buildItemTooltip({ item: 'potion', count: 3 })).toMatchObject({
+      name: '治疗药水',
+      meta: '普通 · 1 阶 · 补给',
+      count: '3',
+      stackSize: '20',
+      stats: [{ label: '使用效果', value: '恢复 40 点生命' }],
+      buyPrice: '15 金币',
+      sellPrice: '5 金币',
+    });
+  });
+
+  it('武器同时比较攻击力和攻击间隔，慢武器的间隔差值标为下降', () => {
+    const model = buildItemTooltip({ item: 'hammer_2' }, { mainHand: 'blade_1' }, 10);
+    expect(model.stats).toEqual([
+      { label: '攻击力', value: '+21' },
+      { label: '攻击间隔', value: '1.1 秒' },
+    ]);
+    expect(model.comparisons.find(row => row.label === '攻击力')).toMatchObject({ tone: 'good' });
+    expect(model.comparisons.find(row => row.label === '攻击间隔')).toMatchObject({
+      delta: '+0.4秒',
+      tone: 'bad',
+    });
+  });
+
+  it('更换不同材质护甲时分别标出减伤提升和回复下降', () => {
+    const model = buildItemTooltip({ item: 'plate_chest_1' }, { chest: 'cloth_chest_1' });
+    expect(model.comparisons.find(row => row.label === '减伤')?.tone).toBe('good');
+    expect(model.comparisons.find(row => row.label === '脱战回复')?.tone).toBe('bad');
+  });
+
+  it('区分当前穿戴、背包里的同款和无战斗属性变化', () => {
+    expect(buildItemTooltip({ item: 'shield_1', equipped: true }, { offHand: 'shield_1' }).status)
+      .toBe('当前已装备');
+    expect(buildItemTooltip({ item: 'shield_1' }, { offHand: 'shield_1' }).status)
+      .toBe('已装备同款');
+    expect(buildItemTooltip({ item: 'cloth_head_1' }, { head: 'cloth_head_2' }).comparisons.length)
+      .toBeGreaterThan(0);
+  });
+
+  it('战利品展示品质、说明和售价，不伪造战斗属性', () => {
+    expect(buildItemTooltip({ item: 'sealed_scroll', count: 2 })).toMatchObject({
+      meta: '稀有 · 1 阶 · 战利品',
+      description: '蜡封仍然完整，没人知道里面记载了什么。',
+      stats: [],
+      sellPrice: '22 金币',
+    });
+  });
+
+  it('装备槽浮层跟随试穿候选，并且不把候选误标为已装备', () => {
+    const equipment = { chest: 'plate_chest_1', mainHand: 'sword' } as const;
+    expect(equipmentSlotTooltipRequest('chest', equipment, 'cloth_chest_1')).toEqual({
+      item: 'cloth_chest_1',
+      equipped: false,
+    });
+    expect(equipmentSlotTooltipRequest('mainHand', equipment, 'cloth_chest_1')).toEqual({
+      item: 'sword',
+      equipped: true,
+    });
+    expect(equipmentSlotTooltipRequest('head', equipment, 'potion')).toBeNull();
+  });
+});
