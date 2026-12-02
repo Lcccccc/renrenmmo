@@ -21,6 +21,7 @@ import {
   readBag,
   readEquipment,
   sortBag,
+  swapBagSlots,
   takeFromBag,
   unequipToBag,
 } from '../src';
@@ -162,6 +163,21 @@ describe('40 格行囊', () => {
       ]).slots,
     ).toEqual([null, null]);
   });
+  it('换位只交换整格，支持移到空格并保持数量不变', () => {
+    const bag = readBag({ gold: 7 }, [
+      { item: 'potion', count: 12 },
+      null,
+      { item: 'sword', count: 1 },
+    ]);
+    const before = bagTotals(bag);
+    expect(swapBagSlots(bag, 0, 1)).toBe(true);
+    expect(bag.slots.slice(0, 3)).toEqual([null, { item: 'potion', count: 12 }, { item: 'sword', count: 1 }]);
+    expect(swapBagSlots(bag, 1, 2)).toBe(true);
+    expect(bag.slots.slice(0, 3)).toEqual([null, { item: 'sword', count: 1 }, { item: 'potion', count: 12 }]);
+    expect(bagTotals(bag)).toEqual(before);
+    for (const [from, to] of [[0, 3], [1, 1], [-1, 1], [1, BAG_SIZE], [1.5, 2]])
+      expect(swapBagSlots(bag, from, to)).toBe(false);
+  });
   it('协议拒绝越界格子、非装备和错位卸下请求', () => {
     const decode = (msg: unknown) => decodeClientMsg(JSON.stringify(msg));
     for (const index of [-1, 40, 1.5, '1', null, undefined])
@@ -171,5 +187,11 @@ describe('40 格行囊', () => {
     expect(decode({ t: 'unequip', slot: 'head', item: 'axe_2' })).toBeNull();
     expect(decode({ t: 'unequip' })).toBeNull();
     expect(decode({ t: 'equip', item: 'axe_5', index: 39 })).toEqual({ t: 'equip', item: 'axe_5', index: 39 });
+    expect(decode({ t: 'swapBag', from: 1, to: 39 })).toEqual({ t: 'swapBag', from: 1, to: 39 });
+    for (const [from, to] of [[1, 1], [-1, 2], [2, 40], ['1', 2]])
+      expect(decode({ t: 'swapBag', from, to })).toBeNull();
+    expect(decode({ t: 'sell', item: 'potion', count: 1, index: 5 }))
+      .toEqual({ t: 'sell', item: 'potion', count: 1, index: 5 });
+    expect(decode({ t: 'sell', item: 'potion', count: 1, index: 40 })).toBeNull();
   });
 });

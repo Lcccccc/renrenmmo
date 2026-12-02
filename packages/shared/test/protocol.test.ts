@@ -30,8 +30,11 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'use', item: 'potion' }))).toEqual({ t: 'use', item: 'potion' });
     expect(decodeClientMsg(encode({ t: 'equip', item: 'sword', index: 0 }))).toEqual({ t: 'equip', item: 'sword', index: 0 });
     expect(decodeClientMsg(encode({ t: 'unequip', slot: 'mainHand', item: 'sword' }))).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
+    expect(decodeClientMsg(encode({ t: 'swapBag', from: 3, to: 17 }))).toEqual({ t: 'swapBag', from: 3, to: 17 });
     expect(decodeClientMsg(encode({ t: 'buy', item: 'potion', count: 2 }))).toEqual({ t: 'buy', item: 'potion', count: 2 });
     expect(decodeClientMsg(encode({ t: 'sell', item: 'sword', count: 1 }))).toEqual({ t: 'sell', item: 'sword', count: 1 });
+    expect(decodeClientMsg(encode({ t: 'sell', item: 'potion', count: 1, index: 7 })))
+      .toEqual({ t: 'sell', item: 'potion', count: 1, index: 7 });
     const appearance = defaultAppearance('female', 'regular');
     expect(decodeClientMsg(encode({ t: 'changeAppearance', appearance }))).toEqual({ t: 'changeAppearance', appearance });
   });
@@ -93,6 +96,11 @@ describe('protocol', () => {
       '{"t":"sell","item":"sword","count":0}',
       '{"t":"sell","item":"sword","count":null}',
       '{"t":"sell","item":"sword","count":21}',
+      '{"t":"sell","item":"sword","count":1,"index":40}',
+      '{"t":"swapBag","from":1,"to":1}',
+      '{"t":"swapBag","from":-1,"to":1}',
+      '{"t":"swapBag","from":0,"to":40}',
+      '{"t":"swapBag","from":"0","to":1}',
     ]) {
       expect(decodeClientMsg(raw), raw).toBeNull();
     }
@@ -102,6 +110,8 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"moveTo","x":1,"z":2,"speed":999}')).toEqual({ t: 'moveTo', x: 1, z: 2 });
     expect(decodeClientMsg('{"t":"unequip","slot":"mainHand","item":"sword","speed":999}')).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
     expect(decodeClientMsg('{"t":"buy","item":"potion","count":2,"price":0}')).toEqual({ t: 'buy', item: 'potion', count: 2 });
+    expect(decodeClientMsg('{"t":"sell","item":"potion","count":1,"index":4,"price":0}'))
+      .toEqual({ t: 'sell', item: 'potion', count: 1, index: 4 });
   });
 
   it.each(FACTIONS)('%s 可以使用全部兼容的模型、体型和发型组合', (faction) => {

@@ -131,6 +131,18 @@ export function sortBag(bag: Bag): void {
   bag.slots = [];
   for (const id of ids) putInBag(bag, id, totals[id]!);
 }
+/** 交换两个真实格子。只移动整堆，不合并或拆分；空的源格不算有效操作。 */
+export function swapBagSlots(bag: Bag, from: number, to: number): boolean {
+  if (!Number.isInteger(from) || from < 0 || from >= BAG_SIZE ||
+      !Number.isInteger(to) || to < 0 || to >= BAG_SIZE || from === to) return false;
+  const source = bag.slots[from];
+  if (!source) return false;
+  const target = bag.slots[to] ?? null;
+  while (bag.slots.length <= Math.max(from, to)) bag.slots.push(null);
+  bag.slots[from] = target;
+  bag.slots[to] = source;
+  return true;
+}
 export function cloneSlots(slots: BagSlots): BagSlots {
   return slots.map((stack) => stack && { ...stack });
 }

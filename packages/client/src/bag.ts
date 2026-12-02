@@ -13,6 +13,8 @@ import type { Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId } 
 import { CharacterPreview } from './characterPreview';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
+import { equipmentContextActions, itemContextActions } from './bagActions';
+import type { BagAction } from './bagActions';
 import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给', loot: '战利品' } as const;
@@ -39,6 +41,8 @@ export class BagPanel {
   onUse?: (item: ItemId, index: number) => void;
   onEquip?: (item: ItemId, index: number) => void;
   onUnequip?: (slot: EquipSlot, item: ItemId) => void;
+  onSell?: (item: ItemId, index: number) => void;
+  onSwap?: (from: number, to: number) => void;
   onSort?: () => void;
   onClose?: () => void;
   private readonly preview = new CharacterPreview();
@@ -51,6 +55,8 @@ export class BagPanel {
   private readonly detail = block('armory-detail');
   private readonly filters = block('pack-filters');
   private readonly mobileTabs = block('armory-tabs');
+  private readonly sortButton: HTMLButtonElement;
+  private readonly moveButton: HTMLButtonElement;
   private readonly sockets = new Map<EquipSlot, HTMLButtonElement>();
   private portrait?: Portrait;
   private bag: Bag = { gold: 0, slots: [] };
@@ -60,6 +66,13 @@ export class BagPanel {
   private choice?: Choice;
   private alive = true;
   private canHeal = false;
+  private canHealReason = '当前无法使用';
+  private trading = false;
+  private moveMode = false;
+  private moveFrom?: number;
+  private pendingSwap = false;
+  private draggingFrom?: number;
+  private contextMenu?: { element: HTMLElement; source: HTMLElement };
 
   constructor() {
     this.element.id = 'bag-panel';
@@ -98,6 +111,7 @@ export class BagPanel {
     for (const slot of EQUIP_SLOTS) {
       const socket = button('gear-socket', '', () => this.selectSlot(slot));
       socket.dataset.slot = slot;
+      socket.addEventListener('contextmenu', ev => this.openEquipmentMenu(ev, slot, socket));
       this.sockets.set(slot, socket);
       stage.append(socket);
     }
@@ -107,12 +121,15 @@ export class BagPanel {
     const packHeader = block('pack-header');
     const title2 = document.createElement('h3');
     title2.textContent = '行囊';
-    const sort = button('armory-action sort-bag', '整理', () => {
+    this.sortButton = button('armory-action sort-bag', '整理', () => {
       this.choice = undefined;
       this.render();
       this.onSort?.();
     });
-    packHeader.append(title2, this.capacity, sort);
+    this.moveButton = button('armory-action move-bag', '调整位置', () => this.toggleMoveMode());
+    const tools = block('pack-tools');
+    tools.append(this.moveButton, this.sortButton);
+    packHeader.append(title2, this.capacity, tools);
     for (const [id, label] of Object.entries(FILTERS)) {
       const filter = button('pack-filter', label, () => {
         this.filter = id as Filter;
@@ -128,6 +145,14 @@ export class BagPanel {
     body.append(character, pack);
     this.detail.setAttribute('aria-live', 'polite');
     this.element.append(header, this.mobileTabs, body, this.detail);
+    this.element.addEventListener('keydown', ev => {
+      if (ev.key !== 'Escape' || !this.moveMode || this.pendingSwap) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.moveMode = false;
+      this.moveFrom = undefined;
+      this.render();
+    });
     this.tab('character');
   }
 
@@ -148,9 +173,12 @@ export class BagPanel {
     this.render();
   }
   hide(): void {
+    this.closeContextMenu();
     this.element.hidden = true;
     this.choice = this.slot = undefined;
     this.filter = 'all';
+    this.moveMode = false;
+    this.moveFrom = undefined;
     this.preview.hide();
   }
   private showPreview(): void {
@@ -160,16 +188,30 @@ export class BagPanel {
     }
   }
   setInventory(bag: Bag, gear: Equipment): void {
+    this.closeContextMenu();
     this.bag = bag;
     this.gear = gear;
+    this.pendingSwap = false;
+    this.moveFrom = undefined;
     if (this.choice && this.bag.slots[this.choice.index]?.item !== this.choice.item) this.choice = undefined;
     if (this.open) this.render();
   }
-  setUsability(alive: boolean, canHeal: boolean): void {
-    if (alive === this.alive && canHeal === this.canHeal) return;
+  setUsability(alive: boolean, canHeal: boolean, reason = '当前无法使用'): void {
+    if (alive === this.alive && canHeal === this.canHeal && reason === this.canHealReason) return;
     this.alive = alive;
     this.canHeal = canHeal;
+    this.canHealReason = reason;
+    if (!alive) {
+      this.moveMode = false;
+      this.moveFrom = undefined;
+      this.closeContextMenu();
+    }
     if (this.open) this.render();
+  }
+  setTrading(trading: boolean): void {
+    if (trading === this.trading) return;
+    this.trading = trading;
+    this.closeContextMenu();
   }
 
   private tab(id: string): void {
@@ -177,6 +219,8 @@ export class BagPanel {
     for (const el of this.mobileTabs.querySelectorAll('button')) el.ariaPressed = String(el.dataset.tab === id);
   }
   private selectSlot(slot: EquipSlot): void {
+    this.moveMode = false;
+    this.moveFrom = undefined;
     this.slot = this.slot === slot ? undefined : slot;
     this.filter = 'all';
     this.choice = undefined;
@@ -184,6 +228,10 @@ export class BagPanel {
     this.render();
   }
   private selectItem(item: ItemId, index: number): void {
+    if (this.moveMode) {
+      this.selectMoveTarget(index, true);
+      return;
+    }
     this.choice = { item, index };
     if (ITEMS[item].slot) this.tab('character');
     this.render();
@@ -196,6 +244,12 @@ export class BagPanel {
     this.preview.setEquipment(preview);
     this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
     this.capacity.textContent = `${this.bag.slots.filter(Boolean).length} / ${BAG_SIZE} 格`;
+    this.element.classList.toggle('reorder-mode', this.moveMode);
+    this.element.classList.toggle('swap-pending', this.pendingSwap);
+    this.moveButton.textContent = this.moveMode ? '完成调整' : '调整位置';
+    this.moveButton.ariaPressed = String(this.moveMode);
+    this.moveButton.disabled = !this.alive || this.pendingSwap;
+    this.sortButton.disabled = !this.alive || this.moveMode || this.pendingSwap;
     for (const [slot, socket] of this.sockets) {
       const id = preview[slot];
       socket.dataset.quality = id ? ITEMS[id].quality : 'empty';
@@ -205,8 +259,10 @@ export class BagPanel {
       socket.title = socket.ariaLabel;
       socket.replaceChildren(id ? itemIcon(id) : uiIcon(slot), uiText('socket-label', SLOT_NAMES[slot]));
     }
-    for (const el of this.filters.querySelectorAll('button'))
+    for (const el of this.filters.querySelectorAll('button')) {
       el.ariaPressed = String(!this.slot && el.dataset.filter === this.filter);
+      el.disabled = this.moveMode || this.pendingSwap;
+    }
     this.renderGrid();
     this.renderStats(preview);
     this.renderDetail();
@@ -224,6 +280,99 @@ export class BagPanel {
     );
   }
 
+  private toggleMoveMode(): void {
+    if (!this.alive || this.pendingSwap) return;
+    this.closeContextMenu();
+    this.moveMode = !this.moveMode;
+    this.moveFrom = undefined;
+    this.choice = undefined;
+    this.slot = undefined;
+    this.filter = 'all';
+    if (this.moveMode) this.tab('pack');
+    this.render();
+  }
+
+  private beginMove(index: number): void {
+    if (!this.alive || this.pendingSwap || !this.bag.slots[index]) return;
+    this.moveMode = true;
+    this.moveFrom = index;
+    this.choice = undefined;
+    this.slot = undefined;
+    this.filter = 'all';
+    this.tab('pack');
+    this.render();
+  }
+
+  private selectMoveTarget(index: number, occupied: boolean): void {
+    if (!this.moveMode || this.pendingSwap) return;
+    if (this.moveFrom === undefined) {
+      if (occupied) {
+        this.moveFrom = index;
+        this.render();
+      }
+      return;
+    }
+    if (this.moveFrom === index) {
+      this.moveFrom = undefined;
+      this.render();
+      return;
+    }
+    this.requestSwap(this.moveFrom, index);
+  }
+
+  private requestSwap(from: number, to: number): void {
+    if (this.pendingSwap || from === to || !this.bag.slots[from] || !this.onSwap) return;
+    this.closeContextMenu();
+    this.pendingSwap = true;
+    this.moveFrom = undefined;
+    this.draggingFrom = undefined;
+    this.render();
+    this.onSwap(from, to);
+  }
+
+  private clearDragMarks(): void {
+    for (const cell of this.grid.querySelectorAll('.drag-source,.drag-target'))
+      cell.classList.remove('drag-source', 'drag-target');
+  }
+
+  private addDropTarget(cell: HTMLElement, index: number): void {
+    cell.addEventListener('dragover', ev => {
+      if (this.draggingFrom === undefined || this.draggingFrom === index || this.pendingSwap) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      cell.classList.add('drag-target');
+    });
+    cell.addEventListener('dragleave', () => cell.classList.remove('drag-target'));
+    cell.addEventListener('drop', ev => {
+      ev.preventDefault();
+      const from = this.draggingFrom;
+      this.clearDragMarks();
+      if (from !== undefined) this.requestSwap(from, index);
+    });
+  }
+
+  private addDragSource(cell: HTMLButtonElement, index: number, enabled: boolean): void {
+    cell.draggable = enabled;
+    if (!enabled) return;
+    cell.addEventListener('dragstart', ev => {
+      if (this.pendingSwap || !this.bag.slots[index]) {
+        ev.preventDefault();
+        return;
+      }
+      this.closeContextMenu();
+      this.draggingFrom = index;
+      cell.classList.add('drag-source');
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'move';
+        ev.dataTransfer.setData('text/plain', String(index));
+      }
+    });
+    cell.addEventListener('dragend', () => {
+      this.draggingFrom = undefined;
+      this.clearDragMarks();
+    });
+  }
+
   private renderGrid(): void {
     const filtered = !!this.slot || this.filter !== 'all';
     const cells: HTMLElement[] = [];
@@ -231,8 +380,11 @@ export class BagPanel {
       const stack = this.bag.slots[index];
       if (filtered && (!stack || !this.matches(stack.item))) continue;
       if (!stack) {
-        const empty = block('pack-cell empty');
-        empty.ariaHidden = 'true';
+        const empty = button('pack-cell empty', '', () => this.selectMoveTarget(index, false));
+        empty.dataset.index = String(index);
+        empty.ariaLabel = `第 ${index + 1} 格，空`;
+        empty.tabIndex = this.moveMode ? 0 : -1;
+        this.addDropTarget(empty, index);
         cells.push(empty);
         continue;
       }
@@ -244,6 +396,10 @@ export class BagPanel {
       cell.ariaPressed = String(index === this.choice?.index);
       cell.ariaLabel = `${def.name}，${QUALITY_NAMES[def.quality]}，${count} 件`;
       cell.title = def.name;
+      cell.classList.toggle('move-source', index === this.moveFrom);
+      cell.addEventListener('contextmenu', ev => this.openItemMenu(ev, item, index, cell));
+      this.addDragSource(cell, index, !filtered && this.alive && !this.pendingSwap);
+      if (!filtered) this.addDropTarget(cell, index);
       cell.append(itemIcon(item));
       if (def.stackSize > 1) cell.append(uiText('stack-count', String(count)));
       cells.push(cell);
@@ -254,6 +410,134 @@ export class BagPanel {
     this.grid.replaceChildren(...cells);
     if (focus !== undefined)
       this.grid.querySelector<HTMLElement>(`[data-index="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  private openItemMenu(ev: MouseEvent, item: ItemId, index: number, source: HTMLElement): void {
+    const actions = itemContextActions({
+      bag: this.bag,
+      gear: this.gear,
+      item,
+      alive: this.alive,
+      canUse: this.canHeal,
+      canUseReason: this.canHealReason,
+      trading: this.trading,
+    });
+    this.openContextMenu(ev, source, actions, id => {
+      switch (id) {
+        case 'detail': this.selectItem(item, index); break;
+        case 'equip': this.onEquip?.(item, index); break;
+        case 'use': this.onUse?.(item, index); break;
+        case 'sell': this.onSell?.(item, index); break;
+        case 'move': this.beginMove(index); break;
+      }
+    });
+  }
+
+  private openEquipmentMenu(ev: MouseEvent, slot: EquipSlot, source: HTMLElement): void {
+    const item = this.gear[slot];
+    if (!item) {
+      ev.preventDefault();
+      return;
+    }
+    const actions = equipmentContextActions({ bag: this.bag, gear: this.gear, slot, alive: this.alive });
+    this.openContextMenu(ev, source, actions, id => {
+      if (id === 'unequip') this.onUnequip?.(slot, item);
+      else if (id === 'detail') {
+        this.choice = undefined;
+        this.slot = slot;
+        this.filter = 'all';
+        this.tab('character');
+        this.render();
+      }
+    });
+  }
+
+  private openContextMenu(
+    ev: MouseEvent,
+    source: HTMLElement,
+    actions: readonly BagAction[],
+    run: (id: BagAction['id']) => void,
+  ): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    this.closeContextMenu();
+    if (!actions.length) return;
+    const menu = block('bag-context-menu');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', '物品操作');
+    for (const entry of actions) {
+      const item = button('bag-context-action', '', () => {
+        if (!entry.enabled) return;
+        this.closeContextMenu();
+        run(entry.id);
+      });
+      item.disabled = !entry.enabled;
+      item.setAttribute('role', 'menuitem');
+      item.append(uiText('bag-context-label', entry.label));
+      if (entry.reason) item.append(uiText('bag-context-reason', entry.reason));
+      menu.append(item);
+    }
+    menu.addEventListener('keydown', event => {
+      const enabled = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      if (!enabled.length) return;
+      const current = Math.max(0, enabled.indexOf(document.activeElement as HTMLButtonElement));
+      let next: number | undefined;
+      if (event.key === 'ArrowDown') next = (current + 1) % enabled.length;
+      else if (event.key === 'ArrowUp') next = (current + enabled.length - 1) % enabled.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = enabled.length - 1;
+      else if (event.key === 'Escape') {
+        event.preventDefault();
+        this.closeContextMenu(true);
+        return;
+      }
+      if (next !== undefined) {
+        event.preventDefault();
+        enabled[next]?.focus({ preventScroll: true });
+      }
+    });
+    menu.style.visibility = 'hidden';
+    document.body.append(menu);
+    const sourceBounds = source.getBoundingClientRect();
+    const requestedX = ev.clientX || ev.clientY ? ev.clientX : sourceBounds.right;
+    const requestedY = ev.clientX || ev.clientY ? ev.clientY : sourceBounds.top;
+    const bounds = menu.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - bounds.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - bounds.height - 8);
+    menu.style.left = `${Math.max(8, Math.min(requestedX, maxLeft))}px`;
+    menu.style.top = `${Math.max(8, Math.min(requestedY, maxTop))}px`;
+    menu.style.visibility = '';
+    this.contextMenu = { element: menu, source };
+    document.addEventListener('pointerdown', this.dismissContextPointer, true);
+    document.addEventListener('keydown', this.dismissContextKey, true);
+    window.addEventListener('resize', this.dismissContextMenu);
+    window.addEventListener('scroll', this.dismissContextMenu, true);
+    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }
+
+  private readonly dismissContextPointer = (ev: PointerEvent): void => {
+    const menu = this.contextMenu?.element;
+    if (menu && !menu.contains(ev.target as Node)) this.closeContextMenu();
+  };
+  private readonly dismissContextKey = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape' && this.contextMenu) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.closeContextMenu(true);
+    }
+  };
+  private readonly dismissContextMenu = (): void => this.closeContextMenu();
+
+  private closeContextMenu(refocus = false): void {
+    const current = this.contextMenu;
+    if (!current) return;
+    this.contextMenu = undefined;
+    current.element.remove();
+    document.removeEventListener('pointerdown', this.dismissContextPointer, true);
+    document.removeEventListener('keydown', this.dismissContextKey, true);
+    window.removeEventListener('resize', this.dismissContextMenu);
+    window.removeEventListener('scroll', this.dismissContextMenu, true);
+    if (refocus && current.source.isConnected) current.source.focus({ preventScroll: true });
   }
 
   private renderStats(preview: Equipment): void {
@@ -280,6 +564,18 @@ export class BagPanel {
   }
 
   private renderDetail(): void {
+    if (this.moveMode || this.pendingSwap) {
+      const title = block('item-detail-name');
+      const source = this.moveFrom === undefined ? null : this.bag.slots[this.moveFrom];
+      title.append(
+        uiText('detail-title', this.pendingSwap ? '正在确认位置…' : source ? `移动 · ${ITEMS[source.item].name}` : '调整物品位置'),
+        uiText('detail-note', this.pendingSwap
+          ? '服务器确认后会显示新的格子顺序。'
+          : source ? '再选择一个格子进行交换；选择原格可取消。' : '先选择一个有物品的格子，再选择目标格。'),
+      );
+      this.detail.replaceChildren(title);
+      return;
+    }
     const choice = this.choice,
       slot = this.slot;
     const id = choice?.item ?? (slot && this.gear[slot]);
@@ -290,7 +586,7 @@ export class BagPanel {
         uiText('detail-title', slot ? SLOT_NAMES[slot] + ' · 未装备' : '选择一件物品'),
         uiText(
           'detail-note',
-          slot ? '可在行囊中查看此部位的装备' : '点选身上的部位可筛选装备，点选行囊物品可查看属性。',
+          slot ? '可在行囊中查看此部位的装备' : '点选物品可查看属性，右键可打开快捷操作；拖动或点「调整位置」可换位。',
         ),
       );
       this.detail.replaceChildren(title);

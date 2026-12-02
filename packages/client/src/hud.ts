@@ -80,9 +80,10 @@ export class Hud {
   onSkill: ((skill: SkillId) => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
+  onSwap: ((from: number, to: number) => void) | null = null;
   onUnequip: ((slot: EquipSlot, item: ItemId) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
-  onSell: ((item: ItemId, count: number) => void) | null = null;
+  onSell: ((item: ItemId, count: number, index?: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
   onPanelSound: (() => void) | null = null;
   onPanelVisibility: ((open: boolean) => void) | null = null;
@@ -249,6 +250,8 @@ export class Hud {
     this.bag.onUse = (item, index) => this.onUsePotion?.(item, index);
     this.bag.onEquip = (item, index) => this.onEquip?.(item, index);
     this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
+    this.bag.onSell = (item, index) => this.onSell?.(item, 1, index);
+    this.bag.onSwap = (from, to) => this.onSwap?.(from, to);
     this.bag.onSort = () => this.onSort?.();
     this.bag.onClose = () => this.closeBag();
     this.shop.onBuy = (item, count) => this.onBuy?.(item, count);
@@ -279,6 +282,7 @@ export class Hud {
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
   private syncPanels(): void {
     const open = this.panelOpen;
+    this.bag.setTrading(this.shop.open);
     this.chat.setHudVisible(!open && !this.el.hidden);
     this.el.classList.toggle('panel-open', open);
     this.menuButton.classList.toggle('open', this.menuOpen);
@@ -498,7 +502,10 @@ export class Hud {
   }
 
   private updateCooldown(now: number): void {
-    this.bag.setUsability(this.currentHp > 0, this.currentHp < this.maxHp && now >= this.potionReadyAt);
+    const alive = this.currentHp > 0;
+    const canHeal = this.currentHp < this.maxHp && now >= this.potionReadyAt;
+    const reason = this.currentHp >= this.maxHp ? '生命已满' : now < this.potionReadyAt ? '补给仍在冷却' : '当前无法使用';
+    this.bag.setUsability(alive, canHeal, reason);
     const left = this.potions > 0 ? Math.max(0, this.potionReadyAt - now) : 0;
     const percent = Math.min(100, Math.ceil((left / POTION_COOLDOWN_MS) * 100));
     if (percent !== this.cooldownShown) {

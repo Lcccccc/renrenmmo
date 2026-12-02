@@ -155,8 +155,11 @@ export type ClientMsg =
   | { t: 'equip'; item: ItemId; index: number }
   | { t: 'unequip'; slot: EquipSlot; item: ItemId }
   | { t: 'sortBag' }
+  | { t: 'swapBag'; from: number; to: number }
   /** 向商人买 count 个 item。要站在商人旁边。 */
-  | { t: 'buy' | 'sell'; item: ItemId; count: number }
+  | { t: 'buy'; item: ItemId; count: number }
+  /** index 只用于从右键选中的那一堆出售；旧客户端可以省略。 */
+  | { t: 'sell'; item: ItemId; count: number; index?: number }
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
@@ -268,9 +271,15 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         ? { t: 'unequip', slot: m.slot, item: m.item } : null;
     case 'sortBag':
       return { t: m.t };
+    case 'swapBag':
+      return isBagIndex(m.from) && isBagIndex(m.to) && m.from !== m.to
+        ? { t: 'swapBag', from: m.from, to: m.to } : null;
     case 'buy':
+      return isItemId(m.item) && isTradeCount(m.count) ? { t: 'buy', item: m.item, count: m.count } : null;
     case 'sell':
-      return isItemId(m.item) && isTradeCount(m.count) ? { t: m.t, item: m.item, count: m.count } : null;
+      if (!isItemId(m.item) || !isTradeCount(m.count)) return null;
+      if (m.index === undefined) return { t: 'sell', item: m.item, count: m.count };
+      return isBagIndex(m.index) ? { t: 'sell', item: m.item, count: m.count, index: m.index } : null;
     case 'ping':
       return isFiniteNumber(m.c) ? { t: 'ping', c: m.c } : null;
     default:

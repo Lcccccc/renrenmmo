@@ -14,9 +14,11 @@ import {
   emptyMap,
   expeditionSites,
   generateMap,
+  merchantPosition,
 } from '@mmo/shared';
 import type { Equipment, Faction, Inventory, ItemId, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
+import type { WorldPersistence } from '../src/world';
 
 function join(
   world: World,
@@ -47,6 +49,58 @@ const armor: Equipment = {
 };
 
 describe('装备进入权威世界', () => {
+  it('整格换位等待存档确认后下发，待确认期间拒绝连续换位', () => {
+    let savedSlots: unknown;
+    let finish: ((id: string, settledAt: number) => void) | undefined;
+    const persistence: WorldPersistence = {
+      save() {},
+      transfer(_characterId, state, _change, confirm) {
+        savedSlots = state.slots;
+        finish = confirm;
+      },
+    };
+    const world = new World(emptyMap(), () => 0.9, persistence);
+    const messages: ServerMsg[] = [];
+    const id = world.join('整理者', { send: msg => messages.push(msg) }, 0, { x: 80.5, z: 80.5 }, 100, {}, null, {
+      characterId: 9,
+      faction: 'stonewatch',
+      appearance: defaultAppearance('male'),
+      slots: [{ item: 'potion', count: 2 }, null, { item: 'sword', count: 1 }],
+    });
+    messages.length = 0;
+    expect(world.swapInventory(id, 0, 1)).toBe(true);
+    expect(world.getPlayer(id)?.slots.slice(0, 3)).toEqual([null, { item: 'potion', count: 2 }, { item: 'sword', count: 1 }]);
+    expect(savedSlots).toEqual([null, { item: 'potion', count: 2 }, { item: 'sword', count: 1 }]);
+    expect(messages).toEqual([]);
+    expect(world.swapInventory(id, 1, 2)).toBe(false);
+    finish?.('00000000-0000-0000-0000-000000000001', 0);
+    expect(messages).toContainEqual({
+      t: 'inv', gold: 0, slots: [null, { item: 'potion', count: 2 }, { item: 'sword', count: 1 }], equipment: {},
+    });
+    messages.length = 0;
+    expect(world.swapInventory(id, 0, 2)).toBe(false);
+    expect(messages).toContainEqual({
+      t: 'inv', gold: 0, slots: [null, { item: 'potion', count: 2 }, { item: 'sword', count: 1 }], equipment: {},
+    });
+  });
+  it('指定格子出售只减少右键选择的那一堆', () => {
+    const map = emptyMap();
+    const world = new World(map, () => 0.9);
+    const at = merchantPosition(map.size, 'stonewatch');
+    const id = world.join('商旅', { send() {} }, 0, at, 100, {}, null, {
+      characterId: 10,
+      faction: 'stonewatch',
+      appearance: defaultAppearance('female'),
+      slots: [{ item: 'potion', count: 5 }, { item: 'potion', count: 2 }],
+    });
+    expect(world.sell(id, 'potion', 1, 0)).toBe(true);
+    expect(world.getPlayer(id)).toMatchObject({
+      items: { gold: 5, potion: 6 },
+      slots: [{ item: 'potion', count: 4 }, { item: 'potion', count: 2 }],
+    });
+    expect(world.sell(id, 'potion', 3, 1)).toBe(false);
+    expect(world.getPlayer(id)?.items).toEqual({ gold: 5, potion: 6 });
+  });
   it('玩家与怪物攻击共享护甲减伤，下一击使用武器间隔', () => {
     const pvp = new World(emptyMap(), () => 0.9);
     const a = join(pvp, 'stonewatch', { mainHand: 'axe_2' }),

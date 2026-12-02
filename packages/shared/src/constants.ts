@@ -1,5 +1,5 @@
-/** 面向玩家显示的游戏版本。发布新版本时只改这里。 */
-export const GAME_VERSION = '0.7.0';
+/** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
+export const GAME_VERSION = '0.7.1';
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;

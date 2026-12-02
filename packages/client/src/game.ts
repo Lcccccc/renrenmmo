@@ -256,11 +256,14 @@ export class Game {
       if (!this.selfDead) this.net.send({ t: 'unequip', slot, item });
     };
     this.hud.onSort = () => { if (!this.selfDead) this.net.send({ t: 'sortBag' }); };
+    this.hud.onSwap = (from, to) => {
+      if (!this.selfDead) this.net.send({ t: 'swapBag', from, to });
+    };
     this.hud.onBuy = (item, count) => {
       if (!this.selfDead) this.net.send({ t: 'buy', item, count });
     };
-    this.hud.onSell = (item, count) => {
-      if (!this.selfDead) this.net.send({ t: 'sell', item, count });
+    this.hud.onSell = (item, count, index) => {
+      if (!this.selfDead) this.net.send({ t: 'sell', item, count, ...(index === undefined ? {} : { index }) });
     };
     this.hud.onEditAppearance = () => this.openAppearanceEditor();
 
@@ -432,6 +435,7 @@ export class Game {
     this.hud.onPanelVisibility = null;
     this.hud.setCamera(null);
     this.hud.onSort = null;
+    this.hud.onSwap = null;
     this.hud.onUsePotion = null;
     this.hud.onSkill = null;
     this.hud.onEquip = null;

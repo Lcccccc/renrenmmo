@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { equipmentContextActions, itemContextActions } from '../src/bagActions';
+import type { Bag } from '@mmo/shared';
+
+const bag: Bag = {
+  gold: 20,
+  slots: [{ item: 'potion', count: 2 }, { item: 'axe_1', count: 1 }, { item: 'old_book', count: 3 }],
+};
+
+describe('背包右键操作', () => {
+  it('按物品类型显示穿戴、使用和查看详情，商店关闭时不出售', () => {
+    expect(itemContextActions({ bag, gear: {}, item: 'axe_1', alive: true, canUse: true, trading: false })
+      .map(action => action.id)).toEqual(['equip', 'detail', 'move']);
+    expect(itemContextActions({ bag, gear: {}, item: 'potion', alive: true, canUse: true, trading: false })
+      .map(action => action.id)).toEqual(['use', 'detail', 'move']);
+    expect(itemContextActions({ bag, gear: {}, item: 'old_book', alive: true, canUse: true, trading: false })
+      .map(action => action.id)).toEqual(['detail', 'move']);
+  });
+
+  it('商店开启时仅给可出售物品增加单件出售，并保留其他操作', () => {
+    const actions = itemContextActions({ bag, gear: {}, item: 'potion', alive: true, canUse: true, trading: true });
+    expect(actions.map(action => action.id)).toEqual(['use', 'sell', 'detail', 'move']);
+    expect(actions.find(action => action.id === 'sell')).toMatchObject({ label: '出售 1 件', enabled: true });
+  });
+
+  it('倒地、冷却、同款已穿戴和背包已满时给出禁用原因', () => {
+    expect(itemContextActions({ bag, gear: {}, item: 'potion', alive: true, canUse: false,
+      canUseReason: '生命已满', trading: false })[0]).toMatchObject({ enabled: false, reason: '生命已满' });
+    expect(itemContextActions({ bag, gear: { mainHand: 'axe_1' }, item: 'axe_1', alive: true, canUse: true,
+      trading: false })[0]).toMatchObject({ enabled: false, reason: '已装备同款' });
+    expect(itemContextActions({ bag, gear: {}, item: 'axe_1', alive: false, canUse: true, trading: true })
+      .filter(action => action.id !== 'detail').every(action => !action.enabled)).toBe(true);
+
+    const full: Bag = { gold: 0, slots: Array.from({ length: 40 }, () => ({ item: 'sword', count: 1 })) };
+    expect(equipmentContextActions({ bag: full, gear: { mainHand: 'axe_1' }, slot: 'mainHand', alive: true })[0])
+      .toMatchObject({ id: 'unequip', enabled: false, reason: '背包已满' });
+  });
+});

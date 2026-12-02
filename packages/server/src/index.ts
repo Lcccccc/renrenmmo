@@ -394,11 +394,14 @@ async function main(): Promise<void> {
         case 'sortBag':
           if (client.player) world.sortInventory(client.player.playerId);
           break;
+        case 'swapBag':
+          if (client.player) world.swapInventory(client.player.playerId, msg.from, msg.to);
+          break;
         case 'buy':
           if (client.player) world.buy(client.player.playerId, msg.item, msg.count);
           break;
         case 'sell':
-          if (client.player) world.sell(client.player.playerId, msg.item, msg.count);
+          if (client.player) world.sell(client.player.playerId, msg.item, msg.count, msg.index);
           break;
         case 'ping':
           client.conn.send({ t: 'pong', c: msg.c, s: now });

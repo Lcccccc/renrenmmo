@@ -7,7 +7,7 @@ import {
   ATTACK_RANGE,
   armoredDamage, bagRoom, bagTotals, carriedItems, cloneSlots, combatStats, contractBoardPosition,
   equipFromBag, FIELD_LOOT,
-  putInBag, readBag, readEquipment, sortBag, takeFromBag, TREASURE_LOOT, unequipToBag,
+  putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
   buyProblem,
   levelDamage, levelForXp,
   DROP_LIFETIME_MS,
@@ -191,7 +191,7 @@ const DISCONNECTED: Connection = { send() {} };
 
 /**
  * 权威的游戏世界：所有位置、血量、物品和金币都由这里计算，
- * 客户端只能提交“想去哪”“想打谁”“想用什么”“想拿哪件武器”“想买卖什么”。
+ * 客户端只能提交移动、战斗、使用、换装、整理和买卖意图，最终状态都由服务器计算。
  */
 export class World {
   readonly chat: WorldChat;
@@ -724,6 +724,19 @@ export class World {
     } else this.commitInventory(p);
   }
 
+  /** 只交换两个完整格子。无效请求也回发权威背包，让客户端结束等待状态。 */
+  swapInventory(id: number, from: number, to: number): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    if (p.lootWrites) return false;
+    if (p.dead || !swapBagSlots(p.bag, from, to)) {
+      this.sendInventory(p);
+      return false;
+    }
+    this.commitInventory(p);
+    return true;
+  }
+
   /**
    * 玩家向商人买 count 个 item，返回是否买成了。
    * 要活着、站在商人旁边、金币够、背包放得下；要么全买成，要么一个都不买。
@@ -738,11 +751,11 @@ export class World {
     return true;
   }
 
-  /** 玩家把背包里的 count 个 item 卖给商人，返回是否卖成了。拿在手里的武器不在背包里，要先收起来才能卖。 */
-  sell(id: number, item: ItemId, count: number): boolean {
+  /** 玩家把背包里的物品卖给商人；右键出售可以指定准确的格子。 */
+  sell(id: number, item: ItemId, count: number, index?: number): boolean {
     const p = this.players.get(id);
     if (!p || !this.canTrade(p) || sellProblem(bagTotals(p.bag), item, count) !== null) return false;
-    takeFromBag(p.bag, item, count);
+    if (!takeFromBag(p.bag, item, count, index)) return false;
     p.bag.gold += ITEMS[item].sellPrice! * count;
     this.stats.sold += count;
     this.commitInventory(p);
