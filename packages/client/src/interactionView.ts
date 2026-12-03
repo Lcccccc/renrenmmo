@@ -1,3 +1,7 @@
+import { CampEffects } from './campEffects';
+import { chestOpened, forgedItem } from './interactionFeedback';
+import type { ForgeAttempt } from './interactionFeedback';
+import type { SoundId } from './synth';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -74,6 +78,11 @@ export class InteractionView {
   private loading = false;
   private loaded = new Set<string>();
   private lastUi = 0;
+  private readonly effects: CampEffects;
+  private readonly notice = document.createElement('aside');
+  private noticeUntil = 0;
+  private nextFireSound = 0;
+  private attempt: (ForgeAttempt & { object: WorldObject }) | null = null;
   constructor(
     private readonly map: GameMap,
     private readonly scene: THREE.Scene,
@@ -81,7 +90,13 @@ export class InteractionView {
     private readonly reflections: WorldReflections,
     private readonly send: (msg: ClientMsg) => void,
     private readonly move: (x: number, z: number) => void,
+    private readonly cue: (sound: SoundId, object: WorldObject) => void = () => {},
   ) {
+    this.effects = new CampEffects(scene, map.sites?.objects ?? []);
+    this.notice.className = 'interaction-notice';
+    this.notice.hidden = true;
+    this.notice.setAttribute('role', 'status');
+    this.notice.setAttribute('aria-live', 'polite');
     this.prompt.className = 'world-interaction';
     this.prompt.hidden = true;
     this.panel.className = 'forge-panel game-panel';
@@ -107,7 +122,7 @@ export class InteractionView {
     this.progress.max = 1;
     this.progress.hidden = true;
     this.prompt.append(this.title, this.hint, this.progress, this.action, this.cancel, this.retry);
-    document.getElementById('hud')!.append(this.prompt, this.panel);
+    document.getElementById('hud')!.append(this.prompt, this.panel, this.notice);
     for (const [i, object] of (map.sites?.objects ?? []).entries()) {
       const root = new THREE.Group();
       root.position.set(object.x, 0, object.z);
@@ -384,20 +399,40 @@ export class InteractionView {
     this.hud.setExternalPanel(false);
     this.selected = null;
   }
-  inventory(bag: Bag): void {
+  private notify(text: string, item?: import('@mmo/shared').ItemId): void {
+    this.notice.replaceChildren();
+    if (item) this.notice.append(itemIcon(item));
+    this.notice.append(document.createTextNode(text));
+    this.notice.hidden = false;
+    this.noticeUntil = performance.now() + 5000;
+  }
+  inventory(bag: Bag, lostInPvp = false): boolean {
+    const output = this.attempt && forgedItem(this.attempt, bag, lostInPvp);
+    if (output && this.attempt) {
+      this.cue('forge', this.attempt.object);
+      this.effects.forge(this.attempt.object);
+      this.notify(`打造完成：${ITEMS[output].name}，已放回背包原格`, output);
+      this.attempt = null;
+    } else if (lostInPvp) this.attempt = null;
     this.bag = bag;
     if (!this.panel.hidden) this.renderRecipes();
+    return !!output;
   }
   progression(level: number): void {
     this.level = level;
     if (!this.panel.hidden) this.renderRecipes();
   }
   receive(state: InteractionState | null): void {
+    if (state?.phase === 'opening' && this.state?.phase !== 'opening') {
+      const object = this.targets.find((t) => t.object.id === state.objectId)?.object;
+      if (object) this.cue('chestUnlock', object);
+    }
     this.state = state;
     this.pending = false;
     if (!this.panel.hidden) this.renderRecipes();
   }
   error(reason: InteractionError): void {
+    this.attempt = null;
     this.pending = false;
     this.hint.textContent = ERRORS[reason];
     this.lastUi = performance.now() + 2500;
@@ -405,6 +440,11 @@ export class InteractionView {
   }
   chests(states: ChestState[]): void {
     for (const s of states) {
+      if (chestOpened(this.states.get(s.id), s)) {
+        const object = this.targets.find((t) => t.object.id === s.id)?.object;
+        if (object) this.cue('chestOpen', object);
+        if (this.state?.objectId === s.id) this.notify('宝箱已开启！奖励在脚边，前 30 秒仅你可拾取。');
+      }
       this.states.set(s.id, s);
       const t = this.targets.find((t) => t.object.id === s.id);
       if (t) this.animate(t);
@@ -466,6 +506,13 @@ export class InteractionView {
       update();
       button.onclick = () => {
         if (!this.selected) return;
+        this.attempt = {
+          before: { gold: this.bag.gold, slots: this.bag.slots.map((slot) => (slot ? { ...slot } : null)) },
+          recipe: recipe.id,
+          index: Number(select.value),
+          item: recipe.input,
+          object: this.selected,
+        };
         this.pending = true;
         this.pendingAt = performance.now();
         this.send({
@@ -490,6 +537,17 @@ export class InteractionView {
     faction: Faction | undefined,
     reduced: boolean,
   ): void {
+    this.effects.update(x, z, dt, reduced);
+    if (performance.now() >= this.noticeUntil) this.notice.hidden = true;
+    if (performance.now() >= this.nextFireSound && document.visibilityState === 'visible') {
+      const fire = this.targets
+        .filter((t) => t.object.kind === 'campfire')
+        .sort(
+          (a, b) => Math.hypot(a.object.x - x, a.object.z - z) - Math.hypot(b.object.x - x, b.object.z - z),
+        )[0];
+      if (fire && Math.hypot(fire.object.x - x, fire.object.z - z) < 12) this.cue('campfire', fire.object);
+      this.nextFireSound = performance.now() + 1500;
+    }
     for (const t of this.targets) {
       const near = Math.hypot(t.object.x - x, t.object.z - z) < 48;
       t.root.visible = near;
@@ -573,6 +631,8 @@ export class InteractionView {
   dispose(): void {
     this.disposed = true;
     this.close();
+    this.effects.dispose();
+    this.notice.remove();
     this.prompt.remove();
     this.panel.remove();
     for (const t of this.targets) {

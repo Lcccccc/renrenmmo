@@ -10,6 +10,7 @@ const requiredAnimations = [
   'Jog_Fwd_Loop', 'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
   'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
   'Drink', 'Death01', 'Death02',
+  'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact',
 ];
 
 function bodyFile(id: string): string {
@@ -26,7 +27,7 @@ function glbJson(file: string): Record<string, unknown> {
 }
 
 describe('人物发布素材', () => {
-  it('6 种身体都包含完整的 17 段无位移动作，单个文件不超过 1.5 MB', () => {
+  it('6 种身体都包含完整的 21 段无位移动作，单个文件不超过 1.5 MB', () => {
     expect(AVATAR_BODIES).toHaveLength(6);
     for (const id of AVATAR_BODIES) {
       const file = bodyFile(id);

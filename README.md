@@ -8,7 +8,7 @@
 
 ## 已有的功能
 
-- **角色与画面**：首次进入时选择阵营，再从 6 种身体和 32 种发型中搭配造型，支持拖动 3D 预览。已有角色回到己方新手村、存活并站定后也能修改造型，修改会同步给附近玩家并保存。Three.js（WebGL 2）渲染待机变化、交谈、饮用、五种受击、两种倒地等 17 段骨骼动画。斜俯视镜头跟随角色，头顶显示阵营徽记、名字和血条。
+- **角色与画面**：首次进入时选择阵营，再从 6 种身体和 32 种发型中搭配造型，支持拖动 3D 预览。已有角色回到己方新手村、存活并站定后也能修改造型，修改会同步给附近玩家并保存。Three.js（WebGL 2）渲染待机变化、交谈、饮用、五种受击、两种倒地及坐下、起身、互动等 21 段骨骼动画。斜俯视镜头跟随角色，头顶显示阵营徽记、名字和血条。
 - **精细地图**：地形、河流、建筑和远景植被由程序化场景渲染；镜头附近按区块换成 Quaternius 精细树木、岩石、灌木、蘑菇与花草。远处或低画质模式自动使用轻量模型，地图碰撞和服务端规则不变。
 - **移动与镜头**：左键点击或按住地面移动，服务端寻路并绕开障碍物。按住右键横拖可向左或向右连续绕角色旋转 360°，上下拖动可在 30°–80° 之间调整俯角。松开右键保留视角，双击右键沿最近方向平滑恢复默认朝向和俯角。滚轮调节远近，回正时保留所选缩放。低于 45° 时会暂时限制最远距离，抬回镜头后恢复所选缩放。遇到浏览器限制光标锁定时，松开右键再拖即可接着转。
 - **手机**：手机浏览器里可以直接玩，所有操作都有按钮。单指点和按住是移动，双指捏合调镜头远近；竖屏时镜头会自动拉远一些，横屏时人物和行囊左右并排，竖屏时可切换页签。
@@ -262,7 +262,7 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 | 素材包 | 用到的内容 | 授权 |
 | --- | --- | --- |
 | [Universal Base Characters（Source）](https://quaternius.itch.io/universal-base-characters) | 男女各三种身体、32 种成人与少年发型、眼睛和皮肤贴图 | CC0 1.0 |
-| [Universal Animation Library（Pro）](https://quaternius.itch.io/universal-animation-library) | 17 段无根位移动作：待机变化、跑步、攻击、受击、饮用和倒地 | CC0 1.0 |
+| [Universal Animation Library（Pro）](https://quaternius.itch.io/universal-animation-library) | 21 段无根位移动作：待机变化、跑步、攻击、受击、饮用和倒地 | CC0 1.0 |
 | [Stylized Nature MegaKit（Pro）](https://quaternius.itch.io/stylized-nature-megakit) | 15 种树、12 种岩石及 29 种灌木、蘑菇、花草 | CC0 1.0 |
 | [Ultimate Animated Animal Pack（Standard）](https://quaternius.com/packs/ultimateanimatedanimals.html) | 灰脊狼、荒原蛮牛及其骨骼动作 | CC0 1.0 |
 | [Ultimate Monsters](https://quaternius.com/packs/ultimatemonsters.html) | 软泥、菇怪、两种幽魂、恶魔、远古巨龙及其骨骼动作 | CC0 1.0 |
@@ -287,7 +287,7 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 - 身体和发型分开导出。客户端把共用的发型挂到对应头部节点，身体带有换算到自身骨架的动作。
 - 在右手的骨头下面加一个叫 `Weapon_R` 的空节点，位置在握拳的手心，方向顺着手里握的东西。客户端把武器模型挂在这个节点下面，武器就跟着手动。
 - 贴图缩小并转成 WebP，去掉用不到的数据。脚本生成共享的造型目录，选角界面和服务端都从中读取实际存在的造型。
-- 从动作库只抽取游戏会用到的 17 段无根位移动作，避免动画自己改变权威位置。
+- 从动作库只抽取游戏会用到的 21 段无根位移动作，避免动画自己改变权威位置。
 
 怪物脚本直接读取动物包和怪物包里的真实骨骼模型，只保留游戏需要的待机、移动、攻击、受击、施法和死亡动作，再统一尺寸、去重并量化；不会用程序拼装替代怪物。委托台同样来自 Fantasy Props MegaKit，并把贴图缩小后转换成 WebP。
 
@@ -324,4 +324,4 @@ node build-outfits.mjs ~/quaternius # 男女蒙皮服装、护甲图标和来源
 
 声效不是素材：仓库里没有音频文件，每个声音都是 `packages/client/src/synth.ts` 里用正弦波、三角波、锯齿波和滤过的噪声叠出来的，在页面上第一次点击或按键时由浏览器算好。想调某个声音，改那个文件里对应的那几行参数；每种声音播放时的音量在 `packages/client/src/sound.ts`。
 
-场景交互资源使用 `pnpm --dir tools/models build:props /root/workspace/material` 构建，清单和许可证位于 `packages/client/public/models/props/`。构建时在内存中修正 FirePit 的文件名大小写，不改原始素材。四包合计约 4.15 MiB；核心交互包优先加载，装饰按 16 米区块合批，低画质隐藏小摆件。Bestiary 包不在本次资源构建中。
+场景交互资源使用 `pnpm --dir tools/models build:props /root/workspace/material` 构建，清单和许可证位于 `packages/client/public/models/props/`。构建时在内存中修正 FirePit 的文件名大小写，不改原始素材。四包合计约 4.15 MiB；核心交互包优先加载，装饰按 16 米区块合批，低画质隐藏小摆件。营火和锻造特效使用 Kenney Particle Pack 的授权贴图，见 `public/effects/manifest.json`，可运行 `node tools/models/build-effects.mjs /root/workspace/material` 重新生成。Bestiary 包不在本次资源构建中。

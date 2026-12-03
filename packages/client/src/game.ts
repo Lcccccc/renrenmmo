@@ -71,6 +71,7 @@ import type { NatureAssets } from './natureAssets';
 
 /** 视野里除自己以外的一个实体（其他玩家或怪物）。 */
 interface Remote {
+  restAt?: Point;
   view: EntityView;
   buffer: SnapshotBuffer;
   kind: CharacterKind;
@@ -158,6 +159,7 @@ export class Game {
   private selfView: EntityView | null = null;
   private selfName: string | null = null;
   private selfDead = false;
+  private selfRestAt: Point | null = null;
   private lostInPvp = false;
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
@@ -214,7 +216,10 @@ export class Game {
       return { id, at, view };
     });
 
-    this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => net.send(msg), (x,z) => this.onMoveInput(x,z));
+    this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => net.send(msg), (x,z) => this.onMoveInput(x,z), (sound, object) => {
+      this.playAt(sound, object.x, object.z, sound === 'forge' || sound === 'chestUnlock');
+      if (sound === 'forge') { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
+    });
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -294,8 +299,24 @@ export class Game {
 
   handleMessage(msg: ServerMsg): void {
     switch (msg.t) {
+      case 'restPose': {
+        const view = this.viewOf(msg.id);
+        if (msg.id === this.selfId) this.selfRestAt = msg.at;
+        else { const remote = this.remotes.get(msg.id); if (remote) remote.restAt = msg.at ?? undefined; }
+        view?.setResting(!!msg.at);
+        if (msg.at) view?.turnTo(msg.at.x, msg.at.z);
+        break;
+      }
       case 'chests': this.interactions.chests(msg.states); break;
-      case 'interaction': this.interactions.receive(msg.state); break;
+      case 'interaction':
+        this.interactions.receive(msg.state);
+        this.selfView?.setResting(msg.state?.phase === 'resting');
+        if (msg.state) {
+          const object = this.map.sites?.objects.find(o => o.id === msg.state!.objectId);
+          if (object) this.selfView?.turnTo(object.x, object.z);
+          if (msg.state.phase === 'opening') this.selfView?.interact();
+        }
+        break;
       case 'interactionError': this.interactions.error(msg.reason); break;
       case 'enter':
         for (const info of msg.entities) {
@@ -357,10 +378,11 @@ export class Game {
       case 'heal':
         this.onHeal(msg.id, msg.amount);
         break;
-      case 'inv':
-        this.interactions.inventory({gold:msg.gold,slots:msg.slots});
-        this.onInventory(msg, msg.equipment, msg.lostInPvp);
+      case 'inv': {
+        const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp);
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged);
         break;
+      }
       case 'progression':
         this.interactions.progression(msg.level);
         this.selfMaxHp = playerMaxHp(msg.level);
@@ -485,6 +507,7 @@ export class Game {
     if (info.id === this.selfId) {
       // 进入世界，或者死亡后在出生点复活（服务端按“离开再进入”处理）。
       this.selfName = info.name;
+      this.selfRestAt = info.restAt ?? null;
       this.selfMaxHp = info.maxHp;
       this.selfFaction = info.faction;
       if (info.appearance) this.selfAppearance = { ...info.appearance };
@@ -534,6 +557,7 @@ export class Game {
       this.remotes.set(info.id, remote);
       this.world.scene.add(remote.view.root);
     }
+    remote.restAt = info.restAt;
     remote.x = info.x;
     remote.z = info.z;
     remote.hp = info.hp;
@@ -719,7 +743,7 @@ export class Game {
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
    * 药水少了说明刚喝了一瓶，开始冷却。
    */
-  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false): void {
+  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
@@ -734,7 +758,7 @@ export class Game {
     if (!before) return;
 
     const cue = inventorySound(before, gearBefore, items, gear);
-    if (cue) this.sound.play(cue);
+    if (cue && !forged) this.sound.play(cue);
     if (cue === 'drink') {
       this.potionReadyAt = performance.now() + POTION_COOLDOWN_MS;
       this.hud.setPotionCooldown(this.potionReadyAt);
@@ -1038,6 +1062,9 @@ export class Game {
     }
     if (this.selfView) {
       this.selfView.setPose(this.local.x, this.local.z, this.local.moving);
+      if (this.selfRestAt && !this.local.moving && !this.selfDead) {
+        this.selfView.setResting(true); this.selfView.turnTo(this.selfRestAt.x, this.selfRestAt.z);
+      }
       this.selfView.update(dt, this.rig.screenUp);
     }
 
@@ -1060,6 +1087,9 @@ export class Game {
       else if (!remote.view.detailed && upgrades > 0) { remote.view.setCompact(false); upgrades--; }
       if (remote.buffer.sample(renderTime, this.sample)) {
         remote.view.setPose(this.sample.x, this.sample.z, this.sample.moving && !remote.dead);
+        if (remote.restAt && !this.sample.moving && !remote.dead) {
+          remote.view.setResting(true); remote.view.turnTo(remote.restAt.x, remote.restAt.z);
+        } else if (!remote.restAt) remote.view.setResting(false);
       }
       remote.view.update(dt, this.rig.screenUp);
     }

@@ -320,6 +320,13 @@ export class EntityView {
   private death: THREE.AnimationAction | null = null;
   private current: THREE.AnimationAction | null = null;
   private moving = false;
+  private resting = false;
+  private sittingDown = false;
+  private restEnter: THREE.AnimationAction | null = null;
+  private restLoop: THREE.AnimationAction | null = null;
+  private restExit: THREE.AnimationAction | null = null;
+  private interactAction: THREE.AnimationAction | null = null;
+
   private walk: THREE.AnimationAction | null = null;
   private walking = false;
   private motionDistance = 0;
@@ -565,6 +572,15 @@ export class EntityView {
       this.run?.setEffectiveTimeScale(look.runRate);
       this.talk = clip(CLIP_TALK);
       this.drinkAction = clip(CLIP_DRINK);
+      this.restEnter = clip('GroundSit_Enter');
+      this.restLoop = clip('GroundSit_Idle_Loop');
+      this.restExit = clip('GroundSit_Exit');
+      this.interactAction = clip('Interact');
+      for (const action of [this.restEnter, this.restExit, this.interactAction]) {
+        action?.setLoop(THREE.LoopOnce, 1);
+        if (action) action.clampWhenFinished = true;
+      }
+
       this.hitActions = CLIP_HITS.map(clip).filter((action) => action !== null);
       this.punches = CLIP_PUNCHES.map(clip).filter((action) => action !== null);
       const swing = THREE.AnimationClip.findByName(source.animations, CLIP_SWING);
@@ -581,6 +597,11 @@ export class EntityView {
       ]) once?.setLoop(THREE.LoopOnce, 1);
       if (this.death) this.death.clampWhenFinished = true;
       mixer.addEventListener('finished', (ev) => {
+        if (ev.action === this.restEnter && this.resting) {
+          this.sittingDown = false;
+          this.refreshAction();
+        }
+
         if (ev.action === this.punch) {
           this.punching = false;
           this.refreshAction();
@@ -637,6 +658,7 @@ export class EntityView {
     this.moving = moving;
     // 一迈步就中断出拳的动作。
     if (moving) {
+      this.resting = this.sittingDown = false;
       this.punching = false;
       this.transient = null;
       this.talkLeft = 0;
@@ -679,6 +701,7 @@ export class EntityView {
   setDead(dead: boolean, instant = false): void {
     if (dead === this.dead) return;
     this.dead = dead;
+    this.resting = this.sittingDown = false;
     this.punching = false;
     this.transient = null;
     this.talkLeft = 0;
@@ -897,6 +920,7 @@ export class EntityView {
 
   /** 朝目标攻击一次，返回是否播出了需要等到接触帧的持械挥击。 */
   attack(x: number, z: number): boolean {
+    this.setResting(false, true);
     if (this.dead) return false;
     const dx = x - this.root.position.x;
     const dz = z - this.root.position.z;
@@ -929,8 +953,27 @@ export class EntityView {
   }
 
   reactToHit(): void {
+    this.setResting(false, true);
     if (this.dead || this.moving || this.punching || this.hitActions.length === 0) return;
     this.playTransient(this.hitActions[this.idleCount++ % this.hitActions.length]);
+  }
+
+  /** 服务器确认的营火状态驱动坐姿；移动和战斗可以立即抢占，不等待起身动画。 */
+  setResting(resting: boolean, interrupted = false): void {
+    if (resting && (this.dead || this.moving || this.punching)) return;
+    if (this.resting === resting) return;
+    this.resting = resting;
+    this.sittingDown = resting;
+    this.transient = null;
+    this.talkLeft = this.idleElapsed = 0;
+    if (!resting && !interrupted && !this.dead && !this.moving && this.restExit)
+      this.playTransient(this.restExit);
+    else this.refreshAction();
+  }
+
+  interact(): void {
+    if (this.dead || this.moving || this.punching || !this.interactAction) return;
+    this.playTransient(this.interactAction);
   }
 
   drink(): void {
@@ -989,7 +1032,7 @@ export class EntityView {
       this.talkLeft = Math.max(0, this.talkLeft - dt);
       if (this.talkLeft === 0) this.refreshAction();
     }
-    const canVaryIdle = !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
+    const canVaryIdle = !this.resting && !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
       this.guardLeft <= 0;
     if (canVaryIdle) {
       this.idleElapsed += dt;
@@ -1050,6 +1093,7 @@ export class EntityView {
     }
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
+    this.restEnter = this.restLoop = this.restExit = this.interactAction = null;
     this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
     this.idleVariants = [];
     this.hitActions = [];
@@ -1068,7 +1112,7 @@ export class EntityView {
     // 拿着武器刚打完的一小段时间里，站着时用戒备姿势代替普通的站立。
     const standing = this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
     const next = this.dead ? this.death : this.punching ? this.punch : this.transient ? this.transient :
-      this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.talkLeft > 0 && this.talk ? this.talk : standing;
+      this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
       this.current.fadeOut(FADE_SECONDS);

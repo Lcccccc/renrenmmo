@@ -15,7 +15,7 @@ function setup(open = false) {
   const target = { object: { id: 'chest_test', model: 'Chest_Wood' }, root, mixer, clips };
   const view: InteractionView = Object.create(InteractionView.prototype);
   const state: ChestState = { id: 'chest_test', phase: open ? 'cooldown' : 'ready', generation: 0, until: 0 };
-  Object.assign(view, { states: new Map([[state.id, state]]), targets: [target] });
+  Object.assign(view, { states: new Map([[state.id, state]]), targets: [target], cue() {} });
   Reflect.apply(Reflect.get(view, 'animate'), view, [target, true]);
   mixer.update(0);
   const receive = (phase: ChestState['phase']) => view.chests([{ ...state, phase }]);

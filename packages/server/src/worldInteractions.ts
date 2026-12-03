@@ -29,6 +29,7 @@ export interface InteractionHost {
   broadcast(message: ServerMsg): void;
   transfer(p: Player, change: LootTransfer, now: number, done: (id: string, at: number) => void): void;
   drops(stacks: LootStack[], id: string, at: number): void;
+  rest(p: Player, object: WorldObject | null): void;
 }
 interface Action {
   p: Player;
@@ -105,6 +106,7 @@ export class WorldInteractions {
       until: object.kind === 'chest' ? now + CHEST_OPEN_MS : 0,
     };
     this.actions.set(p.id, { p, object, state, nextHeal: now + 1000 });
+    if (state.phase === 'resting') this.host.rest(p, object);
     p.conn.send({ t: 'interaction', state: { ...state } });
     return true;
   }
@@ -112,6 +114,7 @@ export class WorldInteractions {
     const action = this.actions.get(p.id);
     if (!action || action.state.phase === 'settling') return;
     this.actions.delete(p.id);
+    if (action.state.phase === 'resting') this.host.rest(p, null);
     const chest = this.chests.get(action.object.id);
     if (chest?.phase === 'opening') {
       chest.phase = 'ready';

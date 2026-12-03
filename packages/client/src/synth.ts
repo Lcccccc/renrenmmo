@@ -21,6 +21,7 @@ export const SOUND_IDS = [
   'trade',
   'step',
   'click',
+  'chestUnlock', 'chestOpen', 'forge', 'campfire',
 ] as const;
 
 export type SoundId = (typeof SOUND_IDS)[number];
@@ -108,6 +109,22 @@ function arpeggio(type: Tone['type'], notes: number[], gap: number, shape: Omit<
 }
 
 const RECIPES: Record<SoundId, Layer[]> = {
+  chestUnlock: [
+    { type: 'noise', pass: 'high', from: 2800, duration: .11, decay: .025, gain: .4 },
+    { type: 'triangle', from: 1100, to: 650, at: .09, duration: .17, decay: .04, gain: .7 },
+  ],
+  chestOpen: [
+    { type: 'noise', pass: 'band', from: 500, to: 150, duration: .43, attack: .03, decay: .15, gain: .5 },
+    ...arpeggio('sine', [523, 659, 784], .12, { duration: .42, decay: .17, gain: .35 }),
+  ],
+  forge: [
+    ...clink(.02, 1500, .09, 1),
+    ...clink(.29, 1900, .12, .7),
+  ],
+  campfire: [
+    { type: 'noise', pass: 'low', from: 950, duration: 1.13, attack: .14, decay: .55, gain: .12 },
+    ...[.17, .43, .81].map(at => ({ type: 'noise' as const, pass: 'high' as const, from: 2600, at, duration: .035, attack: .002, decay: .009, gain: .05 })),
+  ],
   // 拳头打中：一下闷响，加上一点皮肉的“啪”。
   punch: [
     { type: 'sine', from: 170, to: 60, duration: 0.14, decay: 0.035, gain: 1 },

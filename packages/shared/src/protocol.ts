@@ -1,3 +1,4 @@
+import type { Point } from './pathfinding';
 import { FORGE_RECIPES } from './interactions';
 import type { ChestState, InteractionState, InteractionError } from './worldObjects';
 import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT, SNAPSHOT_VERSION } from './constants';
@@ -29,6 +30,8 @@ export type EntityState = typeof STATE_IDLE | typeof STATE_MOVING | typeof STATE
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
 export interface CharacterInfo {
+  /** 服务端确认的营火朝向点；仅用于休息姿态，不参与移动。 */
+  restAt?: Point;
   id: number;
   kind: CharacterKind;
   name: string;
@@ -168,6 +171,7 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
+  | { t: 'restPose'; id: number; at: Point | null }
   | { t: 'chests'; states: ChestState[] }
   | { t: 'interaction'; state: InteractionState | null }
   | { t: 'interactionError'; reason: InteractionError }

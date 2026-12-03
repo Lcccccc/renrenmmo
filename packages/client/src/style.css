@@ -1947,3 +1947,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .forge-recipe select, .forge-recipe button { grid-column: 2; }
 @media (pointer: coarse) { .world-interaction { bottom: 210px; right: 8px; padding: 10px; width: min(310px, calc(100vw - 16px)); } }
 @media (pointer: coarse) and (orientation: landscape) { .world-interaction { bottom: 100px; right: 8px; max-height: calc(100dvh - 120px); overflow-y: auto; width: 280px; } .forge-panel { max-height: calc(100dvh - 16px); padding: 12px; } }
+
+.interaction-notice { position: absolute; z-index: 40; left: 50%; top: 24%; transform: translateX(-50%); max-width: min(440px, 85vw); padding: 14px 20px; color: #ffe4a1; background: #20291af2; border: 1px solid #b39458; border-radius: 6px; box-shadow: 0 5px 24px #0008; pointer-events: none; font-size: 14px; line-height: 1.6; }
+.interaction-notice .ui-icon { width: 32px; height: 32px; vertical-align: middle; margin-right: 10px; }
+@media (pointer: coarse) and (orientation: landscape) { .interaction-notice { top: 12%; font-size: 12px; padding: 8px 12px; } }

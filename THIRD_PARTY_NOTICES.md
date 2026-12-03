@@ -4,7 +4,7 @@
 
 ## Quaternius 素材
 
-六种人物身体、32 种发型、17 段人物动画、精选自然模型、动物、怪物、蒙皮服装以及全部三维道具和装备模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。自然模型包括树木、岩石、灌木、蘑菇和花草；动物与怪物包括狼、蛮牛、软泥、菇怪、幽魂、恶魔和巨龙；道具和装备包括金币、药水、剑斧锤盾、男女农夫与游侠服装、食物、钥匙、书卷、器皿、旅行用品、战技徽记、冒险者告示牌、宝箱、营火和村庄摊位：
+六种人物身体、32 种发型、21 段人物动画、精选自然模型、动物、怪物、蒙皮服装以及全部三维道具和装备模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。自然模型包括树木、岩石、灌木、蘑菇和花草；动物与怪物包括狼、蛮牛、软泥、菇怪、幽魂、恶魔和巨龙；道具和装备包括金币、药水、剑斧锤盾、男女农夫与游侠服装、食物、钥匙、书卷、器皿、旅行用品、战技徽记、冒险者告示牌、宝箱、营火和村庄摊位：
 
 - [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html)
 - [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)
@@ -18,6 +18,10 @@
 本期新增的 31 个场景模型来自 Fantasy Props MegaKit Pro；随包的 CC0 许可证保存在 `packages/client/public/models/props/LICENSE.txt`，来源、模型清单与源文件摘要见同目录 `manifest.json`。Bestiary 素材未纳入项目。
 
 本仓库包含经过压缩、拆分或格式转换的派生文件。CC0 允许复制、修改、分发和商业使用，使用者仍可直接依据 CC0 使用这些第三方素材。
+
+## Kenney 特效贴图
+
+营火与锻造使用 Kenney Particle Pack 1.1 的 `flame_01.png`、`spark_04.png`，授权为 CC0。原始页面为 https://kenney.nl/assets/particle-pack，本次从 https://github.com/Calinou/kenney-particle-pack 镜像获取，并核对随包许可证。来源清单、源文件摘要与许可证位于 `packages/client/public/effects/`；`tools/models/build-effects.mjs` 将原图缩小至 256 像素。
 
 ## 登录背景
 

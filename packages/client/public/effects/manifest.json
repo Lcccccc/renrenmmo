@@ -1,0 +1,15 @@
+{
+  "source": "https://kenney.nl/assets/particle-pack",
+  "mirror": "https://github.com/Calinou/kenney-particle-pack",
+  "license": "CC0-1.0",
+  "files": [
+    {
+      "name": "flame_01.png",
+      "sourceSha256": "e9a3b7f44defc34251eccca5f54ad719765fe25b5266df7eb0906cd859076a43"
+    },
+    {
+      "name": "spark_04.png",
+      "sourceSha256": "e3fac37e94127b3b5fcfaaf91eca8c157dc32d08a760e8c9df35dc5fcf017407"
+    }
+  ]
+}

@@ -162,6 +162,19 @@ describe('世界交互', () => {
     expired.tick(123000);
     expect(expired.dropCount).toBe(0);
   });
+  it('休息姿态可靠同步给附近玩家，晚进入也能恢复，移动后清除', () => {
+    const w = setup(), a = join(w, 60, 52, {}, 50), b = join(w, 61, 52);
+    w.tick(7000);
+    expect(w.interact(a.id, 'camp_test', 7000)).toBe(true);
+    expect(b.messages).toContainEqual({ t: 'restPose', id: a.id, at: { x: 60, z: 50 } });
+    const late = join(w, 62, 52);
+    const entered = late.messages.flatMap(m => m.t === 'enter' ? m.entities : []);
+    expect(entered.find(e => e.id === a.id)).toMatchObject({ restAt: { x: 60, z: 50 } });
+    w.moveTo(a.id, 61, 52, 7100);
+    expect(b.messages).toContainEqual({ t: 'restPose', id: a.id, at: null });
+    const after = join(w, 63, 52).messages.flatMap(m => m.t === 'enter' ? m.entities : []);
+    expect(after.find(e => e.id === a.id)).not.toHaveProperty('restAt');
+  });
   it('打造产物原格替换，旧请求、远处请求与材料不足均不扣费', () => {
     const w = setup(),
       a = join(w, 70, 52, { blade_1: 1, whetstone: 2, gold: 100 });

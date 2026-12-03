@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+import { expect, it } from 'vitest';
+it('特效贴图完整、限制解码尺寸并保留授权来源', () => {
+  const dir = new URL('../public/effects/', import.meta.url);
+  const manifest = JSON.parse(fs.readFileSync(new URL('manifest.json', dir), 'utf8'));
+  expect(manifest.license).toBe('CC0-1.0');
+  expect(manifest.files.map((f: { name: string }) => f.name)).toEqual(['flame_01.png', 'spark_04.png']);
+  for (const { name, sourceSha256 } of manifest.files) {
+    const data = fs.readFileSync(new URL(name, dir));
+    expect(data.subarray(1,4).toString()).toBe('PNG');
+    expect(data.readUInt32BE(16)).toBe(256);
+    expect(data.readUInt32BE(20)).toBe(256);
+    expect(sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+  }
+  expect(fs.readFileSync(new URL('LICENSE.txt', dir), 'utf8')).toContain('Creative Commons Zero, CC0');
+});

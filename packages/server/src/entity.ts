@@ -28,6 +28,7 @@ interface EntityBase extends Mover {
 }
 
 export interface Player extends EntityBase {
+  restAt?: Point;
   readonly kind: 'player';
   conn: Connection;
   readonly characterId: number;

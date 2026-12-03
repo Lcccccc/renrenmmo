@@ -274,6 +274,10 @@ export class World {
       worldKey: `${map.seed}:${MAP_LAYOUT_VERSION}`, objects: map.sites?.objects ?? [],
       reachable: (p, o) => this.pathfinder.lineOfSight(p.x, p.z, o.at.x, o.at.z),
       broadcast: msg => this.broadcastAll(msg),
+      rest: (p, object) => {
+        p.restAt = object ? { x: object.x, z: object.z } : undefined;
+        this.broadcastNear(p.id, { t: 'restPose', id: p.id, at: p.restAt ?? null });
+      },
       transfer: (p, change, now, done) => this.transferLoot(p, change, now, done),
       drops: (stacks, id, at) => { for (const stack of stacks) this.restoreLoot({ ...stack, key: lootKey(id, stack.item),
         settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! }); },
@@ -1891,6 +1895,7 @@ function info(e: Entity): EntityInfo {
     level: e.level,
   };
   if (e.kind === 'player') {
+    if (e.restAt) out.restAt = { ...e.restAt };
     if (Object.keys(e.publishedEquipment).length) out.equipment = { ...e.publishedEquipment };
     if (e.faction) out.faction = e.faction;
     if (e.appearance) out.appearance = e.appearance;
