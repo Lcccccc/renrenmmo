@@ -1,0 +1,282 @@
+{
+  "license": "CC0-1.0",
+  "source": "Fantasy Props MegaKit[Pro]",
+  "models": [
+    {
+      "name": "Chest_Wood",
+      "pack": "core",
+      "source": "Exports/glTF/Chest_Wood.gltf",
+      "sha256": "b2022f69b76526fcbbc7f7a8855848beeefa6e8a6f55337d923bce38ed03b2b6",
+      "triangles": 2546,
+      "animations": [
+        "Chest_Close",
+        "Chest_Closed",
+        "Chest_Open",
+        "Chest_Opened"
+      ]
+    },
+    {
+      "name": "Chest_Legendary",
+      "pack": "core",
+      "source": "Exports/glTF/Chest_Legendary.gltf",
+      "sha256": "9ab8f86d92e773f341c225250ab642c7826183a1f0bd6639db0045d9fd464584",
+      "triangles": 2136,
+      "animations": [
+        "Close",
+        "Closed",
+        "Open",
+        "Opened"
+      ]
+    },
+    {
+      "name": "FirePit",
+      "pack": "core",
+      "source": "Exports/glTF/FirePit.gltf",
+      "sha256": "a65e3a1fc7c65a1cbf4a97de9af1305d178641946dc7f0e646bb6055413a8d78",
+      "triangles": 2280,
+      "animations": []
+    },
+    {
+      "name": "Anvil_Log",
+      "pack": "core",
+      "source": "Exports/glTF/Anvil_Log.gltf",
+      "sha256": "878f803a0d8d7a4db5ad31f4839bc87ac03fd409cb69e30aa078c00729a38df2",
+      "triangles": 3808,
+      "animations": []
+    },
+    {
+      "name": "Stall_Potions",
+      "pack": "market",
+      "source": "Exports/glTF/Stall_Potions.gltf",
+      "sha256": "df2d54bdac66eac553695bdf603035e44b054043cb5d7ab22b824c2a7ee0b714",
+      "triangles": 12730,
+      "animations": []
+    },
+    {
+      "name": "Stall_Vegetables_Full",
+      "pack": "market",
+      "source": "Exports/glTF/Stall_Vegetables_Full.gltf",
+      "sha256": "fd3e329a11f7425fcf065e3a2ca73a28f6b0f0744f2395b1f4680ed1ebabe070",
+      "triangles": 20891,
+      "animations": []
+    },
+    {
+      "name": "Sign_Potions",
+      "pack": "market",
+      "source": "Exports/glTF/Sign_Potions.gltf",
+      "sha256": "66b947c14113ab7299333d093f500d241852172ffe7b55770ece63c7c6a9dd55",
+      "triangles": 1534,
+      "animations": []
+    },
+    {
+      "name": "Sign_Food",
+      "pack": "market",
+      "source": "Exports/glTF/Sign_Food.gltf",
+      "sha256": "655ed4010e006f1e293262fff26a944dc2f2b4ce056c1a85fa681547a714aa0c",
+      "triangles": 1534,
+      "animations": []
+    },
+    {
+      "name": "Barrel_Apples",
+      "pack": "market",
+      "source": "Exports/glTF/Barrel_Apples.gltf",
+      "sha256": "07520279b51bd1cc75b6db88b572b5ec445fc7decf0b115fba5c9e20f8caa111",
+      "triangles": 2480,
+      "animations": []
+    },
+    {
+      "name": "FarmCrate_GreenApples",
+      "pack": "market",
+      "source": "Exports/glTF/FarmCrate_GreenApples.gltf",
+      "sha256": "917919ef232213aff9563419a34bb23640fee8fe76a111e76a8aa82fc0e3c8e3",
+      "triangles": 4120,
+      "animations": []
+    },
+    {
+      "name": "FarmCrate_Oranges",
+      "pack": "market",
+      "source": "Exports/glTF/FarmCrate_Oranges.gltf",
+      "sha256": "05ae302cfbb40311fb04e19a3616829241aff36dd19838d623f983aafc95ec10",
+      "triangles": 4120,
+      "animations": []
+    },
+    {
+      "name": "Bag_2",
+      "pack": "market",
+      "source": "Exports/glTF/Bag_2.gltf",
+      "sha256": "0cac74cf290001ac99e1ab390d33bacfd4fc687d76e43575770f622238434e5d",
+      "triangles": 858,
+      "animations": []
+    },
+    {
+      "name": "Pouch_Small",
+      "pack": "market",
+      "source": "Exports/glTF/Pouch_Small.gltf",
+      "sha256": "ca5048a8330be6f07de12a58d13ef1ede4c415151fae7a389d27e9cfb5480c4c",
+      "triangles": 742,
+      "animations": []
+    },
+    {
+      "name": "Lantern_Wall",
+      "pack": "market",
+      "source": "Exports/glTF/Lantern_Wall.gltf",
+      "sha256": "9e7623e1d3a16f9212ff7cb41c939746435187f0071bd94849ee7bc6a59785a2",
+      "triangles": 2822,
+      "animations": []
+    },
+    {
+      "name": "Stall_Blacksmith",
+      "pack": "smith",
+      "source": "Exports/glTF/Stall_Blacksmith.gltf",
+      "sha256": "dde2a9c4e3a9d97e6fa4636ba0a8f45583f604001ace9d2616cbcafb4c5b4c90",
+      "triangles": 18732,
+      "animations": []
+    },
+    {
+      "name": "Sign_Blacksmith",
+      "pack": "smith",
+      "source": "Exports/glTF/Sign_Blacksmith.gltf",
+      "sha256": "7b3ad13c2b441123c38e9bcf6b7fbc8d371f61824247cff5f6e5a32156fedb6e",
+      "triangles": 1534,
+      "animations": []
+    },
+    {
+      "name": "Bellows",
+      "pack": "smith",
+      "source": "Exports/glTF/Bellows.gltf",
+      "sha256": "174c9a772f172ba8760303d6223b475fc3ea1889732328b60c77c6833575e046",
+      "triangles": 2900,
+      "animations": []
+    },
+    {
+      "name": "Workbench_Vice",
+      "pack": "smith",
+      "source": "Exports/glTF/Workbench_Vice.gltf",
+      "sha256": "7f103257d8f38712765df27c905bc037ccd57218ae20855e9e65665611d394df",
+      "triangles": 238,
+      "animations": []
+    },
+    {
+      "name": "Hammer_Rack",
+      "pack": "smith",
+      "source": "Exports/glTF/Hammer_Rack.gltf",
+      "sha256": "ab1271cb8ca56fd797daf6205d512345d93a6ff9e751f4899480e011458d6cb0",
+      "triangles": 3810,
+      "animations": []
+    },
+    {
+      "name": "WeaponStand",
+      "pack": "smith",
+      "source": "Exports/glTF/WeaponStand.gltf",
+      "sha256": "039675f0ea79a8615a27e544eb9ec7799a2a1a94e070858dc400cb50be9a76f9",
+      "triangles": 2084,
+      "animations": []
+    },
+    {
+      "name": "Shield_Metal",
+      "pack": "smith",
+      "source": "Exports/glTF/Shield_Metal.gltf",
+      "sha256": "0f3ad897bcf74cc1dabc58877b83f58ee8db5416e670cb2454a249ee4b358315",
+      "triangles": 1352,
+      "animations": []
+    },
+    {
+      "name": "Hammer_Large_Steel",
+      "pack": "smith",
+      "source": "Exports/glTF/Hammer_Large_Steel.gltf",
+      "sha256": "ac2142668a85312c8f15e2513d94b6376ad7f4c8371c33c71df600b9f9dcf874",
+      "triangles": 810,
+      "animations": []
+    },
+    {
+      "name": "Sword_Steel",
+      "pack": "smith",
+      "source": "Exports/glTF/Sword_Steel.gltf",
+      "sha256": "aa8e14722170ee99c1bf7f63cd01e65df370bc570101bd41837743bc93d49034",
+      "triangles": 1540,
+      "animations": []
+    },
+    {
+      "name": "Axe_Steel",
+      "pack": "smith",
+      "source": "Exports/glTF/Axe_Steel.gltf",
+      "sha256": "37560c3a14cc94155af6c164d218ad83693b1b8cc5d396051934b47a3e5376b6",
+      "triangles": 826,
+      "animations": []
+    },
+    {
+      "name": "CampfireTripod",
+      "pack": "camp",
+      "source": "Exports/glTF/CampfireTripod.gltf",
+      "sha256": "85314d47a80c5b3f36e1315a6c4532f58681e4bc13cd2f228de52d1e1c2cb1d1",
+      "triangles": 2724,
+      "animations": []
+    },
+    {
+      "name": "Wagon",
+      "pack": "camp",
+      "source": "Exports/glTF/Wagon.gltf",
+      "sha256": "946127293f5db48ad8f7577f7bdf4a9d1316ecd14521fc598921e04eeb8dfc0a",
+      "triangles": 11022,
+      "animations": []
+    },
+    {
+      "name": "Crate_Wooden",
+      "pack": "camp",
+      "source": "Exports/glTF/Crate_Wooden.gltf",
+      "sha256": "fb06d4b7b9bbfbb9dc51fa56ecff3fe7ba8e9142d643cabedd17a55d7ea46ee5",
+      "triangles": 1576,
+      "animations": []
+    },
+    {
+      "name": "Barrel_Dark",
+      "pack": "camp",
+      "source": "Exports/glTF/Barrel_Dark.gltf",
+      "sha256": "fffba2bd545a2234c5ac267226849c87d02d23636587459dd34abfdcb6ec9095",
+      "triangles": 824,
+      "animations": []
+    },
+    {
+      "name": "Bench",
+      "pack": "camp",
+      "source": "Exports/glTF/Bench.gltf",
+      "sha256": "0184d3b128a8a3bcc828d7bc6aa867038e2a85a339130ed015f2727e739f9ab7",
+      "triangles": 404,
+      "animations": []
+    },
+    {
+      "name": "Pot_2",
+      "pack": "camp",
+      "source": "Exports/glTF/Pot_2.gltf",
+      "sha256": "4a0dcc8716603e5c48e77d0fe3fe3e89fcff2bc06edf43ead84e826dc12e109e",
+      "triangles": 1128,
+      "animations": []
+    },
+    {
+      "name": "Rope_1",
+      "pack": "camp",
+      "source": "Exports/glTF/Rope_1.gltf",
+      "sha256": "b4722ec5baf1313b654d2500ba36e2a2b512bbd9b037f304b94b6665d2286313",
+      "triangles": 1748,
+      "animations": []
+    }
+  ],
+  "packs": [
+    {
+      "pack": "core",
+      "bytes": 723460
+    },
+    {
+      "pack": "market",
+      "bytes": 1609396
+    },
+    {
+      "pack": "smith",
+      "bytes": 1236760
+    },
+    {
+      "pack": "camp",
+      "bytes": 776536
+    }
+  ]
+}

@@ -199,7 +199,7 @@ export class Input {
     for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) {
       dom.addEventListener(type, (ev) => {
         // 阻止抬指后补发的兼容点击落到刚打开的商店商品上。
-        if (type === 'touchend') ev.preventDefault();
+        if (type === 'touchend' && ev.cancelable) ev.preventDefault();
         if (touchSource === 'idle') return;
         if (touchSource === 'touch') {
           const rect = dom.getBoundingClientRect();

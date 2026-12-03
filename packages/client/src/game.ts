@@ -1,3 +1,4 @@
+import { InteractionView } from './interactionView';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
@@ -151,6 +152,7 @@ export class Game {
   private selfAppearance: Appearance | undefined;
   private readonly appearanceEditor: AppearanceEditor;
   private appearanceRetryAt = 0;
+  private readonly interactions: InteractionView;
   private quest: QuestView | null = null;
   private questState: QuestSnapshot | null = null;
   private selfView: EntityView | null = null;
@@ -212,6 +214,7 @@ export class Game {
       return { id, at, view };
     });
 
+    this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => net.send(msg), (x,z) => this.onMoveInput(x,z));
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -291,6 +294,9 @@ export class Game {
 
   handleMessage(msg: ServerMsg): void {
     switch (msg.t) {
+      case 'chests': this.interactions.chests(msg.states); break;
+      case 'interaction': this.interactions.receive(msg.state); break;
+      case 'interactionError': this.interactions.error(msg.reason); break;
       case 'enter':
         for (const info of msg.entities) {
           if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.faction;
@@ -352,9 +358,11 @@ export class Game {
         this.onHeal(msg.id, msg.amount);
         break;
       case 'inv':
+        this.interactions.inventory({gold:msg.gold,slots:msg.slots});
         this.onInventory(msg, msg.equipment, msg.lostInPvp);
         break;
       case 'progression':
+        this.interactions.progression(msg.level);
         this.selfMaxHp = playerMaxHp(msg.level);
         this.hud.setProgression(msg.level, msg.xp);
         this.hud.setHp(this.selfHp, this.selfMaxHp);
@@ -454,6 +462,7 @@ export class Game {
     this.hud.setBossStatus(null);
     this.hud.hideTarget();
     this.hud.hide();
+    this.interactions.dispose();
     this.quest?.dispose();
     for (const remote of this.remotes.values()) remote.view.dispose();
     for (const drop of this.drops.values()) drop.dispose();
@@ -771,6 +780,8 @@ export class Game {
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
+      this.interactions.close();
+      this.net.send({t:'cancelInteraction'});
       this.hud.chat.collapse();
       this.headingToShop = null;
       this.hud.closePanels();
@@ -835,6 +846,7 @@ export class Game {
       if (site.mesh.visible) add(site.pickId, site.x, site.z, 1.7);
     }
 
+    for (const t of this.interactions.targets) if (t.root.visible) add(t.pickId,t.object.x,t.object.z,1.2);
     return pickEntity(candidates, px, py);
   }
 
@@ -843,6 +855,7 @@ export class Game {
     if (!this.selfView || this.selfDead) return false;
     const id = this.pickAt(px, py);
     if (id === 0) return false;
+    if (this.interactions.select(id)) return true;
     const merchant = this.merchants.find((shop) => shop.id === id);
     if (merchant) {
       this.visitMerchant(merchant);
@@ -1053,6 +1066,7 @@ export class Game {
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
     this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt);
+    this.interactions.update(this.local.x,this.local.z,this.net.serverNow(),dt,this.selfDead,this.selfFaction,this.quality.lowDetail);
 
     this.marker.update(dt);
     this.ring.update(dt);

@@ -1,10 +1,10 @@
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.7.2';
+export const GAME_VERSION = '0.8.0';
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
 /** 地图布局或入场协议不兼容时递增，让旧页面在建角和预测移动前刷新。 */
-export const MAP_LAYOUT_VERSION = 7;
+export const MAP_LAYOUT_VERSION = 8;
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readBag, readEquipment, readAppearance, readExpedition, readQuestState, sanitizeInventory, sanitizeXp } from '@mmo/shared';
 import type { Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState } from '@mmo/shared';
-import { writeLootTransfer } from './pvpLoot';
+import { ChestConflictError, writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
 
 /** 角色要存档的状态：位置、血量、背包和手里的武器。hp 为 0 表示下线时是死亡状态。 */
@@ -85,6 +85,7 @@ function copyState(state: CharacterState): CharacterState {
  * 写失败时数据留在内存里，下一次 flush 再试。
  */
 export class CharacterStore {
+  onChestConflict: ((characterId: number, worldKey: string, objectId: string) => void) | undefined;
   /** 还没开始写的最新状态。 */
   private dirty = new Map<number, CharacterState>();
   /** 正在写的那一批。 */
@@ -237,7 +238,18 @@ export class CharacterStore {
     // 后到的普通快照可能已经包含交易结果，所以必须先落实这些交易再写快照。
     for (let action = this.lootQueue[0]; action; action = this.lootQueue[0]) {
       const { id, characterId, state, transfer, confirm } = action;
-      const result = await writeLootTransfer(this.db, id, characterId, state, transfer);
+      let result;
+      try {
+        result = await writeLootTransfer(this.db, id, characterId, state, transfer);
+      } catch (error) {
+        if (!(error instanceof ChestConflictError) || transfer.kind !== 'chest') throw error;
+        // 这些快照依赖尚未提交的钥匙消耗，不能把失败的操作经普通保存写回。
+        for (let i = this.lootQueue.length - 1; i >= 0; i--) if (this.lootQueue[i].characterId === characterId) this.lootQueue.splice(i, 1);
+        this.latestLootSave.delete(characterId); this.dirty.delete(characterId); this.vitals.delete(characterId);
+        this.flushCount++;
+        this.onChestConflict?.(characterId, transfer.worldKey, transfer.objectId);
+        continue;
+      }
       this.lootQueue.shift();
       if (this.latestLootSave.get(characterId) === action) this.latestLootSave.delete(characterId);
       this.flushCount++;

@@ -1933,3 +1933,17 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .chat-panel input, .chat-panel select { font-size: max(16px, calc(16px / var(--hud-scale))); }
 }
 .name-label.crowd-compact .name-text, .name-label.crowd-compact .hp-bar { display: none; }
+
+/* 营地操作条不遮住左下聊天，铁匠面板接入 HUD 的输入拦截。 */
+.world-interaction { position: absolute; z-index: 5; right: 18px; bottom: 110px; width: min(350px, calc(100vw - 32px)); padding: 14px; pointer-events: auto; color: #ead9b4; background: linear-gradient(135deg,#242920f5,#141a18f5); border: 2px solid #84704b; border-radius: 6px; box-shadow: 0 6px 24px #0009; }
+.world-interaction h2 { font-size: 17px; margin: 0 0 8px; color: #efd49b; }
+.world-interaction p { font-size: 13px; line-height: 1.5; }
+.world-interaction button, .forge-panel button, .forge-panel select { min-height: 44px; padding: 7px 12px; margin: 4px; color: #efdcac; background: #30382c; border: 1px solid #8f784c; border-radius: 4px; cursor: pointer; }
+.world-interaction button:disabled, .forge-panel button:disabled { opacity: .5; cursor: default; }
+.world-interaction progress { width: 100%; accent-color: #cfb263; }
+.forge-panel { position: absolute; z-index: 30; top: 50%; left: 50%; transform: translate(-50%,-50%); width: min(620px, calc(100vw - 28px)); max-height: calc(100dvh - 40px); overflow-y: auto; padding: 18px; pointer-events: auto; background: #19211af7; border: 2px solid #9a8050; color: #ead9b4; }
+.forge-recipe { display: grid; grid-template-columns: 42px 1fr; gap: 8px; padding: 10px 0; border-top: 1px solid #6b6044; }
+.forge-recipe p { white-space: pre-line; margin: 0; font-size: 13px; line-height: 1.6; }
+.forge-recipe select, .forge-recipe button { grid-column: 2; }
+@media (pointer: coarse) { .world-interaction { bottom: 210px; right: 8px; padding: 10px; width: min(310px, calc(100vw - 16px)); } }
+@media (pointer: coarse) and (orientation: landscape) { .world-interaction { bottom: 100px; right: 8px; max-height: calc(100dvh - 120px); overflow-y: auto; width: 280px; } .forge-panel { max-height: calc(100dvh - 16px); padding: 12px; } }

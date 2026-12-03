@@ -1,3 +1,5 @@
+import { placeWorldSites } from './worldObjects';
+import type { WorldSites } from './worldObjects';
 import { MAP_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
 import { villagePositions } from './villages';
@@ -36,6 +38,7 @@ export interface Landmark extends Point {
 }
 
 export interface GameMap {
+  readonly sites?: WorldSites;
   readonly seed: number;
   readonly size: number;
   /** size×size 的网格，1 表示不可行走。下标为 cz * size + cx。 */
@@ -162,7 +165,8 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
       place({ kind: 'house', x: x + 4, z: c - 19, w: 7, d: 5, h: 3.2 });
       place({ kind: 'house', x: x - 10, z: c + 15, w: 6, d: 5, h: 3.6 });
       place({ kind: 'house', x: x + 10, z: c + 10, w: 5, d: 5, h: 3.2 });
-      place({ kind: 'stall', x: x - 13, z: c - 11, w: 4, d: 3, h: 2.3 });
+      place({ kind: 'stall', x: x - 16, z: c + 10, w: 4, d: 3, h: 2.3 });
+      place({ kind: 'stall', x: x + 7, z: c + 16, w: 3, d: 3, h: 2.1 });
       place({ kind: 'fence', x: x + 7, z: c + 14, w: 6, d: 1, h: 0.95 });
       place({ kind: 'wall', x: c + 15, z: c - 5, w: 7, d: 2, h: 2.5 });
       place({ kind: 'wall', x: c + 15, z: c + 4, w: 7, d: 2, h: 2.1 });
@@ -173,6 +177,8 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
       place({ kind: 'wall', x: ruins.x - 3, z: ruins.z + 5, w: 6, d: 1, h: 2.1 });
     }
   }
+
+  const sites = placeWorldSites({ seed, size, terrain, blocked, obstacles, bridges, landmarks }, reserved);
 
   for (let i = 0; i < Math.floor(size * size / 80); i++) {
     const x = 1 + Math.floor(rand() * (size - 2));
@@ -200,7 +206,7 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
   }
 
   keepLandConnected(blocked, size, c * size + c, obstacles);
-  return { seed, size, terrain, blocked, obstacles, bridges, landmarks };
+  return { seed, size, terrain, blocked, obstacles, bridges, landmarks, sites };
 }
 
 function paintRect(grid: Uint8Array, size: number, { x, z, w, d }: CellRect, value: number): void {

@@ -1,3 +1,5 @@
+import { FORGE_RECIPES } from './interactions';
+import type { ChestState, InteractionState, InteractionError } from './worldObjects';
 import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT, SNAPSHOT_VERSION } from './constants';
 import { isValidUsername, normalizeUsername } from './account';
 import { appearanceAvailable, readAppearance } from './appearance';
@@ -138,6 +140,9 @@ export function readChatText(value: unknown): string | null {
 }
 
 export type ClientMsg =
+  | { t: 'interact'; id: string }
+  | { t: 'cancelInteraction' }
+  | { t: 'forge'; id: string; recipe: string; index: number; item: ItemId }
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
   | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION }
   | { t: 'syncReady' }
@@ -163,6 +168,9 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
+  | { t: 'chests'; states: ChestState[] }
+  | { t: 'interaction'; state: InteractionState | null }
+  | { t: 'interactionError'; reason: InteractionError }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
   | { t: 'createCharacter' }
@@ -244,6 +252,13 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       const appearance = readAppearance(m.appearance);
       return appearance && appearanceAvailable(appearance) ? { t: 'changeAppearance', appearance } : null;
     }
+    case 'cancelInteraction': return { t: 'cancelInteraction' };
+    case 'interact':
+      return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) ? { t: 'interact', id: m.id } : null;
+    case 'forge':
+      return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) && typeof m.recipe === 'string' &&
+        FORGE_RECIPES.some(r => r.id === m.recipe) && isBagIndex(m.index) && isItemId(m.item)
+        ? { t: 'forge', id: m.id, recipe: m.recipe, index: m.index, item: m.item } : null;
     case 'skill':
       return isSkillId(m.skill) ? { t: 'skill', skill: m.skill } : null;
     case 'storyClaim':

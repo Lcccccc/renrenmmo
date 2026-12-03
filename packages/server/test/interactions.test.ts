@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import {
+  emptyMap,
+  defaultAppearance,
+  totalXpForLevel,
+  CHEST_OPEN_MS,
+  generateMap,
+  Pathfinder,
+  isWalkable,
+  decodeClientMsg,
+} from '@mmo/shared';
+import type { GameMap, ServerMsg, WorldObject, Inventory } from '@mmo/shared';
+import { World } from '../src/world';
+import type { WorldPersistence } from '../src/world';
+const objects: WorldObject[] = [
+  {
+    id: 'chest_test',
+    kind: 'chest',
+    name: '测试箱',
+    model: 'Chest_Wood',
+    chest: 'iron',
+    x: 50,
+    z: 50,
+    at: { x: 50, z: 52 },
+  },
+  {
+    id: 'camp_test',
+    kind: 'campfire',
+    name: '测试营火',
+    model: 'FirePit',
+    x: 60,
+    z: 50,
+    at: { x: 60, z: 52 },
+  },
+  {
+    id: 'forge_test',
+    kind: 'forge',
+    name: '测试铁匠',
+    model: 'Anvil_Log',
+    faction: 'stonewatch',
+    x: 70,
+    z: 50,
+    at: { x: 70, z: 52 },
+  },
+];
+function setup(persistence?: WorldPersistence) {
+  const map: GameMap = { ...emptyMap(), sites: { objects, props: [] } };
+  return new World(
+    map,
+    () => 0.99,
+    persistence,
+    undefined,
+    () => 0.1,
+  );
+}
+function join(
+  w: World,
+  x = 50,
+  z = 52,
+  items: Inventory = { iron_key: 2 },
+  hp = 100,
+  faction: 'stonewatch' | 'tidebound' = 'stonewatch',
+) {
+  const messages: ServerMsg[] = [];
+  const id = w.join('测试者', { send: (m) => messages.push(m) }, 0, { x, z }, hp, items, null, {
+    characterId: w.playerCount + 1,
+    faction,
+    appearance: defaultAppearance('male'),
+    xp: totalXpForLevel(10),
+  });
+  return { id, messages };
+}
+describe('世界交互', () => {
+  it('同时抢箱只能一人读条，成功后扣一把钥匙并产生持久化奖励', () => {
+    const w = setup(),
+      a = join(w),
+      b = join(w);
+    expect(w.interact(a.id, 'chest_test', 0)).toBe(true);
+    expect(w.interact(b.id, 'chest_test', 0)).toBe(false);
+    w.tick(CHEST_OPEN_MS);
+    expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
+    expect(w.dropCount).toBe(5);
+    expect(w.interactions.chests.get('chest_test')).toMatchObject({ phase: 'cooldown', generation: 1 });
+    expect(w.interact(a.id, 'chest_test', 4000)).toBe(false);
+  });
+  it('移动与断线中断读条，不消耗钥匙并释放宝箱', () => {
+    const w = setup(),
+      a = join(w),
+      b = join(w);
+    w.interact(a.id, 'chest_test', 0);
+    w.moveTo(a.id, 51, 52, 100);
+    expect(w.getPlayer(a.id)!.items.iron_key).toBe(2);
+    expect(w.interact(b.id, 'chest_test', 100)).toBe(true);
+    w.disconnect(b.id);
+    expect(w.interactions.chests.get('chest_test')!.phase).toBe('ready');
+  });
+  it('未确认的奖励不会广播，死亡发生在结算期间也只结算一次', () => {
+    const queue: Parameters<WorldPersistence['transfer']>[] = [];
+    const w = setup({
+        save() {},
+        transfer(...args) {
+          queue.push(args);
+        },
+      }),
+      a = join(w, 50, 52, { iron_key: 2 }, 1),
+      b = join(w, 51, 52, {}, 100, 'tidebound');
+    w.interact(a.id, 'chest_test', 0);
+    w.tick(3000);
+    expect(w.dropCount).toBe(0);
+    expect(queue).toHaveLength(1);
+    expect(w.interact(a.id, 'chest_test', 4000)).toBe(false);
+    w.setTarget(b.id, a.id);
+    w.tick(4000);
+    expect(w.getPlayer(a.id)!.hp).toBe(0);
+    expect(queue).toHaveLength(2);
+    expect(queue[1][2]).toMatchObject({ kind: 'death', stacks: [{ item: 'iron_key', count: 1 }] });
+    queue[0][3]('claim', 3000);
+    expect(w.dropCount).toBe(5);
+    expect(w.interactions.chests.get('chest_test')!.until).toBe(303000);
+  });
+  it('休息必须显式启动，移动后立即停止额外回复', () => {
+    const w = setup(),
+      a = join(w, 60, 52, {}, 50);
+    w.tick(7000);
+    const before = w.getPlayer(a.id)!.hp;
+    expect(w.interact(a.id, 'camp_test', 7000)).toBe(true);
+    w.tick(8000);
+    expect(w.getPlayer(a.id)!.hp - before).toBeGreaterThanOrEqual(2);
+    w.moveTo(a.id, 61, 52, 8100);
+    expect(a.messages.at(-1)).toEqual({ t: 'interaction', state: null });
+  });
+  it('攻击和受伤立即取消开箱，钥匙保持不变', () => {
+    const w = setup(),
+      a = join(w),
+      b = join(w, 51, 52, {}, 100, 'tidebound');
+    w.interact(a.id, 'chest_test', 0);
+    w.setTarget(a.id, b.id);
+    expect(w.interactions.chests.get('chest_test')!.phase).toBe('ready');
+    w.setTarget(a.id, 0);
+    expect(w.interact(a.id, 'chest_test', 100)).toBe(true);
+    w.setTarget(b.id, a.id);
+    w.tick(1000);
+    expect(w.interactions.chests.get('chest_test')!.phase).toBe('ready');
+    expect(w.getPlayer(a.id)!.items.iron_key).toBe(2);
+  });
+  it('宝箱奖励保护 30 秒后公开，120 秒后消失', () => {
+    const w = setup(),
+      a = join(w),
+      b = join(w);
+    w.interact(a.id, 'chest_test', 0);
+    w.tick(3000);
+    w.leave(a.id);
+    w.tick(32000);
+    expect(w.getPlayer(b.id)!.items.gold ?? 0).toBe(0);
+    for (let i = 0; i < 6; i++) w.tick(33000 + i * 50);
+    expect(w.getPlayer(b.id)!.items.gold).toBeGreaterThan(0);
+    const expired = setup(),
+      c = join(expired);
+    expired.interact(c.id, 'chest_test', 0);
+    expired.tick(3000);
+    expired.leave(c.id);
+    expired.tick(123000);
+    expect(expired.dropCount).toBe(0);
+  });
+  it('打造产物原格替换，旧请求、远处请求与材料不足均不扣费', () => {
+    const w = setup(),
+      a = join(w, 70, 52, { blade_1: 1, whetstone: 2, gold: 100 });
+    const index = w.getPlayer(a.id)!.slots.findIndex((s) => s?.item === 'blade_1');
+    expect(w.forge(a.id, 'forge_test', 'blade_2', index, 'blade_1', 0)).toBe(true);
+    expect(w.getPlayer(a.id)!.slots[index]?.item).toBe('blade_2');
+    expect(w.getPlayer(a.id)!.items.gold ?? 0).toBe(0);
+    expect(w.forge(a.id, 'forge_test', 'blade_2', index, 'blade_1', 1)).toBe(false);
+    const b = join(w, 90, 52, { blade_1: 1, whetstone: 2, gold: 100 });
+    expect(w.forge(b.id, 'forge_test', 'blade_2', 0, 'blade_1', 0)).toBe(false);
+  });
+  it('交互协议拒绝任意对象类型、越界格子与伪造配方', () => {
+    for (const m of [
+      { t: 'interact', id: 1 },
+      { t: 'interact', id: 'x'.repeat(100) },
+      { t: 'forge', id: 'forge_test', recipe: 'blade_5', index: 0, item: 'blade_1' },
+      { t: 'forge', id: 'forge_test', recipe: 'blade_2', index: 40, item: 'blade_1' },
+    ])
+      expect(decodeClientMsg(JSON.stringify(m))).toBeNull();
+  });
+});
+describe('交互布局', () => {
+  it.each([1, 99, 12345, 20261127])('种子 %s 包含全部点位且每个操作点可到达', (seed) => {
+    const map = generateMap(seed),
+      path = new Pathfinder(map);
+    expect(map.sites!.objects).toHaveLength(12);
+    for (const o of map.sites!.objects) {
+      expect(isWalkable(map, o.at.x, o.at.z), o.id).toBe(true);
+      expect(path.findPath(128, 128, o.at.x, o.at.z, 65536), o.id).not.toBeNull();
+    }
+    for (const chest of map.sites!.objects.filter((o) => o.kind === 'chest'))
+      for (const fire of map.sites!.objects.filter((o) => o.kind === 'campfire'))
+        expect(Math.hypot(chest.at.x - fire.at.x, chest.at.z - fire.at.z)).toBeGreaterThanOrEqual(5);
+  });
+});

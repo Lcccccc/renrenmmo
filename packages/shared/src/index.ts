@@ -13,3 +13,5 @@ export * from './protocol';
 export * from './quests';
 export * from './shop';
 export * from './villages';
+export * from './interactions';
+export * from './worldObjects';

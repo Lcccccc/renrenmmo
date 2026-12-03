@@ -56,7 +56,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
       case 'wall': addWall(scenery, obstacle, random); break;
       case 'house': addCottage(scenery, obstacle, random); break;
       case 'fence': addFence(scenery, obstacle); break;
-      case 'stall': addStall(scenery, obstacle, random); break;
+      case 'stall': if (!map.sites) addStall(scenery, obstacle, random); break;
     }
   }
   for (const bridge of map.bridges) addBridge(scenery, map, bridge, random);

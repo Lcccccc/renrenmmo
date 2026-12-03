@@ -165,13 +165,13 @@ function defineItems(): Record<ItemId, ItemDef> {
     sellPrice: 1,
     description: '新鲜的野外食物，可以恢复少量生命。',
   });
-  trade('iron_key', '旧铁钥匙', 'common', 10, 3, '不知道还能打开哪一扇锁。');
+  trade('iron_key', '旧铁钥匙', 'common', 10, 3, '开启野外铁锁箱时消耗一把。');
   trade('old_book', '旧旅行笔记', 'common', 5, 3, '记着褪色的路线和旅人传闻。');
   trade('scroll', '手抄卷轴', 'common', 10, 4, '写满难以辨认的手抄文字。');
   trade('bottle', '旧玻璃瓶', 'common', 20, 1, '炼金术师会收购的空瓶。');
   trade('pouch', '旅人皮袋', 'common', 10, 2, '结实的小皮袋，可以换些金币。');
   trade('rope', '麻绳卷', 'common', 10, 2, '冒险者总能给它找到用途。');
-  trade('whetstone', '磨刀石', 'common', 10, 4, '表面留着金属刮痕的实用工具。');
+  trade('whetstone', '磨刀石', 'common', 10, 4, '铁匠打造进阶武器与盾牌的材料。');
   trade('candle', '黄铜烛台', 'common', 10, 3, '能为旅店的夜晚增添一点光亮。');
   trade('wooden_bucket', '箍木水桶', 'common', 5, 3, '村庄中常见的结实水桶。');
   trade('mug', '旧木杯', 'common', 10, 2, '杯沿已被岁月磨得光滑。');
@@ -179,11 +179,11 @@ function defineItems(): Record<ItemId, ItemDef> {
   trade('adventurer_bag', '旅行背囊', 'common', 5, 4, '布面缝补过多次，背带依然牢固。');
 
   trade('coin_relic', '古币小堆', 'fine', 10, 12, '不再流通的古老铸币，收藏家愿意高价收购。');
-  trade('gold_key', '镀金秘钥', 'fine', 10, 15, '钥匙齿形复杂，像是来自某座宝库。');
+  trade('gold_key', '镀金秘钥', 'fine', 10, 15, '开启野外珍藏箱时消耗一把。');
   trade('chalice', '白银圣杯', 'fine', 5, 18, '精心抛光的仪式器皿。');
   trade('spellbook', '铜扣秘典', 'fine', 5, 14, '封面的铜扣锁着无人能读懂的符文。');
   trade('small_bottles', '炼金瓶组', 'fine', 10, 8, '成套的小药瓶，玻璃完好无损。');
-  trade('chain', '锻造铁链', 'fine', 5, 10, '密实链环由铁匠逐个锻接。');
+  trade('chain', '锻造铁链', 'fine', 5, 10, '铁匠打造进阶武器与盾牌的材料，来自野外掉落或宝箱。');
   trade('torch', '卫队火把', 'fine', 10, 8, '金属灯篮能在风雨中保住火苗。');
   trade('metal_bucket', '铸铁水桶', 'fine', 5, 7, '厚重耐用，金属表面有新鲜敲打痕。');
   trade('iron_pot', '炼金铁釜', 'fine', 5, 7, '釜底残留着奇怪的药草气味。');

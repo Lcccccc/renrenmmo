@@ -1,5 +1,5 @@
 import { isItemId, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
-import type { ItemId } from '@mmo/shared';
+import type { ChestState, ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
 
 export interface LootStack {
@@ -21,6 +21,7 @@ export interface SavedLootStack extends LootStack {
 }
 
 export type LootTransfer =
+  | { kind: 'chest'; worldKey: string; objectId: string; generation: number; cooldownMs: number; stacks: readonly LootStack[] }
   | { kind: 'inventory' }
   | { kind: 'death'; stacks: readonly LootStack[] }
   | { kind: 'pickup'; key: string; before: number; count: number };
@@ -43,7 +44,8 @@ export async function writeLootTransfer(
   transfer: LootTransfer,
 ): Promise<TransferResult> {
   const pickup = transfer.kind === 'pickup' ? transfer : null;
-  const stacks = transfer.kind === 'death'
+  const chest = transfer.kind === 'chest' ? transfer : null;
+  const stacks = transfer.kind === 'death' || transfer.kind === 'chest'
     ? transfer.stacks.map((stack) => ({
         ...stack, id: lootKey(id, stack.item), owner_id: stack.ownerId,
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
@@ -52,9 +54,14 @@ export async function writeLootTransfer(
   const result = await db.query(
     `WITH reserved AS MATERIALIZED (
        SELECT id FROM pvp_drops WHERE id = $8::text AND count = $9::int FOR UPDATE
+     ), chest_reserved AS MATERIALIZED (
+       SELECT world_key, object_id FROM world_chests
+       WHERE world_key = $17::text AND object_id = $18::text AND generation = $19::int
+         AND ready_at <= now() FOR UPDATE
      ), applied AS (
        INSERT INTO pvp_loot_transfers (id, character_id)
-       SELECT $1::uuid, $2::int WHERE $8 IS NULL OR EXISTS (SELECT 1 FROM reserved)
+       SELECT $1::uuid, $2::int WHERE ($8 IS NULL OR EXISTS (SELECT 1 FROM reserved))
+         AND ($17 IS NULL OR EXISTS (SELECT 1 FROM chest_reserved))
        ON CONFLICT (id) DO NOTHING RETURNING settled_at
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
@@ -69,6 +76,10 @@ export async function writeLootTransfer(
          applied.settled_at + make_interval(secs => COALESCE(d.lifetime_ms, 60000) / 1000.0)
        FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, exclusive_ms float8, lifetime_ms float8)
        CROSS JOIN applied CROSS JOIN saved
+     ), chest_saved AS (
+       UPDATE world_chests SET generation = generation + 1,
+         ready_at = applied.settled_at + make_interval(secs => $20::double precision / 1000.0), last_transfer_id = $1::uuid
+       FROM applied WHERE world_key = $17 AND object_id = $18 AND EXISTS (SELECT 1 FROM saved)
      ), picked AS (
        UPDATE pvp_drops SET count = $10::int WHERE id IN (SELECT id FROM reserved) AND EXISTS (SELECT 1 FROM saved)
      )
@@ -81,10 +92,14 @@ export async function writeLootTransfer(
       JSON.stringify(stacks), JSON.stringify(state.expedition ?? {}),
       JSON.stringify(state.slots ?? readBag(state.items).slots), JSON.stringify(readEquipment(state.equipment, state.weapon)),
       sanitizeXp(state.xp), JSON.stringify(state.quests ?? {}),
+      chest?.worldKey ?? null, chest?.objectId ?? null, chest?.generation ?? null, chest?.cooldownMs ?? 0,
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
-  if (typeof settledAt !== 'number') throw new Error('战利品交易尚未确认');
+  if (typeof settledAt !== 'number') {
+    if (chest) throw new ChestConflictError();
+    throw new Error('战利品交易尚未确认');
+  }
   return { id, settledAt };
 }
 
@@ -107,4 +122,17 @@ export async function loadLootStacks(db: Queryable, now: number): Promise<SavedL
     }
   }
   return stacks;
+}
+
+export class ChestConflictError extends Error {
+  constructor() { super('宝箱轮次已经变化'); }
+}
+export async function loadChestStates(db: Queryable, worldKey: string, ids: readonly string[]): Promise<ChestState[]> {
+  await db.query(`INSERT INTO world_chests (world_key, object_id)
+    SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [worldKey, ids]);
+  const result = await db.query(`SELECT object_id, generation,
+    CASE WHEN ready_at = '-infinity'::timestamptz THEN 0 ELSE extract(epoch FROM ready_at)::float8 * 1000 END AS until
+    FROM world_chests WHERE world_key = $1 AND object_id = ANY($2::text[])`, [worldKey, ids]);
+  return result.rows.map(row => ({ id: row.object_id as string, generation: row.generation as number,
+    until: row.until as number, phase: 'cooldown' }));
 }

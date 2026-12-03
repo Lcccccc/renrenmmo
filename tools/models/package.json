@@ -11,7 +11,8 @@
     "build:items": "node build-items.mjs",
     "build:nature": "node build-nature.mjs",
     "build:outfits": "node build-outfits.mjs",
-    "build:weapons": "node build-weapons.mjs"
+    "build:weapons": "node build-weapons.mjs",
+    "build:props": "node build-props.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",

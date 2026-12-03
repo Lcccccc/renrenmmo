@@ -1,3 +1,4 @@
+import { WorldInteractions } from './worldInteractions';
 import {
   ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
@@ -194,6 +195,7 @@ const DISCONNECTED: Connection = { send() {} };
  * 客户端只能提交移动、战斗、使用、换装、整理和买卖意图，最终状态都由服务器计算。
  */
 export class World {
+  readonly interactions: WorldInteractions;
   readonly chat: WorldChat;
   readonly map: GameMap;
   readonly stats: WorldStats = {
@@ -239,7 +241,7 @@ export class World {
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
   constructor(map: GameMap, lootRandom: () => number = Math.random, private readonly persistence?: WorldPersistence,
-    private readonly compute?: WorldCompute) {
+    private readonly compute?: WorldCompute, interactionRandom: () => number = Math.random) {
     this.map = map;
     this.lootRandom = lootRandom;
     this.villages = villagePositions(map.size);
@@ -268,6 +270,15 @@ export class World {
       },
     };
     this.ai = new MonsterAi(host, map.seed);
+    this.interactions = new WorldInteractions({
+      worldKey: `${map.seed}:${MAP_LAYOUT_VERSION}`, objects: map.sites?.objects ?? [],
+      reachable: (p, o) => this.pathfinder.lineOfSight(p.x, p.z, o.at.x, o.at.z),
+      broadcast: msg => this.broadcastAll(msg),
+      transfer: (p, change, now, done) => this.transferLoot(p, change, now, done),
+      drops: (stacks, id, at) => { for (const stack of stacks) this.restoreLoot({ ...stack, key: lootKey(id, stack.item),
+        settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! }); },
+    }, interactionRandom);
+
   }
 
   get playerCount(): number {
@@ -431,6 +442,7 @@ export class World {
   disconnect(id: number): void {
     const p = this.players.get(id);
     if (!p) return;
+    this.interactions.cancel(p);
     p.conn = DISCONNECTED;
     p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
     this.stopPlayer(p);
@@ -487,6 +499,7 @@ export class World {
     this.sendProgression(p);
     this.sendQuests(p);
     this.sendSkillState(p, now);
+    this.interactions.welcome(p);
     const boss = this.monsters.find((m) => m.monsterKind === 'ancientDragon');
     if (boss) p.conn.send({ t: 'bossStatus', status: boss.dead ? { alive: false, respawnAt: boss.respawnAt } : { alive: true } });
   }
@@ -494,6 +507,7 @@ export class World {
   leave(id: number): void {
     const player = this.players.get(id);
     if (!player) return;
+    this.interactions.cancel(player);
     this.removeFromView(player, false);
     this.players.delete(id);
     this.chat.remove(player);
@@ -511,6 +525,7 @@ export class World {
       this.stats.rejectedMoves++;
       return false;
     }
+    this.interactions.cancel(p);
     p.pendingTarget = { x, z };
     p.moveSeq++;
     p.requestedAt = now;
@@ -537,6 +552,7 @@ export class World {
       this.rejectTarget(p, targetId);
       return false;
     }
+    this.interactions.cancel(p);
     p.targetId = targetId;
     const target = this.players.get(targetId);
     if (target) this.pinPlayer(p, target);
@@ -548,10 +564,18 @@ export class World {
     if (p.targetSeq !== undefined) p.conn.send({ t: 'targetCleared', id, seq: p.targetSeq });
   }
 
+  interact(id: number, objectId: string, now: number): boolean {
+    const p = this.players.get(id); return !!p && this.interactions.start(p, objectId, now);
+  }
+  cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
+  forge(id: number, objectId: string, recipe: string, index: number, item: ItemId, now: number): boolean {
+    const p = this.players.get(id); return !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
+  }
+
   claimStory(id: number): boolean {
     const p = this.players.get(id);
     const chapter = p && STORY_CHAPTERS[p.quests.storyChapter];
-    if (!p || p.dead || !p.faction || !chapter || p.quests.storyCount < chapter.count ||
+    if (!p || p.dead || p.lootWrites || !p.faction || !chapter || p.quests.storyCount < chapter.count ||
       !this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction))) return false;
     p.quests.storyChapter++;
     p.quests.storyCount = 0;
@@ -563,7 +587,7 @@ export class World {
 
   contract(id: number, action: 'accept' | 'abandon' | 'turnIn', offerId: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || !p.faction || !this.nearQuestPoint(p, contractBoardPosition(this.map.size, p.faction))) return false;
+    if (!p || p.dead || p.lootWrites || !p.faction || !this.nearQuestPoint(p, contractBoardPosition(this.map.size, p.faction))) return false;
     const offers = questSnapshot(p.quests, p.characterId).offers;
     const offer = offers.find((entry) => entry.id === offerId);
     const active = p.quests.active.find((entry) => entry.offerId === offerId);
@@ -610,11 +634,13 @@ export class World {
 
   useSkill(id: number, skill: SkillId, now: number): boolean {
     const p = this.players.get(id);
+    if (p) this.interactions.cancel(p);
     const definition = SKILLS[skill];
     if (!p || p.dead) {
       p?.conn.send({ t: 'skillError', skill, reason: 'dead' });
       return false;
     }
+    if (p.lootWrites) return false;
     if (p.level < definition.level) {
       p.conn.send({ t: 'skillError', skill, reason: 'locked' });
       return false;
@@ -687,6 +713,7 @@ export class World {
 
   useItem(id: number, item: ItemId, now: number, index?: number): boolean {
     const p = this.players.get(id);
+    if (p) this.interactions.cancel(p);
     const heal = ITEMS[item].heal;
     if (!p || p.dead || p.lootWrites || !heal || now < p.nextPotionAt || p.hp >= p.maxHp) return false;
     if (item === 'bandage' && (p.path || p.pendingTarget || p.moving || now - p.lastCombatAt < REGEN_DELAY_MS)) return false;
@@ -913,6 +940,7 @@ export class World {
         const z = Math.floor((local ? anchor.z : size / 2) + Math.sin(angle) * radius) + 0.5;
         if (!isWalkable(this.map, x, z)) continue;
         if (this.villages.some((v) => Math.hypot(x - v.x, z - v.z) < SAFE_ZONE_RADIUS + MONSTER_SAFE_ZONE_MARGIN)) continue;
+        if ((this.map.sites?.objects ?? []).some(o => Math.hypot(o.at.x-x,o.at.z-z) < 2)) continue;
         if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < MONSTER_SPACING)) continue;
         point = { x, z };
       }
@@ -973,6 +1001,7 @@ export class World {
       }
     }
 
+    this.interactions.tick(now);
     this.expireDrops(now);
     if (this.tickCount % SNAPSHOT_EVERY_TICKS === 0) this.sendSnapshots(now);
   }
@@ -1197,6 +1226,7 @@ export class World {
   private dealDamage(attacker: Character, target: Character, amount: number, now: number): void {
     if (target.dead) return;
     if (target.kind === 'player') {
+      this.interactions.cancel(target);
       if (target.guardUntil > now) amount = Math.max(1, Math.round(amount * GUARD_DAMAGE_MULTIPLIER));
       amount = armoredDamage(amount, target.stats.armor);
     }

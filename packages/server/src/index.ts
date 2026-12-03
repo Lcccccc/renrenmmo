@@ -1,3 +1,4 @@
+import { relocateLoot } from './relocateLoot';
 import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -28,7 +29,7 @@ import { createConnection } from './connection';
 import { createPool, migrate } from './db';
 import { errorText } from './errors';
 import { createHttpHandler } from './http';
-import { loadLootStacks } from './pvpLoot';
+import { loadChestStates, loadLootStacks } from './pvpLoot';
 import { connectRedis } from './redis';
 import { loadStaticFiles } from './static';
 import { World } from './world';
@@ -118,16 +119,51 @@ async function main(): Promise<void> {
       scheduleSave(0);
     },
   }, compute);
+  const chestStates = await loadChestStates(pool, `${map.seed}:${MAP_LAYOUT_VERSION}`,
+    (map.sites?.objects ?? []).filter(o => o.kind === 'chest').map(o => o.id));
+  world.interactions.restore(chestStates.map(state => ({ ...state, until: state.until - performance.timeOrigin })), performance.now());
   const monsters = world.spawnMonsters(MONSTER_COUNT);
   const boss = world.spawnWorldBoss();
   for (const stack of await loadLootStacks(pool, Date.now())) {
-    if (isWalkable(map, stack.x, stack.z)) world.restoreLoot({
+    const point = relocateLoot(map, stack.x, stack.z);
+    if (point.x !== stack.x || point.z !== stack.z) {
+      await pool.query('UPDATE pvp_drops SET x = $2, z = $3 WHERE id = $1', [stack.key, point.x, point.z]);
+      Object.assign(stack, point);
+    }
+    world.restoreLoot({
       ...stack,
       settledAt: stack.settledAt - performance.timeOrigin,
       ...(stack.publicAt === undefined ? {} : { publicAt: stack.publicAt - performance.timeOrigin }),
       ...(stack.expiresAt === undefined ? {} : { expiresAt: stack.expiresAt - performance.timeOrigin }),
     });
   }
+
+  const chestRecoveryTimers = new Map<string, NodeJS.Timeout>();
+  characters.onChestConflict = (characterId, worldKey, objectId) => {
+    // 真正的条件冲突不是网络失败：丢弃依赖快照并断开该角色，重进时从数据库恢复。
+    const player = [...online.values()].find(p => p.characterId === characterId);
+    if (player) {
+      world.interactions.abort(player.playerId);
+      world.leave(player.playerId);
+      online.delete(player.accountId); detached.delete(player);
+      saveBuckets[characterId % SAVE_BUCKETS].delete(player);
+      if (player.client) { player.client.player = null; player.client.ws.close(1012, '宝箱状态已更新，请重新进入'); }
+      player.client = null;
+    }
+    // 数据库短暂离线时保持宝箱不可领取，并在后台重试，不能永久卡在结算状态。
+    const recover = async (): Promise<void> => {
+      if (shuttingDown) return;
+      try {
+        const states = await loadChestStates(pool, worldKey, [objectId]);
+        world.interactions.refresh(states.map(s => ({ ...s, until: s.until - performance.timeOrigin })), performance.now());
+        chestRecoveryTimers.delete(objectId);
+      } catch (err) {
+        console.error(`[db] 恢复宝箱状态失败，5 秒后重试：${errorText(err)}`);
+        if (!shuttingDown) chestRecoveryTimers.set(objectId, setTimeout(() => void recover(), 5000));
+      }
+    };
+    void recover();
+  };
 
   // ---- 角色位置、血量和背包的保存 ----
 
@@ -358,6 +394,15 @@ async function main(): Promise<void> {
         case 'changeAppearance':
           if (client.player) world.changeAppearance(client.player.playerId, msg.appearance, now);
           break;
+        case 'interact':
+          if (client.player) world.interact(client.player.playerId, msg.id, now);
+          break;
+        case 'cancelInteraction':
+          if (client.player) world.cancelInteraction(client.player.playerId);
+          break;
+        case 'forge':
+          if (client.player) world.forge(client.player.playerId, msg.id, msg.recipe, msg.index, msg.item, now);
+          break;
         case 'skill':
           if (client.player) world.useSkill(client.player.playerId, msg.skill, now);
           break;
@@ -510,6 +555,7 @@ async function main(): Promise<void> {
     setTimeout(() => process.exit(1), SHUTDOWN_FLUSH_TIMEOUT_MS + 2000).unref();
     clearTimeout(loopTimer);
     clearTimeout(lootCleanupTimer);
+    for (const timer of chestRecoveryTimers.values()) clearTimeout(timer);
     clearTimeout(saveTimer);
     clearInterval(statsTimer);
     clearInterval(heartbeat);
