@@ -174,7 +174,7 @@ describe('成长、主线和委托', () => {
 });
 
 describe('生态、贡献和世界首领', () => {
-  it('普通生态严格生成 120 只，并覆盖七种约定数量和等级区间', () => {
+  it('原有野外配额严格生成 120 只，并覆盖七种约定数量和等级区间', () => {
     const world = new World(generateMap(20261201));
     expect(world.spawnMonsters(120, 20261201)).toBe(120);
     const counts = Object.fromEntries(REGULAR_MONSTER_KINDS.map((kind) => [kind, 0])) as Record<string, number>;

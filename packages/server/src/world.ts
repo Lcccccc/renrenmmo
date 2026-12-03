@@ -1,4 +1,5 @@
 import { WorldInteractions } from './worldInteractions';
+import { planMonsterSpawns } from './monsterSpawns';
 import {
   ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
@@ -38,7 +39,6 @@ import {
   monsterXp,
   MOVE_MIN_INTERVAL_MS,
   MOVE_SPEED,
-  mulberry32,
   merchantPosition,
   Pathfinder,
   PICKUP_RADIUS,
@@ -70,7 +70,6 @@ import {
   MAX_CONTRACT_REVISION,
   mentorPosition,
   patrolSites,
-  REGULAR_MONSTER_KINDS,
   villageAt,
   villagePosition,
   villagePositions,
@@ -181,9 +180,6 @@ export interface MonsterState {
 }
 
 const DT = 1 / TICK_RATE;
-/** 生成怪物时，离安全区边缘至少这么远，怪物之间至少隔这么远。 */
-const MONSTER_SAFE_ZONE_MARGIN = 6;
-const MONSTER_SPACING = 8;
 /** 这个格宽让一次拾取最多跨三个横格和三个纵格。 */
 const DROP_CELL_SIZE = Math.max(2, PICKUP_RADIUS);
 /** 掉落物离尸体至少这么远，免得和尸体叠在一起看不清。 */
@@ -893,7 +889,7 @@ export class World {
     return id;
   }
 
-  /** 远古巨龙固定守在中桥，不参与普通怪物的 120 只配额。 */
+  /** 远古巨龙固定守在中桥，不参与普通怪物配额。 */
   spawnWorldBoss(): number | undefined {
     const bridge = this.map.bridges[1];
     if (!bridge) return undefined;
@@ -920,59 +916,11 @@ export class World {
     return id;
   }
 
-  /**
-   * 在安全区外随机撒 count 只怪物，返回实际生成的数量。
-   * 位置由种子决定，同一张地图每次启动怪物都在同样的地方。
-   */
+  /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
-    const rand = mulberry32(seed ^ 0x9e3779b9);
-    const size = this.map.size;
-    const placed: Point[] = [];
-    const roster = REGULAR_MONSTER_KINDS.flatMap((kind) => Array.from({ length: MONSTERS[kind].count }, () => kind)).slice(0, count);
-    while (roster.length < count) roster.push(REGULAR_MONSTER_KINDS[roster.length % REGULAR_MONSTER_KINDS.length]!);
-    const anchors = this.monsterAnchors();
-    for (let index = 0; index < roster.length; index++) {
-      const kind = roster[index]!;
-      const definition = MONSTERS[kind];
-      const anchor = anchors[kind];
-      let point: Point | undefined;
-      for (let attempt = 0; attempt < 240 && !point; attempt++) {
-        const local = attempt < 180;
-        const angle = rand() * Math.PI * 2;
-        const radius = local ? 8 + Math.sqrt(rand()) * 38 : rand() * size * 0.65;
-        const x = Math.floor((local ? anchor.x : size / 2) + Math.cos(angle) * radius) + 0.5;
-        const z = Math.floor((local ? anchor.z : size / 2) + Math.sin(angle) * radius) + 0.5;
-        if (!isWalkable(this.map, x, z)) continue;
-        if (this.villages.some((v) => Math.hypot(x - v.x, z - v.z) < SAFE_ZONE_RADIUS + MONSTER_SAFE_ZONE_MARGIN)) continue;
-        if ((this.map.sites?.objects ?? []).some(o => Math.hypot(o.at.x-x,o.at.z-z) < 2)) continue;
-        if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < MONSTER_SPACING)) continue;
-        point = { x, z };
-      }
-      if (!point) continue;
-      placed.push(point);
-      const span = definition.maxLevel - definition.minLevel + 1;
-      this.spawnMonster(point.x, point.z, kind, definition.minLevel + (index % span));
-    }
-    return placed.length;
-  }
-
-  private monsterAnchors(): Record<RegularMonsterKind, Point> {
-    const landmark = (kind: 'forest' | 'meadow' | 'ruins' | 'outpost', fallback: Point) =>
-      this.map.landmarks.find((site) => site.kind === kind) ?? fallback;
-    const size = this.map.size;
-    const forest = landmark('forest', { x: size * .25, z: size * .25 });
-    const meadow = landmark('meadow', { x: size * .35, z: size * .75 });
-    const ruins = landmark('ruins', { x: size * .84, z: size * .5 });
-    const outpost = landmark('outpost', { x: size * .58, z: size * .5 });
-    return {
-      wolf: forest,
-      slime: { x: meadow.x + 28, z: meadow.z - 18 },
-      mushroom: { x: forest.x + 20, z: forest.z + 20 },
-      bull: meadow,
-      ghost: ruins,
-      skullGhost: { x: ruins.x - 15, z: ruins.z + 34 },
-      demon: { x: outpost.x + 20, z: outpost.z - 45 },
-    };
+    const spawns = planMonsterSpawns(this.map, count, seed);
+    for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level);
+    return spawns.length;
   }
 
   /** 推进一个固定步长（1 / TICK_RATE 秒）。now 是这个 tick 对应的服务器时间。 */

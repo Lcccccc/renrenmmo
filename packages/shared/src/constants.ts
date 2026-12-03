@@ -1,5 +1,7 @@
+import { monsterPopulation } from './monsters';
+
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.8.0';
+export const GAME_VERSION = '0.8.1';
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -76,7 +78,8 @@ export const SAFE_ZONE_RADIUS = SPAWN_CLEAR_RADIUS;
 
 // ---- 怪物 ----
 
-export const MONSTER_COUNT = 120;
+/** 标准地图包含两个新手村，普通怪总数由野外与每村配额计算。 */
+export const MONSTER_COUNT = monsterPopulation(2);
 /** 默认 1 级怪物的兼容常量；多生态的完整定义在 monsters.ts。 */
 export const MONSTER_NAME = '灰脊狼';
 export const MONSTER_MAX_HP = 60;

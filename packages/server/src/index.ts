@@ -13,8 +13,10 @@ import {
   isWalkable,
   MAP_LAYOUT_VERSION,
   MONSTER_COUNT,
+  monsterPopulation,
   TICK_MS,
   villagePosition,
+  villagePositions,
   WS_PATH,
 } from '@mmo/shared';
 import type { CharacterProfile } from '@mmo/shared';
@@ -122,7 +124,9 @@ async function main(): Promise<void> {
   const chestStates = await loadChestStates(pool, `${map.seed}:${MAP_LAYOUT_VERSION}`,
     (map.sites?.objects ?? []).filter(o => o.kind === 'chest').map(o => o.id));
   world.interactions.restore(chestStates.map(state => ({ ...state, until: state.until - performance.timeOrigin })), performance.now());
-  const monsters = world.spawnMonsters(MONSTER_COUNT);
+  const expectedMonsters = Math.min(MONSTER_COUNT, monsterPopulation(villagePositions(map.size).length));
+  const monsters = world.spawnMonsters(expectedMonsters);
+  if (monsters < expectedMonsters) console.warn(`[server] 怪物生成缺额：计划 ${expectedMonsters}，实际 ${monsters}，请检查地图可用位置。`);
   const boss = world.spawnWorldBoss();
   for (const stack of await loadLootStacks(pool, Date.now())) {
     const point = relocateLoot(map, stack.x, stack.z);

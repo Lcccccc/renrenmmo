@@ -8,6 +8,7 @@ export interface MonsterDefinition {
   readonly name: string;
   readonly minLevel: number;
   readonly maxLevel: number;
+  /** 原有野外生态配额；村外新增配额独立计算。 */
   readonly count: number;
   readonly hpMultiplier: number;
   readonly damageMultiplier: number;
@@ -27,6 +28,21 @@ export const MONSTERS: Readonly<Record<RegularMonsterKind, MonsterDefinition>> =
 };
 
 export const REGULAR_MONSTER_KINDS = Object.keys(MONSTERS) as RegularMonsterKind[];
+export const WILD_MONSTER_COUNT = REGULAR_MONSTER_KINDS.reduce((sum, kind) => sum + MONSTERS[kind].count, 0);
+export const STARTER_MONSTERS = [
+  { kind: 'wolf', perVillage: 18, minRadius: 22, preferredRadius: 48, maxRadius: 56 },
+  { kind: 'slime', perVillage: 12, minRadius: 42, preferredRadius: 68, maxRadius: 76 },
+] as const;
+export const STARTER_MONSTERS_PER_VILLAGE = STARTER_MONSTERS.reduce((sum, entry) => sum + entry.perVillage, 0);
+export function monsterPopulation(villages: number): number {
+  return WILD_MONSTER_COUNT + STARTER_MONSTERS_PER_VILLAGE * villages;
+}
+export const MONSTER_SPAWN_SPACING = 8;
+export const MONSTER_SPAWN_SAFE_MARGIN = 6;
+export const MONSTER_SPAWN_OBJECT_MARGIN = 2;
+export const STARTER_HIGH_LEVEL_MARGIN = 12;
+export const STARTER_SECTOR_OFFSET = 6;
+export const STARTER_DISTANCE_BAND = 8;
 export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
 export const MONSTER_QUEST_CREDIT_RATIO = 0.2;
 export const ANCIENT_DRAGON = {
