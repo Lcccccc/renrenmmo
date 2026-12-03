@@ -60,6 +60,8 @@ export class BagPanel {
   private readonly sortButton: HTMLButtonElement;
   private readonly moveButton: HTMLButtonElement;
   private readonly sockets = new Map<EquipSlot, HTMLButtonElement>();
+  private readonly forgeReturn = button('armory-action forge-return', '‹ 返回铁匠', () => this.returnToForge?.());
+  private returnToForge: (() => void) | null = null;
   private portrait?: Portrait;
   private bag: Bag = { gold: 0, slots: [] };
   private gear: Equipment = {};
@@ -148,7 +150,8 @@ export class BagPanel {
     pack.append(packHeader, this.filters, this.grid);
     body.append(character, pack);
     this.detail.setAttribute('aria-live', 'polite');
-    this.element.append(header, this.mobileTabs, body, this.detail);
+    this.forgeReturn.hidden = true;
+    this.element.append(header, this.forgeReturn, this.mobileTabs, body, this.detail);
     this.element.addEventListener('keydown', ev => {
       if (ev.key !== 'Escape' || !this.moveMode || this.pendingSwap) return;
       ev.preventDefault();
@@ -175,6 +178,18 @@ export class BagPanel {
     this.tab('character');
     this.showPreview();
     this.render();
+  }
+  showForgeEquipment(item: ItemId): void {
+    this.show();
+    this.slot = ITEMS[item].slot;
+    this.choice = undefined;
+    this.tab('character');
+    this.render();
+    this.forgeReturn.focus({ preventScroll: true });
+  }
+  setForgeReturn(callback: (() => void) | null): void {
+    this.returnToForge = callback;
+    this.forgeReturn.hidden = !callback;
   }
   hide(): void {
     this.tooltip.hide();

@@ -89,11 +89,12 @@ export class Hud {
   onPanelSound: (() => void) | null = null;
   onPanelVisibility: ((open: boolean) => void) | null = null;
   onEditAppearance: (() => void) | null = null;
+  onBeforePanelOpen: (() => void) | null = null;
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
   private readonly targetFaction = uiText('target-faction', '');
   private readonly minimap = new Minimap();
-  private readonly itemTooltip = new ItemTooltip();
+  readonly itemTooltip = new ItemTooltip();
   private readonly bag = new BagPanel(this.itemTooltip);
   private readonly shop = new ShopPanel(this.itemTooltip);
   private readonly statusValues = [
@@ -421,10 +422,23 @@ export class Hud {
       this.closeBag();
       return;
     }
+    this.onBeforePanelOpen?.();
     this.bag.show();
     this.syncPanels();
     this.bag.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.onPanelSound?.();
+  }
+
+  openForgeBag(item: ItemId, onReturn: () => void): void {
+    this.closePanels();
+    this.bag.setForgeReturn(onReturn);
+    this.bag.showForgeEquipment(item);
+    this.syncPanels();
+    this.onPanelSound?.();
+  }
+
+  clearForgeReturn(): void {
+    this.bag.setForgeReturn(null);
   }
 
   closeBag(): void {
@@ -442,6 +456,7 @@ export class Hud {
 
   openShop(): void {
     if (this.shop.open || this.menuOpen) return;
+    this.onBeforePanelOpen?.();
     this.shop.show();
     this.syncPanels();
     this.shop.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -461,6 +476,7 @@ export class Hud {
 
   private openMenu(): void {
     if (this.menuOpen) return;
+    this.onBeforePanelOpen?.();
     this.itemTooltip.hide();
     if (this.bag.open) this.bag.hide();
     if (this.shop.open) this.shop.hide();

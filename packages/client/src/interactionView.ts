@@ -2,17 +2,21 @@ import { CampEffects } from './campEffects';
 import { chestOpened, forgedItem } from './interactionFeedback';
 import type { ForgeAttempt } from './interactionFeedback';
 import type { SoundId } from './synth';
+import { ForgePanel } from './forgePanel';
+import type { ForgePhase } from './forgePanel';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CLIENT_INTERACTION_RANGE, CHESTS, FORGE_RECIPES, ITEMS, prepareForge } from '@mmo/shared';
+import { CLIENT_INTERACTION_RANGE, CHESTS, ITEMS, prepareForge } from '@mmo/shared';
 import type {
   Bag,
   ChestState,
   ClientMsg,
   Faction,
+  Equipment,
+  ForgeRecipe,
   GameMap,
   InteractionError,
   InteractionState,
@@ -20,7 +24,7 @@ import type {
 } from '@mmo/shared';
 import type { Hud } from './hud';
 import type { WorldReflections } from './daylight';
-import { itemIcon, itemNote } from './ui';
+import { itemIcon } from './ui';
 
 const ERRORS: Record<InteractionError, string> = {
   invalid: '这个操作不可用',
@@ -55,11 +59,11 @@ interface Decoration {
 /** 场景交互层只显示权威状态；客户端走到操作点之后仍需要显式确认。 */
 export class InteractionView {
   readonly targets: Target[] = [];
-  readonly panel = document.createElement('section');
+  private readonly forgePanel: ForgePanel;
+  get panel(): HTMLElement { return this.forgePanel.element; }
   private readonly prompt = document.createElement('section');
   private readonly title = document.createElement('h2');
   private readonly hint = document.createElement('p');
-  private readonly body = document.createElement('div');
   private readonly action = document.createElement('button');
   private readonly cancel = document.createElement('button');
   private readonly progress = document.createElement('progress');
@@ -83,6 +87,10 @@ export class InteractionView {
   private noticeUntil = 0;
   private nextFireSound = 0;
   private attempt: (ForgeAttempt & { object: WorldObject }) | null = null;
+  private forgePhase: ForgePhase = 'idle';
+  private forgeAwaitingInventory = false;
+  private forgeEligible = false;
+  private returningFromBag = false;
   constructor(
     private readonly map: GameMap,
     private readonly scene: THREE.Scene,
@@ -93,23 +101,26 @@ export class InteractionView {
     private readonly cue: (sound: SoundId, object: WorldObject) => void = () => {},
   ) {
     this.effects = new CampEffects(scene, map.sites?.objects ?? []);
+    this.forgePanel = new ForgePanel(hud.itemTooltip);
+    this.forgePanel.onClose = () => this.close();
+    this.forgePanel.onForge = (recipe, index) => this.forge(recipe, index);
+    this.forgePanel.onBag = item => {
+      if (!this.forgeEligible || this.attempt) return;
+      this.returningFromBag = true;
+      this.forgePanel.hide();
+      this.hud.setExternalPanel(false);
+      this.hud.openForgeBag(item, () => {
+        if (!this.forgeEligible || this.selected?.kind !== 'forge') return;
+        this.showForge();
+      });
+    };
     this.notice.className = 'interaction-notice';
     this.notice.hidden = true;
     this.notice.setAttribute('role', 'status');
     this.notice.setAttribute('aria-live', 'polite');
     this.prompt.className = 'world-interaction';
     this.prompt.hidden = true;
-    this.panel.className = 'forge-panel game-panel';
-    this.panel.hidden = true;
-    this.panel.setAttribute('role', 'dialog');
-    this.panel.setAttribute('aria-label', '铁匠打造');
-    const close = document.createElement('button');
-    close.textContent = '关闭';
-    close.onclick = () => this.close();
-    const heading = document.createElement('h2');
-    heading.textContent = '铁匠 · 装备打造';
-    this.panel.append(heading, close, this.body);
-    this.action.type = this.cancel.type = this.retry.type = close.type = 'button';
+    this.action.type = this.cancel.type = this.retry.type = 'button';
     this.action.onclick = () => this.activate();
     this.cancel.textContent = '取消';
     this.cancel.onclick = () => {
@@ -376,28 +387,61 @@ export class InteractionView {
     if (!target) return false;
     this.close();
     this.selected = target.object;
+    this.forgeEligible = false;
     this.prompt.hidden = false;
     this.title.textContent = target.object.name;
     this.move(target.object.at.x, target.object.at.z);
     return true;
   }
   private activate(): void {
-    if (!this.selected || this.pending) return;
+    if (!this.selected) return;
     if (this.selected.kind === 'forge') {
-      this.panel.hidden = false;
-      this.hud.setExternalPanel(true);
-      this.renderRecipes();
+      if (this.forgeEligible) this.showForge();
       return;
     }
+    if (this.pending) return;
     this.pending = true;
     this.pendingAt = performance.now();
     this.send({ t: 'interact', id: this.selected.id });
   }
   close(): void {
-    this.panel.hidden = true;
+    this.forgePanel.hide();
     this.prompt.hidden = true;
     this.hud.setExternalPanel(false);
+    this.hud.clearForgeReturn();
+    this.returningFromBag = false;
+    this.forgeEligible = false;
     this.selected = null;
+  }
+  closeForge(): void {
+    if (this.selected?.kind === 'forge') this.close();
+  }
+  private showForge(): void {
+    this.hud.closePanels();
+    this.hud.clearForgeReturn();
+    this.returningFromBag = false;
+    this.prompt.hidden = true;
+    this.notice.hidden = true;
+    this.noticeUntil = 0;
+    this.hud.setExternalPanel(true);
+    this.forgePanel.show();
+  }
+  private syncForge(): void {
+    this.forgePanel.activity(this.forgePhase, !!this.state || !this.forgeEligible);
+  }
+  private forge(recipe: ForgeRecipe, index: number): void {
+    if (!this.selected || this.selected.kind !== 'forge' || !this.forgeEligible || this.pending || this.attempt || this.state) return;
+    if (prepareForge(this.bag, this.level, recipe.id, index, recipe.input).problem) return;
+    this.attempt = {
+      before: { gold: this.bag.gold, slots: this.bag.slots.map(slot => slot ? { ...slot } : null) },
+      recipe: recipe.id, index, item: recipe.input, object: this.selected,
+    };
+    this.forgeAwaitingInventory = false;
+    this.forgePhase = 'confirming';
+    this.pending = true;
+    this.pendingAt = performance.now();
+    this.syncForge();
+    this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
   }
   private notify(text: string, item?: import('@mmo/shared').ItemId): void {
     this.notice.replaceChildren();
@@ -406,21 +450,32 @@ export class InteractionView {
     this.notice.hidden = false;
     this.noticeUntil = performance.now() + 5000;
   }
-  inventory(bag: Bag, lostInPvp = false): boolean {
+  inventory(bag: Bag, lostInPvp = false, equipment: Equipment = {}): boolean {
+    const wasForging = !!this.attempt;
     const output = this.attempt && forgedItem(this.attempt, bag, lostInPvp);
     if (output && this.attempt) {
       this.cue('forge', this.attempt.object);
       this.effects.forge(this.attempt.object);
-      this.notify(`打造完成：${ITEMS[output].name}，已放回背包原格`, output);
+      if (!this.forgePanel.open) this.notify(`打造完成：${ITEMS[output].name}，已放回背包原格`, output);
+      this.forgePanel.feedback(`打造完成：${ITEMS[output].name}，已放回背包原格。`, true);
       this.attempt = null;
-    } else if (lostInPvp) this.attempt = null;
+    } else if (lostInPvp || (this.attempt && this.forgeAwaitingInventory)) {
+      this.attempt = null;
+      this.forgePanel.feedback(lostInPvp ? '物品已掉落，请重新检查背包。' : '背包已更新，请核对装备与材料。', false);
+    }
+    if (wasForging && !this.attempt) {
+      this.forgePhase = 'idle';
+      this.forgeAwaitingInventory = false;
+      this.pending = false;
+    }
     this.bag = bag;
-    if (!this.panel.hidden) this.renderRecipes();
+    this.forgePanel.inventory(bag, equipment);
+    this.syncForge();
     return !!output;
   }
   progression(level: number): void {
     this.level = level;
-    if (!this.panel.hidden) this.renderRecipes();
+    this.forgePanel.progression(level);
   }
   receive(state: InteractionState | null): void {
     if (state?.phase === 'opening' && this.state?.phase !== 'opening') {
@@ -428,15 +483,22 @@ export class InteractionView {
       if (object) this.cue('chestUnlock', object);
     }
     this.state = state;
-    this.pending = false;
-    if (!this.panel.hidden) this.renderRecipes();
+    if (this.attempt) {
+      if (state?.phase === 'settling' && state.objectId === this.attempt.object.id) this.forgePhase = 'settling';
+      // 服务端先结束交互，再发布已落库的背包；这段间隙也不能重复提交。
+      if (!state && this.forgePhase === 'settling') this.forgeAwaitingInventory = true;
+    } else this.pending = false;
+    this.syncForge();
   }
   error(reason: InteractionError): void {
     this.attempt = null;
+    this.forgePhase = 'idle';
+    this.forgeAwaitingInventory = false;
     this.pending = false;
     this.hint.textContent = ERRORS[reason];
     this.lastUi = performance.now() + 2500;
-    if (!this.panel.hidden) this.renderRecipes(ERRORS[reason]);
+    this.forgePanel.feedback(ERRORS[reason], false);
+    this.syncForge();
   }
   chests(states: ChestState[]): void {
     for (const s of states) {
@@ -470,64 +532,6 @@ export class InteractionView {
     if (instant) action.time = clip.duration;
     t.phase = phase;
   }
-  private renderRecipes(error?: string): void {
-    this.body.replaceChildren();
-    if (error) {
-      const note = document.createElement('p');
-      note.textContent = error;
-      this.body.append(note);
-    }
-    for (const recipe of FORGE_RECIPES) {
-      const row = document.createElement('article');
-      row.className = 'forge-recipe';
-      const text = document.createElement('p');
-      text.textContent = `${ITEMS[recipe.output].name} · Lv.${recipe.level}\n${itemNote(recipe.output)}\n${ITEMS[recipe.input].name} ×1 ＋ ${recipe.materials.map((m) => ITEMS[m.item].name + ' ×' + m.count).join(' ＋ ')} ＋ ${recipe.gold} 金币`;
-      const select = document.createElement('select');
-      select.setAttribute('aria-label', `选择${ITEMS[recipe.input].name}所在格子`);
-      this.bag.slots.forEach((slot, i) => {
-        if (slot?.item === recipe.input) {
-          const option = document.createElement('option');
-          option.value = String(i);
-          option.textContent = `背包第 ${i + 1} 格`;
-          select.append(option);
-        }
-      });
-      const button = document.createElement('button');
-      button.type = 'button';
-      const update = () => {
-        const result = select.options.length
-          ? prepareForge(this.bag, this.level, recipe.id, Number(select.value), recipe.input)
-          : { problem: 'input' as const };
-        button.disabled = !!result.problem || this.pending || !!this.state;
-        button.textContent =
-          this.pending || this.state ? '处理中…' : result.problem ? ERRORS[result.problem] : '打造';
-      };
-      select.onchange = update;
-      update();
-      button.onclick = () => {
-        if (!this.selected) return;
-        this.attempt = {
-          before: { gold: this.bag.gold, slots: this.bag.slots.map((slot) => (slot ? { ...slot } : null)) },
-          recipe: recipe.id,
-          index: Number(select.value),
-          item: recipe.input,
-          object: this.selected,
-        };
-        this.pending = true;
-        this.pendingAt = performance.now();
-        this.send({
-          t: 'forge',
-          id: this.selected.id,
-          recipe: recipe.id,
-          index: Number(select.value),
-          item: recipe.input,
-        });
-        this.renderRecipes();
-      };
-      row.append(itemIcon(recipe.output), text, select, button);
-      this.body.append(row);
-    }
-  }
   update(
     x: number,
     z: number,
@@ -560,8 +564,12 @@ export class InteractionView {
     for (const d of this.batches.length ? this.batches : this.decorations)
       d.root.visible = (!reduced || !d.small) && Math.hypot(d.x - x, d.z - z) < (reduced ? 24 : 40);
     if (this.pending && performance.now() - this.pendingAt > 8000) {
-      this.pending = false;
-      this.error('busy');
+      if (this.attempt) {
+        if (this.forgePhase === 'confirming') {
+          this.forgePhase = 'uncertain';
+          this.syncForge();
+        }
+      } else this.error('busy');
     }
     const o = this.selected;
     if (!o) return;
@@ -571,18 +579,23 @@ export class InteractionView {
       this.close();
       return;
     }
-    if (!near && !this.panel.hidden) {
-      this.panel.hidden = true;
-      this.hud.setExternalPanel(false);
+    this.forgeEligible = near && o.kind === 'forge' && faction === o.faction;
+    this.syncForge();
+    if (!this.forgeEligible && o.kind === 'forge') {
+      if (this.forgePanel.open) {
+        this.forgePanel.hide();
+        this.hud.setExternalPanel(false);
+      }
+      this.hud.clearForgeReturn();
+      this.returningFromBag = false;
     }
+    this.prompt.hidden = this.forgePanel.open || (this.returningFromBag && this.hud.panelOpen);
     const chest = this.states.get(o.id),
       working = this.state?.objectId === o.id;
     this.action.disabled =
       !near ||
-      this.pending ||
-      !!this.state ||
-      (o.kind === 'forge' && faction !== o.faction) ||
-      (o.kind === 'chest' && (!chest || chest.phase !== 'ready'));
+      (o.kind === 'forge' ? faction !== o.faction :
+        this.pending || !!this.state || (o.kind === 'chest' && (!chest || chest.phase !== 'ready')));
     this.action.textContent =
       o.kind === 'forge' ? '查看配方' : o.kind === 'campfire' ? '休息' : '开启（3 秒）';
     this.progress.hidden = !working || this.state?.phase !== 'opening';

@@ -220,6 +220,7 @@ export class Game {
       this.playAt(sound, object.x, object.z, sound === 'forge' || sound === 'chestUnlock');
       if (sound === 'forge') { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
     });
+    this.hud.onBeforePanelOpen = () => this.interactions.closeForge();
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -379,7 +380,7 @@ export class Game {
         this.onHeal(msg.id, msg.amount);
         break;
       case 'inv': {
-        const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp);
+        const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
         this.onInventory(msg, msg.equipment, msg.lostInPvp, forged);
         break;
       }
@@ -467,6 +468,7 @@ export class Game {
     this.input.enabled = false;
     this.hud.hideItemTooltip();
     this.hud.onPanelVisibility = null;
+    this.hud.onBeforePanelOpen = null;
     this.hud.setCamera(null);
     this.hud.onSort = null;
     this.hud.onSwap = null;
@@ -787,6 +789,10 @@ export class Game {
   }
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
+    if (this.interactions.panel.hidden === false) {
+      if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
+      return;
+    }
     if (this.hud.menuOpen || ev.isComposing || ev.keyCode === 229) return;
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
