@@ -6,16 +6,6 @@
 
 石溪守望从石溪村出发，晨潮同盟从晨渡村出发。玩家可以完成八章主线、接受冒险委托、挑战七类野外怪物与远古巨龙、交易装备，也可以在村外和敌方阵营交战。
 
-## 联系我们
-
-欢迎交流人人大陆的玩法、源码学习和二次开发。使用微信扫描下方二维码，添加作者个人微信或加入微信交流群；点击图片可查看原图。
-
-| 作者个人微信 | 微信交流群 |
-| --- | --- |
-| [<img src="docs/images/author-wechat.jpg" alt="作者个人微信二维码" width="320">](docs/images/author-wechat.jpg) | [<img src="docs/images/wechat-group.jpg" alt="人人Codex 微信交流群二维码" width="320">](docs/images/wechat-group.jpg) |
-
-**如果微信群二维码过期，请先添加作者个人微信，再联系作者加入交流群。**
-
 ## 已有的功能
 
 - **角色与画面**：首次进入时选择阵营，再从 6 种身体和 32 种发型中搭配造型，支持拖动 3D 预览。已有角色回到己方新手村、存活并站定后也能修改造型，修改会同步给附近玩家并保存。Three.js（WebGL 2）渲染待机变化、交谈、饮用、五种受击、两种倒地及坐下、起身、互动等 21 段骨骼动画。斜俯视镜头跟随角色，头顶显示阵营徽记、名字和血条。
@@ -335,3 +325,13 @@ node build-outfits.mjs ~/quaternius # 男女蒙皮服装、护甲图标和来源
 声效不是素材：仓库里没有音频文件，每个声音都是 `packages/client/src/synth.ts` 里用正弦波、三角波、锯齿波和滤过的噪声叠出来的，在页面上第一次点击或按键时由浏览器算好。想调某个声音，改那个文件里对应的那几行参数；每种声音播放时的音量在 `packages/client/src/sound.ts`。
 
 场景交互资源使用 `pnpm --dir tools/models build:props /root/workspace/material` 构建，清单和许可证位于 `packages/client/public/models/props/`。构建时在内存中修正 FirePit 的文件名大小写，不改原始素材。四包合计约 4.15 MiB；核心交互包优先加载，装饰按 16 米区块合批，低画质隐藏小摆件。营火和锻造特效使用 Kenney Particle Pack 的授权贴图，见 `public/effects/manifest.json`，可运行 `node tools/models/build-effects.mjs /root/workspace/material` 重新生成。Bestiary 包不在本次资源构建中。
+
+## 联系我们
+
+欢迎交流人人大陆的玩法、源码学习和二次开发。使用微信扫描下方二维码，添加作者个人微信或加入微信交流群；点击图片可查看原图。
+
+| 作者个人微信 | 微信交流群 |
+| --- | --- |
+| [<img src="docs/images/author-wechat.jpg" alt="作者个人微信二维码" width="320">](docs/images/author-wechat.jpg) | [<img src="docs/images/wechat-group.jpg" alt="人人Codex 微信交流群二维码" width="320">](docs/images/wechat-group.jpg) |
+
+**如果微信群二维码过期，请先添加作者个人微信，再联系作者加入交流群。**
