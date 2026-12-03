@@ -221,24 +221,28 @@ deploy/deploy.sh a1b2c3d  # 部署指定的提交
 
 脚本部署已经提交的代码。新版本会一并提供前两个版本带哈希的客户端资源，发版前打开的手机标签页也能继续加载场景。
 
-1. 把那个提交导出到 `/opt/renrengame/releases/` 下的新目录，和开发目录分开。
+线上服务统一使用 `renrenmmo.service`，部署目录为 `/opt/renrenmmo`，配置位于 `/etc/renrenmmo/env`。已有 `renrengame` 安装首次运行新版部署脚本时，会原样复制旧线上配置，先完成新目录的构建检查，再停止旧服务并启动新服务；健康检查通过后禁用旧服务的开机启动。构建失败不会停止旧服务，切换失败会自动恢复旧服务。新旧配置已同时存在但内容不一致时，脚本会停止，要求先核对配置，避免连接错误的数据库。
+
+迁移保留 `/opt/renrengame`、`/etc/renrengame/env` 和已停用的旧服务作为回退备份，日常运维只使用新名称。数据库、Redis、地图种子、端口和玩家存档沿用原配置；不会从开发环境的 `.env` 覆盖旧线上配置。旧版本的前端资源也会在迁移时保留，已打开的标签页可以继续加载。部署脚本使用互斥锁，避免两个发布过程同时切换服务。
+
+1. 把那个提交导出到 `/opt/renrenmmo/releases/` 下的新目录，和开发目录分开。
 2. 在新目录里安装依赖、跑类型检查和单测、构建客户端。任何一步失败都不会影响正在运行的版本。
-3. 把 `/opt/renrengame/current` 指向新目录，重启 systemd 服务 `renrengame`。
+3. 把 `/opt/renrenmmo/current` 指向新目录，重启 systemd 服务 `renrenmmo`。
 4. 访问 `/stats` 确认服务正常；不正常就切回上一个版本。
 
 服务启动时会在同一事务中执行本次待应用的迁移。迁移 008 支持回退到原男女阵营版本。迁移 009 新增经验、主线/委托存档以及持久掉落的开放与失效时间；升级时旧角色保留所属村庄、造型、位置和全部物品。
 
 第一次运行时脚本会创建：
 
-- `/etc/renrengame/env`：线上的配置（数据库和 Redis 的连接信息、端口、监听地址），只有 root 能读。数据库连接信息取自 `packages/server/.env`，端口默认 5173，只监听本机。要改配置就改这个文件，然后重启服务。
-- `/etc/systemd/system/renrengame.service`：服务开机自启，崩溃后自动重启，用一个没有权限的临时系统用户运行。
+- `/etc/renrenmmo/env`：线上的配置（数据库和 Redis 的连接信息、端口、监听地址），只有 root 能读。数据库连接信息取自 `packages/server/.env`，端口默认 5173，只监听本机。要改配置就改这个文件，然后重启服务。
+- `/etc/systemd/system/renrenmmo.service`：服务开机自启，崩溃后自动重启，用一个没有权限的临时系统用户运行。
 
 常用的运维命令：
 
 ```bash
-systemctl status renrengame      # 运行状态
-journalctl -u renrengame -f      # 看日志
-systemctl restart renrengame     # 重启（改了 /etc/renrengame/env 之后）
+systemctl status renrenmmo      # 运行状态
+journalctl -u renrenmmo -f      # 看日志
+systemctl restart renrenmmo     # 重启（改了 /etc/renrenmmo/env 之后）
 ```
 
 重启服务时，在线玩家会断线，服务器会先保存角色和待结算的战利品。重启后会重新生成怪物，并恢复有效期内的 PvP 掉落。怪物掉落会随重启清除。

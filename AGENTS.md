@@ -148,11 +148,12 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 
 这台开发机同时也是线上环境，改代码之前要知道：
 
-- 线上版本是 systemd 服务 `renrengame`，代码在 `/opt/renrengame/current`（某个提交的副本），配置在 `/etc/renrengame/env`，监听 `[::1]:5173`，玩家通过预览域名访问。工作区里的改动不会影响它，直到执行 `deploy/deploy.sh`。
+- 线上版本是 systemd 服务 `renrenmmo`，代码在 `/opt/renrenmmo/current`（某个提交的副本），配置在 `/etc/renrenmmo/env`，监听 `[::1]:5173`，玩家通过预览域名访问。工作区里的改动不会影响它，直到执行 `deploy/deploy.sh`。
+- 旧的 `renrengame` 服务和 `/opt/renrengame`、`/etc/renrengame` 只保留作更名迁移的回退备份，不能同时启动新旧服务。新版部署脚本会迁移旧线上配置并在切换失败时回退；不要从开发 `.env` 覆盖线上配置，也不要手工启动旧发布目录中的旧部署脚本。
 - **只有用户明确要求时才部署或重启线上服务。** 部署会让在线的玩家断线。
 - 线上占用了 5173 端口，`pnpm dev` 的客户端会自动换到下一个端口；游戏服务器的开发端口还是 8080。
 - 线上用的是 `mmo` 数据库的 `public` schema 和 Redis 的 0 号库，里面有真实玩家的账号。这台机器上的 `packages/server/.env` 已经改成开发专用：同一个库的 `dev` schema（连接串末尾的 `options=-c%20search_path%3Ddev`）和 Redis 的 1 号库。启动开发服务器、跑压测或测试脚本之前确认 `.env` 仍然是这样；用 `psql` 手工查数据时注意自己连的是哪个 schema。
-- `deploy/deploy.sh` 生成 systemd 单元和配置文件；要改服务的运行方式就改脚本，不要手工改 `/etc/systemd/system/renrengame.service`，下次部署会被覆盖。
+- `deploy/deploy.sh` 生成 systemd 单元和配置文件；要改服务的运行方式就改脚本，不要手工改 `/etc/systemd/system/renrenmmo.service`，下次部署会被覆盖。
 
 ## 代码风格
 
