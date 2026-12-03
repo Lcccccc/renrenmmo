@@ -564,6 +564,7 @@ export class Game {
           : info.monsterKind ? MONSTERS[info.monsterKind].combatRadius : 0,
         monsterKind: info.monsterKind,
       };
+      remote.view.setReducedDetail(this.quality.lowDetail);
       this.remotes.set(info.id, remote);
       this.world.scene.add(remote.view.root);
     }
@@ -1048,6 +1049,7 @@ export class Game {
     const dpr = window.devicePixelRatio;
     this.renderer.setPixelRatio(reduced ? Math.min(dpr, 1.25) * 0.76 : Math.min(dpr, 2));
     this.world.setReducedDetail(reduced);
+    for (const remote of this.remotes.values()) remote.view.setReducedDetail(reduced);
   }
 
   private readonly resize = (): void => {

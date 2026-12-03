@@ -19,6 +19,12 @@
 
 本仓库包含经过压缩、拆分或格式转换的派生文件。CC0 允许复制、修改、分发和商业使用，使用者仍可直接依据 CC0 使用这些第三方素材。
 
+## TextureCan 动物毛皮贴图
+
+狼与蛮牛新增的皮肤图集分别派生自 TextureCan 的 [Mink Fur Coat / Fabrics 0059](https://www.texturecan.com/details/399/) 和 [Fur Texture of Animals / Fabrics 0037](https://www.texturecan.com/details/266/)。使用免费 1K 包中的颜色、灰度高度和粗糙度原图；它们不是 Quaternius 原模型自带贴图，也不是 AI 生成图。
+
+TextureCan 的[许可说明](https://www.texturecan.com/terms/)声明资源采用 CC0 1.0，并允许商用及随项目再分发。原图、下载地址及压缩包摘要见 `tools/models/creature-skins/sources.json`，CC0 正文位于同目录 `LICENSE-CC0.txt`。构建时进行去色校色、绑定姿态投射和 UV 图集烘焙，运行时仍使用 Quaternius 原有模型与动作。
+
 ## Kenney 特效贴图
 
 营火与锻造使用 Kenney Particle Pack 1.1 的 `flame_01.png`、`spark_04.png`，授权为 CC0。原始页面为 https://kenney.nl/assets/particle-pack，本次从 https://github.com/Calinou/kenney-particle-pack 镜像获取，并核对随包许可证。来源清单、源文件摘要与许可证位于 `packages/client/public/effects/`；`tools/models/build-effects.mjs` 将原图缩小至 256 像素。

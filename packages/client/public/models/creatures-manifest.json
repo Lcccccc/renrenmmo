@@ -16,7 +16,86 @@
         "Death"
       ],
       "triangles": 1962,
-      "bytes": 1266364
+      "bytes": 2004788,
+      "skin": {
+        "version": 1,
+        "source": {
+          "name": "Mink Fur Coat / Fabrics 0059",
+          "author": "TextureCan",
+          "url": "https://www.texturecan.com/details/399/",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://www.texturecan.com/terms/",
+          "archive": {
+            "url": "https://www.texturecan.com/downloads/fabrics_0059/fabrics_0059_1k_SkuReA.zip",
+            "sha256": "0e96fde6131dda7fbd0d8ecf030a448223cde3855835f91389372dcf063192fe"
+          }
+        },
+        "inputs": [
+          {
+            "file": "sources/fabrics_0059_color_1k.jpg",
+            "sha256": "057149cbac1ecfcca525b5993433eb47bae76fb55c53b8b895d823bdf7c09858"
+          },
+          {
+            "file": "sources/fabrics_0059_height_1k.png",
+            "sha256": "6f841f25235b3388edd371bffcbc25b958b6e7cee997ca8a33cf6bf6ae9e1c9a"
+          },
+          {
+            "file": "sources/fabrics_0059_roughness_1k.jpg",
+            "sha256": "52f9549a150bb5aea1a74b482309a696e33f8517d302aa1937a5bad360607e1f"
+          }
+        ],
+        "settings": {
+          "frequency": 1.05,
+          "bump": 0.0014,
+          "contrast": 1.4,
+          "lift": 1.12,
+          "smoothAngle": 65,
+          "surfaces": {
+            "Main": [
+              0.9,
+              1
+            ],
+            "Main_Light": [
+              0.94,
+              1
+            ],
+            "Nose": [
+              0.3,
+              0.16
+            ],
+            "Eyes_Black": [
+              0.14,
+              0
+            ]
+          }
+        },
+        "geometrySha256": "2709ffaa4f0aecb45b29340e8ded97aff56728e1a207e2fe2d328417a0319ffe",
+        "pipelineSha256": "de982ed9992f5f06142d1c7c8e2385ddc82aeeb6a283f059fd3bf7f293800fb9",
+        "textures": [
+          {
+            "role": "color",
+            "width": 1024,
+            "height": 1024,
+            "alpha": "roughness",
+            "bytes": 387032,
+            "sha256": "c4c53d6defcabd419f2a09084051b21a6dfb542e978d084f3d3aa00fb8494891"
+          },
+          {
+            "role": "normal",
+            "width": 1024,
+            "height": 1024,
+            "bytes": 310083,
+            "sha256": "37bf6c3bfa8810de3257d377116223a432a2054f083a4070d706fb05754caa89"
+          },
+          {
+            "role": "roughness",
+            "width": 512,
+            "height": 512,
+            "bytes": 68670,
+            "sha256": "91105f33db87f8a8ccf0d5d52bf2979189a3f9397e5954b2ee7923cb35633c6e"
+          }
+        ]
+      }
     },
     {
       "id": "slime",
@@ -65,7 +144,98 @@
         "Death"
       ],
       "triangles": 2418,
-      "bytes": 1358160
+      "bytes": 2149696,
+      "skin": {
+        "version": 1,
+        "source": {
+          "name": "Fur Texture of Animals / Fabrics 0037",
+          "author": "TextureCan",
+          "url": "https://www.texturecan.com/details/266/",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://www.texturecan.com/terms/",
+          "archive": {
+            "url": "https://www.texturecan.com/downloads/fabrics_0037/fabrics_0037_1k_T39Myf.zip",
+            "sha256": "67f13cd2d73e22419b43be4dbf63335ee63f156e07617e2e2b9232ff403f0dbd"
+          }
+        },
+        "inputs": [
+          {
+            "file": "sources/fabrics_0037_color_1k.jpg",
+            "sha256": "6dd712e3100d7edef84abc43cce640010d2c393a1821fd4a3fdb4198400a09da"
+          },
+          {
+            "file": "sources/fabrics_0037_height_1k.png",
+            "sha256": "f60c309de7e23a59230514c81c9078b3359342da964148fe7af25dfc7d2d867f"
+          },
+          {
+            "file": "sources/fabrics_0037_roughness_1k.jpg",
+            "sha256": "4b45379dbd8ad67acfbda882cc45e25d12c16cdcc447f60e14f46fdae3c16ce9"
+          }
+        ],
+        "settings": {
+          "frequency": 0.6,
+          "bump": 0.001,
+          "contrast": 1.4,
+          "lift": 2.1,
+          "smoothAngle": 65,
+          "surfaces": {
+            "Main": [
+              0.88,
+              1
+            ],
+            "Main_Light": [
+              0.91,
+              1
+            ],
+            "Hooves": [
+              0.48,
+              0.22
+            ],
+            "Muzzle": [
+              0.36,
+              0.2
+            ],
+            "Eye_Black": [
+              0.16,
+              0
+            ],
+            "Eye_White": [
+              0.24,
+              0
+            ],
+            "Horns": [
+              0.52,
+              0.3
+            ]
+          }
+        },
+        "geometrySha256": "c4fdcebca5e7b796b8d13475cc8044e0d5d0733996aecde350f1daa3cb1037fb",
+        "pipelineSha256": "de982ed9992f5f06142d1c7c8e2385ddc82aeeb6a283f059fd3bf7f293800fb9",
+        "textures": [
+          {
+            "role": "color",
+            "width": 1024,
+            "height": 1024,
+            "alpha": "roughness",
+            "bytes": 257132,
+            "sha256": "f8689d6d0d249108f624430f1a5f64f3baed88747cba65b2ed2ddcf66556a796"
+          },
+          {
+            "role": "normal",
+            "width": 1024,
+            "height": 1024,
+            "bytes": 479458,
+            "sha256": "fb9e9418bb9d0cd98deecac7007cea9f3eb2cb161cf13402a52760b2f9d9f53c"
+          },
+          {
+            "role": "roughness",
+            "width": 512,
+            "height": 512,
+            "bytes": 74750,
+            "sha256": "42114f959153459d4d7c5f459c1d3df6d9a0164f05269febf438878587334610"
+          }
+        ]
+      }
     },
     {
       "id": "ghost",

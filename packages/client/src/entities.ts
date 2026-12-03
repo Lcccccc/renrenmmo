@@ -18,6 +18,7 @@ import { WeaponTrail } from './meleeEffects';
 import { SpeechBubble } from './speechBubble';
 import { crowdFigure } from './crowd';
 import { updateSkinTint } from './skinTint';
+import { CreatureMaterials } from './creatureMaterials';
 import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
@@ -280,6 +281,7 @@ export class EntityView {
   private readonly player: boolean;
   private readonly faction?: Faction;
   private readonly monsterKind?: MonsterKind;
+  private readonly creatureMaterials = new CreatureMaterials();
   private readonly effectAura = new THREE.Group();
   private compactElapsed = 0;
   private travelPhase = 0;
@@ -400,6 +402,10 @@ export class EntityView {
 
   get characterAppearance(): Appearance { return { ...this.appearance }; }
 
+  setReducedDetail(reduced: boolean): void {
+    this.creatureMaterials.setReducedDetail(reduced);
+  }
+
   setCompact(compact: boolean): void {
     if (this.compact === compact) return;
     this.compact = compact;
@@ -471,13 +477,21 @@ export class EntityView {
       if (this.monsterKind === 'ancientDragon') mesh.frustumCulled = false;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const copies = materials.map((material) => {
-        const copy = (material as THREE.MeshStandardMaterial).clone();
-        copy.roughness = Math.min(copy.roughness, .68);
-        this.reflections?.light(copy);
+        const copy = this.creatureMaterials.clone(material as THREE.MeshStandardMaterial, this.reflections);
         this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
         return copy;
       });
       mesh.material = Array.isArray(mesh.material) ? copies : copies[0];
+      if (copies.some(material => material.userData.creatureSkin === 1)) {
+        const center = new THREE.Vector3();
+        mesh.onBeforeRender = (renderer, _scene, camera) => {
+          this.root.getWorldPosition(center).applyMatrix4(camera.matrixWorldInverse);
+          const depth = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? Math.max(.01, -center.z) : 1;
+          // 使用绘制缓冲区的实际像素，兼顾设备像素比和动态分辨率。
+          const pixels = this.height * camera.projectionMatrix.elements[5] * renderer.domElement.height / (2 * depth);
+          this.creatureMaterials.setScreenHeight(pixels);
+        };
+      }
     });
     this.root.add(model);
     this.model = model;
@@ -1089,6 +1103,15 @@ export class EntityView {
     this.trail = null;
     this.worn.clear();
     this.bindPose = null;
+    if (this.monsterKind && this.model) {
+      const skeletons = new Set<THREE.Skeleton>();
+      this.model.traverse(child => {
+        const mesh = child as THREE.SkinnedMesh;
+        if (mesh.isSkinnedMesh) skeletons.add(mesh.skeleton);
+      });
+      // cloneSkinned 创建的骨架只属于这只怪物；反复进出视野时及时释放骨骼纹理。
+      for (const skeleton of skeletons) skeleton.dispose();
+    }
     this.model?.removeFromParent();
     this.model = null;
     this.fallback?.removeFromParent();
@@ -1111,6 +1134,7 @@ export class EntityView {
     this.hairAnchor = null;
     for (const { material } of this.ownedMaterials) material.dispose();
     this.ownedMaterials.length = 0;
+    this.creatureMaterials.clear();
   }
 
   /** 按当前状态选出应该播放的动作，和正在播放的不同时渐变过去。 */

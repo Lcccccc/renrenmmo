@@ -10,6 +10,7 @@ import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { EXTTextureWebP, KHRMeshQuantization } from '@gltf-transform/extensions';
 import { dedup, getBounds, prune, quantize, resample } from '@gltf-transform/functions';
 import sharp from 'sharp';
+import { bakeCreatureSkin } from './creature-skins/bake.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceRoot = process.argv[2];
@@ -85,6 +86,8 @@ async function buildCreature(spec) {
   const doc = await io.read(spec.file);
   selectAnimations(doc, spec.clips);
   normalizeScene(doc, spec.height, spec.hover);
+  const skin = await bakeCreatureSkin(doc, spec.id);
+  if (skin) doc.createExtension(EXTTextureWebP).setRequired(true);
   await doc.transform(
     resample(),
     prune(),
@@ -104,6 +107,7 @@ async function buildCreature(spec) {
     clips: Object.keys(spec.clips),
     triangles: triangleCount(doc),
     bytes: bytes.byteLength,
+    ...(skin ? { skin } : {}),
   };
 }
 

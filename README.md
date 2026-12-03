@@ -2,7 +2,7 @@
 
 《人人大陆》是由 [人人Codex 平台](https://renrencodex.com/) 开发并开源的斜俯视角 3D MMO RPG 网页游戏。人人Codex 为智能体提供独立、全天候运行的 Linux 电脑，支持任务断线不中断，并可从 Web、Windows、macOS、Linux 与移动端随时接续。
 
-项目目前处于原型阶段，当前游戏版本为 **v0.8.2**。浏览器实时渲染人物和场景，玩家可以绕角色转动镜头。所有玩家连接同一个权威服务器，在同一张地图上移动、打怪并看到彼此。
+项目目前处于原型阶段，当前游戏版本为 **v0.8.3**。浏览器实时渲染人物和场景，玩家可以绕角色转动镜头。所有玩家连接同一个权威服务器，在同一张地图上移动、打怪并看到彼此。
 
 石溪守望从石溪村出发，晨潮同盟从晨渡村出发。玩家可以完成八章主线、接受冒险委托、挑战七类野外怪物与远古巨龙、交易装备，也可以在村外和敌方阵营交战。
 
@@ -32,6 +32,14 @@
 - **账号**：注册、登录，7 天内免密码进入；同一账号在别处登录时旧连接被顶下线。
 - **聊天**　左下角显示附近、世界与私聊记录。按 Enter 或点「聊天」展开输入栏，回车发送后可继续输入，空行回车收起。按 Esc、点「收起」或点地图都会保留草稿，点地图还会移动。用左侧频道选择发送范围。附近覆盖 32 米内的同阵营玩家，发言者头顶会显示 5 秒对话气泡，新的一句会替换上一句。世界频道面向两个阵营。点队友名字可直接打开私聊，也可填写在线同阵营角色名或选择最近联系人。在收件人栏回车确认名字，再发送正文。聊天入口会提示发送失败的条数，展开可查看原因和原文。点「重试」会发往原频道或原收件人，点「放弃」移除该条。滚动记录可回看本次在线期间每个频道最近 100 条消息，点「回到最新」继续跟随，点未读私聊提示可定位消息。每条最多 160 个字符，所有频道合计每 10 秒可发 5 条，其中世界频道最多 1 条。
 - **存档**：角色的位置、血量、背包、装备、阵营、造型、经验和任务进度都保存在数据库。迁移 009 为旧角色补上 0 经验和新任务存档，只重置已被替换的旧远征进度，不改变位置、造型或物品。迁移 010 新增共享宝箱轮次和冷却。PvP 掉落、首领私有溢出奖励、宝箱奖励和拾取与角色物品一起提交，重启后仍能恢复尚未过期的战利品。
+
+## v0.8.3：狼与蛮牛皮肤精修
+
+灰脊狼和荒原蛮牛补齐 UV、颜色、法线与粗糙度贴图，分别表现灰色长毛和深色短毛。毛皮分区采用限角平滑法线，眼鼻、牛角和蹄保持各自的表面质感；原有模型轮廓、三角面、骨骼与六种动作保留。
+
+贴图选用 TextureCan 的 CC0 毛皮资源，原图、来源和处理参数随仓库保存，可离线重复构建。高画质近距离显示法线细节，远处小尺寸动物和低画质关闭法线采样并保留毛色与粗糙度。每只动物的材质部位合并为一次主体绘制，纹理由同种动物共享，怪物离场时释放自身骨骼纹理。
+
+本次调整限于客户端表现和素材构建，无数据库迁移或地图布局版本变化；其他六种怪物沿用现有素材。
 
 ## v0.8.2：肤色与角色头像
 
@@ -269,7 +277,7 @@ systemctl restart renrenmmo     # 重启（改了 /etc/renrenmmo/env 之后）
 
 Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标或域名的商标权。说明项目来源时可以使用这些名称；衍生产品的命名、官方身份表述和品牌使用规则见 [TRADEMARKS.md](TRADEMARKS.md)。
 
-人物、动画、怪物、自然模型、全部三维道具和装备模型以及登录背景适用各自的 CC0 或公有领域条款，不因本项目采用 Apache License 2.0 而受到额外限制。完整清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+人物、动画、怪物、动物毛皮贴图、自然模型、全部三维道具和装备模型以及登录背景适用各自的 CC0 或公有领域条款，不因本项目采用 Apache License 2.0 而受到额外限制。完整清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 欢迎提交 Issue 和 Pull Request。贡献内容默认按照 Apache License 2.0 授权，具体要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
@@ -285,6 +293,7 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 | [Universal Animation Library（Pro）](https://quaternius.itch.io/universal-animation-library) | 21 段无根位移动作：待机变化、跑步、攻击、受击、饮用和倒地 | CC0 1.0 |
 | [Stylized Nature MegaKit（Pro）](https://quaternius.itch.io/stylized-nature-megakit) | 15 种树、12 种岩石及 29 种灌木、蘑菇、花草 | CC0 1.0 |
 | [Ultimate Animated Animal Pack（Standard）](https://quaternius.com/packs/ultimateanimatedanimals.html) | 灰脊狼、荒原蛮牛及其骨骼动作 | CC0 1.0 |
+| [TextureCan：Mink Fur Coat](https://www.texturecan.com/details/399/) / [Fur Texture of Animals](https://www.texturecan.com/details/266/) | 狼的长毛、蛮牛的短毛颜色与微表面细节，烘焙到原有模型 | CC0 1.0 |
 | [Ultimate Monsters](https://quaternius.com/packs/ultimatemonsters.html) | 软泥、菇怪、两种幽魂、恶魔、远古巨龙及其骨骼动作 | CC0 1.0 |
 | [Fantasy Props MegaKit（Pro）](https://quaternius.com/packs/fantasypropsmegakit.html) | 31 个真实营地、宝箱与商铺道具，保留宝箱开合动画 | CC0 1.0（随包许可证） |
 | [Fantasy Props MegaKit（Standard）](https://quaternius.com/packs/fantasypropsmegakit.html) | 30 种物品（含初始青铜剑、战技徽记）和冒险者告示牌 | CC0 1.0 |
@@ -297,7 +306,7 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 pnpm --dir tools/models build:creatures /root/workspace/material
 ```
 
-`packages/client/public/models/creatures-manifest.json`、`items-manifest.json`、`weapons-manifest.json` 和 `outfits/manifest.json` 记录源文件、SHA-256、三角形数、体积与 CC0 标记，便于复现和审计。
+`packages/client/public/models/creatures-manifest.json`、`items-manifest.json`、`weapons-manifest.json` 和 `outfits/manifest.json` 记录源文件、SHA-256、三角形数、体积与 CC0 标记，便于复现和审计。怪物清单还记录两种动物的毛皮来源、源图哈希、烘焙参数与内嵌图集哈希。
 
 授权以素材包内的 `License_Source.txt`、`License_Pro.txt`、`License_Standard.txt`、`License.txt` 及官方素材页标注为准；本次使用的文件均声明为 CC0 1.0 Universal。
 
@@ -310,6 +319,8 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 - 从动作库只抽取游戏会用到的 21 段无根位移动作，避免动画自己改变权威位置。
 
 怪物脚本直接读取动物包和怪物包里的真实骨骼模型，只保留游戏需要的待机、移动、攻击、受击、施法和死亡动作，再统一尺寸、去重并量化；不会用程序拼装替代怪物。委托台同样来自 Fantasy Props MegaKit，并把贴图缩小后转换成 WebP。
+
+狼和蛮牛额外通过 `watlas` 展开 UV，再由 `tools/models/creature-skins/bake.mjs` 把 TextureCan 毛皮图投射到绑定姿态，烘焙为每种动物各三张共享图集：1024 像素颜色、1024 像素法线、512 像素粗糙度。颜色使用 WebP，数据贴图使用无损 PNG；两组纹理连同 mipmap 的 RGBA8 显存预算约 24 MiB，全部八种怪物下载总量仍受 8 MiB 上限约束。源图、许可和重建说明见 [毛皮素材说明](tools/models/creature-skins/README.md)，运行构建不需要联网或调用 AI。
 
 30 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。武器脚本把官方 OBJ/MTL 转成保留原网格和材质分区的 GLB；剑、斧、锤和盾各等级都有 Quaternius 源模型，不再使用程序拼出的替代物。
 

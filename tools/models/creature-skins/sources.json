@@ -1,0 +1,34 @@
+{
+  "wolf": {
+    "name": "Mink Fur Coat / Fabrics 0059",
+    "author": "TextureCan",
+    "url": "https://www.texturecan.com/details/399/",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://www.texturecan.com/terms/",
+    "files": {
+      "color": "sources/fabrics_0059_color_1k.jpg",
+      "height": "sources/fabrics_0059_height_1k.png",
+      "roughness": "sources/fabrics_0059_roughness_1k.jpg"
+    },
+    "archive": {
+      "url": "https://www.texturecan.com/downloads/fabrics_0059/fabrics_0059_1k_SkuReA.zip",
+      "sha256": "0e96fde6131dda7fbd0d8ecf030a448223cde3855835f91389372dcf063192fe"
+    }
+  },
+  "bull": {
+    "name": "Fur Texture of Animals / Fabrics 0037",
+    "author": "TextureCan",
+    "url": "https://www.texturecan.com/details/266/",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://www.texturecan.com/terms/",
+    "files": {
+      "color": "sources/fabrics_0037_color_1k.jpg",
+      "height": "sources/fabrics_0037_height_1k.png",
+      "roughness": "sources/fabrics_0037_roughness_1k.jpg"
+    },
+    "archive": {
+      "url": "https://www.texturecan.com/downloads/fabrics_0037/fabrics_0037_1k_T39Myf.zip",
+      "sha256": "67f13cd2d73e22419b43be4dbf63335ee63f156e07617e2e2b9232ff403f0dbd"
+    }
+  }
+}
