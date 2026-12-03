@@ -41,7 +41,7 @@ function monster(id: number, x: number, z: number, overrides: Partial<Monster> =
     stopDistance: MONSTER_STOP_DISTANCE,
     combatRadius: 0,
     separationRadius: MONSTER_SEPARATION_DISTANCE / 2,
-    respawnMs: 20_000,
+    habitat: null,
     contributions: new Map(),
     bossCast: null,
     nextBossSkillAt: 0,

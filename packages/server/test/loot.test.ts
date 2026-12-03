@@ -7,6 +7,7 @@ import {
   GOLD_DROP_MIN,
   ITEMS,
   MAP_LAYOUT_VERSION,
+  MONSTER_RESPAWN_MAX_MS,
   PICKUP_RADIUS,
   PLAYER_MAX_HP,
   PLAYER_RESPAWN_MS,
@@ -156,11 +157,14 @@ describe('怪物掉落', () => {
   it('怪物重生后再被打死，会再掉一次', () => {
     // 每次死亡最后再读取一次战斗徽记掉落；这里两次都设为不掉。
     const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9));
-    expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, 30000)).toBe(true);
+    expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, MONSTER_RESPAWN_MAX_MS + 1000)).toBe(true);
+    const respawned = world.getMonster(monsterId)!;
+    world.moveTo(playerId, respawned.x, respawned.z);
     world.setTarget(playerId, monsterId);
-    expect(sim.runUntil(() => world.getMonster(monsterId)!.dead, 10000)).toBe(true);
+    expect(sim.runUntil(() => world.getMonster(monsterId)!.dead, 30000)).toBe(true);
     expect(world.stats.dropped).toBe(2);
-    expect(world.dropCount).toBe(2);
+    // 第一轮掉落在 60 秒后已过期，不能因为怪物重生重新发布旧战利品。
+    expect(world.dropCount).toBe(1);
   });
 });
 

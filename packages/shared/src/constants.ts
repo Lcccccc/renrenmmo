@@ -1,7 +1,7 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.8.3';
+export const GAME_VERSION = '0.8.4';
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -97,8 +97,13 @@ export const MONSTER_LEASH_RADIUS = 24;
 export const MONSTER_STOP_DISTANCE = 1.2;
 /** 怪物死后尸体保留的时间。 */
 export const MONSTER_CORPSE_MS = 3000;
-/** 怪物死后过这么久在出生位置重生。 */
-export const MONSTER_RESPAWN_MS = 20000;
+/** 普通怪物死亡时抽取重生等待时间；拥挤时到期后继续等待安全位置。 */
+export const MONSTER_RESPAWN_MIN_MS = 60_000;
+export const MONSTER_RESPAWN_MAX_MS = 90_000;
+export const MONSTER_RESPAWN_RETRY_MS = 1000;
+export const MONSTER_RESPAWN_PLAYER_MARGIN = 12;
+export const MONSTER_RESPAWN_CANDIDATES = 32;
+export const MAX_MONSTER_RESPAWN_CHECKS_PER_TICK = 128;
 /** 每只怪物每隔这么久做一次决策（找目标、重新寻路）。 */
 export const MONSTER_THINK_MS = 200;
 /** 每个 tick 所有怪物加起来最多寻路几次，和玩家的寻路上限分开算。 */

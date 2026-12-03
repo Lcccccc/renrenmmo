@@ -2,6 +2,7 @@ import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg,
 } from '@mmo/shared';
+import type { MonsterHabitat } from './monsterSpawns';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
 export interface Connection {
@@ -80,7 +81,7 @@ export interface Player extends EntityBase {
 /**
  * 怪物的行为状态：
  * - idle：停留并等待下次日常活动，同时索敌；
- * - wander / patrol：在出生点附近闲逛或沿短路线巡逻；
+ * - wander / patrol：在驻点附近闲逛或沿短路线巡逻，无人时沿日常路线归位；
  * - chase：追击并攻击 targetId 指向的玩家；
  * - return：放弃追击走回出生位置，途中不受伤害。
  */
@@ -88,8 +89,10 @@ export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
-  readonly homeX: number;
-  readonly homeZ: number;
+  /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
+  homeX: number;
+  homeZ: number;
+  readonly habitat: MonsterHabitat | null;
   readonly monsterKind: MonsterKind;
   readonly level: number;
   readonly attackDamage: number;
@@ -99,7 +102,6 @@ export interface Monster extends EntityBase {
   readonly stopDistance: number;
   readonly combatRadius: number;
   readonly separationRadius: number;
-  readonly respawnMs: number;
   /** 最近 60 秒对它造成的伤害，首领按此判断个人奖励。 */
   readonly contributions: Map<number, { damage: number; lastAt: number }>;
   bossCast: BossCast | null;

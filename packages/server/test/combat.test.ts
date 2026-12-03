@@ -8,7 +8,8 @@ import {
   MONSTER_ATTACK_DAMAGE,
   MONSTER_CORPSE_MS,
   MONSTER_MAX_HP,
-  MONSTER_RESPAWN_MS,
+  MONSTER_RESPAWN_MIN_MS,
+  MONSTER_RESPAWN_MAX_MS,
   PLAYER_ATTACK_DAMAGE,
   PLAYER_ATTACK_INTERVAL_MS,
   PLAYER_MAX_HP,
@@ -166,7 +167,7 @@ describe('玩家攻击', () => {
     expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
   });
 
-  it('怪物被打死后尸体保留一会儿再消失，之后在原地满血重生', () => {
+  it('怪物被打死后尸体先消失，60–90 秒后避开玩家换位置满血重生', () => {
     const { world, sim, monsterId, playerId, conn } = setup(101.5);
     world.setTarget(playerId, monsterId);
     expect(sim.runUntil(() => world.getMonster(monsterId)!.dead, 10000)).toBe(true);
@@ -187,10 +188,18 @@ describe('玩家攻击', () => {
     expect(leftIds(afterCorpse)).toEqual([monsterId]);
     expect(lastSnapOf(afterCorpse, monsterId)).toBeUndefined();
 
-    sim.runMs(MONSTER_RESPAWN_MS - (sim.now - diedAt));
-    expect(world.getMonster(monsterId)).toMatchObject({ x: 100.5, z: 100.5, hp: MONSTER_MAX_HP, dead: false, inWorld: true });
+    const deadline = world.getMonster(monsterId)!.respawnAt;
+    expect(deadline - diedAt).toBeGreaterThanOrEqual(MONSTER_RESPAWN_MIN_MS);
+    expect(deadline - diedAt).toBeLessThanOrEqual(MONSTER_RESPAWN_MAX_MS);
+    expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, MONSTER_RESPAWN_MAX_MS)).toBe(true);
+    const m = world.getMonster(monsterId)!;
+    expect(m).toMatchObject({ hp: MONSTER_MAX_HP, dead: false, inWorld: true });
+    expect(Math.hypot(m.x - 101.5, m.z - 100.5)).toBeGreaterThanOrEqual(12);
+    expect({ x: m.x, z: m.z }).not.toEqual({ x: 100.5, z: 100.5 });
     expect(world.monsterCount).toBe(1);
-    const respawned = enteredInfos(conn.take()).find((e) => e.id === monsterId);
+    const observer = new FakeConn();
+    world.join('重生观察者', observer, sim.now, { x: m.x, z: m.z });
+    const respawned = enteredInfos(observer.take()).find((e) => e.id === monsterId);
     expect(respawned).toMatchObject({ kind: 'monster', hp: MONSTER_MAX_HP, maxHp: MONSTER_MAX_HP, state: 0 });
   });
 });

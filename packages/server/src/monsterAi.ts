@@ -15,6 +15,7 @@ import {
 import type { Pathfinder, Point } from '@mmo/shared';
 import type { Character, Monster, Player } from './entity';
 import { MonsterSeparation } from './separation';
+import { MonsterRespawns } from './monsterRespawns';
 
 /** 同一只怪物两次追击寻路的最小间隔。 */
 const REPATH_MS = 300;
@@ -41,6 +42,8 @@ export interface AiHost {
   hide(m: Monster): void;
   /** 把怪物放进 AOI，周围的玩家收到 enter。 */
   show(m: Monster): void;
+  /** 在候选位置检查实际玩家和怪物占用，不能使用限额后的观察者名单。 */
+  canRespawn(m: Monster, point: Point): boolean;
 }
 
 /**
@@ -52,10 +55,13 @@ export class MonsterAi {
   pathfinds = 0;
   private pathBudget = 0;
   private readonly separation = new MonsterSeparation();
+  private readonly respawns: MonsterRespawns;
 
   private readonly ambient = new WeakMap<Monster, { random: () => number; next: number; started: number; points: Point[]; index: number }>();
   private cursor = 0;
-  constructor(private readonly host: AiHost, private readonly seed = 0) {}
+  constructor(private readonly host: AiHost, private readonly seed = 0) {
+    this.respawns = new MonsterRespawns(seed);
+  }
 
   private activity(m: Monster, now: number) {
     let state = this.ambient.get(m);
@@ -80,12 +86,15 @@ export class MonsterAi {
     for (let offset = 0; offset < monsters.length; offset++) {
       const i = (this.cursor + offset) % monsters.length, m = monsters[i];
       if (m.dead || !m.inWorld || m.monsterKind === 'ancientDragon' || m.ai !== 'idle') continue;
-      if (this.host.playersNear(m).length === 0) continue;
+      const observed = this.host.playersNear(m).length > 0;
+      // 无人时要走到精确驻点再休眠；停在闲逛终点或驻点附近都可能永久挡住重生候选格。
+      if (!observed && m.x === m.homeX && m.z === m.homeZ) continue;
       const state = this.activity(m, now), config = MONSTER_AMBIENT[m.monsterKind];
       if (now < state.next) continue;
       if (budget <= 0) { this.cursor = i; return; }
-      let target: Point | undefined;
-      if (config.mode === 'patrol' && state.points.length >= 2 && !(state.points.length === 2 && state.index % 2 === 0)) target = state.points[state.index % state.points.length];
+      // 沿用日常路线的速度、寻路额度和可受击状态，避免引入脱战返回的回血与免伤。
+      let target: Point | undefined = observed ? undefined : { x: m.homeX, z: m.homeZ };
+      if (observed && config.mode === 'patrol' && state.points.length >= 2 && !(state.points.length === 2 && state.index % 2 === 0)) target = state.points[state.index % state.points.length];
       for (let attempt = 0; !target && attempt < AMBIENT_CANDIDATES; attempt++) {
         const angle = state.random() * Math.PI * 2, radius = Math.sqrt(state.random()) * config.radius;
         const candidate = { x: m.homeX + Math.cos(angle) * radius, z: m.homeZ + Math.sin(angle) * radius };
@@ -93,22 +102,23 @@ export class MonsterAi {
       }
       state.next = now + 2000 + state.random() * 2000;
       if (!target) {
-        if (config.mode === 'patrol' && state.points.length === 2) { state.points.push(...state.points); state.index = 0; }
+        if (observed && config.mode === 'patrol' && state.points.length === 2) { state.points.push(...state.points); state.index = 0; }
         continue;
       }
       budget--; this.pathBudget--; this.pathfinds++;
       const path = this.host.pathfinder.findPath(m.x, m.z, target.x, target.z, AMBIENT_PATH_EXPANSIONS);
       if (!path || path.some(p => distance(p.x, p.z, m.homeX, m.homeZ) > config.radius)) {
-        if (config.mode === 'patrol' && state.points.length === 2) { state.points.push(...state.points); state.index = 0; }
+        if (observed && config.mode === 'patrol' && state.points.length === 2) { state.points.push(...state.points); state.index = 0; }
         continue;
       }
-      if (config.mode === 'patrol' && state.points.length < 2) {
+      if (observed && config.mode === 'patrol' && state.points.length < 2) {
         state.points = [target, { x: m.homeX, z: m.homeZ }]; state.index = 0;
       }
-      else if (config.mode === 'patrol' && state.points.length === 2 && state.index % 2 === 0) {
+      else if (observed && config.mode === 'patrol' && state.points.length === 2 && state.index % 2 === 0) {
         state.points.push(target, { x: m.homeX, z: m.homeZ }); state.index = 2;
       }
-      state.index++; state.started = now; m.ai = config.mode; setPath(m, path);
+      if (observed) state.index++;
+      state.started = now; m.ai = config.mode; setPath(m, path);
     }
     this.cursor = monsters.length ? (this.cursor + 1) % monsters.length : 0;
   }
@@ -140,6 +150,8 @@ export class MonsterAi {
       if ((m.ai === 'wander' || m.ai === 'patrol') && (!m.path || now - this.activity(m, now).started >= AMBIENT_PATH_TIMEOUT)) this.rest(m, now);
       if (m.ai === 'return' && !m.path && distance(m.x, m.z, m.homeX, m.homeZ) < HOME_DISTANCE) this.arriveHome(m, now);
     }
+    this.respawns.update(monsters, now, (m, point) => this.host.canRespawn(m, point),
+      (m, point, at) => this.respawn(m, point, at));
     // 所有怪物都走完这一步之后，再把挤在一起的推开。
     this.updateAmbient(monsters, now);
     this.separation.update(monsters, this.host);
@@ -161,7 +173,7 @@ export class MonsterAi {
     m.path = null;
     m.moving = false;
     m.hideAt = now + MONSTER_CORPSE_MS;
-    m.respawnAt = now + m.respawnMs;
+    this.respawns.onDeath(m, now);
   }
 
   private think(m: Monster, now: number): void {
@@ -281,17 +293,26 @@ export class MonsterAi {
 
   private updateDead(m: Monster, now: number): void {
     if (m.inWorld && now >= m.hideAt) this.host.hide(m);
-    if (now < m.respawnAt) return;
+    if (m.monsterKind === 'ancientDragon' && now >= m.respawnAt) this.respawn(m, { x: m.homeX, z: m.homeZ }, now);
+  }
+
+  private respawn(m: Monster, point: Point, now: number): void {
     if (m.inWorld) this.host.hide(m);
-    m.x = m.homeX;
-    m.z = m.homeZ;
+    m.x = m.homeX = point.x;
+    m.z = m.homeZ = point.z;
     m.hp = m.maxHp;
     m.dead = false;
+    m.respawnAt = 0;
     m.ai = 'idle';
     m.targetId = 0;
     m.path = null;
+    m.pathIndex = 0;
     m.moving = false;
     m.nextThinkAt = now + MONSTER_THINK_MS;
+    m.nextPathAt = 0;
+    m.nextAttackAt = 0;
+    m.chaseX = point.x;
+    m.chaseZ = point.z;
     m.contributions.clear();
     if (m.monsterKind === 'ancientDragon') {
       m.nextBossSkillAt = now + ANCIENT_DRAGON.skillIntervalMs;

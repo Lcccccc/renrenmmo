@@ -40,6 +40,7 @@ export function monsterPopulation(villages: number): number {
 export const MONSTER_SPAWN_SPACING = 8;
 export const MONSTER_SPAWN_SAFE_MARGIN = 6;
 export const MONSTER_SPAWN_OBJECT_MARGIN = 2;
+export const MONSTER_HABITAT_RADIUS = 46;
 export const STARTER_HIGH_LEVEL_MARGIN = 12;
 export const STARTER_SECTOR_OFFSET = 6;
 export const STARTER_DISTANCE_BAND = 8;

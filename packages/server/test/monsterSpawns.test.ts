@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultAppearance, emptyMap, generateMap, isWalkable, MONSTER_COUNT, MONSTER_RESPAWN_MS,
+  defaultAppearance, emptyMap, generateMap, isWalkable, MONSTER_COUNT, MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS,
   MONSTERS, monsterPopulation, monsterXp, Pathfinder, questSnapshot, readQuestState,
-  REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_HIGH_LEVEL_MARGIN, STARTER_MONSTERS,
+  MONSTER_HABITAT_RADIUS, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_HIGH_LEVEL_MARGIN, STARTER_MONSTERS,
   Terrain, TICK_MS, totalXpForLevel, villagePositions, WILD_MONSTER_COUNT,
 } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
-import { planMonsterSpawns } from '../src/monsterSpawns';
+import { MonsterHabitatPlanner, planMonsterSpawns } from '../src/monsterSpawns';
 import { World } from '../src/world';
+
+const excludedTerrain = new Set<number>([Terrain.Road, Terrain.Village, Terrain.Bridge, Terrain.Water]);
 
 describe('双村低等级怪物规划', () => {
   it.each([20261127, 20261201, 1, 42, 20261203])('种子 %i 的完整配额、等级梯度、陆路可达性和安全间距', seed => {
-    const map = generateMap(seed), spawns = planMonsterSpawns(map, MONSTER_COUNT);
+    const map = generateMap(seed), { spawns, habitats } = new MonsterHabitatPlanner(map).plan(MONSTER_COUNT);
     expect(MONSTER_COUNT).toBe(180);
     expect(spawns).toHaveLength(180);
     const starters = spawns.filter(s => s.starterVillage);
@@ -47,13 +49,38 @@ describe('双村低等级怪物规划', () => {
       }
     }
     for (const [i, point] of spawns.entries()) {
+      const habitat = habitats.get(point.habitatId!)!;
+      expect(habitat.points).toContainEqual({ x: point.x, z: point.z });
+      // 满配额且无人时也必须有可替换位置，不能把固定刷怪变成永久缺怪。
+      const alternative = habitat.points.find(p => (p.x !== point.x || p.z !== point.z) && spawns.every((other, j) => {
+        if (i === j) return true;
+        const margin = (point.starterVillage && other.level >= 7) || (other.starterVillage && point.level >= 7) ? STARTER_HIGH_LEVEL_MARGIN : 8;
+        return Math.hypot(p.x - other.x, p.z - other.z) >= margin;
+      }));
+      expect(alternative, `没有替换位置：${point.habitatId} (${point.x}, ${point.z})`).toBeDefined();
       expect(isWalkable(map, point.x, point.z)).toBe(true);
       for (const v of villagePositions(map.size)) expect(Math.hypot(point.x - v.x, point.z - v.z)).toBeGreaterThanOrEqual(SAFE_ZONE_RADIUS + 6);
       for (const object of map.sites!.objects) expect(Math.hypot(point.x - object.at.x, point.z - object.at.z)).toBeGreaterThanOrEqual(2);
       for (const other of spawns.slice(i + 1)) expect(Math.hypot(point.x - other.x, point.z - other.z)).toBeGreaterThanOrEqual(8);
       if (point.level >= 7) for (const starter of starters) expect(Math.hypot(point.x - starter.x, point.z - starter.z)).toBeGreaterThanOrEqual(STARTER_HIGH_LEVEL_MARGIN);
     }
+    for (const habitat of habitats.values()) {
+      expect(habitat.points.every(p => isWalkable(map, p.x, p.z)
+        && !excludedTerrain.has(map.terrain[Math.floor(p.z) * map.size + Math.floor(p.x)])
+        && villagePositions(map.size).every(v => Math.hypot(p.x - v.x, p.z - v.z) >= SAFE_ZONE_RADIUS + 6)
+        && map.sites!.objects.every(o => Math.hypot(p.x - o.at.x, p.z - o.at.z) >= 2))).toBe(true);
+    }
     expect(planMonsterSpawns(map, MONSTER_COUNT)).toEqual(spawns);
+  });
+
+  it('局部栖息地固定在初始区域，候选点不会跨河、跨桥或越过隔离墙', () => {
+    const map = emptyMap(128);
+    for (let z = 0; z < map.size; z++) { map.blocked[z * map.size + 60] = 1; map.terrain[z * map.size + 60] = Terrain.Water; }
+    map.blocked[20 * map.size + 60] = 0;
+    map.terrain[20 * map.size + 60] = Terrain.Bridge;
+    const origin = { x: 50.5, z: 20.5 }, planner = new MonsterHabitatPlanner(map), habitat = planner.local(origin);
+    expect(habitat.points.length).toBeGreaterThan(0);
+    expect(habitat.points.every(p => p.x < 60 && Math.hypot(p.x - origin.x, p.z - origin.z) <= MONSTER_HABITAT_RADIUS)).toBe(true);
   });
 
   it('指定旧数量仍只生成原有野外配额，不把小地图的缺额补到其他区域', () => {
@@ -69,7 +96,7 @@ describe('双村低等级怪物规划', () => {
     expect(planMonsterSpawns(closed, -1)).toEqual([]);
   });
 
-  it.each(['wolf', 'slime'] as const)('新增 %s 正常结算主线、委托、经验和掉落，20 秒后原位复活', kind => {
+  it.each(['wolf', 'slime'] as const)('新增 %s 正常结算主线、委托、经验和掉落，60–90 秒后在固定栖息地换点复活', kind => {
     const map = generateMap(20261127), plan = planMonsterSpawns(map, MONSTER_COUNT);
     const world = new World(map, () => 0);
     expect(world.spawnMonsters(MONSTER_COUNT)).toBe(plan.length);
@@ -95,9 +122,16 @@ describe('双村低等级怪物规划', () => {
     expect(world.stats.pickedUp).toBeGreaterThan(0);
     expect(messages.some(m => m.t === 'inv' && m.gold > 0)).toBe(true);
     world.leave(player);
-    while (now < killedAt + MONSTER_RESPAWN_MS - TICK_MS) world.tick(now += TICK_MS);
+    const deadline = world.getMonster(monsterId)!.respawnAt;
+    expect(deadline - killedAt).toBeGreaterThanOrEqual(MONSTER_RESPAWN_MIN_MS);
+    expect(deadline - killedAt).toBeLessThanOrEqual(MONSTER_RESPAWN_MAX_MS);
+    while (now + TICK_MS < deadline) world.tick(now += TICK_MS);
     expect(world.getMonster(monsterId)!.dead).toBe(true);
-    world.tick(now += TICK_MS);
-    expect(world.getMonster(monsterId)).toMatchObject({ x: point.x, z: point.z, dead: false, inWorld: true, level: point.level });
+    while (world.getMonster(monsterId)!.dead && now < deadline + 10_000) world.tick(now += TICK_MS);
+    const respawned = world.getMonster(monsterId)!;
+    expect(respawned).toMatchObject({ dead: false, inWorld: true, level: point.level, habitatId: point.habitatId });
+    expect({ x: respawned.x, z: respawned.z }).not.toEqual({ x: point.x, z: point.z });
+    const habitat = new MonsterHabitatPlanner(map).plan(MONSTER_COUNT).habitats.get(point.habitatId!)!;
+    expect(habitat.points).toContainEqual({ x: respawned.x, z: respawned.z });
   });
 });

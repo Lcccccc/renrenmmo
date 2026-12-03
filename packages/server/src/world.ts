@@ -1,5 +1,6 @@
 import { WorldInteractions } from './worldInteractions';
-import { planMonsterSpawns } from './monsterSpawns';
+import { MonsterHabitatPlanner } from './monsterSpawns';
+import type { MonsterHabitat } from './monsterSpawns';
 import {
   ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
@@ -32,7 +33,7 @@ import {
   MONSTER_ATTACK_INTERVAL_MS,
   MONSTER_CONTRIBUTION_WINDOW_MS,
   MONSTER_QUEST_CREDIT_RATIO,
-  MONSTER_RESPAWN_MS,
+  MONSTER_RESPAWN_PLAYER_MARGIN, MONSTER_SPAWN_SPACING, STARTER_HIGH_LEVEL_MARGIN,
   MONSTER_STOP_DISTANCE,
   monsterDamage,
   monsterMaxHp,
@@ -168,6 +169,10 @@ export interface WorldPersistence {
 export interface MonsterState {
   x: number;
   z: number;
+  homeX: number;
+  homeZ: number;
+  respawnAt: number;
+  habitatId: string | null;
   moving: boolean;
   hp: number;
   maxHp: number;
@@ -211,6 +216,9 @@ export class World {
   private readonly merchants: Point[];
   private readonly questSites: ReturnType<typeof patrolSites>;
   private readonly aoi: AoiGrid;
+  /** 驻点与怪物当前位置分开索引，追击离家后也不能让另一只怪占据它的家。 */
+  private readonly monsterHomes: AoiGrid;
+  private habitatPlanner?: MonsterHabitatPlanner;
   /** 所有实体，包括玩家、怪物和地上的物品。AOI 里的 id 都能在这里找到。 */
   private readonly entities = new Map<number, Entity>();
   private readonly players = new Map<number, Player>();
@@ -246,6 +254,7 @@ export class World {
     this.pathfinder = new Pathfinder(map);
     this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
+    this.monsterHomes = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.chat = new WorldChat(this.players, this.aoi);
     this.dropGrid = new DropGrid(map.size, DROP_CELL_SIZE);
     const host: AiHost = {
@@ -253,6 +262,7 @@ export class World {
       playersNear: (m) => this.playersNear(m),
       findPlayer: (id) => this.players.get(id),
       inSafeZone: (x, z) => this.inSafeZone(x, z),
+      canRespawn: (m, point) => this.canRespawnMonster(m, point),
       dealDamage: (attacker, target, amount, now) => this.dealDamage(attacker, target, amount, now),
       moved: (m) => this.afterMove(m),
       hide: (m) => {
@@ -260,6 +270,7 @@ export class World {
         m.inWorld = false;
       },
       show: (m) => {
+        this.monsterHomes.move(m.id, m.homeX, m.homeZ);
         m.inWorld = true;
         this.addToView(m);
         if (m.monsterKind === 'ancientDragon') this.broadcastAll({ t: 'bossStatus', status: { alive: true } });
@@ -326,6 +337,7 @@ export class World {
     const m = this.monstersById.get(id);
     return m ? {
       x: m.x, z: m.z, moving: m.moving, hp: m.hp, maxHp: m.maxHp, dead: m.dead, ai: m.ai,
+      homeX: m.homeX, homeZ: m.homeZ, respawnAt: m.respawnAt, habitatId: m.habitat?.id ?? null,
       monsterKind: m.monsterKind, level: m.level, inWorld: m.inWorld,
     } : undefined;
   }
@@ -840,8 +852,8 @@ export class World {
     this.addToView(drop);
   }
 
-  /** 在 (x, z) 放一只指定生态与等级的怪物，这里也是它的出生位置。 */
-  spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1): number {
+  /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
+  spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1, habitat?: MonsterHabitat): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
     const safeLevel = Math.max(definition.minLevel, Math.min(definition.maxLevel, Math.floor(level)));
@@ -865,7 +877,7 @@ export class World {
       stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius,
       combatRadius: definition.combatRadius,
       separationRadius: definition.separationRadius,
-      respawnMs: MONSTER_RESPAWN_MS,
+      habitat: habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
       contributions: new Map(),
       bossCast: null,
       nextBossSkillAt: 0,
@@ -888,6 +900,7 @@ export class World {
     this.monsters.push(monster);
     this.monstersById.set(id, monster);
     this.entities.set(id, monster);
+    this.monsterHomes.add(id, x, z);
     this.addToView(monster);
     return id;
   }
@@ -905,7 +918,7 @@ export class World {
       maxHp: ANCIENT_DRAGON.maxHp, hp: ANCIENT_DRAGON.maxHp,
       attackDamage: ANCIENT_DRAGON.damage, attackIntervalMs: ANCIENT_DRAGON.attackIntervalMs,
       moveSpeed: 0, aggroRadius: ANCIENT_DRAGON.aggroRadius, stopDistance: ATTACK_RANGE + ANCIENT_DRAGON.combatRadius,
-      combatRadius: ANCIENT_DRAGON.combatRadius, separationRadius: 1.4, respawnMs: ANCIENT_DRAGON.respawnMs,
+      combatRadius: ANCIENT_DRAGON.combatRadius, separationRadius: 1.4, habitat: null,
       contributions: new Map(), bossCast: null,
       nextBossSkillAt: this.clock + ANCIENT_DRAGON.skillIntervalMs, nextBossSkill: 'breath',
       moving: false, dead: false, targetId: 0, nextAttackAt: 0, respawnAt: 0,
@@ -915,15 +928,36 @@ export class World {
     this.monsters.push(monster);
     this.monstersById.set(id, monster);
     this.entities.set(id, monster);
+    this.monsterHomes.add(id, x, z);
     this.addToView(monster);
     return id;
   }
 
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
-    const spawns = planMonsterSpawns(this.map, count, seed);
-    for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level);
+    const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
+    for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level, habitats.get(point.habitatId!));
     return spawns.length;
+  }
+
+  private canRespawnMonster(monster: Monster, point: Point): boolean {
+    const close = (x: number, z: number, margin: number) => (x - point.x) ** 2 + (z - point.z) ** 2 < margin ** 2;
+    const spacing = (other: Monster) => (monster.habitat?.starterVillage && other.level >= 7)
+      || (other.habitat?.starterVillage && monster.level >= 7) ? STARTER_HIGH_LEVEL_MARGIN : MONSTER_SPAWN_SPACING;
+    // 从候选点查完整 AOI，死亡位置与新位置可能相距很远，也不能漏掉第 97 名玩家。
+    for (const cell of this.aoi.neighbors(this.aoi.cellAt(point.x, point.z))) for (const id of this.aoi.idsIn(cell)) {
+      const entity = this.entities.get(id);
+      if (!entity || entity.kind === 'drop' || entity.dead || id === monster.id) continue;
+      if (close(entity.x, entity.z, entity.kind === 'player' ? MONSTER_RESPAWN_PLAYER_MARGIN : spacing(entity))) return false;
+    }
+    for (const cell of this.monsterHomes.neighbors(this.monsterHomes.cellAt(point.x, point.z))) for (const id of this.monsterHomes.idsIn(cell)) {
+      const other = this.monstersById.get(id)!;
+      if (id === monster.id) continue;
+      const margin = spacing(other);
+      // 死亡期间也保留驻点间距，避免先刷新的怪占满后来者的栖息地，造成永久缺额。
+      if (close(other.homeX, other.homeZ, margin)) return false;
+    }
+    return true;
   }
 
   /** 推进一个固定步长（1 / TICK_RATE 秒）。now 是这个 tick 对应的服务器时间。 */
@@ -1224,7 +1258,6 @@ export class World {
       if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
     } else {
       this.ai.onDeath(e, now);
-      e.respawnAt = now + e.respawnMs;
       if (e.bossCast) this.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
       if (e.monsterKind === 'ancientDragon') {
