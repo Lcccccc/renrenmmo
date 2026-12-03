@@ -7,10 +7,12 @@ import {
   bodyAvailable,
   matchingHairstyle,
   MODEL_NAMES,
+  skinToneFor,
 } from '@mmo/shared';
 import type { Appearance, AvatarModel, BodyType } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import type { CharacterAssets } from './entities';
+import { SkinPicker } from './skinPicker';
 
 function select(label: string): { field: HTMLLabelElement; control: HTMLSelectElement } {
   const field = document.createElement('label');
@@ -32,6 +34,7 @@ export class AppearanceEditor {
   private readonly model = select('人物模型');
   private readonly body = select('体型');
   private readonly hair = select('发型');
+  private readonly skin = new SkinPicker();
   private readonly save = document.createElement('button');
   private readonly status = document.createElement('p');
   private appearance: Appearance = { model: 'male', body: 'superhero', hair: 'simple-parted' };
@@ -60,7 +63,7 @@ export class AppearanceEditor {
     options.className = 'appearance-options';
     const fields = document.createElement('div');
     fields.className = 'avatar-fields';
-    fields.append(this.model.field, this.body.field, this.hair.field);
+    fields.append(this.model.field, this.body.field, this.hair.field, this.skin.element);
     options.append(this.preview.surface, fields);
 
     this.status.className = 'appearance-status';
@@ -103,6 +106,10 @@ export class AppearanceEditor {
       this.appearance.hair = this.hair.control.value;
       this.updatePreview();
     };
+    this.skin.onChange = skinTone => {
+      this.appearance.skinTone = skinTone;
+      this.updatePreview();
+    };
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
       this.close();
@@ -111,7 +118,8 @@ export class AppearanceEditor {
 
   open(name: string, appearance: Appearance): void {
     this.name = name;
-    this.appearance = { ...appearance };
+    this.appearance = { ...appearance, skinTone: skinToneFor(name, appearance) };
+    this.skin.setValue(this.appearance.skinTone!);
     this.status.textContent = '只能在己方新手村、存活并站定时保存。';
     this.setBusy(false);
     this.selectModel(appearance.model, appearance.body, appearance.hair);
@@ -121,6 +129,7 @@ export class AppearanceEditor {
 
   confirmed(): void {
     this.status.textContent = '造型已保存。';
+    this.setBusy(false);
     this.close();
   }
 
@@ -135,6 +144,7 @@ export class AppearanceEditor {
   }
 
   private close(): void {
+    if (this.save.disabled) return;
     if (this.element.open) this.element.close();
     this.preview.hide();
     this.onClose?.();
@@ -142,13 +152,15 @@ export class AppearanceEditor {
 
   private setBusy(busy: boolean): void {
     this.model.control.disabled = this.body.control.disabled = this.hair.control.disabled = this.save.disabled = busy;
+    this.skin.setBusy(busy);
+    for (const button of this.element.querySelectorAll<HTMLButtonElement>('.panel-close, .appearance-actions button')) button.disabled = busy;
   }
 
   private selectModel(model: AvatarModel, preferredBody?: BodyType, preferredHair?: string): void {
     const bodies = BODY_TYPES.filter((body) => bodyAvailable(model, body));
     const body = preferredBody && bodies.includes(preferredBody) ? preferredBody : bodies[0];
     const current = preferredHair ?? this.appearance.hair;
-    this.appearance = { model, body, hair: matchingHairstyle(model, body, current) };
+    this.appearance = { ...this.appearance, model, body, hair: matchingHairstyle(model, body, current) };
     this.model.control.value = model;
     this.body.control.replaceChildren(...bodies.map((value) => new Option(BODY_TYPE_NAMES[value], value)));
     this.body.control.value = body;

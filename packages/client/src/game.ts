@@ -18,6 +18,7 @@ import {
   playerMaxHp,
   PLAYER_RESPAWN_MS,
   POTION_COOLDOWN_MS,
+  sameAppearance,
   STATE_DEAD,
   STATE_MOVING,
   villageAt,
@@ -45,6 +46,7 @@ import type { ItemAssets } from './drops';
 import { BossTelegraphs, FloatingTexts, TargetRing } from './effects';
 import { HitSparks } from './meleeEffects';
 import { createGameRenderer } from './renderer';
+import { CharacterPortraits } from './portraits';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import { QuestView } from './questView';
@@ -117,6 +119,7 @@ const PAN_WIDTH = 0.7;
 /** 客户端主体：把网络消息变成场景里的角色，并驱动每一帧的更新和渲染。 */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly portraits: CharacterPortraits;
   private readonly labels: CSS2DRenderer;
   private readonly world: WorldScene;
   private readonly map: GameMap;
@@ -198,6 +201,7 @@ export class Game {
     this.targeting = new Targeting((ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
     this.renderer = createGameRenderer(false);
     this.world = new WorldScene(map, landscape, this.renderer, nature);
+    this.portraits = new CharacterPortraits(this.renderer, assets, this.world.reflections);
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
@@ -492,6 +496,9 @@ export class Game {
     for (const drop of this.drops.values()) drop.dispose();
     for (const merchant of this.merchants) merchant.view.dispose();
     this.selfView?.dispose();
+    this.portraits.dispose();
+    this.hud.setPlayerPortrait(null);
+    this.hud.setTargetPortrait(null);
     this.sparks.dispose();
     this.telegraphs.dispose();
     this.world.dispose();
@@ -528,6 +535,7 @@ export class Game {
         }
       } else this.selfView.clearSpeech();
       if (info.appearance) this.selfView.setAppearance(info.appearance);
+      this.portraits.queue.bind('self', { name: info.name, appearance: this.selfView.characterAppearance }, image => this.hud.setPlayerPortrait(image));
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.setEffects(info.effects ?? []);
       this.selfView.place(info.x, info.z);
@@ -586,14 +594,14 @@ export class Game {
     if (!view) return;
     view.setAppearance(appearance);
     if (id === this.selfId) {
-      const changed = !this.selfAppearance || this.selfAppearance.model !== appearance.model ||
-        this.selfAppearance.body !== appearance.body || this.selfAppearance.hair !== appearance.hair;
+      const changed = !sameAppearance(this.selfAppearance, appearance);
       this.selfAppearance = { ...appearance };
       if (changed) this.appearanceRetryAt = performance.now() + APPEARANCE_CHANGE_COOLDOWN_MS;
       if (this.selfName && this.selfFaction) {
         const profile = { faction: this.selfFaction, appearance };
         this.hud.setPlayer(this.selfName, appearance.model);
         this.hud.setCharacter(this.selfName, profile, this.assets, this.itemAssets);
+        this.portraits.queue.bind('self', { name: this.selfName, appearance }, image => this.hud.setPlayerPortrait(image));
       }
       this.appearanceEditor.confirmed();
       return;
@@ -605,6 +613,7 @@ export class Game {
         portrait: view.portrait,
         hostile: remote.faction !== this.selfFaction,
       });
+      this.portraits.queue.bind('target', { name: remote.name, appearance }, image => this.hud.setTargetPortrait(image));
     }
   }
 
@@ -930,6 +939,8 @@ export class Game {
     this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.faction ? {
       faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
     } : undefined);
+    this.portraits.queue.bind('target', remote.kind === 'player' ? { name: remote.name, appearance: remote.view.characterAppearance } : null,
+      image => this.hud.setTargetPortrait(image));
     return true;
   }
 
@@ -993,6 +1004,7 @@ export class Game {
     this.targeting.clear();
     this.ring.hide();
     this.hud.hideTarget();
+    this.portraits.queue.bind('target', null, image => this.hud.setTargetPortrait(image));
   }
 
   /**
@@ -1119,6 +1131,7 @@ export class Game {
 
     this.renderer.render(this.world.scene, this.rig.camera);
     this.labels.render(this.world.scene, this.rig.camera);
+    this.portraits.queue.update();
 
     this.hud.frame(now, {
       rtt: this.net.rtt,

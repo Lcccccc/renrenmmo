@@ -11,6 +11,7 @@ import { BagPanel } from './bag';
 import { ChatPanel } from './chatPanel';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
+import { setPortraitImage } from './portraits';
 import type { GameSettings } from './settings';
 import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
@@ -339,6 +340,15 @@ export class Hud {
   setPlayer(name: string, portrait: AvatarModel): void {
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
+  }
+
+  setPlayerPortrait(image: string | null): void {
+    setPortraitImage(this.player.portrait, image);
+    this.menu.setPortrait(image);
+  }
+
+  setTargetPortrait(image: string | null): void {
+    setPortraitImage(this.target.portrait, image);
   }
 
   setHp(hp: number, maxHp: number): void {

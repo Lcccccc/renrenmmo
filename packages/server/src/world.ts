@@ -1,7 +1,7 @@
 import { WorldInteractions } from './worldInteractions';
 import { planMonsterSpawns } from './monsterSpawns';
 import {
-  ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, EQUIP_SLOTS,
+  ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
   CHARGED_STRIKE_DAMAGE_MULTIPLIER, GUARD_DAMAGE_MULTIPLIER,
   decodeSnapshot, encodeSnapshot, MAX_VISIBLE_PLAYERS, SNAPSHOT_KEYFRAME_MS,
@@ -347,8 +347,11 @@ export class World {
       p?.conn.send({ t: 'appearanceError', reason: 'unavailable' });
       return false;
     }
-    if (p.appearance?.model === appearance.model && p.appearance.body === appearance.body &&
-      p.appearance.hair === appearance.hair) {
+    // 旧标签页没有肤色控件，修改发型时不能把新客户端保存的肤色抹掉。
+    if (appearance.skinTone === undefined && p.appearance?.skinTone !== undefined) {
+      appearance = { ...appearance, skinTone: p.appearance.skinTone };
+    }
+    if (sameAppearance(p.appearance, appearance)) {
       p.conn.send({ t: 'appearance', id: p.id, appearance: { ...appearance } });
       return true;
     }

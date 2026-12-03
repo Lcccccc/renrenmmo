@@ -33,6 +33,8 @@ describe('人物发布素材', () => {
       const file = bodyFile(id);
       expect(fs.statSync(file).size, id).toBeLessThanOrEqual(1.5 * 1024 * 1024);
       const json = glbJson(file);
+      expect((json.materials as Array<{ name: string }>).map(material => material.name), id).toContain('Skin');
+      expect((json.nodes as Array<{ name: string }>).map(node => node.name), id).toEqual(expect.arrayContaining(['Head', 'neck_01']));
       const names = (json.animations as Array<{ name?: string }>).map(({ name }) => name);
       expect(names, id).toEqual(expect.arrayContaining(requiredAnimations));
       expect(names, id).toHaveLength(requiredAnimations.length);

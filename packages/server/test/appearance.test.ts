@@ -15,6 +15,36 @@ function recorder() {
 }
 
 describe('游戏内修改人物造型', () => {
+  it('只改肤色也广播、保存和冷却，旧客户端修改模型不覆盖已存肤色', () => {
+    const saved: Appearance[] = [];
+    const world = new World(emptyMap(256), () => 0.5, {
+      save() {}, transfer() {}, appearance(_id, appearance) { saved.push({ ...appearance }); },
+    });
+    const home = villagePosition(world.map.size, 'stonewatch');
+    const self = recorder(), observer = recorder();
+    const appearance = defaultAppearance('male');
+    const id = world.join('肤色', self.conn, 0, home, undefined, {}, null,
+      { characterId: 31, faction: 'stonewatch', appearance });
+    world.join('旁观', observer.conn, 0, home, undefined, {}, null,
+      { characterId: 32, faction: 'stonewatch', appearance });
+    const next = { ...appearance, skinTone: 'skin-8' } as const;
+    expect(world.changeAppearance(id, next, 100)).toBe(true);
+    expect(observer.messages).toContainEqual({ t: 'appearance', id, appearance: next });
+    expect(saved).toEqual([next]);
+    expect(world.changeAppearance(id, { ...next, skinTone: 'skin-1' }, 101)).toBe(false);
+    expect(self.messages.at(-1)).toMatchObject({ t: 'appearanceError', reason: 'cooldown' });
+    // 相同造型的旧请求仍可幂等确认，但不能重置皮肤。
+    expect(world.changeAppearance(id, appearance, 102)).toBe(true);
+    expect(self.messages.at(-1)).toEqual({ t: 'appearance', id, appearance: next });
+    const female = defaultAppearance('female');
+    expect(world.changeAppearance(id, female, 100 + APPEARANCE_CHANGE_COOLDOWN_MS)).toBe(true);
+    expect(saved.at(-1)).toEqual({ ...female, skinTone: 'skin-8' });
+    expect(female.skinTone).toBeUndefined();
+    const newcomer = recorder();
+    world.join('后来者', newcomer.conn, 20000, home);
+    expect(newcomer.messages.some(msg => msg.t === 'enter' && msg.entities.some(entity =>
+      entity.id === id && entity.kind === 'player' && entity.appearance?.skinTone === 'skin-8'))).toBe(true);
+  });
   it('只在己方村庄站定时生效，可靠广播、持久化并限制频率', () => {
     const saved: Array<{ id: number; appearance: Appearance }> = [];
     const world = new World(emptyMap(256), () => 0.5, {
@@ -96,7 +126,7 @@ describe('人物造型延迟写回', () => {
       },
     });
     const first = defaultAppearance('female', 'regular');
-    const latest = { model: 'female', body: 'regular', hair: 'buns' } as const;
+    const latest = { model: 'female', body: 'regular', hair: 'buns', skinTone: 'skin-8' } as const;
     store.markAppearance(7, first);
     expect(await store.load(7)).toMatchObject({ profile: { faction: 'stonewatch', appearance: first } });
     await expect(store.flush()).rejects.toThrow('数据库暂时不可用');

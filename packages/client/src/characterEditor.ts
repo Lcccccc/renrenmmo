@@ -2,11 +2,12 @@ import { CharacterPreview } from './characterPreview';
 import {
   availableHairstyles, AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable, defaultAppearance,
   FACTIONS, FACTION_NAMES, MODEL_NAMES, VILLAGE_NAMES,
-  matchingHairstyle,
+  matchingHairstyle, skinToneFor,
 } from '@mmo/shared';
 import type { AvatarModel, CharacterProfile, Faction } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import { factionCrest, uiText } from './ui';
+import { SkinPicker } from './skinPicker';
 
 const OATHS: Record<Faction, string> = {
   stonewatch: '我们守着山口，也守着身后的家园。',
@@ -34,6 +35,7 @@ export class CharacterEditor {
   private readonly model = element('select');
   private readonly body = element('select');
   private readonly hair = element('select');
+  private readonly skin = new SkinPicker();
   private readonly preview = new CharacterPreview();
   private faction: Faction = 'stonewatch';
   private appearance = defaultAppearance('male');
@@ -78,12 +80,16 @@ export class CharacterEditor {
       this.appearance.hair = this.hair.value;
       this.updatePreview();
     });
+    this.skin.onChange = skinTone => {
+      this.appearance.skinTone = skinTone;
+      this.updatePreview();
+    };
 
     const options = element('div', 'avatar-options');
     const fields = element('div', 'avatar-fields');
     const note = element('p', 'avatar-note');
     note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。阵营确认后固定，造型可回本村修改。';
-    fields.append(labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair));
+    fields.append(labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair), this.skin.element);
     options.append(this.preview.surface, fields);
     this.root.append(heading, factions, note, options);
   }
@@ -94,6 +100,8 @@ export class CharacterEditor {
 
   open(name: string): void {
     this.name = name;
+    this.appearance.skinTone = skinToneFor(name, this.appearance);
+    this.skin.setValue(this.appearance.skinTone);
     this.root.hidden = false;
     this.selectFaction(this.faction);
     this.selectModel(this.appearance.model);
@@ -107,6 +115,7 @@ export class CharacterEditor {
   setBusy(busy: boolean): void {
     for (const button of this.factionButtons.values()) button.disabled = busy;
     this.model.disabled = this.body.disabled = this.hair.disabled = busy;
+    this.skin.setBusy(busy);
   }
 
   private selectFaction(faction: Faction): void {

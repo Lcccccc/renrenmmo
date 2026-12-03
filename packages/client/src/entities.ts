@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
-  MONSTERS,
+  MONSTERS, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES,
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
@@ -17,6 +17,7 @@ import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { SpeechBubble } from './speechBubble';
 import { crowdFigure } from './crowd';
+import { updateSkinTint } from './skinTint';
 import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
@@ -112,8 +113,6 @@ interface Look {
   runRate: number;
 }
 
-/** 肤色是乘在浅色皮肤贴图上的，所以第一个是原色。 */
-const SKIN_TONES = [0xffffff, 0xeccfb8, 0xc0906c, 0x8f6247];
 const HAIR_COLORS = [0x3a2a1c, 0x1c1815, 0x6b4a2a, 0xb08a4e, 0x7a3b1e];
 
 /** 怪物在真实生态模型加载前共用的基础显示参数；正式画面不会程序化拼装替代模型。 */
@@ -137,17 +136,15 @@ const MERCHANT_LOOK: Look = {
   runRate: 1,
 };
 
-/** 玩家的外观由名字决定：同一个人每次上线、在每个人眼里都是同一个样子。 */
-function playerLook(name: string, model?: AvatarModel): Look {
-  let hash = 2166136261;
-  for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 16777619);
-  hash >>>= 0;
+/** 造型与肤色使用存档；未指定肤色的旧角色、发色和基础衣色沿用名字映射。 */
+function playerLook(name: string, appearance?: Appearance): Look {
+  const hash = appearanceSeed(name);
   const shirt = new THREE.Color().setHSL(((hash >>> 8) % 360) / 360, 0.6, 0.5).getHex();
   return {
-    model: model ?? (hash & 1 ? 'female' : 'male'),
+    model: appearance?.model ?? (hash & 1 ? 'female' : 'male'),
     size: 1,
     colors: {
-      Skin: SKIN_TONES[(hash >>> 1) % SKIN_TONES.length],
+      Skin: SKIN_TONES[skinToneFor(name, appearance)].tint,
       Hair: HAIR_COLORS[(hash >>> 3) % HAIR_COLORS.length],
       Shirt: shirt,
     },
@@ -280,6 +277,7 @@ export class EntityView {
   private model: THREE.Object3D | null = null;
   private disposed = false;
   private appearance: Appearance;
+  private readonly player: boolean;
   private readonly faction?: Faction;
   private readonly monsterKind?: MonsterKind;
   private readonly effectAura = new THREE.Group();
@@ -353,7 +351,8 @@ export class EntityView {
   ) {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
-    const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance?.model);
+    this.player = info.kind === 'player';
+    const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance);
     this.look = look;
     this.animationSeed = info.id;
     this.portrait = look.model;
@@ -399,6 +398,8 @@ export class EntityView {
 
   get detailed(): boolean { return !this.compact; }
 
+  get characterAppearance(): Appearance { return { ...this.appearance }; }
+
   setCompact(compact: boolean): void {
     if (this.compact === compact) return;
     this.compact = compact;
@@ -406,12 +407,17 @@ export class EntityView {
   }
 
   setAppearance(appearance: Appearance): void {
-    if (this.appearance.model === appearance.model && this.appearance.body === appearance.body &&
-      this.appearance.hair === appearance.hair) return;
+    if (sameAppearance(this.appearance, appearance)) return;
+    const shapeChanged = this.appearance.model !== appearance.model || this.appearance.body !== appearance.body ||
+      this.appearance.hair !== appearance.hair;
     this.appearance = { ...appearance };
     this.portrait = appearance.model;
     this.look.model = appearance.model;
-    this.showDetail();
+    if (this.player) {
+      this.look.colors.Skin = SKIN_TONES[skinToneFor(this.baseName, appearance)].tint;
+      updateSkinTint(this.ownedMaterials, this.look.colors.Skin);
+    }
+    if (shapeChanged || this.compact) this.showDetail();
   }
 
   private showDetail(): void {
@@ -432,7 +438,7 @@ export class EntityView {
       this.clearOutfit();
       this.height = FALLBACK_HEIGHT * this.look.size;
       this.fallback = new THREE.Group();
-      this.fallback.add(crowdFigure(this.faction, this.appearance.model));
+      this.fallback.add(crowdFigure(this.faction, this.appearance.model, skinToneFor(this.baseName, this.appearance)));
       this.fallback.scale.setScalar(this.look.size);
       if (this.dead) { this.fallback.rotation.x = -Math.PI / 2; this.fallback.position.y = .4 * this.look.size; }
       this.root.add(this.fallback);

@@ -126,6 +126,19 @@ describe('protocol', () => {
     }
   });
 
+  it('建角和换装只接受预设肤色，兼容未携带字段的旧客户端', () => {
+    for (const t of ['chooseCharacter', 'changeAppearance']) {
+      const base = { t, ...(t === 'chooseCharacter' ? { faction: 'stonewatch' } : {}) };
+      for (const skinTone of [undefined, 'skin-1', 'skin-8']) {
+        const msg = { ...base, appearance: { ...defaultAppearance('male'), ...(skinTone ? { skinTone } : {}) } };
+        expect(decodeClientMsg(JSON.stringify(msg))).toEqual(msg);
+      }
+      for (const skinTone of [null, 1, {}, [], '', '#ffffff', 'skin-0', 'skin-9', 'toString', '__proto__']) {
+        expect(decodeClientMsg(JSON.stringify({ ...base, appearance: { ...defaultAppearance('male'), skinTone } }))).toBeNull();
+      }
+    }
+  });
+
   it('建角分别校验阵营和外观，拒绝旧阵营和未知模型', () => {
     const appearance = defaultAppearance('female');
     for (const faction of [undefined, null, 'male', 'female', 'other', 'toString']) {

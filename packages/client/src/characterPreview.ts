@@ -17,6 +17,7 @@ export class CharacterPreview {
   private renderer: THREE.WebGLRenderer | null = null;
   private reflections: WorldReflections | null = null;
   private view: EntityView | null = null;
+  private viewName = '';
   private request = 0;
   private gear: Equipment = {};
   private yaw = -0.37;
@@ -87,6 +88,13 @@ export class CharacterPreview {
       }
     }
     const request = ++this.request;
+    const current = this.view?.characterAppearance;
+    if (this.view && this.viewName === name && current?.model === appearance.model &&
+      current.body === appearance.body && current.hair === appearance.hair) {
+      this.view.setAppearance(appearance);
+      this.status.textContent = '';
+      return;
+    }
     this.status.textContent = '正在加载造型…';
     void assets.load(appearance).then((outfit) => {
       if (!this.renderer || request !== this.request) return;
@@ -95,6 +103,7 @@ export class CharacterPreview {
         return;
       }
       this.view?.dispose();
+      this.viewName = name;
       this.view = new EntityView(
         { id: 0, kind: 'player', name, hp: 1, maxHp: 1, appearance },
         true,
