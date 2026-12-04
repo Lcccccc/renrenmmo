@@ -1,0 +1,18 @@
+{
+  "directory": "outfits-v2",
+  "bundles": {
+    "male_peasant": { "chest": "Male_Peasant_Body", "hands": "Male_Peasant_Arms", "legs": "Male_Peasant_Legs", "feet": "Male_Peasant_Feet" },
+    "female_peasant": { "chest": "Female_Peasant_Body", "hands": "Female_Peasant_Arms", "legs": "Female_Peasant_Legs", "feet": "Female_Peasant_Feet" },
+    "male_ranger": { "head": "Male_Ranger_Head_Hood", "chest": "Male_Ranger_Body", "hands": "Male_Ranger_Arms", "legs": "Male_Ranger_Legs", "feet": "Male_Ranger_Feet_Boots", "shoulders": "Male_Ranger_Acc_Pauldron" },
+    "female_ranger": { "head": "Female_Ranger_Head_Hood", "chest": "Female_Ranger_Body", "hands": "Female_Ranger_Arms", "legs": "Female_Ranger_Legs", "feet": "Female_Ranger_Feet", "shoulders": "Female_Ranger_Acc_Pauldrons" },
+    "male_wizard": { "chest": "Male_Wizard_Body", "hands": "Male_Wizard_Arms", "legs": "Male_Wizard_Legs", "feet": "Male_Wizard_Feet" },
+    "female_wizard": { "chest": "Female_Wizard_Body", "hands": "Female_Wizard_Arms", "legs": "Female_Wizard_Legs", "feet": "Female_Wizard_Feet" },
+    "male_knight": { "head": "Male_Knight_Head_Armet", "chest": "Male_Knight_Body_Armor", "hands": "Male_Knight_Arms", "legs": "Male_Knight_Legs_Armor", "feet": "Male_Knight_Feet_Armor", "shoulders_round": "Male_Knight_Acc_Pauldron_Round", "shoulders_spike": "Male_Knight_Acc_Pauldron_Spike" },
+    "female_knight": { "head": "Female_Knight_Head_Armet", "chest": "Female_Knight_Body_Armor", "hands": "Female_Knight_Arms", "legs": "Female_Knight_Legs", "feet": "Female_Knight_Feet", "shoulders_round": "Female_Knight_Acc_Pauldrons_Round", "shoulders_spike": "Female_Knight_Acc_Pauldrons_Spike" }
+  },
+  "armor": {
+    "cloth": { "style": "wizard", "headStyle": "ranger", "chestParts": [["chest"], ["chest"]], "tints": [[0.70, 0.82, 1.15], [0.85, 0.65, 1.20]] },
+    "leather": { "style": "ranger", "headStyle": "ranger", "chestParts": [["chest"], ["chest", "shoulders"]], "tints": [[1.05, 0.72, 0.40], [0.62, 0.95, 0.62]] },
+    "plate": { "style": "knight", "headStyle": "knight", "chestParts": [["chest", "shoulders_round"], ["chest", "shoulders_spike"]], "tints": [[0.95, 1.05, 1.15], [1.20, 0.95, 0.50]] }
+  }
+}

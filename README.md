@@ -2,7 +2,7 @@
 
 《人人大陆》是由 [人人Codex 平台](https://renrencodex.com/) 开发并开源的斜俯视角 3D MMO RPG 网页游戏。人人Codex 为智能体提供独立、全天候运行的 Linux 电脑，支持任务断线不中断，并可从 Web、Windows、macOS、Linux 与移动端随时接续。
 
-项目目前处于原型阶段，当前游戏版本为 **v0.9.0**。浏览器实时渲染人物和场景，玩家可以绕角色转动镜头。所有玩家连接同一个权威服务器，在同一张地图上移动、打怪并看到彼此。
+项目目前处于原型阶段，当前游戏版本为 **v0.9.1**。浏览器实时渲染人物和场景，玩家可以绕角色转动镜头。所有玩家连接同一个权威服务器，在同一张地图上移动、打怪并看到彼此。
 
 石溪守望从石溪村出发，晨潮同盟从晨渡村出发。玩家可以完成八章主线、接受冒险委托、挑战七类野外怪物与远古巨龙、交易装备，也可以在村外和敌方阵营交战。
 
@@ -34,6 +34,14 @@
 - **账号**：注册、登录，7 天内免密码进入；同一账号在别处登录时旧连接被顶下线。
 - **聊天**　左下角显示附近、世界与私聊记录。按 Enter 或点「聊天」展开输入栏，回车发送后可继续输入，空行回车收起。按 Esc、点「收起」或点地图都会保留草稿，点地图还会移动。用左侧频道选择发送范围。附近覆盖 32 米内的同阵营玩家，发言者头顶会显示 5 秒对话气泡，新的一句会替换上一句。世界频道面向两个阵营。点队友名字可直接打开私聊，也可填写在线同阵营角色名或选择最近联系人。在收件人栏回车确认名字，再发送正文。聊天入口会提示发送失败的条数，展开可查看原因和原文。点「重试」会发往原频道或原收件人，点「放弃」移除该条。滚动记录可回看本次在线期间每个频道最近 100 条消息，点「回到最新」继续跟随，点未读私聊提示可定位消息。每条最多 160 个字符，所有频道合计每 10 秒可发 5 条，其中世界频道最多 1 条。
 - **存档**：角色的位置、血量、背包、装备、阵营、造型、经验和任务进度都保存在数据库。迁移 009 为旧角色补上 0 经验和新任务存档，只重置已被替换的旧远征进度，不改变位置、造型或物品。迁移 010 新增共享宝箱轮次和冷却。PvP 掉落、首领私有溢出奖励、宝箱奖励和拾取与角色物品一起提交，重启后仍能恢复尚未过期的战利品。
+
+## v0.9.1：基础衣物与护甲外观升级
+
+角色保留现有六种身体、脸部、发型、肤色和 27 段动作，衣物升级为 Quaternius Modular Character Outfits - Fantasy Source 素材。未穿装备的躯干、双臂、裤装和靴子显示农夫服；布甲使用法师服，皮甲使用游侠服，板甲使用骑士甲和头盔。胸甲按等级搭配肩甲，法师头部使用游侠兜帽，装备仍可自由混穿。
+
+基础衣物仅用于外观，不占行囊或装备格，也不提供属性或掉落。穿戴成功后只替换对应部位；卸装恢复基础衣物，加载失败时保留衣物或原身体。本人、其他玩家、造型预览、背包全身像、头像、掉落物和物品图标使用一致的素材配置。布料、皮革、金属和露肤保留原素材的材质分区与贴图。
+
+八个新服装包合计约 7.52 MiB，按需下载，旧版资源保留兼容。本次只更新玩家衣物表现，不修改 NPC、建筑、剧情、装备数值、协议或数据库结构。
 
 ## v0.9.0：工坊手枪与远程战斗
 
@@ -346,7 +354,7 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 | [Fantasy Props MegaKit（Standard）](https://quaternius.com/packs/fantasypropsmegakit.html) | 30 种物品（含初始青铜剑、战技徽记）和冒险者告示牌 | CC0 1.0 |
 | [Ultimate Gun Pack](https://quaternius.com/packs/ultimategun.html) | 工坊手枪 Pistol_2 | CC0 1.0 |
 | [LowPoly Medieval Weapons](https://quaternius.itch.io/lowpoly-medieval-weapons) | 13 种剑、斧、锤和盾的源造型，映射为 18 个装备等级 | CC0 1.0 |
-| [Modular Character Outfits - Fantasy（Standard）](https://quaternius.itch.io/modular-character-outfits-fantasy) | 男女农夫、游侠的兜帽、上衣、手套、裤装、靴子和肩甲 | CC0 1.0 |
+| [Modular Character Outfits - Fantasy（Source）](https://quaternius.itch.io/modular-character-outfits-fantasy) | 男女农夫基础衣物、法师布甲、游侠皮甲、骑士板甲及头盔、两类肩甲；旧 Standard 资源保留兼容 | CC0 1.0（随包许可证） |
 
 生成文件不手工编辑。人物使用 `tools/models/build.mjs`，自然资源使用 `build-nature.mjs`，怪物与告示牌使用 `build-creatures.mjs`，物品、中世纪武器、手枪和服装分别使用 `build-items.mjs`、`build-weapons.mjs`、`build-firearms.mjs` 和 `build-outfits.mjs`。例如从本机素材目录重建怪物资源：
 
@@ -354,13 +362,13 @@ Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标�
 pnpm --dir tools/models build:creatures /root/workspace/material
 ```
 
-`packages/client/public/models/creatures-manifest.json`、`items-manifest.json`、`weapons-manifest.json`、`firearms-manifest.json` 和 `outfits/manifest.json` 记录源文件、SHA-256、三角形数、体积与 CC0 标记，便于复现和审计。怪物清单还记录两种动物的毛皮来源、源图哈希、烘焙参数与内嵌图集哈希。
+`packages/client/public/models/creatures-manifest.json`、`items-manifest.json`、`weapons-manifest.json`、`firearms-manifest.json` 和 `outfits-v2/manifest.json` 记录源文件、SHA-256、三角形数、体积与 CC0 标记，便于复现和审计。服装清单还记录源 glTF、二进制数据、贴图、构建脚本与部件配置的哈希，许可证副本位于同目录的 `LICENSE.txt`。怪物清单还记录两种动物的毛皮来源、源图哈希、烘焙参数与内嵌图集哈希。
 
 授权以素材包内的 `License_Source.txt`、`License_Pro.txt`、`License_Standard.txt`、`License.txt` 及官方素材页标注为准；本次使用的文件均声明为 CC0 1.0 Universal。
 
 人物的加工由 `tools/models/build.mjs` 完成，它做了这些事：
 
-- 原始人物只穿内衣。脚本先沿用原有皮肤、上衣、裤子、鞋分区完成压缩，再将上衣拆成躯干、上臂衣袖、前臂衣袖，将双手从皮肤分离。分区只改变索引归属，保留原有顶点、法线、UV、蒙皮和动作；衣服是纯色的，游戏里按角色换色。
+- 原始人物只穿内衣。脚本先沿用原有皮肤、上衣、裤子、鞋分区完成压缩，再将上衣拆成躯干、上臂衣袖、前臂衣袖，将双手从皮肤分离。分区只改变索引归属，保留原有顶点、法线、UV、蒙皮和动作；这些纯色身体分区供 NPC 和衣物加载失败时使用，玩家正常显示 Source 模块衣物。
 - 身体和发型分开导出。客户端把共用的发型挂到对应头部节点，身体带有换算到自身骨架的动作。
 - 在右手的骨头下面加一个叫 `Weapon_R` 的空节点，位置在握拳的手心，方向顺着手里握的东西。客户端把近战武器挂在此节点；手枪使用独立的 `Pistol_R` 节点，枪管沿 +Z，枪口火光定位于原模型的 `Muzzle` 节点。
 - 贴图缩小并转成 WebP，去掉用不到的数据。脚本生成共享的造型目录，选角界面和服务端都从中读取实际存在的造型。
@@ -374,7 +382,9 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 
 30 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。武器脚本把官方 OBJ/MTL 转成保留原网格和材质分区的 GLB；剑、斧、锤和盾各等级都有 Quaternius 源模型，不再使用程序拼出的替代物。
 
-护甲来自免费版 Modular Character Outfits 的男女农夫和游侠套装。四个压缩包保留真实蒙皮和 Quaternius PBR 贴图，运行时把同名骨骼绑定到玩家当前体型；布甲、皮甲、板甲及其等级通过原模型部件、肩甲、材质色调和金属表面区分。免费版没有农夫帽，所以头部统一使用游侠兜帽。地面掉落、人物穿戴和背包图标都从这些真实素材生成，旧的程序化装备模型和图标集已移除。地图与人物预览继续使用天光反射，金属刃口、皮质握柄和布料各自有不同的光泽。
+玩家衣物来自 Modular Character Outfits - Fantasy Source 的农夫、法师、游侠和骑士套装，男女各四包输出到 `models/outfits-v2/`。农夫的四个部位作为无属性基础衣物；布甲用法师服和游侠兜帽，皮甲用游侠服（二阶胸甲带肩甲），板甲用骑士甲、Armet 头盔和一阶圆肩甲／二阶尖肩甲。部件与染色配置统一放在 `packages/client/src/outfitCatalog.json`，供构建脚本、穿戴和掉落使用；图标输出到 `ui/quaternius-outfits-v2.webp`。
+
+服装保留原网格、蒙皮、颜色、法线和 ORM 贴图，贴图最长边缩为 512 像素并转为 WebP，不保留服装附带的演示动作。八包合计约 7.52 MiB，单包上限 3 MiB，总上限 12 MiB，按需加载并缓存。运行时将整件衣物的全部子网格校验后绑定到当前人物同名骨骼，成功才隐藏对应部位；显示优先级为实际装备、农夫基础衣物、原身体，卸装恢复下层。肤色只影响露肤，等级染色不覆盖原金属与粗糙度分区。地图和人物预览继续使用天光反射。旧 `models/outfits/` 与 `ui/quaternius-outfits.webp` 保留，供已打开旧页面的客户端延迟加载。
 
 自然资源由 `tools/models/build-nature.mjs` 精选、合并、量化，并把贴图缩放后转为 WebP。生成的三个 GLB 共设 8 MB 上限；客户端按 16 米区块切换近景精细模型与原有程序化远景，加载失败时也会自动使用原场景。
 
@@ -389,7 +399,7 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 #    ~/quaternius/Ultimate Monsters/
 #    ~/quaternius/Fantasy Props MegaKit[Standard]/
 #    ~/quaternius/Medieval Weapons Pack by Quaternius/
-#    ~/quaternius/Modular Character Outfits - Fantasy[Standard]/
+#    ~/quaternius/Modular Character Outfits - Fantasy[Source]/
 # 2. 生成模型（输出到 packages/client/public/models/）
 cd tools/models
 npm install --no-package-lock
@@ -399,7 +409,7 @@ node build-creatures.mjs ~/quaternius # 七种普通怪物、远古巨龙和告�
 node build-items.mjs ~/quaternius   # 道具，只需要 Fantasy Props MegaKit
 node build-weapons.mjs ~/quaternius # 18 件武器/盾牌及其图标
 node build-firearms.mjs ~/quaternius # Ultimate Gun Pack 手枪、图标及来源清单
-node build-outfits.mjs ~/quaternius # 男女蒙皮服装、护甲图标和来源清单
+node build-outfits.mjs ~/quaternius # Source 八包服装、护甲图标、许可证与来源清单
 ```
 
 `tools/models` 不在 pnpm 工作区里，平时开发和部署都不需要安装它的依赖。

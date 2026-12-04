@@ -5,6 +5,8 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { ITEMS } from '@mmo/shared';
 import type { DropInfo, ItemId } from '@mmo/shared';
 import { equipmentTint, isOutfitSkinMaterial, itemModelRef } from './equipmentModels';
+import { tintOutfitMaterial } from './outfitMaterials';
+import { loadModelSource } from './modelSources';
 import type { WeaponEdge } from './meleeEffects';
 import type { WorldReflections } from './daylight';
 
@@ -101,7 +103,7 @@ const fileLoads = new Map<string, Promise<THREE.Object3D>>();
 function loadFile(file: string): Promise<THREE.Object3D> {
   let pending = fileLoads.get(file);
   if (!pending) {
-    pending = loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`).then(({ scene }) => scene).catch((err: unknown) => {
+    pending = loadModelSource(loader, file).then(({ scene }) => scene).catch((err: unknown) => {
       // 短暂断网不能把失败结果永久留在共享缓存里；下一次进入视野时应当重新请求。
       fileLoads.delete(file);
       throw err;
@@ -120,9 +122,13 @@ function cloneModel(source: THREE.Object3D): THREE.Object3D {
 async function itemSource(id: ItemId): Promise<THREE.Object3D> {
   const ref = itemModelRef(id);
   const scene = await loadFile(ref.file);
-  const selected = ref.part ? scene.getObjectByName(ref.part) : scene;
-  if (!selected) throw new Error(`${ref.file} 缺少 ${ref.part}`);
-  return cloneModel(selected);
+  if (!ref.parts) return cloneModel(scene);
+  const selected = ref.parts.map(part => {
+    const node = scene.getObjectByName(part);
+    if (!node) throw new Error(`${ref.file} 缺少 ${part}`);
+    return node;
+  });
+  return new THREE.Group().add(...selected.map(cloneModel));
 }
 
 /** 新装备第一次进入视野或试穿时才下载，同种物品共享一次请求。 */
@@ -146,13 +152,10 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
         if (!copy) {
           copy = original.clone();
           const standard = copy as THREE.MeshStandardMaterial;
-          if (standard.color && !isOutfitSkinMaterial(standard.name)) {
+          if (def.material) {
+            tintOutfitMaterial(standard, id);
+          } else if (standard.color && !isOutfitSkinMaterial(standard.name)) {
             standard.color.multiply(new THREE.Color().setRGB(...look.tint));
-            if (def.material) {
-              standard.metalnessMap = null;
-              standard.metalness = def.material === 'plate' ? 0.72 : 0;
-              standard.roughness = def.material === 'plate' ? 0.3 : def.material === 'leather' ? 0.58 : 0.82;
-            }
           }
           materials.set(original, copy);
         }

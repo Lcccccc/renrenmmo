@@ -1,7 +1,7 @@
-// 把 Quaternius Modular Character Outfits - Fantasy 的免费模块合并成游戏运行时资源。
+// 把 Quaternius Modular Character Outfits - Fantasy Source 模块合并成游戏运行时资源。
 //
 // 用法：node build-outfits.mjs <素材总目录> [输出目录]
-// 输出的四个 GLB 只保留 Quaternius 原始网格、骨骼和 PBR 贴图；不创建替代几何体。
+// 八个 GLB 与旧资源分开发布，只保留原始网格、骨骼和 PBR 贴图；不创建替代几何体。
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -15,13 +15,15 @@ import * as T from 'three';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceRoot = process.argv[2];
-const outDir = process.argv[3] ?? path.join(here, '../../packages/client/public/models/outfits');
+const catalogFile = path.join(here, '../../packages/client/src/outfitCatalog.json');
+const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+const outDir = process.argv[3] ?? path.join(here, '../../packages/client/public/models', catalog.directory);
 if (!sourceRoot) {
   console.error('用法：node build-outfits.mjs <素材总目录> [输出目录]');
   process.exit(1);
 }
 
-const packName = 'Modular Character Outfits - Fantasy[Standard]';
+const packName = 'Modular Character Outfits - Fantasy[Source]';
 const candidates = [
   sourceRoot,
   path.join(sourceRoot, packName),
@@ -30,27 +32,13 @@ const candidates = [
 const packDir = candidates.find((entry) => fs.existsSync(path.join(entry, 'Exports/glTF (Godot-Unreal)/Modular Parts')));
 if (!packDir) throw new Error(`找不到 ${packName} 的 glTF 模块目录`);
 const modelDir = path.join(packDir, 'Exports/glTF (Godot-Unreal)/Modular Parts');
-const licenseFile = path.join(packDir, 'License_Standard.txt');
+const licenseFile = path.join(packDir, 'License_Source.txt');
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const ICON_SIZE = 64;
 const ICON_COLUMNS = 6;
 
-const bundles = {
-  male_peasant: {
-    chest: 'Male_Peasant_Body', hands: 'Male_Peasant_Arms', legs: 'Male_Peasant_Legs', feet: 'Male_Peasant_Feet',
-  },
-  female_peasant: {
-    chest: 'Female_Peasant_Body', hands: 'Female_Peasant_Arms', legs: 'Female_Peasant_Legs', feet: 'Female_Peasant_Feet',
-  },
-  male_ranger: {
-    head: 'Male_Ranger_Head_Hood', chest: 'Male_Ranger_Body', hands: 'Male_Ranger_Arms',
-    legs: 'Male_Ranger_Legs', feet: 'Male_Ranger_Feet_Boots', shoulders: 'Male_Ranger_Acc_Pauldron',
-  },
-  female_ranger: {
-    head: 'Female_Ranger_Head_Hood', chest: 'Female_Ranger_Body', hands: 'Female_Ranger_Arms',
-    legs: 'Female_Ranger_Legs', feet: 'Female_Ranger_Feet', shoulders: 'Female_Ranger_Acc_Pauldrons',
-  },
-};
+const bundles = catalog.bundles;
+const textureCache = new Map();
 
 function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -73,10 +61,15 @@ async function compressTextures(doc) {
     const image = texture.getImage();
     if (!image) continue;
     const dataMap = /normal|orm|rough|metal/i.test(texture.getName());
-    texture.setImage(await sharp(image)
-      .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: dataMap ? 91 : 88, alphaQuality: 96, effort: 6 })
-      .toBuffer()).setMimeType('image/webp');
+    const key = createHash('sha256').update(image).update(String(dataMap)).digest('hex');
+    let compressed = textureCache.get(key);
+    if (!compressed) {
+      compressed = await sharp(image)
+        .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: dataMap ? 91 : 88, alphaQuality: 96, effort: 6 }).toBuffer();
+      textureCache.set(key, compressed);
+    }
+    texture.setImage(compressed).setMimeType('image/webp');
   }
 }
 
@@ -88,6 +81,8 @@ async function buildBundle(name, parts) {
     const file = path.join(modelDir, `${sourceName}.gltf`);
     if (!fs.existsSync(file)) throw new Error(`缺少服装素材：${file}`);
     const source = await io.read(file);
+    // 源服装里个别部件带跑步演示，不能合并进人物的正式动作或保留无用关键帧。
+    for (const animation of source.getRoot().listAnimations()) animation.dispose();
     const sourceScene = source.getRoot().getDefaultScene() ?? source.getRoot().listScenes()[0];
     const copied = mergeDocuments(doc, source).get(sourceScene);
     if (!copied) throw new Error(`无法复制服装素材：${sourceName}`);
@@ -100,6 +95,10 @@ async function buildBundle(name, parts) {
       file: path.relative(sourceRoot, file),
       gltfSha256: sha256(file),
       binSha256: sha256(path.join(modelDir, `${sourceName}.bin`)),
+      textures: (JSON.parse(fs.readFileSync(file, 'utf8')).images ?? []).map(({ uri }) => {
+        const textureFile = path.join(modelDir, decodeURIComponent(uri));
+        return { file: path.relative(sourceRoot, textureFile), sha256: sha256(textureFile) };
+      }),
     });
   }
   doc.getRoot().setDefaultScene(scene);
@@ -121,11 +120,22 @@ async function buildBundle(name, parts) {
   return entry;
 }
 
-const iconColors = {
-  cloth: [0x7484ae, 0x5069a0],
-  leather: [0x8c6848, 0x4e7258],
-  plate: [0x93a8b2, 0xc7aa59],
-};
+const iconTextures = new Map();
+async function texturePixels(texture) {
+  if (!texture) return null;
+  if (!iconTextures.has(texture)) iconTextures.set(texture,
+    await sharp(texture.getImage()).ensureAlpha().raw().toBuffer({ resolveWithObject: true }));
+  return iconTextures.get(texture);
+}
+
+function pixel(texture, uv) {
+  if (!texture) return [1, 1, 1];
+  const { data, info } = texture;
+  const x = Math.min(info.width - 1, Math.floor(((uv[0] % 1 + 1) % 1) * info.width));
+  const y = Math.min(info.height - 1, Math.floor(((uv[1] % 1 + 1) % 1) * info.height));
+  const offset = (y * info.width + x) * info.channels;
+  return [data[offset] / 255, data[offset + 1] / 255, data[offset + 2] / 255];
+}
 
 function descendants(node) {
   const out = [node];
@@ -134,12 +144,10 @@ function descendants(node) {
 }
 
 async function outfitIcon(spec, documents) {
-  const style = spec.slot === 'head' || spec.material !== 'cloth' ? 'ranger' : 'peasant';
+  const definition = catalog.armor[spec.material];
+  const style = spec.slot === 'head' ? definition.headStyle : definition.style;
   const doc = documents.get(`male_${style}`);
-  const names = [`Outfit_${spec.slot}`];
-  if (spec.slot === 'chest' && style === 'ranger' && (spec.material === 'plate' || spec.tier >= 2)) {
-    names.push('Outfit_shoulders');
-  }
+  const names = (spec.slot === 'chest' ? definition.chestParts[spec.tier - 1] : [spec.slot]).map(part => `Outfit_${part}`);
   const triangles = [];
   const bounds = new T.Box2();
   const rotation = new T.Matrix4().makeRotationFromEuler(new T.Euler(0.08, 0.48, 0, 'YXZ'));
@@ -157,10 +165,13 @@ async function outfitIcon(spec, documents) {
         const position = primitive.getAttribute('POSITION');
         const indices = primitive.getIndices();
         const count = indices?.getCount() ?? position.getCount();
-        const skin = /^MI_Regular_(?:Male|Female)$/.test(primitive.getMaterial()?.getName() ?? '');
-        const base = new T.Color(skin ? 0xc99772 : iconColors[spec.material][spec.tier - 1]);
-        const roughness = skin ? 0.6 : spec.material === 'plate' ? 0.3 : spec.material === 'leather' ? 0.58 : 0.82;
-        const metalness = !skin && spec.material === 'plate' ? 0.72 : 0;
+        const material = primitive.getMaterial();
+        const skin = /^MI_Regular_(?:Male|Female)$/.test(material?.getName() ?? '');
+        const baseTexture = await texturePixels(material?.getBaseColorTexture());
+        const ormTexture = await texturePixels(material?.getMetallicRoughnessTexture());
+        const uv = primitive.getAttribute('TEXCOORD_0');
+        const factor = material?.getBaseColorFactor() ?? [1, 1, 1, 1];
+        const tint = skin ? [1, 1, 1] : definition.tints[spec.tier - 1];
         const raw = [0, 0, 0];
         for (let i = 0; i + 2 < count; i += 3) {
           const vertexIndices = [0, 1, 2].map((offset) => indices ? indices.getScalar(i + offset) : i + offset);
@@ -171,6 +182,15 @@ async function outfitIcon(spec, documents) {
           const normal = vertices[1].clone().sub(vertices[0]).cross(vertices[2].clone().sub(vertices[0])).normalize();
           if (normal.z <= 0) continue;
           for (const vertex of vertices) bounds.expandByPoint(new T.Vector2(vertex.x, vertex.y));
+          const centerUv = [0, 0];
+          for (const index of vertexIndices) {
+            if (uv) { const coords = uv.getElement(index, [0, 0]); centerUv[0] += coords[0] / 3; centerUv[1] += coords[1] / 3; }
+          }
+          const color = pixel(baseTexture, centerUv), orm = pixel(ormTexture, centerUv);
+          const base = new T.Color().setRGB(...color, T.SRGBColorSpace)
+            .multiply(new T.Color().setRGB(factor[0] * tint[0], factor[1] * tint[1], factor[2] * tint[2]));
+          const roughness = (material?.getRoughnessFactor() ?? 1) * orm[1];
+          const metalness = skin ? 0 : (material?.getMetallicFactor() ?? 1) * orm[2];
           const specular = Math.max(0, normal.dot(half)) ** (5 + (1 - roughness) * 28);
           const fill = base.clone()
             .multiplyScalar(0.5 + Math.max(0, normal.dot(light)) * 0.9)
@@ -219,10 +239,8 @@ async function writeOutfitIcons() {
     input,
     left: (index % ICON_COLUMNS) * ICON_SIZE,
     top: Math.floor(index / ICON_COLUMNS) * ICON_SIZE,
-  }))).webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(uiDir, 'quaternius-outfits.webp'));
-  const obsolete = path.join(uiDir, 'armory.webp');
-  if (fs.existsSync(obsolete)) fs.unlinkSync(obsolete);
-  console.log(`quaternius-outfits.webp  ${icons.length} 枚图标，${ICON_COLUMNS} 列 ${rows} 行`);
+  }))).webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(uiDir, 'quaternius-outfits-v2.webp'));
+  console.log(`quaternius-outfits-v2.webp  ${icons.length} 枚图标，${ICON_COLUMNS} 列 ${rows} 行`);
 }
 
 if (!fs.existsSync(licenseFile)) throw new Error(`缺少素材许可证：${licenseFile}`);
@@ -230,10 +248,13 @@ const assets = [];
 for (const [name, parts] of Object.entries(bundles)) assets.push(await buildBundle(name, parts));
 await writeOutfitIcons();
 const total = assets.reduce((sum, entry) => sum + entry.bytes, 0);
-if (total > 8 * 1024 * 1024) throw new Error(`服装模型共 ${(total / 1048576).toFixed(2)} MiB，超过 8 MiB 上限`);
+if (total > 12 * 1024 * 1024) throw new Error(`服装模型共 ${(total / 1048576).toFixed(2)} MiB，超过 12 MiB 上限`);
+fs.copyFileSync(licenseFile, path.join(outDir, 'LICENSE.txt'));
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({
   generatedBy: 'tools/models/build-outfits.mjs',
   sourcePack: packName,
+  catalogSha256: sha256(catalogFile),
+  builderSha256: sha256(fileURLToPath(import.meta.url)),
   license: { file: path.relative(sourceRoot, licenseFile), sha256: sha256(licenseFile), id: 'CC0-1.0' },
   assets,
 }, null, 2) + '\n');

@@ -12,8 +12,10 @@ import type {
 } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
-import { BASE_BODY_LAYERS, equipmentTint, isOutfitSkinMaterial, wornModelRef } from './equipmentModels';
+import { BASE_BODY_LAYERS, BASE_OUTFIT_SLOTS, baseOutfitFile, baseOutfitRef, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
+import { tintOutfitMaterial } from './outfitMaterials';
+import { loadModelSource } from './modelSources';
 import { disposeSkeletons, equipmentBindings } from './skinnedEquipment';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
@@ -35,14 +37,16 @@ interface Outfit {
   model: CharacterModel;
   hair: CharacterModel | null;
   anchor: string;
+  base: CharacterModel | null;
 }
 
 interface WornSource {
   model: CharacterModel;
-  part: string;
-  shoulders: boolean;
+  parts: readonly string[];
   covers: readonly BodyLayer[];
 }
+
+interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
@@ -164,7 +168,7 @@ function playerLook(name: string, appearance?: Appearance): Look {
 const CULLING_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.2);
 
 async function loadModel(loader: GLTFLoader, file: string): Promise<CharacterModel> {
-  const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`);
+  const gltf = await loadModelSource(loader, file);
   gltf.scene.updateMatrixWorld(true);
   const height = new THREE.Box3().setFromObject(gltf.scene).max.y;
   if (!(height > 0)) throw new Error(`${file} 没有高度`);
@@ -180,32 +184,41 @@ export class CharacterAssets {
   private readonly loader = new GLTFLoader();
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
+  private readonly failed = new Set<string>();
 
-  cached(appearance: Appearance, bald = false): Outfit | null {
+  cached(appearance: Appearance, bald = false, withBase = false): Outfit | null {
     const { body, hair, anchor } = this.files(appearance);
     const model = this.ready.get(body);
     const style = bald ? null : this.ready.get(hair);
-    return model && (bald || style) ? { model, hair: style ?? null, anchor } : null;
+    const baseFile = baseOutfitFile(appearance.model);
+    const base = withBase ? this.ready.get(baseFile) : null;
+    // 预览和头像预加载失败后，也要能同步取得完整身体，不能再次变成空模型。
+    const baseSettled = !withBase || base || this.failed.has(baseFile);
+    return model && (bald || style) && baseSettled ? { model, hair: style ?? null, anchor, base: base ?? null } : null;
   }
 
-  async load(appearance: Appearance, bald = false): Promise<Outfit | null> {
+  async load(appearance: Appearance, bald = false, withBase = false): Promise<Outfit | null> {
     const { body, hair, anchor } = this.files(appearance);
-    const [model, style] = await Promise.all([this.loadFile(body), bald ? null : this.loadFile(hair)]);
-    return model && (bald || style) ? { model, hair: style, anchor } : null;
+    const [model, style, base] = await Promise.all([
+      this.loadFile(body), bald ? null : this.loadFile(hair),
+      withBase ? this.loadFile(baseOutfitFile(appearance.model)) : null,
+    ]);
+    // 基础衣物失败时仍显示完整原身体，不能让第三个资源拖垮人物加载。
+    return model && (bald || style) ? { model, hair: style, anchor, base } : null;
   }
 
   cachedEquipment(item: ItemId, model: AvatarModel): WornSource | null {
     const ref = wornModelRef(item, model);
     if (!ref) return null;
     const source = this.ready.get(ref.file);
-    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders, covers: ref.covers } : null;
+    return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
   }
 
   async loadEquipment(item: ItemId, model: AvatarModel): Promise<WornSource | null> {
     const ref = wornModelRef(item, model);
     if (!ref) return null;
     const source = await this.loadFile(ref.file);
-    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders, covers: ref.covers } : null;
+    return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
   }
 
   cachedCreature(kind: MonsterKind): CharacterModel | null {
@@ -238,9 +251,11 @@ export class CharacterAssets {
     if (existing) return existing;
     const loading = loadModel(this.loader, file).then((model) => {
       this.ready.set(file, model);
+      this.failed.delete(file);
       return model;
     }).catch((err: unknown) => {
       this.pending.delete(file);
+      this.failed.add(file);
       console.warn('载入人物素材失败', file, err);
       return null;
     });
@@ -324,7 +339,9 @@ export class EntityView {
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
   private bindPose: THREE.Object3D | null = null;
-  private readonly worn = new Map<EquipSlot, { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }>();
+  private readonly worn = new Map<EquipSlot, WornLayer>();
+  /** 基础衣物只参与渲染，不写入装备状态或装备数量。 */
+  private readonly baseWorn = new Map<EquipSlot, WornLayer>();
   private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
   private weaponObject: THREE.Object3D | null = null;
   private trail: WeaponTrail | null = null;
@@ -461,11 +478,12 @@ export class EntityView {
       this.root.add(this.fallback);
       return;
     }
-    const cached = this.assets.cached(this.appearance, this.look.bald);
+    const cached = this.assets.cached(this.appearance, this.look.bald, this.player);
     this.installOutfit(cached);
-    if (!cached) {
-      void this.assets.load(this.appearance, this.look.bald).then((outfit) => {
-        if (outfit && revision === this.loadRevision && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
+    if (!cached || (this.player && !cached.base)) {
+      void this.assets.load(this.appearance, this.look.bald, this.player).then((outfit) => {
+        if (outfit && revision === this.loadRevision && !this.compact && !this.disposed &&
+          (!this.model || (!cached?.base && outfit.base))) this.installOutfit(outfit);
       });
     }
   }
@@ -590,6 +608,14 @@ export class EntityView {
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
       this.pistolSocket = model.getObjectByName('Pistol_R') ?? null;
       this.bindPose = source.scene;
+      if (this.player && outfit.base) {
+        for (const slot of BASE_OUTFIT_SLOTS) {
+          const ref = baseOutfitRef(this.appearance.model, slot);
+          const layer = this.createSkinnedLayer({ model: outfit.base, parts: ref.parts, covers: ref.covers });
+          if (layer) this.baseWorn.set(slot, layer);
+        }
+      }
+      this.refreshBaseLayers();
       this.tintClothing();
       for (const slot of EQUIP_SLOTS) if (this.equipment[slot]) this.attachItem(slot);
 
@@ -866,43 +892,29 @@ export class EntityView {
   }
 
   private attachSkinnedEquipment(slot: EquipSlot, item: ItemId, source: WornSource): void {
+    const layer = this.createSkinnedLayer(source, item);
+    if (!layer) return;
+    this.worn.set(slot, layer);
+    this.refreshBaseLayers();
+  }
+
+  private createSkinnedLayer(source: WornSource, item?: ItemId): WornLayer | null {
     const target = this.model;
-    if (!target) return;
-    const names = source.shoulders ? [source.part, 'Outfit_shoulders'] : [source.part];
-    const bindings = equipmentBindings(target, source.model.scene, names);
-    if (!bindings) return;
+    if (!target) return null;
+    const bindings = equipmentBindings(target, source.model.scene, source.parts);
+    if (!bindings) return null;
     source.model.scene.updateMatrixWorld(true);
     target.updateMatrixWorld(true);
     const group = new THREE.Group();
-    group.name = `item_${item}`;
-    const tint = new THREE.Color().setRGB(...equipmentTint(item));
+    group.name = item ? `item_${item}` : `base_${source.parts.join('_')}`;
     for (const { original, bones } of bindings) {
       const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
       const materials = sourceMaterials.map(entry => {
         const material = (entry as THREE.MeshStandardMaterial).clone();
-        const skin = isOutfitSkinMaterial(material.name);
-        if (skin) {
-          material.color.setHex(this.look.colors.Skin ?? 0xffffff);
-          material.roughness = Math.max(material.roughness, 0.5);
-          material.metalness = 0;
-        } else {
-          material.color.multiply(tint);
-          // 原 Ranger 贴图的 ORM 仍负责细节和遮蔽，但装备类别必须有清楚的整体表面差异。
-          // 板甲去掉逐像素金属遮罩后才会整体反射天光；布和皮革则明确保持非金属。
-          material.metalnessMap = null;
-          if (ITEMS[item].material === 'plate') {
-            material.roughness = 0.3;
-            material.metalness = 0.72;
-          } else if (ITEMS[item].material === 'leather') {
-            material.roughness = 0.58;
-            material.metalness = 0;
-          } else {
-            material.roughness = 0.82;
-            material.metalness = 0;
-          }
-        }
+        tintOutfitMaterial(material, item, this.look.colors.Skin ?? 0xffffff);
         this.reflections?.light(material);
-        material.userData.entityEquipment = true;
+        material.userData.entityOutfit = true;
+        material.userData.entityEquipment = !!item;
         this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
         return material;
       });
@@ -923,8 +935,7 @@ export class EntityView {
       group.add(mesh);
     }
     target.add(group);
-    this.worn.set(slot, { parts: [group], covers: source.covers });
-    this.refreshBaseLayers();
+    return { parts: [group], covers: source.covers };
   }
 
   private removeWorn(slot: EquipSlot): void {
@@ -950,8 +961,13 @@ export class EntityView {
 
   private refreshBaseLayers(): void {
     const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
+    for (const [slot, layer] of this.baseWorn) {
+      const visible = !this.worn.has(slot);
+      for (const part of layer.parts) part.visible = visible;
+      if (visible) for (const cover of layer.covers) hidden.add(cover);
+    }
     for (const { material } of this.ownedMaterials) {
-      if (!material.userData.entityEquipment && (BASE_BODY_LAYERS as readonly string[]).includes(material.name)) {
+      if (!material.userData.entityOutfit && (BASE_BODY_LAYERS as readonly string[]).includes(material.name)) {
         material.visible = !hidden.has(material.name as BodyLayer);
       }
     }
@@ -1163,6 +1179,7 @@ export class EntityView {
     this.trail?.dispose();
     this.trail = null;
     this.worn.clear();
+    this.baseWorn.clear();
     this.bindPose = null;
     if (this.model) disposeSkeletons(this.model);
     this.model?.removeFromParent();

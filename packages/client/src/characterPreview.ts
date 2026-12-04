@@ -96,7 +96,7 @@ export class CharacterPreview {
       return;
     }
     this.status.textContent = '正在加载造型…';
-    void assets.load(appearance).then((outfit) => {
+    void assets.load(appearance, false, true).then((outfit) => {
       if (!this.renderer || request !== this.request) return;
       if (!outfit) {
         this.status.textContent = '造型暂时无法加载';

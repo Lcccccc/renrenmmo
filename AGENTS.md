@@ -83,6 +83,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - 倒地期间无法换装。行尸击杀保留装备，PvP 死亡将金币、格子和穿戴件按物品种类合堆。PvP 事务同时保存 `equipment` 和 `bag_slots`。老档 `weapon` 按主手读取，新存档同时维护该列。
 - 人形面板、自己和其他玩家共用 `EntityView`。右手使用 `Weapon_R`（握点为原点、武器朝 +Y），盾牌挂左手，其余穿戴部件按绑定姿势挂在同名骨骼。试穿使用面板的装备副本，确认后由服务器广播。
 - 基础身体的 `Shirt`、`UpperSleeves`、`LowerSleeves`、`Hands` 独立显示；无袖胸甲只遮躯干，手套模块覆盖衣袖和双手。覆盖范围在 `equipmentModels.ts` 声明，必须等整件装备的全部子网格与骨骼绑定成功才隐藏对应基础部件，不能按物品槽是否有值直接隐藏。异步换装同时检查体型加载版本与部位请求序号，避免换回同一物品时旧请求再次挂载。
+- 玩家未装备的胸、手、腿、脚使用 Source 农夫基础衣物，仅客户端显示，不进入 `equipment`、行囊或掉落。各部位按实际装备、农夫衣物、原身体依次回退，只有绑定成功才隐藏下层。Source 套装部件与染色共用 `client/src/outfitCatalog.json`，胸甲与肩甲必须整组校验；`outfitMaterials.ts` 保留原颜色、法线和 ORM 分区，不能重新把板甲整件金属化。NPC 继续使用原外观。
 
 **手枪与换弹**
 
@@ -185,6 +186,6 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - 单测里要放障碍物时，在 `new World(map)` 之前改 `map.blocked`。`World` 在构造时为怪物复制了一份地图，之后再改，怪物看不到。
 - 数据库和 Redis 可能和别的项目共用同一个实例。只操作 `DATABASE_URL` 指向的库和带 `mmo:` 前缀的键，不要停止或重启这些服务，不要执行 `DROP`、`TRUNCATE`、`FLUSHALL`。
 - 测试时创建的账号用完要删掉。压测脚本的“机器人N”账号用的是公开的默认密码，只能出现在本地环境。
-- `packages/client/public/models/` 里的生成文件不要手工改。人物由 `tools/models/build.mjs` 生成到 `characters-v2/`，旧路径的六个身体文件保留兼容旧客户端。客户端按名字找材质（`Skin`、`Hands`、`Shirt`、`UpperSleeves`、`LowerSleeves`、`Pants`、`Boots`、`Hair`、`Eyes`）、节点（`Hair`、`Weapon_R`）和动作（`Idle_Loop`、`Jog_Fwd_Loop`、`Punch_Jab`、`Punch_Cross`、`Sword_Idle`、`Sword_Attack`、`Death01`），改脚本里的名字要同时改 `packages/client/src/entities.ts`。身体最后的袖子和手掌分区必须放在量化之后，只重分索引，不能重新量化共享蒙皮属性。普通道具、武器和蒙皮服装分别由 `build-items.mjs`、`build-weapons.mjs` 和 `build-outfits.mjs` 生成；客户端按 `item_<物品名>.glb` 或 `outfits/<体型>_<套装>.glb` 加载。重新生成的步骤和素材来源、授权见 README 的“素材”。
+- `packages/client/public/models/` 里的生成文件不要手工改。人物由 `tools/models/build.mjs` 生成到 `characters-v2/`，旧路径的六个身体文件保留兼容旧客户端。客户端按名字找材质（`Skin`、`Hands`、`Shirt`、`UpperSleeves`、`LowerSleeves`、`Pants`、`Boots`、`Hair`、`Eyes`）、节点（`Hair`、`Weapon_R`）和动作（`Idle_Loop`、`Jog_Fwd_Loop`、`Punch_Jab`、`Punch_Cross`、`Sword_Idle`、`Sword_Attack`、`Death01`），改脚本里的名字要同时改 `packages/client/src/entities.ts`。身体最后的袖子和手掌分区必须放在量化之后，只重分索引，不能重新量化共享蒙皮属性。普通道具、武器和蒙皮服装分别由 `build-items.mjs`、`build-weapons.mjs` 和 `build-outfits.mjs` 生成；客户端按 `item_<物品名>.glb` 或 `outfits-v2/<造型>_<套装>.glb` 加载，旧 `outfits/` 保留兼容旧页面。重新生成的步骤和素材来源、授权见 README 的“素材”。
 - 存档只在角色进过世界之后才读：`CharacterStore.load` 对位置为空的角色返回 `null`，这时 `items` 列也不会被读。测试时想预先给角色放物品或装备，要把 `x`、`z` 一起填上。
 - `packages/client/vite.config.ts` 的 `allowedHosts` 里放行了一个远程预览域名，换预览环境时要在这里加新的域名。
