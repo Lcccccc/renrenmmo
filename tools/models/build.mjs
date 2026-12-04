@@ -43,6 +43,7 @@ const CLIPS = [
   'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
   'Drink', 'Death01', 'Death02',
   'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact',
+  'Pistol_Idle_Loop', 'Pistol_Aim_Down', 'Pistol_Aim_Neutral', 'Pistol_Aim_Up', 'Pistol_Shoot', 'Pistol_Reload',
 ];
 /** 这些骨头保留位移，其余骨头只保留旋转，骨头的长短以人物自己的为准。 */
 const TRANSLATED_BONES = new Set(['root', 'pelvis']);
@@ -421,6 +422,10 @@ function addWeaponSocket(doc) {
     .setRotation(multiply(inverse, fromAxes(x, y, z)))
     .setTranslation(rotate(inverse, subtract(center, hand.getWorldTranslation())));
   hand.addChild(socket);
+  // 手枪的枪口沿 +Z，握把向上沿 +Y；保留近战武器原有的坐标约定。
+  hand.addChild(doc.createNode('Pistol_R')
+    .setRotation(multiply(inverse, fromAxes(scale(z, -1), y, x)))
+    .setTranslation(rotate(inverse, subtract(center, hand.getWorldTranslation()))));
 }
 
 // ---------- 动作 ----------

@@ -8,6 +8,7 @@ import {
   decodeSnapshot, encodeSnapshot, MAX_VISIBLE_PLAYERS, SNAPSHOT_KEYFRAME_MS,
   AOI_CELL_SIZE,
   ATTACK_RANGE,
+  attackProfile, isPistol, GAME_PROTOCOL_VERSION, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
   armoredDamage, bagRoom, bagTotals, carriedItems, cloneSlots, combatStats, contractBoardPosition,
   equipFromBag, FIELD_LOOT,
   putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
@@ -128,6 +129,9 @@ export interface WorldStats {
   /** 累计从商人那里买的、卖给商人的物品个数。 */
   bought: number;
   sold: number;
+  pistolShots: number;
+  reloadsStarted: number;
+  reloadsCompleted: number;
 }
 
 export interface PlayerState {
@@ -208,6 +212,7 @@ export class World {
     pickedUp: 0,
     bought: 0,
     sold: 0,
+    pistolShots: 0, reloadsStarted: 0, reloadsCompleted: 0,
   };
   private readonly pathfinder: Pathfinder;
   /** 怪物用的寻路器：安全区里的格子在它眼里也是障碍。 */
@@ -433,8 +438,11 @@ export class World {
       dead: false,
       targetId: 0,
       nextAttackAt: 0,
+      firearm: { rounds: 0, reloadUntil: null },
+      firearmBlockedUntil: 0,
       respawnAt: 0,
       pendingTarget: null,
+      pathJobSeq: null,
       queued: false,
       lastPathAt: -Infinity,
       // 刚上线也要等一段时间才开始回血，不能靠重新登录跳过等待。
@@ -457,6 +465,7 @@ export class World {
   disconnect(id: number): void {
     const p = this.players.get(id);
     if (!p) return;
+    this.cancelReload(p);
     this.interactions.cancel(p);
     p.conn = DISCONNECTED;
     p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
@@ -471,6 +480,8 @@ export class World {
   reconnect(id: number, conn: Connection, now: number): void {
     const p = this.players.get(id);
     if (!p) return;
+    // 顶号会直接替换连接，不一定先经过 disconnect；新连接也必须重新开始装填。
+    this.cancelReload(p);
     p.conn = conn;
     p.disconnectedUntil = null;
     p.viewRevision++;
@@ -492,6 +503,7 @@ export class World {
   private stopPlayer(p: Player): void {
     p.moveSeq++;
     p.pendingTarget = null;
+    p.pathJobSeq = null;
     p.path = null;
     p.moving = false;
     p.targetId = 0;
@@ -508,9 +520,11 @@ export class World {
   }
 
   private sendWelcome(p: Player, now: number): void {
-    p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION, serverTime: now,
+    p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION,
+      protocolVersion: GAME_PROTOCOL_VERSION, serverTime: now,
       ...(p.conn.chatVersion ? { chatVersion: p.conn.chatVersion } : {}) });
     this.sendInventory(p);
+    this.sendFirearmState(p);
     this.sendProgression(p);
     this.sendQuests(p);
     this.sendSkillState(p, now);
@@ -541,8 +555,10 @@ export class World {
       return false;
     }
     this.interactions.cancel(p);
+    this.cancelReload(p);
     p.pendingTarget = { x, z };
     p.moveSeq++;
+    p.pathJobSeq = null;
     p.requestedAt = now;
     if (!p.queued) {
       p.queued = true;
@@ -580,11 +596,58 @@ export class World {
   }
 
   interact(id: number, objectId: string, now: number): boolean {
-    const p = this.players.get(id); return !!p && this.interactions.start(p, objectId, now);
+    const p = this.players.get(id);
+    const started = !!p && this.interactions.start(p, objectId, now);
+    if (p && started) this.cancelReload(p);
+    return started;
   }
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
   forge(id: number, objectId: string, recipe: string, index: number, item: ItemId, now: number): boolean {
-    const p = this.players.get(id); return !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
+    const p = this.players.get(id);
+    const started = !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
+    if (p && started) { this.cancelReload(p); p.firearmBlockedUntil = now + PISTOL_RELOAD_MS; }
+    return started;
+  }
+
+  private sendFirearmState(p: Player): void {
+    p.conn.send({ t: 'firearmState', ...p.firearm });
+  }
+
+  private cancelReload(p: Player): void {
+    if (p.firearm.reloadUntil === null) return;
+    p.firearm.reloadUntil = null;
+    this.sendFirearmState(p);
+    this.broadcastNear(p.id, { t: 'reloadPose', id: p.id, until: null });
+  }
+
+  private canHandleFirearm(p: Player, now: number): boolean {
+    return !p.dead && p.disconnectedUntil === null && isPistol(p.publishedEquipment)
+      && !p.path && !p.moving && !p.pendingTarget && !p.queued && p.pathJobSeq === null && !p.restAt
+      && !this.interactions.busy(p.id) && now >= p.firearmBlockedUntil;
+  }
+
+  /** 装填只改变本次会话的战斗状态，切枪不能赠送一匣子弹。 */
+  reload(id: number, now = this.clock): boolean {
+    const p = this.players.get(id);
+    if (!p || p.lootWrites || !this.canHandleFirearm(p, now) || now < p.nextAttackAt
+      || p.firearm.reloadUntil !== null || p.firearm.rounds >= PISTOL_MAGAZINE_SIZE) return false;
+    p.firearm.reloadUntil = now + PISTOL_RELOAD_MS;
+    this.stats.reloadsStarted++;
+    this.sendFirearmState(p);
+    this.broadcastNear(p.id, { t: 'reloadPose', id: p.id, until: p.firearm.reloadUntil });
+    return true;
+  }
+
+  private updateFirearm(p: Player, now: number): void {
+    if (!this.canHandleFirearm(p, now)) { this.cancelReload(p); return; }
+    if (p.lootWrites) return;
+    if (p.firearm.reloadUntil !== null) {
+      if (now < p.firearm.reloadUntil) return;
+      p.firearm = { rounds: PISTOL_MAGAZINE_SIZE, reloadUntil: null };
+      this.stats.reloadsCompleted++;
+      this.sendFirearmState(p);
+      this.broadcastNear(p.id, { t: 'reloadPose', id: p.id, until: null, completed: true });
+    } else if (p.firearm.rounds === 0) this.reload(p.id, now);
   }
 
   claimStory(id: number): boolean {
@@ -733,6 +796,8 @@ export class World {
     if (!p || p.dead || p.lootWrites || !heal || now < p.nextPotionAt || p.hp >= p.maxHp) return false;
     if (item === 'bandage' && (p.path || p.pendingTarget || p.moving || now - p.lastCombatAt < REGEN_DELAY_MS)) return false;
     if (!takeFromBag(p.bag, item, 1, index)) return false;
+    this.cancelReload(p);
+    p.firearmBlockedUntil = now + PISTOL_RELOAD_MS;
     const amount = Math.min(heal, p.maxHp - p.hp);
     p.hp += amount;
     p.nextPotionAt = now + POTION_COOLDOWN_MS;
@@ -744,6 +809,7 @@ export class World {
   equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, item, index)) return false;
+    this.cancelReload(p);
     this.commitInventory(p);
     return true;
   }
@@ -751,6 +817,7 @@ export class World {
   unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, slot, expected)) return false;
+    this.cancelReload(p);
     this.commitInventory(p);
     return true;
   }
@@ -981,6 +1048,7 @@ export class World {
         this.afterMove(p);
       }
       if (p.lootWrites === 0 && this.dropCount > 0) this.pickUpNearby(p, now);
+      this.updateFirearm(p, now);
       if (p.targetId !== 0) this.playerAttack(p, now);
       if (this.tickCount % 10 === p.id % 10) this.checkPatrols(p);
       if (p.hp < p.maxHp && now - p.lastCombatAt >= REGEN_DELAY_MS && now >= p.nextRegenAt) {
@@ -1032,12 +1100,13 @@ export class World {
   private processPathQueue(now: number): void {
     for (const result of this.completedPaths) {
       const p = this.players.get(result.id);
-      if (!p || p.moveSeq !== result.seq || p.dead || p.disconnectedUntil !== null) continue;
+      if (!p || p.moveSeq !== result.seq || p.pathJobSeq !== result.seq || p.dead || p.disconnectedUntil !== null) continue;
       const next = result.path?.[1];
       if (next && (p.x !== result.from.x || p.z !== result.from.z) && !this.pathfinder.lineOfSight(p.x, p.z, next.x, next.z)) {
         // 原路线已把角色带到墙另一侧。从当前位置重算，保持原命令的等待计时。
         this.retryPath(result);
       } else {
+        p.pathJobSeq = null;
         if (result.path) { setPath(p, result.path); p.moving = p.path !== null; }
         this.moveWait.add(Math.max(0, now - p.requestedAt));
       }
@@ -1077,6 +1146,7 @@ export class World {
       this.stats.pathfinds++;
       if (threaded && !direct) {
         capacity--;
+        p.pathJobSeq = p.moveSeq;
         jobs.push({ id: p.id, seq: p.moveSeq, from: { x: p.x, z: p.z }, to: target });
         continue;
       }
@@ -1098,6 +1168,7 @@ export class World {
   private retryPath(job: PathJob): void {
     const p = this.players.get(job.id);
     if (!p || p.moveSeq !== job.seq || p.queued || p.dead || p.disconnectedUntil !== null) return;
+    p.pathJobSeq = null;
     p.pendingTarget = job.to;
     p.queued = true;
     this.pathQueue.push(p);
@@ -1183,9 +1254,12 @@ export class World {
       return;
     }
     if (p.path || now < p.nextAttackAt) return;
+    const pistol = isPistol(p.publishedEquipment);
+    if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
+      || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null || this.inSafeZone(p.x, p.z))) return;
     // 脱战回家的怪物不受伤害。
     if (target.kind === 'monster' && target.ai === 'return') return;
-    const reach = ATTACK_RANGE + (target.kind === 'monster' ? target.combatRadius : 0);
+    const reach = attackProfile(p.publishedEquipment).range + (target.kind === 'monster' ? target.combatRadius : 0);
     if (Math.hypot(target.x - p.x, target.z - p.z) > reach) return;
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
     p.nextAttackAt = now + p.stats.interval *
@@ -1200,7 +1274,14 @@ export class World {
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
     }
-    this.dealDamage(p, target, damage, now);
+    if (pistol) {
+      p.firearm.rounds--;
+      this.stats.pistolShots++;
+      this.sendFirearmState(p);
+    }
+    this.dealDamage(p, target, damage, now, pistol ? {
+      origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
+    } : undefined);
   }
 
   private attackTarget(p: Player, targetId: number): Character | undefined {
@@ -1212,7 +1293,8 @@ export class World {
     return target;
   }
 
-  private dealDamage(attacker: Character, target: Character, amount: number, now: number): void {
+  private dealDamage(attacker: Character, target: Character, amount: number, now: number,
+    shot?: Extract<ServerMsg, { t: 'hit' }>['shot']): void {
     if (target.dead) return;
     if (target.kind === 'player') {
       this.interactions.cancel(target);
@@ -1231,7 +1313,7 @@ export class World {
       this.pinPlayer(target, attacker);
     }
 
-    this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: amount });
+    this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: amount, ...(shot ? { shot } : {}) });
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
       const previous = target.contributions.get(attacker.id);
@@ -1248,8 +1330,12 @@ export class World {
     e.moving = false;
     e.targetId = 0;
     if (e.kind === 'player') {
+      e.firearm.rounds = 0;
+      this.cancelReload(e);
+      this.sendFirearmState(e);
       e.moveSeq++;
       e.pendingTarget = null;
+      e.pathJobSeq = null;
       e.respawnAt = now + PLAYER_RESPAWN_MS;
       e.chargedStrikeUntil = e.guardUntil = e.battleFuryUntil = 0;
       this.broadcastEffects(e, now);
@@ -1879,6 +1965,7 @@ function info(e: Entity): EntityInfo {
     level: e.level,
   };
   if (e.kind === 'player') {
+    if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;
     if (e.restAt) out.restAt = { ...e.restAt };
     if (Object.keys(e.publishedEquipment).length) out.equipment = { ...e.publishedEquipment };
     if (e.faction) out.faction = e.faction;

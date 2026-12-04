@@ -35,6 +35,7 @@ const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
   gold: { scale: 4, tint: [1.1, 1.1, 1.1], color: 0xffcf4a },
   potion: { scale: 3, tint: [1.15, 1.15, 1.15], color: 0xff5a5a },
   sword: { scale: 1.2, tint: [1.1, 1.1, 1.1], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
+  pistol_1: { scale: 2, tint: [1, 1, 1], color: COMMON_GLOW, tilt: 1.4, held: { grip: 0, scale: 1 } },
   axe_1: { ...quaterniusLook(1.2, COMMON_GLOW, 0.96), held: { grip: 0, scale: 1 } },
   hammer_1: { ...quaterniusLook(1.05, COMMON_GLOW, 0.92), held: { grip: 0, scale: 1 } },
   shield_1: quaterniusLook(1.3, COMMON_GLOW, 0.12),
@@ -208,6 +209,7 @@ let heldFallbackGeometry: THREE.BoxGeometry | undefined;
 export function createHeldWeapon(item: ItemId, assets: ItemAssets): THREE.Object3D {
   const held = assets[item]?.held;
   if (held) return held.object.clone();
+  if (ITEMS[item].weapon?.kind === 'pistol') return new THREE.Group();
   heldFallbackGeometry ??= new THREE.BoxGeometry(0.07, 0.95, 0.025).translate(0, 0.38, 0);
   const mesh = new THREE.Mesh(heldFallbackGeometry, fallbackMaterial(item));
   mesh.castShadow = true;
@@ -316,11 +318,14 @@ export class DropView {
       this.body.add(model.object.clone());
       this.height = model.height + HOVER_HEIGHT;
     } else {
-      fallbackGeometry ??= new THREE.OctahedronGeometry(FALLBACK_SIZE / 2);
-      const mesh = new THREE.Mesh(fallbackGeometry, fallbackMaterial(info.item));
-      mesh.position.y = FALLBACK_SIZE / 2;
-      mesh.castShadow = true;
-      this.body.add(mesh);
+      // 新枪械加载前保留拾取标签与光晕，不能用程序化网格冒充原素材。
+      if (info.item !== 'pistol_1') {
+        fallbackGeometry ??= new THREE.OctahedronGeometry(FALLBACK_SIZE / 2);
+        const mesh = new THREE.Mesh(fallbackGeometry, fallbackMaterial(info.item));
+        mesh.position.y = FALLBACK_SIZE / 2;
+        mesh.castShadow = true;
+        this.body.add(mesh);
+      }
       this.height = FALLBACK_SIZE + HOVER_HEIGHT;
       void loadItemModel(assets, info.item).then(asset => {
         if (!asset || this.disposed) return;

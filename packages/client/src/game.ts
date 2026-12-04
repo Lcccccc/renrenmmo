@@ -2,7 +2,7 @@ import { InteractionView } from './interactionView';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
-  ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems,
+  ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems, attackProfile, isPistol,
   CLIENT_QUEST_INTERACTION_RANGE,
   CLIENT_SHOP_RANGE,
   generateMap,
@@ -25,7 +25,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, Bag, BossStatus, Equipment, CharacterKind,
+  Appearance, Bag, BossStatus, Equipment, CharacterKind, FirearmState,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -45,6 +45,7 @@ import { DropView } from './drops';
 import type { ItemAssets } from './drops';
 import { BossTelegraphs, FloatingTexts, TargetRing } from './effects';
 import { HitSparks } from './meleeEffects';
+import { FirearmEffects } from './firearmEffects';
 import { createGameRenderer } from './renderer';
 import { CharacterPortraits } from './portraits';
 import { monsterPortraitRequest } from './portraitQueue';
@@ -142,6 +143,10 @@ export class Game {
   private readonly ring = new TargetRing();
   private readonly floating: FloatingTexts;
   private readonly sparks: HitSparks;
+  private readonly firearmEffects: FirearmEffects;
+  private firearm: FirearmState = { rounds: 0, reloadUntil: null };
+  private readonly muzzle = new THREE.Vector3();
+  private readonly shotTarget = new THREE.Vector3();
   private readonly telegraphs: BossTelegraphs;
   private readonly remotes = new Map<number, Remote>();
   /** 视野里掉在地上的物品。 */
@@ -206,6 +211,7 @@ export class Game {
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
+    this.firearmEffects = new FirearmEffects(this.world.scene);
     this.telegraphs = new BossTelegraphs(this.world.scene);
     this.appearanceEditor = new AppearanceEditor(assets);
     this.appearanceEditor.onSave = (appearance) => this.net.send({ t: 'changeAppearance', appearance });
@@ -259,6 +265,7 @@ export class Game {
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = (skill) => { if (!this.selfDead) this.net.send({ t: 'skill', skill }); };
+    this.hud.onReload = () => this.reload();
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
@@ -379,8 +386,21 @@ export class Game {
         if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) this.clearTarget(false);
         break;
       case 'hit':
-        this.onHit(msg.from, msg.to, msg.damage);
+        this.onHit(msg.from, msg.to, msg.damage, msg.shot);
         break;
+      case 'firearmState':
+        this.firearm = { rounds: msg.rounds, reloadUntil: msg.reloadUntil };
+        this.selfView?.setReload(msg.reloadUntil, this.net.serverNow());
+        break;
+      case 'reloadPose': {
+        const view = this.viewOf(msg.id);
+        view?.setReload(msg.until, this.net.serverNow());
+        if (view && (msg.until !== null || msg.completed)) {
+          const at = view.root.position;
+          this.playAt(msg.completed ? 'reloadEnd' : 'reloadStart', at.x, at.z, msg.id === this.selfId);
+        }
+        break;
+      }
       case 'heal':
         this.onHeal(msg.id, msg.amount);
         break;
@@ -501,6 +521,8 @@ export class Game {
     this.hud.setPlayerPortrait(null);
     this.hud.setTargetPortrait(null);
     this.sparks.dispose();
+    this.firearmEffects.dispose();
+    this.hud.onReload = null;
     this.telegraphs.dispose();
     this.world.dispose();
     this.labels.domElement.remove();
@@ -538,6 +560,7 @@ export class Game {
       if (info.appearance) this.selfView.setAppearance(info.appearance);
       this.portraits.queue.bind('self', { kind: 'player', name: info.name, appearance: this.selfView.characterAppearance }, image => this.hud.setPlayerPortrait(image));
       this.selfView.setEquipment(info.equipment ?? {});
+      this.selfView.setReload(info.reloadUntil ?? null, this.net.serverNow());
       this.selfView.setEffects(info.effects ?? []);
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
@@ -576,6 +599,7 @@ export class Game {
     remote.view.place(info.x, info.z);
     remote.view.setHp(info.hp);
     remote.view.setEquipment(info.equipment ?? {});
+    remote.view.setReload(info.reloadUntil ?? null, this.net.serverNow());
     remote.view.setEffects(info.effects ?? []);
     if (info.cast) this.telegraphs.set(info.id, info.cast);
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
@@ -682,17 +706,27 @@ export class Game {
     return true;
   }
 
-  private onHit(from: number, to: number, damage: number): void {
+  private onHit(from: number, to: number, damage: number, shot?: Extract<ServerMsg, { t: 'hit' }>['shot']): void {
     if (to === this.selfId) { this.attackerId = from; this.attackerUntil = performance.now() + 6000; }
     const attacker = this.viewOf(from);
     const target = this.viewOf(to);
+    if (shot) {
+      const position = target?.root.position ?? shot.target;
+      const height = (target?.height ?? 1.8) * .6;
+      attacker?.shoot(position.x, position.z, height, shot.interval);
+      if (attacker?.muzzlePosition(this.muzzle)) {
+        this.shotTarget.set(position.x, height, position.z);
+        this.firearmEffects.shoot(this.muzzle, this.shotTarget);
+      }
+      this.playAt('gunshot', shot.origin.x, shot.origin.z, from === this.selfId);
+    }
     if (!target) return;
     if (to !== this.selfId && from !== this.selfId && to !== this.selectedId && from !== this.selectedId &&
         !target.detailed && !attacker?.detailed) return;
     const { x, z } = target.root.position;
-    const swing = attacker?.attack(x, z) ?? false;
+    const swing = shot ? false : attacker?.attack(x, z) ?? false;
     this.sparks.hit({
-      target: target.root, height: target.height, from: attacker?.root.position, kind: attacker?.weaponKind, swing,
+      target: target.root, height: target.height, from: attacker?.root.position, kind: shot ? 'pistol' : attacker?.weaponKind, swing,
       onImpact: () => {
         target.flash();
         target.reactToHit();
@@ -707,6 +741,7 @@ export class Game {
     let cue: SoundId;
     if (to === this.selfId) cue = 'hurt';
     else if (!playerAttack) cue = 'claw';
+    else if (shot) return;
     else cue = attacker?.armed ? 'slash' : 'punch';
     this.playAt(cue, x, z, from === this.selfId || to === this.selfId);
   }
@@ -809,7 +844,8 @@ export class Game {
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const target = ev.target;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLElement && target.isContentEditable) return;
     if (ev.key === 'Enter' && !this.hud.panelOpen &&
         !(target instanceof Element && target.closest('button, select, summary, a, [contenteditable="true"]')) &&
         this.hud.chat.focusFromGame()) {
@@ -819,6 +855,10 @@ export class Game {
     else if (ev.key === '2' && !this.selfDead) this.net.send({ t: 'skill', skill: 'guard' });
     else if (ev.key === '3' && !this.selfDead) this.net.send({ t: 'skill', skill: 'battleFury' });
     else if (ev.key === '4') this.usePotion();
+    else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
+      ev.preventDefault();
+      this.reload();
+    }
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
@@ -834,6 +874,10 @@ export class Game {
     return id === this.selfId ? this.selfView : (this.remotes.get(id)?.view ?? null);
   }
 
+  private reload(): void {
+    if (!this.selfDead && !this.local.moving && isPistol(this.equipment)) this.net.send({ t: 'reload' });
+  }
+
   // ---- 输入 ----
 
   private onMoveInput(x: number, z: number): void {
@@ -843,6 +887,7 @@ export class Game {
     this.headingToShop = null;
     // 先在本地验证并开始走，再告诉服务器。服务器会用同样的规则重新算一遍。
     if (!this.local.requestMove(x, z)) return;
+    this.selfView.setReload(null, this.net.serverNow());
     this.net.send({ t: 'moveTo', x, z });
     this.marker.show(x, z);
   }
@@ -927,6 +972,8 @@ export class Game {
     const remote = this.remotes.get(id);
     if (!remote) return false;
     const attackId = this.canAttack(remote) ? id : 0;
+    if (!attackId && !remote.dead && isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z))
+      this.floating.spawn(this.local.x, 2.3, this.local.z, '离开安全区后才能射击', 'loot-text');
     if (this.targeting.targetId !== attackId) {
       this.targeting.set(attackId);
       this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq });
@@ -995,6 +1042,7 @@ export class Game {
 
   private canAttack(remote: Remote): boolean {
     if (remote.dead) return false;
+    if (isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z)) return false;
     if (remote.kind === 'monster') return true;
     return Boolean(this.selfFaction && remote.faction && this.selfFaction !== remote.faction &&
       !villageAt(this.villages, this.local.x, this.local.z) && !villageAt(this.villages, remote.x, remote.z));
@@ -1024,10 +1072,11 @@ export class Game {
       return;
     }
     if (!this.targeting.targetId) return;
-    const order = this.targeting.update(now, this.local, remote);
-    if (order && this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
     const pos = remote.view.root.position;
     this.ring.show(pos.x, pos.z);
+    if (this.firearm.reloadUntil !== null && isPistol(this.equipment) && !this.local.moving) return;
+    const order = this.targeting.update(now, this.local, remote, attackProfile(this.equipment));
+    if (order && this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
   }
 
   /** 自己跑动时按固定的间隔响脚步声。别人和怪物的脚步不响，人一多就成了一片噪声。 */
@@ -1125,6 +1174,8 @@ export class Game {
     this.ring.update(dt);
     this.floating.update(dt);
     this.sparks.update(dt);
+    this.firearmEffects.update(dt);
+    this.hud.setFirearm(this.firearm, this.net.serverNow(), this.local.moving);
     this.telegraphs.update(this.net.serverNow());
     this.updateBossStatus();
     this.rig.update(this.local.x, this.local.z, dt);

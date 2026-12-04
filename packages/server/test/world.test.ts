@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyMap, MAP_LAYOUT_VERSION, MAX_MOVE_DISTANCE, MAX_PATHFINDS_PER_TICK, SNAPSHOT_EVERY_TICKS, TICK_MS } from '@mmo/shared';
+import { emptyMap, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION, MAX_MOVE_DISTANCE, MAX_PATHFINDS_PER_TICK, SNAPSHOT_EVERY_TICKS, TICK_MS } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { Connection } from '../src/world';
@@ -47,9 +47,10 @@ describe('World', () => {
     const conn = new FakeConn();
     const id = world.join('  小明 ', conn, 1000, { x: 100, z: 100 });
 
-    const [welcome, inv, progression, quests, skills, enter, ...rest] = conn.take();
+    const [welcome, inv, firearm, progression, quests, skills, enter, ...rest] = conn.take();
     expect(rest).toEqual([]);
-    expect(welcome).toEqual({ t: 'welcome', selfId: id, seed: 4242, mapVersion: MAP_LAYOUT_VERSION, serverTime: 1000 });
+    expect(welcome).toEqual({ t: 'welcome', selfId: id, seed: 4242, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION, serverTime: 1000 });
+    expect(firearm).toEqual({ t: 'firearmState', rounds: 0, reloadUntil: null });
     expect(inv).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {} });
     expect(progression).toEqual({ t: 'progression', level: 1, xp: 0 });
     expect(quests).toMatchObject({ t: 'quests', state: { storyChapter: 0, active: [] } });

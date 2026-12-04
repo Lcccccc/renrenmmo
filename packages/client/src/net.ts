@@ -1,4 +1,4 @@
-import { CHAT_VERSION, CLOSE_MAP_MISMATCH, decodeServerPacket, decodeSnapshot, encode, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
+import { CHAT_VERSION, CLOSE_MAP_MISMATCH, decodeServerPacket, decodeSnapshot, encode, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
 import type { ClientMsg, ServerMsg } from '@mmo/shared';
 
 interface ClockSample {
@@ -40,7 +40,7 @@ export class Net {
     this.ws = ws;
 
     ws.onopen = () => {
-      this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION, chatVersion: CHAT_VERSION });
+      this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION, chatVersion: CHAT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION });
       this.ping();
     };
     ws.onmessage = (ev) => {
@@ -61,8 +61,8 @@ export class Net {
       for (const msg of decodeServerPacket(ev.data)) {
         if (msg.t === 'pong') { this.onPong(msg.c, msg.s); continue; }
         if (msg.t === 'welcome') {
-          if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
-            ws.close(CLOSE_MAP_MISMATCH, '地图版本不一致');
+          if (msg.mapVersion !== MAP_LAYOUT_VERSION || msg.protocolVersion !== GAME_PROTOCOL_VERSION) {
+            ws.close(CLOSE_MAP_MISMATCH, '游戏版本不一致，请刷新');
             return;
           }
           if (this.samples.length === 0) this.offset = msg.serverTime - performance.now();

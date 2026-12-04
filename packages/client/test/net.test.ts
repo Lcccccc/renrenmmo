@@ -1,8 +1,29 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { encodeSnapshot } from '@mmo/shared';
+import { CLOSE_MAP_MISMATCH, encodeSnapshot, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION } from '@mmo/shared';
 import { Net } from '../src/net';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('协议升级拒绝旧欢迎包，不需要改变地图布局版本', () => {
+  class Socket {
+    static OPEN = 1;
+    static current: Socket;
+    readyState = 1;
+    onmessage!: (event: { data: string }) => void;
+    close = vi.fn();
+    send() {}
+    constructor() { Socket.current = this; }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('location', { protocol: 'http:', host: 'localhost' });
+  const net = new Net(), accepted = vi.fn(); net.onMessage = accepted; net.connect('测试');
+  const welcome = { t: 'welcome', selfId: 1, seed: 1, serverTime: 1, mapVersion: MAP_LAYOUT_VERSION };
+  Socket.current.onmessage({ data: JSON.stringify(welcome) });
+  expect(Socket.current.close).toHaveBeenCalledWith(CLOSE_MAP_MISMATCH, expect.any(String));
+  expect(accepted).not.toHaveBeenCalled();
+  Socket.current.onmessage({ data: JSON.stringify({ ...welcome, protocolVersion: GAME_PROTOCOL_VERSION }) });
+  expect(accepted).toHaveBeenCalledTimes(1);
+});
 
 it('缺少首个基线时只请求一次关键帧，关键帧之后独立恢复增量', () => {
   class Socket {

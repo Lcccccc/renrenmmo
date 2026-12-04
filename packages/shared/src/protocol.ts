@@ -16,6 +16,7 @@ import { MAX_CONTRACT_OFFER_ID } from './quests';
 import type { QuestSnapshot } from './quests';
 
 import type { BagSlots } from './bag';
+import type { FirearmState } from './firearms';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -30,6 +31,8 @@ export type EntityState = typeof STATE_IDLE | typeof STATE_MOVING | typeof STATE
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
 export interface CharacterInfo {
+  /** 进场时恢复装填进度，避免从头播放。 */
+  reloadUntil?: number;
   /** 服务端确认的营火朝向点；仅用于休息姿态，不参与移动。 */
   restAt?: Point;
   id: number;
@@ -143,11 +146,12 @@ export function readChatText(value: unknown): string | null {
 }
 
 export type ClientMsg =
+  | { t: 'reload' }
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
   | { t: 'forge'; id: string; recipe: string; index: number; item: ItemId }
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
-  | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION }
+  | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION; protocolVersion?: number }
   | { t: 'syncReady' }
   | ChatSend
   | ({ t: 'chooseCharacter' } & CharacterProfile)
@@ -171,11 +175,13 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
+  | ({ t: 'firearmState' } & FirearmState)
+  | { t: 'reloadPose'; id: number; until: number | null; completed?: true }
   | { t: 'restPose'; id: number; at: Point | null }
   | { t: 'chests'; states: ChestState[] }
   | { t: 'interaction'; state: InteractionState | null }
   | { t: 'interactionError'; reason: InteractionError }
-  | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
+  | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
   | { t: 'createCharacter' }
   | { t: 'creationError' }
@@ -193,7 +199,8 @@ export type ServerMsg =
   /** 所选目标被拒绝或失效。客户端只清除对应这次点选的目标。 */
   | { t: 'targetCleared'; id: number; seq: number }
   /** 一次命中。只用来播放动作和显示伤害数字，血量以快照为准。 */
-  | { t: 'hit'; from: number; to: number; damage: number }
+  | { t: 'hit'; from: number; to: number; damage: number;
+      shot?: { origin: Point; target: Point; interval: number } }
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
@@ -227,10 +234,15 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
   switch (m.t) {
     case 'join':
       if (typeof m.token !== 'string' || m.token.length === 0 || m.token.length > MAX_TOKEN_LENGTH) return null;
+      if (m.protocolVersion !== undefined && (!Number.isSafeInteger(m.protocolVersion) || (m.protocolVersion as number) < 1)) return null;
       if (m.mapVersion === undefined) return { t: 'join', token: m.token };
       if (typeof m.mapVersion !== 'number' || !Number.isSafeInteger(m.mapVersion) || m.mapVersion < 1) return null;
       if (m.chatVersion !== undefined && !(typeof m.chatVersion === 'number' && Number.isSafeInteger(m.chatVersion) && m.chatVersion > 0)) return null;
-      return { t: 'join', token: m.token, mapVersion: m.mapVersion, ...(m.chatVersion === CHAT_VERSION ? { chatVersion: CHAT_VERSION } : {}) };
+      return { t: 'join', token: m.token, mapVersion: m.mapVersion,
+        ...(m.protocolVersion !== undefined ? { protocolVersion: m.protocolVersion as number } : {}),
+        ...(m.chatVersion === CHAT_VERSION ? { chatVersion: CHAT_VERSION } : {}) };
+    case 'reload':
+      return Object.keys(m).length === 1 ? { t: 'reload' } : null;
     case 'chatSend': {
       const text = readChatText(m.text);
       const requestId = m.requestId;

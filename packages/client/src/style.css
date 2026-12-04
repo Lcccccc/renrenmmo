@@ -2131,3 +2131,40 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .appearance-editor .avatar-preview { min-height: 180px; }
   .appearance-options { overflow: hidden; grid-template-rows: minmax(0, 1fr); }
 }
+
+.quaternius-pistol-art { display: block; width: 100%; height: 100%; object-fit: contain; }
+.hud-firearm {
+  position: absolute; right: 0; bottom: calc(100% + 12px); display: flex; align-items: stretch;
+  gap: 10px; padding: 6px 7px 6px 12px; border: 1px solid #997944; border-radius: 3px;
+  background: linear-gradient(135deg, #272a20f5, #111812f5); box-shadow: 0 3px 12px #0009, inset 0 0 0 1px #d0b56d18;
+  color: var(--cream); pointer-events: auto;
+}
+.hud-firearm[hidden] { display: none; }
+.hud-ammunition { min-width: 160px; display: grid; align-content: center; gap: 3px; }
+.hud-ammo { font-size: 14px; color: #f4d590; font-variant-numeric: tabular-nums; }
+.hud-reload-hint { font-size: 11px; color: #c8c1a9; white-space: nowrap; }
+.hud-reload-progress { height: 3px; overflow: hidden; background: #080d08; }
+.hud-reload-progress > span { display: block; height: 100%; background: linear-gradient(90deg, #967338, #f5d78c); }
+.hud-reload-button {
+  position: relative; min-width: 52px; min-height: 44px; border: 1px solid #97784a; border-radius: 2px;
+  background: linear-gradient(#51452c, #24291e); color: #ffe3a6; cursor: pointer; touch-action: manipulation;
+}
+.hud-reload-button:disabled { opacity: .5; cursor: default; }
+.hud-reload-button:focus-visible { outline: 2px solid #f5d78c; outline-offset: 3px; }
+#hud.panel-open .hud-firearm { visibility: hidden; }
+/* 单列 HUD 要为上方弹匣条留出真实高度，聊天记录展开后也不会盖住输入框。 */
+@media (max-width: 1120px) {
+  .hud-dock:has(.hud-firearm:not([hidden])) { margin-top: calc(44px / var(--hud-scale) + 28px); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud-dock:has(.hud-firearm:not([hidden])) { margin-top: 0; }
+}
+@media (pointer: coarse) {
+  .hud-reload-button { min-width: calc(44px / var(--hud-scale)); min-height: calc(44px / var(--hud-scale)); }
+}
+@media (max-width: 520px) {
+  .hud-firearm { right: 0; bottom: calc(100% + 9px); gap: 8px; padding: 5px 6px 5px 9px; }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .hud-firearm { gap: 7px; padding-block: 4px; bottom: calc(100% + 7px); }
+}

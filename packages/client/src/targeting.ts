@@ -1,4 +1,4 @@
-import { CLIENT_ATTACK_RANGE } from '@mmo/shared';
+import { attackProfile } from '@mmo/shared';
 import type { Point } from '@mmo/shared';
 
 /** 追击时重新下达移动命令的最短间隔。 */
@@ -9,7 +9,7 @@ const REORDER_DISTANCE = 1;
  * 已经站定时，目标离开这么远才重新追上去。
  * 比开始站定的距离（CLIENT_ATTACK_RANGE）大、比服务端的攻击距离小，目标稍微挪动时不用跟着来回走。
  */
-const HOLD_RANGE = 1.8;
+const MELEE_PROFILE = attackProfile({});
 
 export interface SelfState extends Point {
   moving: boolean;
@@ -47,19 +47,19 @@ export class Targeting {
    * 每帧调用。返回需要走去的位置；不需要下达新命令时返回 null。
    * 返回的位置等于自己当前的位置时，意思是“原地停下”。
    */
-  update(now: number, self: SelfState, target: Point & { combatRadius?: number }): Point | null {
+  update(now: number, self: SelfState, target: Point & { combatRadius?: number }, profile = MELEE_PROFILE): Point | null {
     if (this.targetId === 0) return null;
     const distance = Math.hypot(target.x - self.x, target.z - self.z);
     const visible = this.lineOfSight(self.x, self.z, target.x, target.z);
 
     const radius = target.combatRadius ?? 0;
-    if (visible && distance <= CLIENT_ATTACK_RANGE + radius) {
+    if (visible && distance <= profile.stopRange + radius) {
       // 够近了：还在走就停下，服务端只在站定时结算攻击。
       this.hasOrder = false;
       return self.moving ? { x: self.x, z: self.z } : null;
     }
     if (!self.moving) {
-      if (visible && distance <= HOLD_RANGE + radius) return null;
+      if (visible && distance <= profile.holdRange + radius) return null;
       // 没在走（刚选中目标、目标走开了，或者上一次命令没有成功）：需要重新出发。
       this.hasOrder = false;
     }

@@ -81,7 +81,15 @@ describe('道具发布素材', () => {
     expect(weapons.sourcePage).toBe('https://quaternius.itch.io/lowpoly-medieval-weapons');
     expect(weapons.assets).toHaveLength(18);
     expect(weapons.assets.reduce((sum, asset) => sum + asset.bytes, 0)).toBeLessThanOrEqual(2 * 1024 * 1024);
-    const sourced = new Set([...items.assets, ...weapons.assets].map((asset) => asset.output));
+    const firearms = JSON.parse(fs.readFileSync(path.join(modelDir, 'firearms-manifest.json'), 'utf8'));
+    expect(firearms.license).toBe('CC0-1.0');
+    expect(firearms.assets).toHaveLength(1);
+    const pistol = firearms.assets[0];
+    expect(pistol.bytes).toBeLessThan(256 * 1024);
+    expect(fs.statSync(path.join(modelDir, pistol.output)).size).toBe(pistol.bytes);
+    expect(fs.readFileSync(path.join(modelDir, pistol.output)).includes(Buffer.from('Muzzle'))).toBe(true);
+    expect(fs.statSync(path.join(publicDir, 'ui/pistol_1.webp')).size).toBeGreaterThan(100);
+    const sourced = new Set([...items.assets, ...weapons.assets, ...firearms.assets].map((asset) => asset.output));
     for (const id of ITEM_IDS) {
       const ref = itemModelRef(id);
       if (!ref.file.startsWith('outfits/')) expect(sourced.has(ref.file), `${id} 没有来源记录`).toBe(true);

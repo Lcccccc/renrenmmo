@@ -1,9 +1,9 @@
 import {
   attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
-  POTION_COOLDOWN_MS, SKILLS, totalXpForLevel, xpForNextLevel,
+  POTION_COOLDOWN_MS, SKILLS, totalXpForLevel, xpForNextLevel, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
 } from '@mmo/shared';
 import type {
-  AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId, MonsterKind, SkillId, SkillState,
+  AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, FirearmState, GameMap, ItemId, MonsterKind, SkillId, SkillState,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -83,6 +83,7 @@ export class Hud {
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
+  onReload: (() => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
@@ -114,6 +115,11 @@ export class Hud {
   private readonly weaponName = uiText('hud-weapon-name', '');
   private readonly weaponPower = uiText('hud-weapon-power', '');
   private readonly potionButton = document.createElement('button');
+  private readonly firearmPanel = document.createElement('div');
+  private readonly ammo = uiText('hud-ammo', '');
+  private readonly reloadHint = uiText('hud-reload-hint', '');
+  private readonly reloadFill = document.createElement('span');
+  private readonly reloadButton = document.createElement('button');
   private readonly skillButtons = new Map<SkillId, HTMLButtonElement>();
   private readonly skillSeconds = new Map<SkillId, HTMLElement>();
   private readonly xpFill = document.createElement('span');
@@ -249,6 +255,21 @@ export class Hud {
     this.setSoundOn(true);
     actions.append(this.potionButton, this.bagButton, this.menuButton, this.soundButton);
     dock.append(weapon, actions);
+    this.firearmPanel.className = 'hud-firearm';
+    this.firearmPanel.hidden = true;
+    const ammunition = document.createElement('div');
+    ammunition.className = 'hud-ammunition';
+    const progress = document.createElement('div');
+    progress.className = 'hud-reload-progress';
+    progress.append(this.reloadFill);
+    ammunition.append(this.ammo, this.reloadHint, progress);
+    this.reloadButton.type = 'button';
+    this.reloadButton.className = 'hud-reload-button';
+    this.reloadButton.setAttribute('aria-keyshortcuts', 'R');
+    this.reloadButton.append(uiText('hud-reload-label', '换弹'), keyHint('R'));
+    this.reloadButton.onclick = () => this.onReload?.();
+    this.firearmPanel.append(ammunition, this.reloadButton);
+    dock.append(this.firearmPanel);
 
     const status = this.status;
     status.className = 'hud-status';
@@ -546,6 +567,22 @@ export class Hud {
   setPotionCooldown(readyAt: number): void {
     this.potionReadyAt = readyAt;
     this.updateCooldown(performance.now());
+  }
+
+  setFirearm(state: FirearmState, now: number, moving: boolean): void {
+    const pistol = this.currentWeapon !== null && ITEMS[this.currentWeapon].weapon?.kind === 'pistol';
+    this.firearmPanel.hidden = !pistol;
+    if (!pistol) return;
+    const reloading = state.reloadUntil !== null;
+    const left = reloading ? Math.max(0, state.reloadUntil! - now) : 0;
+    const text = `${state.rounds} / ${PISTOL_MAGAZINE_SIZE} · 备用 ∞`;
+    if (this.ammo.textContent !== text) this.ammo.textContent = text;
+    const hint = this.currentHp <= 0 ? '倒地后需要重新装填' : moving ? '站定后可换弹'
+      : reloading ? `换弹中 ${(left / 1000).toFixed(1)} 秒` : state.rounds === 0 ? '等待自动换弹' : '站定射击 · 移动打断换弹';
+    if (this.reloadHint.textContent !== hint) this.reloadHint.textContent = hint;
+    this.reloadFill.style.width = reloading ? `${Math.round((1 - left / PISTOL_RELOAD_MS) * 100)}%` : '0%';
+    this.reloadButton.disabled = this.currentHp <= 0 || moving || reloading || state.rounds >= PISTOL_MAGAZINE_SIZE;
+    this.reloadButton.setAttribute('aria-label', `手枪换弹，${text}，${hint}`);
   }
 
   private updateCooldown(now: number): void {

@@ -1,7 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.8.6';
+export const GAME_VERSION = '0.9.0';
+/** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
+export const GAME_PROTOCOL_VERSION = 1;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -64,6 +66,12 @@ export const PLAYER_ATTACK_INTERVAL_MS = 800;
 export const ATTACK_RANGE = 2;
 /** 客户端追到这个距离内就停下来打。比 ATTACK_RANGE 小，给服务端位置的滞后留余量。 */
 export const CLIENT_ATTACK_RANGE = 1.5;
+export const CLIENT_HOLD_RANGE = 1.8;
+export const PISTOL_RANGE = 10;
+export const CLIENT_PISTOL_RANGE = 9.5;
+export const CLIENT_PISTOL_HOLD_RANGE = 9.8;
+export const PISTOL_MAGAZINE_SIZE = 6;
+export const PISTOL_RELOAD_MS = 2000;
 /** 玩家倒地后过这么久在出生点复活。 */
 export const PLAYER_RESPAWN_MS = 5000;
 /** 交战中断线时，从最近一次 PvP 命中算起的留场时间。 */

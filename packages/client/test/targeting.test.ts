@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, emptyMap, Pathfinder } from '@mmo/shared';
+import { attackProfile, ATTACK_RANGE, CLIENT_ATTACK_RANGE, emptyMap, Pathfinder } from '@mmo/shared';
 import { Targeting } from '../src/targeting';
 
 function setup(blockedCells: [number, number][] = []) {
@@ -11,6 +11,24 @@ function setup(blockedCells: [number, number][] = []) {
 }
 
 describe('Targeting', () => {
+  it('手枪在射程余量内停止，略微挪动不追，换回剑立即恢复近战追击', () => {
+    const targeting = setup(), profile = attackProfile({ mainHand: 'pistol_1' });
+    targeting.set(5);
+    const self = { x: 100.5, z: 100.5, moving: true };
+    expect(targeting.update(0, self, { x: 110, z: 100.5 }, profile)).toEqual({ x: self.x, z: self.z });
+    expect(targeting.update(50, { ...self, moving: false }, { x: 110.2, z: 100.5 }, profile)).toBeNull();
+    expect(targeting.update(100, { ...self, moving: false }, { x: 110.2, z: 100.5 })).toEqual({ x: 110.2, z: 100.5 });
+  });
+
+  it('手枪射程内隔墙仍要绕路，大体型目标停止距离包含战斗半径', () => {
+    const targeting = setup([[105, 100]]), profile = attackProfile({ mainHand: 'pistol_1' });
+    targeting.set(5);
+    expect(targeting.update(0, { x: 100.5, z: 100.5, moving: false }, { x: 109, z: 100.5 }, profile))
+      .toEqual({ x: 109, z: 100.5 });
+    const open = setup(); open.set(5);
+    expect(open.update(0, { x: 100.5, z: 100.5, moving: true }, { x: 112.5, z: 100.5, combatRadius: 3 }, profile))
+      .toEqual({ x: 100.5, z: 100.5 });
+  });
   it('没有目标时什么都不做', () => {
     const targeting = setup();
     expect(targeting.update(0, { x: 100.5, z: 100.5, moving: false }, { x: 110.5, z: 100.5 })).toBeNull();

@@ -14,6 +14,9 @@ const MIN_REPEAT_MS = 45;
 
 /** 每种声音播放时的音量，以及每次播放时音高随机浮动的幅度（让连续的几下听起来不完全一样）。 */
 const MIX: Record<SoundId, { gain: number; jitter: number }> = {
+  gunshot: { gain: .5, jitter: .035 },
+  reloadStart: { gain: .32, jitter: .02 },
+  reloadEnd: { gain: .36, jitter: .02 },
   chestUnlock: { gain: .3, jitter: .02 },
   chestOpen: { gain: .4, jitter: .02 },
   forge: { gain: .4, jitter: .03 },

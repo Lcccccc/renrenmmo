@@ -84,6 +84,16 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 - 人形面板、自己和其他玩家共用 `EntityView`。右手使用 `Weapon_R`（握点为原点、武器朝 +Y），盾牌挂左手，其余穿戴部件按绑定姿势挂在同名骨骼。试穿使用面板的装备副本，确认后由服务器广播。
 - 基础身体的 `Shirt`、`UpperSleeves`、`LowerSleeves`、`Hands` 独立显示；无袖胸甲只遮躯干，手套模块覆盖衣袖和双手。覆盖范围在 `equipmentModels.ts` 声明，必须等整件装备的全部子网格与骨骼绑定成功才隐藏对应基础部件，不能按物品槽是否有值直接隐藏。异步换装同时检查体型加载版本与部位请求序号，避免换回同一物品时旧请求再次挂载。
 
+**手枪与换弹**
+
+- `pistol_1` 使用 `attackProfile` 的 10 米服务端射程、9.5 米追击停止和 9.8 米保持距离，近战继续使用原规则。手枪在安全区内不能攻击任何目标。
+- 弹匣 6 发、无限备用弹药、换弹 2 秒。弹量只在 `Player.firearm` 保存，不落库、不进入背包、不从 `hit` 推算。私有可靠 `firearmState` 同步弹量，可靠 `reloadPose` 和 `CharacterInfo.reloadUntil` 恢复旁观者动画。移动、用药、交互、换装、死亡、断线中断，受击不中断；自动换弹必须等最后一枪的冷却结束。
+- 移动排队、后台寻路和结果等待应用期间都不能射击或换弹。`Player.pathJobSeq` 保留当前后台任务的命令序号，主线程应用结果或重新排队后才解除；新命令、断线、重连和死亡使旧任务失效，迟到的结果不能清除新任务的等待状态。
+- 切枪不重置弹量；同一实体重连保留剩余弹量并取消换弹，新实体和死亡从 0 发开始。待确认的装备事务不能开火。`prepareEquipFromBag` 原子归还互斥的盾牌／手枪，容量不足整笔拒绝；试穿和属性比较使用 `equipmentWithItem`。
+- 手枪模型由 `build-firearms.mjs` 读取 Ultimate Gun Pack 原始 OBJ/MTL，枪管沿 +Z，人物独立握点 `Pistol_R`，枪口节点 `Muzzle`；不能更改剑使用的 `Weapon_R` 坐标。六种体型都有 `Pistol_Idle_Loop`、三个 `Pistol_Aim_*`、`Pistol_Shoot` 和 `Pistol_Reload`，不做枪体拆件动画。
+- 游戏协议通过独立 `GAME_PROTOCOL_VERSION` 校验。不要为了协议更新改 `MAP_LAYOUT_VERSION`，它还参与宝箱持久化主键。
+- `pnpm capacity ... --pistols --local-cleanup` 仅给本次新注册的开发账号准备手枪，必须核验 `pistolShots` 和 `reloadsCompleted` 大于 0，结束后清理。
+
 **商人和买卖**
 
 - 商人不是服务器的实体：他不会动，位置由 `shared/src/shop.ts` 的 `merchantPosition(地图大小)` 算出来，没有 id，不进 AOI、`enter`、`leave` 和快照。客户端自己在那个位置画一个人（`EntityView` 的 `kind: 'npc'`）和一块地毯。不要为了“让客户端知道商人在哪”加消息。
@@ -113,6 +123,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 
 - `World.tick` 及它调用的代码必须是同步的，不能访问数据库或 Redis。
 - 位置和血量通过 `CharacterStore.markVitals` 分批落库，退出时通过 `markDirty` 保存完整角色。拾取、交易、用药与换装通过 `queueLoot` 在确认写库后发布背包和装备。后台寻路和视野线程只计算数据，由主线程校验结果的命令序号和视野版本，再应用到世界。
+- 可靠控制消息由 `connection.ts` 有界分批发送，避免千人团战的 socket 写入长期占满微任务队列。每条二进制快照之前仍须同步提交该连接已排队的控制消息，保证先进入视野再引用实体编号。
 - `World` 不依赖 `ws`、`pg`、`redis`，只通过 `Connection` 接口发消息；`CharacterStore` 只依赖 `Queryable` 接口。保持这一点，它们才能脱离外部服务做单测。
 
 **进入世界的流程**

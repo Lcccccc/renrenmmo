@@ -1,4 +1,4 @@
-import { BAG_SIZE, EQUIP_SLOTS, ITEM_IDS, ITEMS, isItemId, sanitizeInventory } from './items';
+import { BAG_SIZE, EQUIP_SLOTS, ITEM_IDS, ITEMS, equipmentWithItem, isItemId, sanitizeInventory } from './items';
 import type { Equipment, EquipSlot, Inventory, ItemId } from './items';
 
 export interface BagStack {
@@ -94,17 +94,31 @@ export function readBag(items: unknown, slots?: unknown): Bag {
   }
   return bag;
 }
-export function equipFromBag(
+/** 先在副本里归还冲突装备，容量不足时原背包和装备都不变。 */
+export function prepareEquipFromBag(
   bag: Bag,
   gear: Equipment,
   item: ItemId,
   index = bag.slots.findIndex((s) => s?.item === item),
-): boolean {
+): { bag: Bag; equipment: Equipment } | null {
   const slot = ITEMS[item].slot;
-  if (!slot || bag.slots[index]?.item !== item || gear[slot] === item) return false;
+  if (!slot || bag.slots[index]?.item !== item || gear[slot] === item) return null;
+  const next: Bag = { gold: bag.gold, slots: cloneSlots(bag.slots) };
+  const equipment = equipmentWithItem(gear, item);
   const old = gear[slot];
-  bag.slots[index] = old ? { item: old, count: 1 } : null;
-  gear[slot] = item;
+  next.slots[index] = old ? { item: old, count: 1 } : null;
+  for (const other of EQUIP_SLOTS) {
+    if (other !== slot && gear[other] && !equipment[other] && putInBag(next, gear[other]!, 1) !== 1) return null;
+  }
+  return { bag: next, equipment };
+}
+export function equipFromBag(bag: Bag, gear: Equipment, item: ItemId,
+  index = bag.slots.findIndex(s => s?.item === item)): boolean {
+  const result = prepareEquipFromBag(bag, gear, item, index);
+  if (!result) return false;
+  bag.slots = result.bag.slots;
+  for (const slot of EQUIP_SLOTS) delete gear[slot];
+  Object.assign(gear, result.equipment);
   return true;
 }
 export function unequipToBag(bag: Bag, gear: Equipment, slot: EquipSlot, expected = gear[slot]): boolean {

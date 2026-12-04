@@ -5,7 +5,8 @@ import type { SyncBatch, SyncInput } from './snapshots';
 
 export interface PathJob { id: number; seq: number; from: Point; to: Point }
 export interface PathResult extends PathJob { path: Point[] | null }
-export const PATH_BATCH = 16;
+// 远程角色会同时在障碍物两侧追停；保留有界批次，但避免突发绕墙请求排队数百毫秒。
+export const PATH_BATCH = 32;
 type Status = 'idle' | 'busy' | 'offline';
 export interface WorldCompute {
   readonly pathCapacity: number;

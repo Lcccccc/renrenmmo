@@ -12,8 +12,7 @@
 import { parseArgs } from 'node:util';
 import { WebSocket } from 'ws';
 import {
-  API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS,
-  CLIENT_ATTACK_RANGE,
+  API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS, GAME_PROTOCOL_VERSION, attackProfile, villageAt, villagePositions,
   CLIENT_MOVE_DISTANCE,
   CLIENT_SHOP_RANGE,
   CLOSE_MAP_MISMATCH,
@@ -62,6 +61,7 @@ const { values } = parseArgs({
     'chat-stride': { type: 'string', default: '1' },
     peaceful: { type: 'boolean', default: false },
     chat: { type: 'boolean', default: false },
+    pistols: { type: 'boolean', default: false },
   },
   allowPositionals: true,
 });
@@ -77,6 +77,11 @@ if (PASSWORD === 'local-bots-only' && !['localhost', '127.0.0.1', '[::1]'].inclu
   throw new Error('默认测试密码只用于本机。');
 }
 const FIGHT = !values.peaceful;
+if (values.pistols && !process.send) throw new Error('手枪测试装备用 capacity --pistols --local-cleanup 创建。');
+const fixtureWaiters = new Map<string, () => void>();
+process.on('message', (message: { fixtureReady?: string }) => {
+  if (message?.fixtureReady) fixtureWaiters.get(message.fixtureReady)?.();
+});
 const REPORT_EVERY_MS = 5000;
 /** 这么近的怪物才会去打。 */
 const ENGAGE_RADIUS = 18;
@@ -125,7 +130,16 @@ async function postAuth(action: 'register' | 'login', body: AuthRequest): Promis
 async function obtainToken(index: number): Promise<string> {
   const body: AuthRequest = { username: `${values.prefix}${index}`, password: PASSWORD };
   let res = await postAuth('register', body);
-  if (res.status === 200) process.send?.({ registered: body.username });
+  if (res.status === 200) {
+    const prepared = values.pistols ? new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('开发测试装备准备超时')), 30_000);
+      fixtureWaiters.set(body.username, () => {
+        clearTimeout(timeout); fixtureWaiters.delete(body.username); resolve();
+      });
+    }) : Promise.resolve();
+    process.send?.({ registered: body.username, pistol: Math.floor(index / 2) % 2 === 0 });
+    await prepared;
+  }
   if (res.status === 409) res = await postAuth('login', body);
   if (typeof res.data.token !== 'string') {
     throw new Error(`${body.username} 登录失败（${res.status}）：${res.data.message ?? '没有返回令牌'}`);
@@ -197,6 +211,9 @@ class Bot {
   /** 快照里出现、但没有先收到 enter 的实体数。应该一直是 0。 */
   unknownInSnap = 0;
   hitsDealt = 0;
+  pistolShots = 0;
+  reloadsCompleted = 0;
+  private reloading = false;
   hitsTaken = 0;
   kills = 0;
   deaths = 0;
@@ -240,7 +257,7 @@ class Bot {
     this.random = mulberry32(Number(values.seed) ^ Math.imul(index, 2654435761));
     this.faction = SCENARIO === 'village' || index % 2 ? 'stonewatch' : 'tidebound';
     this.ws = new WebSocket(URL_WS);
-    this.ws.on('open', () => this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION,
+    this.ws.on('open', () => this.send({ t: 'join', token, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION,
       ...(values.chat ? { chatVersion: CHAT_VERSION } : {}) }));
     this.ws.on('message', (data, binary) => {
       if (binary) {
@@ -286,7 +303,7 @@ class Bot {
         this.send({ t: 'chooseCharacter', faction: this.faction, appearance: defaultAppearance(this.index % 3 ? 'male' : 'female') });
         break;
       case 'welcome':
-        if (msg.mapVersion !== MAP_LAYOUT_VERSION) {
+        if (msg.mapVersion !== MAP_LAYOUT_VERSION || msg.protocolVersion !== GAME_PROTOCOL_VERSION) {
           this.ws.close(CLOSE_MAP_MISMATCH, '地图版本不一致');
           return;
         }
@@ -350,10 +367,17 @@ class Bot {
         }
         break;
       case 'hit':
+        if (msg.from === this.selfId && msg.shot) this.pistolShots++;
         if (msg.from === this.selfId) this.hitsDealt++;
         if (msg.from === this.selfId && this.visible.get(msg.to)?.kind === 'player') this.pvpHits++;
         if (msg.to === this.selfId) this.hitsTaken++;
         this.lastAttacker.set(msg.to, msg.from);
+        break;
+      case 'firearmState':
+        this.reloading = msg.reloadUntil !== null;
+        break;
+      case 'reloadPose':
+        if (msg.id === this.selfId && msg.completed) this.reloadsCompleted++;
         break;
       case 'inv':
         this.slots = msg.slots;
@@ -589,7 +613,16 @@ class Bot {
     }
 
     if (now < this.nextChaseAt) return true;
-    if (Math.hypot(target.x - this.x, target.z - this.z) <= CLIENT_ATTACK_RANGE) {
+    const pistol = this.weapon === 'pistol_1';
+    if (pistol && villageAt(villagePositions(map.size), this.x, this.z)) {
+      this.targetId = 0;
+      this.send({ t: 'target', id: 0 });
+      return false;
+    }
+    if (pistol && this.reloading && !this.moving) return true;
+    const profile = attackProfile(this.weapon ? { mainHand: this.weapon } : {});
+    if (finder?.lineOfSight(this.x, this.z, target.x, target.z) &&
+      Math.hypot(target.x - this.x, target.z - this.z) <= (this.moving ? profile.stopRange : profile.holdRange)) {
       // 够近了：还在走就停下，服务端只在站定时结算攻击。
       this.chaseTo = null;
       if (this.moving) {
@@ -675,8 +708,9 @@ let lastSnaps = 0;
 let lastBytes = 0;
 const totals = () => bots.reduce((sum, b) => ({
   hits: sum.hits + b.hitsDealt, pvpHits: sum.pvpHits + b.pvpHits, pickups: sum.pickups + b.pickups,
+  pistolShots: sum.pistolShots + b.pistolShots, reloadsCompleted: sum.reloadsCompleted + b.reloadsCompleted,
   snapshots: sum.snapshots + b.snaps, chat: sum.chat + b.chatReceived,
-}), { hits: 0, pvpHits: 0, pickups: 0, snapshots: 0, chat: 0 });
+}), { hits: 0, pvpHits: 0, pickups: 0, snapshots: 0, chat: 0, pistolShots: 0, reloadsCompleted: 0 });
 let initial = totals();
 
 console.log(`[bots] 连接 ${COUNT} 个机器人到 ${URL_WS}` + (DURATION_S > 0 ? `，运行 ${DURATION_S} 秒` : ''));
@@ -785,6 +819,7 @@ async function finish(failed = false): Promise<void> {
     online: bots.filter(b => b.ready && !b.closed).length, seconds: steadyAt ? Math.round((Date.now() - steadyAt) / 1000) : 0,
     unknown: bots.reduce((n, b) => n + b.unknownInSnap, 0), brokenFrames: bots.reduce((n, b) => n + b.brokenFrames, 0),
     hits: final.hits - initial.hits, pvpHits: final.pvpHits - initial.pvpHits,
+    pistolShots: final.pistolShots - initial.pistolShots, reloadsCompleted: final.reloadsCompleted - initial.reloadsCompleted,
     pickups: final.pickups - initial.pickups, snapshots: final.snapshots - initial.snapshots, chat: final.chat - initial.chat,
     maxOtherPlayers: Math.max(0, ...bots.map(b => b.maxOtherPlayers)),
     atRally: rally ? bots.filter(b => Math.hypot(b.x - rally!.x, b.z - rally!.z) <= 16).length : 0,

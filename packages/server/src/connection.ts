@@ -7,6 +7,28 @@ const SNAPSHOT_DROP_BYTES = 1 << 20;
 const DISCONNECT_BYTES = 8 << 20;
 // 同一条广播发给很多玩家时只序列化一次。
 const encoded = new WeakMap<ServerMsg, { text: string; size: number }>();
+const pendingFlushes = new Set<() => void>();
+let flushScheduled = false;
+
+/** 千人团战不能用一整轮微任务连续写 socket，否则计时器无法推进模拟。 */
+function scheduleFlush(flush: () => void): void {
+  pendingFlushes.add(flush);
+  if (flushScheduled) return;
+  flushScheduled = true;
+  setImmediate(flushControls);
+}
+
+function flushControls(): void {
+  const deadline = performance.now() + 4;
+  let count = 0;
+  for (const flush of pendingFlushes) {
+    pendingFlushes.delete(flush);
+    flush();
+    if (++count >= 128 || performance.now() >= deadline) break;
+  }
+  if (pendingFlushes.size) setImmediate(flushControls);
+  else flushScheduled = false;
+}
 
 export interface WireStats { bytes: number; skippedSnapshots: number; slowDisconnects: number }
 
@@ -17,9 +39,10 @@ export function createConnection(
   batchControls = false,
 ): Connection {
   const pending: string[] = [];
-  let queued = 0, scheduled = false;
+  let queued = 0;
   function flush(): void {
-    scheduled = false;
+    // 快照会主动提前提交该连接的控制消息，删除已排队回调，避免重复占用发送额度。
+    pendingFlushes.delete(flush);
     if (!pending.length) return;
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(pending.length === 1 ? pending[0] : '[' + pending.join(',') + ']');
@@ -65,7 +88,7 @@ export function createConnection(
         pending.push(data.text);
         queued += data.size;
         if (queued >= 64 * 1024) flush();
-        else if (!scheduled) { scheduled = true; queueMicrotask(flush); }
+        else scheduleFlush(flush);
       } else {
         ws.send(data.text);
         if (stats) stats.bytes += data.size;

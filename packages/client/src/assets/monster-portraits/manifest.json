@@ -6,7 +6,7 @@
   "sourceFiles": [
     {
       "file": "tools/models/package.json",
-      "sha256": "3bcb7a83c88d1e8907527e6dbff368b4842f20f2723bf4f2514768ecd332b5e2"
+      "sha256": "6b2be26af9ad0d3e28b356c79d4c69a64cc1ff1a0bf248973bd048cb188fa4e9"
     },
     {
       "file": "tools/models/build-portraits.mjs",

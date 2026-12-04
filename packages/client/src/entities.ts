@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
-  MONSTERS, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES,
+  MONSTERS, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES, PISTOL_RELOAD_MS,
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
@@ -306,6 +306,12 @@ export class EntityView {
   /** 挥剑只有一个动作，这里放的是它的两份，轮流播放，这样连续挥剑时前一下能渐变到后一下。 */
   private swings: THREE.AnimationAction[] = [];
   private guard: THREE.AnimationAction | null = null;
+  private pistolIdle: THREE.AnimationAction | null = null;
+  private pistolShots: THREE.AnimationAction[] = [];
+  private pistolAims: (THREE.AnimationAction | null)[] = [];
+  private pistolAim = 1;
+  private pistolReload: THREE.AnimationAction | null = null;
+  private reloadDeadline: number | null = null;
   /** 还要保持戒备姿势多久。只在拿着武器时有意义。 */
   private guardLeft = 0;
   private punchCount = 0;
@@ -313,6 +319,7 @@ export class EntityView {
   private punch: THREE.AnimationAction | null = null;
   /** 右手上挂武器的节点。没有模型、用胶囊体代替时没有。 */
   private weaponSocket: THREE.Object3D | null = null;
+  private pistolSocket: THREE.Object3D | null = null;
   private hairAnchor: THREE.Object3D | null = null;
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
@@ -581,6 +588,7 @@ export class EntityView {
       this.root.add(model);
       this.model = model;
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
+      this.pistolSocket = model.getObjectByName('Pistol_R') ?? null;
       this.bindPose = source.scene;
       this.tintClothing();
       for (const slot of EQUIP_SLOTS) if (this.equipment[slot]) this.attachItem(slot);
@@ -615,10 +623,25 @@ export class EntityView {
         for (const action of this.swings) action.setEffectiveTimeScale(SWING_RATE);
       }
       this.guard = clip(CLIP_GUARD);
+      this.pistolIdle = clip('Pistol_Idle_Loop');
+      this.pistolAims = ['Down', 'Neutral', 'Up'].map(direction => clip(`Pistol_Aim_${direction}`));
+      for (const aim of this.pistolAims) {
+        if (!aim) continue;
+        aim.setLoop(THREE.LoopOnce, 1);
+        aim.clampWhenFinished = true;
+      }
+      const shot = THREE.AnimationClip.findByName(source.animations, 'Pistol_Shoot');
+      if (shot) this.pistolShots = [mixer.clipAction(shot), mixer.clipAction(shot.clone())];
+      this.pistolReload = clip('Pistol_Reload');
+      if (this.pistolReload) {
+        this.pistolReload.setLoop(THREE.LoopOnce, 1);
+        this.pistolReload.clampWhenFinished = true;
+        this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (PISTOL_RELOAD_MS / 1000));
+      }
       const deaths = CLIP_DEATHS.map(clip).filter((action) => action !== null);
       this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
       for (const once of [
-        ...this.punches, ...this.swings, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
+        ...this.punches, ...this.swings, ...this.pistolShots, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
       ]) once?.setLoop(THREE.LoopOnce, 1);
       if (this.death) this.death.clampWhenFinished = true;
       mixer.addEventListener('finished', (ev) => {
@@ -726,6 +749,7 @@ export class EntityView {
   setDead(dead: boolean, instant = false): void {
     if (dead === this.dead) return;
     this.dead = dead;
+    if (dead) this.reloadDeadline = null;
     this.resting = this.sittingDown = false;
     this.punching = false;
     this.transient = null;
@@ -749,6 +773,7 @@ export class EntityView {
       this.trail?.clear();
       this.punching = false;
       this.guardLeft = 0;
+      this.reloadDeadline = null;
       this.refreshAction();
     }
   }
@@ -781,12 +806,13 @@ export class EntityView {
     const bodyScale = bodyScales[`${this.appearance.model}-${this.appearance.body}`] ?? 1;
     if (slot === 'mainHand') {
       this.weaponObject?.removeFromParent();
-      this.weaponObject = item && this.weaponSocket ? createHeldWeapon(item, this.itemAssets) : null;
+      const socket = this.weaponKind === 'pistol' ? this.pistolSocket : this.weaponSocket;
+      this.weaponObject = item && socket ? createHeldWeapon(item, this.itemAssets) : null;
       if (item && this.weaponObject) {
         this.weaponObject.name = 'item_' + item;
         this.weaponObject.scale.multiplyScalar(Math.max(0.88, bodyScale));
         this.reflections?.lightItem(this.weaponObject);
-        this.weaponSocket?.add(this.weaponObject);
+        socket?.add(this.weaponObject);
       }
     }
     if (!item || !this.model || !this.bindPose) return;
@@ -960,6 +986,47 @@ export class EntityView {
     return armed;
   }
 
+  /** 换弹只由可靠状态驱动；模型晚到、重新进入视野时从当前进度继续。 */
+  setReload(until: number | null, serverNow: number): void {
+    this.reloadDeadline = until === null ? null : performance.now() + until - serverNow;
+    if (until !== null) {
+      this.punching = false;
+      this.transient = null;
+      this.talkLeft = 0;
+    }
+    this.refreshAction();
+  }
+
+  shoot(x: number, z: number, height: number, interval: number): void {
+    if (this.dead || this.weaponKind !== 'pistol') return;
+    this.turnTo(x, z);
+    const distance = Math.max(1, Math.hypot(x - this.root.position.x, z - this.root.position.z));
+    const slope = (height - this.height * .7) / distance;
+    this.pistolAim = slope < -.12 ? 0 : slope > .2 ? 2 : 1;
+    this.guardLeft = GUARD_SECONDS;
+    this.reloadDeadline = null;
+    this.transient = null;
+    this.talkLeft = 0;
+    if (this.moving || !this.pistolShots.length) return;
+    this.punching = true;
+    this.punch = this.pistolShots[this.punchCount++ % this.pistolShots.length];
+    this.punch.setEffectiveTimeScale(Math.max(1, this.punch.getClip().duration / (interval / 1000 * .9)));
+    if (this.current === this.punch) this.punch.reset().play();
+    else this.refreshAction();
+    // 命中是即时结算；枪口第一帧就对准射击方向，避免刚选中身后目标时弹道横穿身体。
+    this.yaw = this.targetYaw;
+    this.root.rotation.y = this.yaw;
+    this.mixer?.update(.035);
+  }
+
+  muzzlePosition(out: THREE.Vector3): boolean {
+    const muzzle = this.weaponObject?.getObjectByName('Muzzle');
+    if (!muzzle || this.compact || this.weaponKind !== 'pistol') return false;
+    this.root.updateMatrixWorld(true);
+    muzzle.getWorldPosition(out);
+    return true;
+  }
+
   /** 被打中时闪一下。 */
   flash(): void {
     this.flashLeft = FLASH_SECONDS;
@@ -968,7 +1035,7 @@ export class EntityView {
 
   reactToHit(): void {
     this.setResting(false, true);
-    if (this.dead || this.moving || this.punching || this.hitActions.length === 0) return;
+    if (this.dead || this.moving || this.punching || this.reloadDeadline !== null || this.hitActions.length === 0) return;
     this.playTransient(this.hitActions[this.idleCount++ % this.hitActions.length]);
   }
 
@@ -1047,7 +1114,7 @@ export class EntityView {
       if (this.talkLeft === 0) this.refreshAction();
     }
     const canVaryIdle = !this.resting && !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
-      this.guardLeft <= 0;
+      this.guardLeft <= 0 && this.weaponKind !== 'pistol' && this.reloadDeadline === null;
     if (canVaryIdle) {
       this.idleElapsed += dt;
       const wait = 9 + Math.abs(this.animationSeed % 7);
@@ -1108,6 +1175,9 @@ export class EntityView {
     }
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
+    this.pistolIdle = this.pistolReload = null;
+    this.pistolShots = [];
+    this.pistolAims = [];
     this.restEnter = this.restLoop = this.restExit = this.interactAction = null;
     this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
     this.idleVariants = [];
@@ -1116,7 +1186,7 @@ export class EntityView {
     this.swings = [];
     this.punching = false;
     this.talkLeft = this.idleElapsed = 0;
-    this.weaponSocket = this.weaponObject = null;
+    this.weaponSocket = this.weaponObject = this.pistolSocket = null;
     this.hairAnchor = null;
     for (const { material } of this.ownedMaterials) material.dispose();
     this.ownedMaterials.length = 0;
@@ -1126,8 +1196,11 @@ export class EntityView {
   /** 按当前状态选出应该播放的动作，和正在播放的不同时渐变过去。 */
   private refreshAction(): void {
     // 拿着武器刚打完的一小段时间里，站着时用戒备姿势代替普通的站立。
-    const standing = this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
-    const next = this.dead ? this.death : this.punching ? this.punch : this.transient ? this.transient :
+    const pistol = this.weaponKind === 'pistol';
+    const standing = pistol ? (this.guardLeft > 0 ? this.pistolAims[this.pistolAim] : null) ?? this.pistolIdle ?? this.idle
+      : this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
+    const reloading = pistol && !this.moving && this.reloadDeadline !== null && this.pistolReload;
+    const next = this.dead ? this.death : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
@@ -1139,6 +1212,11 @@ export class EntityView {
       this.mixer?.update(0);
     }
     this.current = next;
+    if (reloading && next) {
+      const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / PISTOL_RELOAD_MS));
+      next.time = progress * next.getClip().duration;
+      this.mixer?.update(0);
+    }
   }
 
   private playTransient(action: THREE.AnimationAction): void {

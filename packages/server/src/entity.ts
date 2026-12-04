@@ -1,6 +1,6 @@
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
-  MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg,
+  MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
 } from '@mmo/shared';
 import type { MonsterHabitat } from './monsterSpawns';
 
@@ -29,6 +29,9 @@ interface EntityBase extends Mover {
 }
 
 export interface Player extends EntityBase {
+  firearm: FirearmState;
+  /** 用药等全身动作结束后才能自动装填，避免抢占动作。 */
+  firearmBlockedUntil: number;
   restAt?: Point;
   readonly kind: 'player';
   conn: Connection;
@@ -65,6 +68,8 @@ export interface Player extends EntityBase {
   targetSeq?: number;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */
   pendingTarget: Point | null;
+  /** 当前移动命令尚未应用的后台寻路任务；收到结果后仍须等 tick 处理。 */
+  pathJobSeq: number | null;
   queued: boolean;
   lastPathAt: number;
   /** 最近一次打人或挨打的时间，用来判断是否脱离战斗。 */

@@ -29,7 +29,7 @@ function outfitStyle(id: ItemId): OutfitStyle {
 
 export function itemModelRef(id: ItemId): ItemModelRef {
   const def = ITEMS[id];
-  // 青铜剑来自 Fantasy Props；其余武器和盾牌来自 Medieval Weapons，各等级保留独立造型。
+  // 青铜剑来自 Fantasy Props，手枪来自 Ultimate Gun Pack，其余武器与盾来自 Medieval Weapons。
   if (def.weapon || def.slot === 'offHand') return { file: `item_${id}.glb` };
   if (def.material && def.slot) {
     return { file: `outfits/male_${outfitStyle(id)}.glb`, part: `Outfit_${def.slot}` };

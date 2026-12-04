@@ -2,6 +2,8 @@ import {
   BAG_SIZE,
   bagRoom,
   combatStats,
+  equipmentWithItem,
+  prepareEquipFromBag,
   EQUIP_SLOTS,
   FACTION_NAMES,
   ITEMS,
@@ -260,7 +262,7 @@ export class BagPanel {
   private render(): void {
     const selected = this.choice?.item;
     const def = selected && ITEMS[selected];
-    const preview = def?.slot ? { ...this.gear, [def.slot]: selected } : this.gear;
+    const preview = selected && def?.slot ? equipmentWithItem(this.gear, selected) : this.gear;
     this.preview.setEquipment(preview);
     this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
     this.capacity.textContent = `${this.bag.slots.filter(Boolean).length} / ${BAG_SIZE} 格`;
@@ -633,7 +635,9 @@ export class BagPanel {
           else this.onUse?.(id, choice.index);
         },
       );
-      action.disabled = !this.alive || (def.slot ? !trying : !this.canHeal);
+      const canEquip = !!prepareEquipFromBag(this.bag, this.gear, id, choice.index);
+      action.disabled = !this.alive || (def.slot ? !trying || !canEquip : !this.canHeal);
+      if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';
       actions.append(
         action,
         button('armory-action', '取消', () => {

@@ -4,6 +4,7 @@ export * from './appearance';
 export * from './constants';
 export * from './expedition';
 export * from './items';
+export * from './firearms';
 export * from './map';
 export * from './monsters';
 export * from './movement';

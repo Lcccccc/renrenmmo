@@ -47,6 +47,14 @@ const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material);
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
+  if (item === 'pistol_1') {
+    const art = document.createElement('img');
+    art.className = 'quaternius-pistol-art';
+    art.src = `${import.meta.env.BASE_URL}ui/pistol_1.webp`;
+    art.alt = '';
+    icon.append(art);
+    return icon;
+  }
   const weapon = QUATERNIUS_WEAPON_ITEMS.indexOf(item);
   if (weapon >= 0) {
     const art = document.createElement('span');
@@ -81,6 +89,9 @@ export function itemNote(item: ItemId): string {
   const def = ITEMS[item];
   return [
     def.weapon && `攻击力 +${def.weapon.damage}`,
+    def.weapon?.range && `射程 ${def.weapon.range} 米`,
+    def.weapon?.magazineSize && `弹匣 ${def.weapon.magazineSize} 发`,
+    def.weapon?.reloadMs && `换弹 ${def.weapon.reloadMs / 1000} 秒`,
     def.heal && `${item === 'bandage' ? '脱战站定后' : ''}恢复 ${def.heal} 点生命`,
     def.armor && `护甲 +${def.armor}`,
     def.regen && `脱战回复 +${def.regen}/秒`,

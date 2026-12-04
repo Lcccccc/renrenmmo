@@ -22,6 +22,7 @@ export const SOUND_IDS = [
   'step',
   'click',
   'chestUnlock', 'chestOpen', 'forge', 'campfire',
+  'gunshot', 'reloadStart', 'reloadEnd',
 ] as const;
 
 export type SoundId = (typeof SOUND_IDS)[number];
@@ -109,6 +110,20 @@ function arpeggio(type: Tone['type'], notes: number[], gap: number, shape: Omit<
 }
 
 const RECIPES: Record<SoundId, Layer[]> = {
+  gunshot: [
+    { type: 'noise', pass: 'high', from: 1800, duration: .047, decay: .009, gain: 1 },
+    { type: 'sine', from: 180, to: 45, duration: .187, decay: .035, gain: .8 },
+    { type: 'noise', pass: 'low', from: 850, to: 160, duration: .287, decay: .065, gain: .4 },
+  ],
+  // 起始和完成分开触发；移动打断后不会再响一声虚假的装填完成。
+  reloadStart: [
+    { type: 'noise', pass: 'band', from: 2200, to: 600, duration: .173, decay: .035, gain: .6 },
+    { type: 'triangle', from: 750, to: 380, at: .055, duration: .073, decay: .015, gain: .3 },
+  ],
+  reloadEnd: [
+    { type: 'noise', pass: 'high', from: 3200, duration: .039, decay: .007, gain: .6 },
+    { type: 'triangle', from: 1300, to: 580, at: .04, duration: .183, decay: .028, gain: .4 },
+  ],
   chestUnlock: [
     { type: 'noise', pass: 'high', from: 2800, duration: .11, decay: .025, gain: .4 },
     { type: 'triangle', from: 1100, to: 650, at: .09, duration: .17, decay: .04, gain: .7 },

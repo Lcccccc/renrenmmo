@@ -5,7 +5,8 @@ export const FORGE_FILTERS = { all: '全部', blade: '剑', axe: '斧', hammer: 
 export type ForgeFilter = keyof typeof FORGE_FILTERS;
 
 export function recipeCategory(recipe: ForgeRecipe): ForgeFilter {
-  return ITEMS[recipe.output].weapon?.kind ?? 'shield';
+  const kind = ITEMS[recipe.output].weapon?.kind;
+  return kind === 'pistol' ? 'all' : kind ?? 'shield';
 }
 
 /** 库存计数只用于提示；能否提交仍复用服务器使用的整笔配方校验。 */

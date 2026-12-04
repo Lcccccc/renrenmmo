@@ -12,6 +12,7 @@ import {
   generateMap,
   isWalkable,
   MAP_LAYOUT_VERSION,
+  GAME_PROTOCOL_VERSION,
   MONSTER_COUNT,
   monsterPopulation,
   TICK_MS,
@@ -389,11 +390,18 @@ async function main(): Promise<void> {
             ws.close(CLOSE_MAP_MISMATCH, '游戏版本不一致，请刷新页面');
             break;
           }
+          if (!('protocolVersion' in msg) || msg.protocolVersion !== GAME_PROTOCOL_VERSION) {
+            ws.close(CLOSE_MAP_MISMATCH, '游戏版本不一致，请刷新页面');
+            break;
+          }
           if (msg.chatVersion === CHAT_VERSION) client.conn = createConnection(ws, CHAT_VERSION, wire, true);
           void enter(client, msg.token);
           break;
         case 'chooseCharacter':
           void chooseCharacter(client, msg);
+          break;
+        case 'reload':
+          if (client.player) world.reload(client.player.playerId, now);
           break;
         case 'changeAppearance':
           if (client.player) world.changeAppearance(client.player.playerId, msg.appearance, now);

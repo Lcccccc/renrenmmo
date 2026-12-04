@@ -1,4 +1,6 @@
-import { PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
+import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
+  PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
+  PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
 
 export const BAG_SIZE = 40;
 export const EQUIP_SLOTS = ['head', 'chest', 'hands', 'mainHand', 'offHand', 'legs', 'feet'] as const;
@@ -15,7 +17,8 @@ export const SLOT_NAMES: Record<EquipSlot, string> = {
 export const ARMOR_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const;
 export type ArmorSlot = (typeof ARMOR_SLOTS)[number];
 export type ArmorMaterial = 'cloth' | 'leather' | 'plate';
-export type WeaponKind = 'blade' | 'axe' | 'hammer';
+export type MeleeWeaponKind = 'blade' | 'axe' | 'hammer';
+export type WeaponKind = MeleeWeaponKind | 'pistol';
 export type Quality = 'common' | 'fine' | 'rare';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有' } as const;
 export type ItemId =
@@ -50,7 +53,8 @@ export type ItemId =
   | 'mug'
   | 'cutlery'
   | 'adventurer_bag'
-  | `${WeaponKind}_${1 | 2 | 3 | 4 | 5}`
+  | `${MeleeWeaponKind}_${1 | 2 | 3 | 4 | 5}`
+  | 'pistol_1'
   | `shield_${1 | 2 | 3}`
   | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`;
 
@@ -64,7 +68,8 @@ export interface ItemDef {
   readonly usable: boolean;
   readonly slot?: EquipSlot;
   readonly material?: ArmorMaterial;
-  readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number };
+  readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number;
+    readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number };
   readonly armor?: number;
   readonly regen?: number;
   readonly heal?: number;
@@ -101,6 +106,13 @@ function defineItems(): Record<ItemId, ItemDef> {
     weapon: { kind: 'blade', damage: 8, interval: PLAYER_ATTACK_INTERVAL_MS },
     buyPrice: 100,
     sellPrice: 25,
+  });
+  add('pistol_1', '工坊手枪', {
+    slot: 'mainHand',
+    weapon: { kind: 'pistol', damage: 8, interval: 800, range: PISTOL_RANGE,
+      magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: PISTOL_RELOAD_MS },
+    buyPrice: 120, sellPrice: 30,
+    description: '双手持握的工坊火器。无限备弹，弹匣打空后站定换弹；不能同时装备盾牌。',
   });
   const weapons = {
     blade: ['巡路短剑', '细钢佩剑', '碧纹长剑', '赤焰军刀', '霜星之刃'],
@@ -197,7 +209,7 @@ function defineItems(): Record<ItemId, ItemDef> {
 export const ITEMS: Readonly<Record<ItemId, ItemDef>> = defineItems();
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
 export const FIELD_LOOT = ITEM_IDS.filter(
-  (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' && ITEMS[id].quality === 'common',
+  (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' && id !== 'pistol_1' && ITEMS[id].quality === 'common',
 );
 export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' && ITEMS[id].quality !== 'common');
 export function isItemId(value: unknown): value is ItemId {
@@ -208,6 +220,27 @@ export function isEquipSlot(value: unknown): value is EquipSlot {
 }
 export type Inventory = Partial<Record<ItemId, number>>;
 export type Equipment = Partial<Record<EquipSlot, ItemId>>;
+/** 试穿和正式换装共用副手互斥规则；背包容量由 prepareEquipFromBag 校验。 */
+export function equipmentWithItem(gear: Equipment, item: ItemId): Equipment {
+  const result = { ...gear };
+  const slot = ITEMS[item].slot;
+  if (!slot) return result;
+  if (ITEMS[item].weapon?.kind === 'pistol') delete result.offHand;
+  if (slot === 'offHand' && result.mainHand && ITEMS[result.mainHand].weapon?.kind === 'pistol') delete result.mainHand;
+  result[slot] = item;
+  return result;
+}
+
+export function isPistol(gear: Equipment): boolean {
+  return !!gear.mainHand && ITEMS[gear.mainHand].weapon?.kind === 'pistol';
+}
+
+/** 客户端必须提前停步；距离回差避免目标轻微移动时不断追停。 */
+export function attackProfile(gear: Equipment) {
+  return isPistol(gear)
+    ? { range: PISTOL_RANGE, stopRange: CLIENT_PISTOL_RANGE, holdRange: CLIENT_PISTOL_HOLD_RANGE }
+    : { range: ATTACK_RANGE, stopRange: CLIENT_ATTACK_RANGE, holdRange: CLIENT_HOLD_RANGE };
+}
 export function sanitizeInventory(value: unknown): Inventory {
   const out: Inventory = {};
   if (!value || typeof value !== 'object') return out;

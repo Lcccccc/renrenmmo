@@ -59,6 +59,7 @@ export class WorldInteractions {
   abort(playerId: number): void {
     this.actions.delete(playerId);
   }
+  busy(playerId: number): boolean { return this.actions.has(playerId); }
   refresh(states: readonly ChestState[], now: number): void {
     this.restore(states, now);
     for (const s of states) {

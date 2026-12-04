@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { buildItemTooltip, equipmentSlotTooltipRequest } from '../src/itemTooltip';
 
 describe('物品属性提示数据', () => {
+  it('手枪显示弹匣和射程，试穿比较会计入卸盾造成的护甲损失', () => {
+    const tooltip = buildItemTooltip({ item: 'pistol_1' }, { mainHand: 'sword', offHand: 'shield_1' });
+    expect(tooltip.stats).toContainEqual({ label: '射程', value: '10 米' });
+    expect(tooltip.stats).toContainEqual({ label: '弹匣', value: '6 发 · 无限备用弹药' });
+    expect(tooltip.comparisons).toContainEqual(expect.objectContaining({ label: '减伤', tone: 'bad' }));
+    expect(equipmentSlotTooltipRequest('offHand', { offHand: 'shield_1' }, 'pistol_1')).toBeNull();
+    expect(equipmentSlotTooltipRequest('mainHand', { mainHand: 'pistol_1' }, 'shield_1')).toBeNull();
+  });
   it('补给展示数量、堆叠、治疗和买卖价格', () => {
     expect(buildItemTooltip({ item: 'potion', count: 3 })).toMatchObject({
       name: '治疗药水',

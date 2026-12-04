@@ -1,5 +1,6 @@
 import {
   combatStats,
+  equipmentWithItem,
   ITEMS,
   levelDamage,
   QUALITY_NAMES,
@@ -56,7 +57,7 @@ export function equipmentSlotTooltipRequest(
   equipment: Equipment,
   candidate?: ItemId,
 ): ItemTooltipRequest | null {
-  const preview = candidate && ITEMS[candidate].slot === slot ? candidate : equipment[slot];
+  const preview = (candidate ? equipmentWithItem(equipment, candidate) : equipment)[slot];
   return preview ? { item: preview, equipped: equipment[slot] === preview } : null;
 }
 
@@ -103,6 +104,9 @@ export function buildItemTooltip(
   if (def.weapon) {
     stats.push({ label: '攻击力', value: `+${def.weapon.damage}` });
     stats.push({ label: '攻击间隔', value: `${number(def.weapon.interval / 1000)} 秒` });
+    if (def.weapon.range) stats.push({ label: '射程', value: `${def.weapon.range} 米` });
+    if (def.weapon.magazineSize) stats.push({ label: '弹匣', value: `${def.weapon.magazineSize} 发 · 无限备用弹药` });
+    if (def.weapon.reloadMs) stats.push({ label: '换弹时间', value: `${def.weapon.reloadMs / 1000} 秒` });
   }
   if (def.armor) stats.push({ label: '护甲', value: `+${def.armor}` });
   if (def.regen) stats.push({ label: '脱战回复', value: `+${number(def.regen)}/秒` });
@@ -121,7 +125,7 @@ export function buildItemTooltip(
     else if (same) status = '已装备同款';
     else {
       const before = combatStats(equipment);
-      const after = combatStats({ ...equipment, [def.slot]: item });
+      const after = combatStats(equipmentWithItem(equipment, item));
       const values = [
         {
           label: '攻击力', before: levelDamage(before.damage, level), after: levelDamage(after.damage, level),

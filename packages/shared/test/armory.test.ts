@@ -28,8 +28,8 @@ import {
 import type { Equipment, ItemId } from '../src';
 
 describe('装备目录和战斗属性', () => {
-  it('79 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
-    expect(ITEM_IDS).toHaveLength(79);
+  it('80 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
+    expect(ITEM_IDS).toHaveLength(80);
     expect(new Set(['gold', 'battle_sigil', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT])).toEqual(new Set(ITEM_IDS));
     expect(new Set(ITEM_IDS.flatMap((id) => ITEMS[id].slot ?? []))).toEqual(new Set(EQUIP_SLOTS));
     for (const material of ['cloth', 'leather', 'plate'] as const)

@@ -1,0 +1,22 @@
+{
+  "generatedBy": "tools/models/build-firearms.mjs",
+  "sourcePack": "Ultimate Gun Pack",
+  "license": "CC0-1.0",
+  "sourcePage": "https://quaternius.com/packs/ultimategun.html",
+  "licenseFile": "Ultimate Gun Pack/License.txt",
+  "licenseSha256": "83d8959f9fc56353ed571fbe2dc52e4bcd64508e2399501cd45ac2ce3df0bf8c",
+  "assets": [
+    {
+      "id": "pistol_1",
+      "output": "item_pistol_1.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_2.obj",
+      "objSha256": "ab5d4150082cca3085a07010525c77fafa3d12fd123b52878aa73e0fb9583e49",
+      "mtlSha256": "9ffd9bb32ca0e44b758b13df29fb5a0d3305da15cab5a16d421cbf6b5b0912c6",
+      "triangles": 1200,
+      "bytes": 67960,
+      "grip": "木质握把中心",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    }
+  ]
+}
