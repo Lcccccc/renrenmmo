@@ -11,7 +11,7 @@ export interface GameSettings {
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
-  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: true, autoAttack: true,
+  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: false, autoAttack: true,
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
 const settingNames = Object.keys(DEFAULT_SETTINGS) as (keyof GameSettings)[];
