@@ -7,10 +7,11 @@ export interface GameSettings {
   quality: QualityMode;
   hudScale: HudScale;
   showStats: boolean;
+  autoRetaliate: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
-  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: true,
+  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: true, autoRetaliate: true,
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
 const settingNames = Object.keys(DEFAULT_SETTINGS) as (keyof GameSettings)[];
@@ -39,6 +40,7 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
     if (saved.quality === 'auto' || saved.quality === 'low' || saved.quality === 'high') settings.quality = saved.quality;
     if (saved.hudScale === 85 || saved.hudScale === 100 || saved.hudScale === 115) settings.hudScale = saved.hudScale;
     if (typeof saved.showStats === 'boolean') settings.showStats = saved.showStats;
+    if (typeof saved.autoRetaliate === 'boolean') settings.autoRetaliate = saved.autoRetaliate;
   } catch {
     // 浏览器禁用存储时，沿用已经读到的偏好。
   }

@@ -70,6 +70,7 @@ import { distanceVolume, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
 import type { SoundId } from './synth';
 import { Targeting } from './targeting';
+import { Retaliation } from './retaliation';
 import type { LandscapeTextures } from './terrain';
 import type { NatureAssets } from './natureAssets';
 
@@ -132,6 +133,7 @@ export class Game {
   private readonly input: Input;
   private readonly local: LocalPlayer;
   private readonly targeting: Targeting;
+  private readonly retaliation: Retaliation;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private nextCrowdAt = 0;
@@ -205,6 +207,11 @@ export class Game {
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
     this.targeting = new Targeting((ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
+    this.retaliation = new Retaliation(
+      (ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz),
+      // 与服务器一样按格子中心判定安全区。
+      (x, z) => isWalkable(map, x, z) && !villageAt(this.villages, Math.floor(x) + .5, Math.floor(z) + .5),
+    );
     this.renderer = createGameRenderer(false);
     this.world = new WorldScene(map, landscape, this.renderer, nature);
     this.portraits = new CharacterPortraits(this.renderer, assets, this.world.reflections);
@@ -227,7 +234,10 @@ export class Game {
       return { id, at, view };
     });
 
-    this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => net.send(msg), (x,z) => this.onMoveInput(x,z), (sound, object) => {
+    this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => {
+      if (msg.t === 'interact' || msg.t === 'forge') this.clearTarget(true, true);
+      net.send(msg);
+    }, (x,z) => this.onMoveInput(x,z), (sound, object) => {
       this.playAt(sound, object.x, object.z, sound === 'forge' || sound === 'chestUnlock');
       if (sound === 'forge') { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
     });
@@ -341,6 +351,8 @@ export class Game {
         for (const id of msg.ids) {
           if (id === this.selectedId) this.clearTarget(true);
           if (id === this.selfId) {
+            this.retaliation.reset(this.net.serverNow());
+            this.clearTarget(false);
             this.selfName = null;
             this.selfView?.clearSpeech();
             continue;
@@ -384,6 +396,9 @@ export class Game {
         break;
       case 'targetCleared':
         if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) this.clearTarget(false);
+        break;
+      case 'retaliationHint':
+        this.onRetaliationHint(msg);
         break;
       case 'hit':
         this.onHit(msg.from, msg.to, msg.damage, msg.shot);
@@ -485,6 +500,7 @@ export class Game {
   }
 
   stop(): void {
+    this.retaliation.reset(this.net.serverNow());
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
@@ -544,6 +560,8 @@ export class Game {
       this.selfFaction = info.faction;
       if (info.appearance) this.selfAppearance = { ...info.appearance };
       this.local.place(info.x, info.z);
+      this.retaliation.reset(this.net.serverNow());
+      this.clearTarget(false);
       if (!this.selfView) {
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
         this.world.scene.add(this.selfView.root);
@@ -679,6 +697,7 @@ export class Game {
     if (!dead) this.lostInPvp = false;
     if (dead !== this.selfDead) {
       this.selfDead = dead;
+      this.retaliation.reset(this.net.serverNow());
       this.selfView?.setDead(dead, respawnAt !== undefined);
       this.input.enabled = !dead && !this.hud.panelOpen;
       if (dead) {
@@ -883,7 +902,7 @@ export class Game {
   private onMoveInput(x: number, z: number): void {
     if (!this.selfView || this.selfDead) return;
     // 点地面就是放弃当前的目标，也不再去找商人。
-    this.clearTarget(true);
+    this.clearTarget(true, true);
     this.headingToShop = null;
     // 先在本地验证并开始走，再告诉服务器。服务器会用同样的规则重新算一遍。
     if (!this.local.requestMove(x, z)) return;
@@ -954,7 +973,10 @@ export class Game {
       const dz = this.local.z - site.z;
       const distance = Math.hypot(dx, dz);
       if (distance <= CLIENT_QUEST_INTERACTION_RANGE &&
-        this.pathfinder.lineOfSight(this.local.x, this.local.z, site.x, site.z)) return true;
+        this.pathfinder.lineOfSight(this.local.x, this.local.z, site.x, site.z)) {
+        this.clearTarget(true, true);
+        return true;
+      }
       const scale = INTERACT_STAND_DISTANCE / distance;
       const x = site.x + dx * scale;
       const z = site.z + dz * scale;
@@ -971,28 +993,38 @@ export class Game {
     }
     const remote = this.remotes.get(id);
     if (!remote) return false;
+    this.selectTarget(id, remote, false);
+    return true;
+  }
+
+  /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
+  private selectTarget(id: number, remote: Remote, automatic: boolean): void {
+    if (!automatic) {
+      if (this.retaliation.active) {
+        this.stopAutomaticMove();
+        this.targeting.clear();
+      }
+      this.retaliation.manual(performance.now(), this.net.serverNow());
+    }
     const attackId = this.canAttack(remote) ? id : 0;
     if (!attackId && !remote.dead && isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z))
       this.floating.spawn(this.local.x, 2.3, this.local.z, '离开安全区后才能射击', 'loot-text');
-    if (this.targeting.targetId !== attackId) {
-      this.targeting.set(attackId);
-      this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq });
-      if (!attackId) {
-        // 转去查看队友时，停下上一次追击已下达的移动。
-        this.ring.hide();
-        const { x, z, moving } = this.local;
-        if (moving && this.local.requestMove(x, z)) this.net.send({ t: 'moveTo', x, z });
-      }
+    const wasAttacking = this.targeting.targetId !== 0;
+    this.targeting.set(attackId);
+    this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq });
+    if (!attackId) {
+      // 转去查看队友时，停下上一次追击已下达的移动。
+      this.ring.hide();
+      if (wasAttacking) this.stopAutomaticMove();
     }
-    if (this.selectedId === id) return true;
+    const changed = this.selectedId !== id;
     this.selectedId = id;
     this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.kind === 'player' ? {
       kind: 'player', faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
-    } : { kind: 'monster', monsterKind: remote.monsterKind });
-    this.portraits.queue.bind('target', remote.kind === 'player'
+    } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
+    if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
       ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind),
       image => this.hud.setTargetPortrait(image));
-    return true;
   }
 
   /**
@@ -1000,7 +1032,7 @@ export class Game {
    * 走过去用的是普通的 moveTo，服务器不知道“去找商人”这回事，它只在买卖时检查离商人够不够近。
    */
   private visitMerchant(merchant: Merchant): void {
-    this.clearTarget(true);
+    this.clearTarget(true, true);
     const m = merchant.at;
     const dx = this.local.x - m.x;
     const dz = this.local.z - m.z;
@@ -1049,14 +1081,38 @@ export class Game {
   }
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
-  private clearTarget(notify: boolean): void {
-    if (!this.selectedId) return;
-    if (notify && this.targeting.targetId) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
+  private clearTarget(notify: boolean, manual = false): void {
+    if (this.retaliation.active && !this.selfDead) this.stopAutomaticMove();
+    if (manual) this.retaliation.manual(performance.now(), this.net.serverNow());
+    else this.retaliation.finish(performance.now());
+    if (notify && (this.targeting.targetId || manual)) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
     this.selectedId = 0;
     this.targeting.clear();
     this.ring.hide();
     this.hud.hideTarget();
     this.portraits.queue.bind('target', null, image => this.hud.setTargetPortrait(image));
+  }
+
+  private stopAutomaticMove(): void {
+    const { x, z } = this.local;
+    if (this.local.hasMovement && this.local.requestMove(x, z)) this.net.send({ t: 'moveTo', x, z });
+  }
+
+  private onRetaliationHint(hint: Extract<ServerMsg, { t: 'retaliationHint' }>): void {
+    const remote = this.remotes.get(hint.from);
+    if (this.retaliation.tryStart(hint, {
+      now: performance.now(), serverNow: this.net.serverNow(), targetSeq: this.targetSeq, self: this.local,
+      busy: this.local.hasMovement || this.headingToShop !== null,
+      alive: !!this.selfView && !this.selfDead, foreground: document.visibilityState === 'visible',
+      targetId: this.targeting.targetId,
+    }, remote, attackProfile(this.equipment)) && remote) this.selectTarget(hint.from, remote, true);
+  }
+
+  setAutoRetaliate(enabled: boolean): void {
+    if (this.retaliation.enabled === enabled) return;
+    if (!enabled && this.retaliation.active) this.clearTarget(true);
+    this.retaliation.enabled = enabled;
+    this.retaliation.reset(this.net.serverNow());
   }
 
   /**
@@ -1072,11 +1128,21 @@ export class Game {
       return;
     }
     if (!this.targeting.targetId) return;
+    const profile = attackProfile(this.equipment);
+    const destination = this.retaliation.active
+      ? this.retaliation.destination(this.local, remote, profile, this.local.hasMovement) : remote;
+    if (!destination) {
+      this.clearTarget(true);
+      return;
+    }
     const pos = remote.view.root.position;
     this.ring.show(pos.x, pos.z);
     if (this.firearm.reloadUntil !== null && isPistol(this.equipment) && !this.local.moving) return;
-    const order = this.targeting.update(now, this.local, remote, attackProfile(this.equipment));
-    if (order && this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
+    const order = this.targeting.update(now, { x: this.local.x, z: this.local.z, moving: this.local.hasMovement }, remote, profile, destination);
+    if (order) {
+      if (this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
+      else if (this.retaliation.active) this.clearTarget(true);
+    }
   }
 
   /** 自己跑动时按固定的间隔响脚步声。别人和怪物的脚步不响，人一多就成了一片噪声。 */

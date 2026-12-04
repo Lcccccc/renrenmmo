@@ -46,8 +46,10 @@ export class Targeting {
   /**
    * 每帧调用。返回需要走去的位置；不需要下达新命令时返回 null。
    * 返回的位置等于自己当前的位置时，意思是“原地停下”。
+   * destination 允许自动反击只走到已检查过的攻击落点；距离与重排仍以真正的目标为准。
    */
-  update(now: number, self: SelfState, target: Point & { combatRadius?: number }, profile = MELEE_PROFILE): Point | null {
+  update(now: number, self: SelfState, target: Point & { combatRadius?: number }, profile = MELEE_PROFILE,
+    destination: Point = target): Point | null {
     if (this.targetId === 0) return null;
     const distance = Math.hypot(target.x - self.x, target.z - self.z);
     const visible = this.lineOfSight(self.x, self.z, target.x, target.z);
@@ -70,6 +72,6 @@ export class Targeting {
     this.orderX = target.x;
     this.orderZ = target.z;
     this.hasOrder = true;
-    return { x: target.x, z: target.z };
+    return { x: destination.x, z: destination.z };
   }
 }

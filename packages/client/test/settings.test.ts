@@ -15,7 +15,7 @@ describe('本机游戏设置', () => {
     local.setItem('mmo25d.muted', '1');
     local.setItem('mmo25d.session', '登录状态');
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, muted: true });
-    const settings = { muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false } as const;
+    const settings = { muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoRetaliate: false } as const;
     saveSettings(settings, local);
     expect(loadSettings(local)).toEqual(settings);
     saveSettings(DEFAULT_SETTINGS, local);
@@ -44,5 +44,14 @@ describe('本机游戏设置', () => {
     const denied = () => { throw new Error('存储不可用'); };
     expect(loadSettings({ getItem: denied })).toEqual(DEFAULT_SETTINGS);
     expect(() => saveSettings({ volume: 0 }, { setItem: denied })).not.toThrow();
+  });
+
+  it('旧设置默认开启反击，只接受布尔偏好，并与其他标签页的设置独立保存', () => {
+    const local = storage();
+    local.setItem('mmo25d.settings', '{"volume":42,"autoRetaliate":"false"}');
+    expect(loadSettings(local)).toMatchObject({ volume: 42, autoRetaliate: true });
+    saveSettings({ autoRetaliate: false }, local);
+    saveSettings({ volume: 70 }, local);
+    expect(loadSettings(local)).toMatchObject({ volume: 70, autoRetaliate: false });
   });
 });

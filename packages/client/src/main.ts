@@ -75,6 +75,7 @@ function applySettings(next: GameSettings): void {
   sound.setSettings(settings);
   hud.setSettings(settings);
   game?.setQuality(settings.quality);
+  game?.setAutoRetaliate(settings.autoRetaliate);
 }
 
 window.addEventListener('storage', (event) => {
@@ -246,6 +247,7 @@ function enterWorld(): void {
       try {
         game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, assets.nature,
           msg.selfId, msg.seed, settings.quality);
+        game.setAutoRetaliate(settings.autoRetaliate);
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;
         net.send({ t: 'syncReady' });

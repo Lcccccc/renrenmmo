@@ -47,6 +47,11 @@ export class LocalPlayer implements Mover {
     this.pathfinder = new Pathfinder(map);
   }
 
+  /** 刚下达路径或正在跟随服务器纠正时，moving 还可能没在下一帧变成 true。 */
+  get hasMovement(): boolean {
+    return this.moving || this.path !== null || this.following;
+  }
+
   /** 直接放到某个位置（进入世界时）。 */
   place(x: number, z: number): void {
     this.x = x;

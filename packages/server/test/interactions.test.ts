@@ -143,6 +143,18 @@ describe('世界交互', () => {
     expect(w.interactions.chests.get('chest_test')!.phase).toBe('ready');
     expect(w.getPlayer(a.id)!.items.iron_key).toBe(2);
   });
+  it('怪物打断开箱后先结束交互，再发送反击提示，不消耗钥匙', () => {
+    const w = setup(), a = join(w);
+    expect(w.interact(a.id, 'chest_test', 0)).toBe(true);
+    const monster = w.spawnMonster(51, 52);
+    a.messages.length = 0;
+    w.tick(50);
+    const cancelled = a.messages.findIndex(m => m.t === 'interaction' && m.state === null);
+    const hint = a.messages.findIndex(m => m.t === 'retaliationHint' && m.from === monster);
+    expect(cancelled).toBeGreaterThanOrEqual(0);
+    expect(hint).toBeGreaterThan(cancelled);
+    expect(w.getPlayer(a.id)!.items.iron_key).toBe(2);
+  });
   it('宝箱奖励保护 30 秒后公开，120 秒后消失', () => {
     const w = setup(),
       a = join(w),

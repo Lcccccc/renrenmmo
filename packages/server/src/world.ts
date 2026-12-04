@@ -487,6 +487,8 @@ export class World {
     p.viewRevision++;
     p.lastFrame = 0;
     this.stopPlayer(p);
+    // 新客户端的目标序号从 0 开始，旧连接的受击提示不能延续到新会话。
+    p.targetSeq = undefined;
     this.sendWelcome(p, now);
     const cell = this.aoi.cellOf(id);
     if (cell === undefined) return;
@@ -1314,6 +1316,13 @@ export class World {
     }
 
     this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: amount, ...(shot ? { shot } : {}) });
+
+    // hit 会在拥堵时丢弃，选敌不能依赖它。这里只提示本人，不代替客户端选敌或追击。
+    if (attacker.kind === 'monster' && target.kind === 'player' && amount > 0 && target.hp > 0 &&
+      target.disconnectedUntil === null && !target.targetId && !target.moving && !target.path &&
+      !target.pendingTarget && target.pathJobSeq === null && !this.inSafeZone(target.x, target.z)) {
+      target.conn.send({ t: 'retaliationHint', from: attacker.id, time: now, targetSeq: target.targetSeq ?? 0 });
+    }
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
       const previous = target.contributions.get(attacker.id);

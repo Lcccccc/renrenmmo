@@ -21,6 +21,15 @@ function peer(world: World, name: string, characterId: number) {
 }
 
 describe('聊天连接的发送缓冲', () => {
+  it('拥堵丢弃命中特效时，受击者的反击提示仍可靠交付且保留目标序号', async () => {
+    const packets: string[] = [];
+    const conn = createConnection({ readyState: WebSocket.OPEN, bufferedAmount: 2 << 20,
+      send: (data: unknown) => packets.push(String(data)), terminate() {} }, undefined, undefined, true);
+    conn.send({ t: 'hit', from: 7, to: 1, damage: 8 });
+    conn.send({ t: 'retaliationHint', from: 7, time: 1000, targetSeq: 3 });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(packets.flatMap(decodeServerPacket)).toEqual([{ t: 'retaliationHint', from: 7, time: 1000, targetSeq: 3 }]);
+  });
   it('积压丢掉射击表现时仍按顺序交付弹量与换弹完成状态', async () => {
     const packets: string[] = [];
     const ws = { readyState: WebSocket.OPEN, bufferedAmount: 2 << 20, send: (data: unknown) => packets.push(String(data)), terminate() {} };

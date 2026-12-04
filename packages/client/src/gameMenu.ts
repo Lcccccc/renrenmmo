@@ -19,6 +19,7 @@ export class GameMenu {
   private readonly volume: HTMLInputElement;
   private readonly percent: HTMLOutputElement;
   private readonly showStats: HTMLInputElement;
+  private readonly autoRetaliate: HTMLInputElement;
   private readonly quality: NodeListOf<HTMLInputElement>;
   private readonly scales: NodeListOf<HTMLInputElement>;
 
@@ -66,11 +67,13 @@ export class GameMenu {
     this.volume = element.querySelector('input[name="volume"]')!;
     this.percent = element.querySelector('output')!;
     this.showStats = element.querySelector('input[name="showStats"]')!;
+    this.autoRetaliate = element.querySelector('input[name="autoRetaliate"]')!;
     this.quality = element.querySelectorAll('input[name="quality"]');
     this.scales = element.querySelectorAll('input[name="hudScale"]');
     this.muted.onchange = () => this.onChange?.({ muted: this.muted.checked });
     this.volume.oninput = () => this.onChange?.({ volume: this.volume.valueAsNumber });
     this.showStats.onchange = () => this.onChange?.({ showStats: this.showStats.checked });
+    this.autoRetaliate.onchange = () => this.onChange?.({ autoRetaliate: this.autoRetaliate.checked });
     for (const radio of this.quality) radio.onchange = () => this.onChange?.({ quality: radio.value as QualityMode });
     for (const radio of this.scales) radio.onchange = () => this.onChange?.({ hudScale: Number(radio.value) as HudScale });
     this.button('#camera-left').onclick = () => this.camera?.rotateBy(-CAMERA_STEP, 0);
@@ -110,6 +113,7 @@ export class GameMenu {
     this.percent.value = settings.volume + '%';
     this.volume.setAttribute('aria-valuetext', this.percent.value);
     this.showStats.checked = settings.showStats;
+    this.autoRetaliate.checked = settings.autoRetaliate;
     for (const radio of this.quality) radio.checked = radio.value === settings.quality;
     for (const radio of this.scales) radio.checked = Number(radio.value) === settings.hudScale;
   }

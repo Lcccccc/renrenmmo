@@ -318,6 +318,13 @@ button, input, select, summary {
   white-space: nowrap;
 }
 .unit-target.friendly { --health-light: #8ac964; --health-mid: #4b8b43; --health-deep: #315f31; }
+.target-retaliation {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  color: #e7c887;
+  font: 600 11px/1.35 var(--font-ui);
+  word-break: keep-all;
+}
 .unit-target.friendly :is(.unit-name, .target-faction) { color: #bde1c1; }
 
 .unit-health {

@@ -15,6 +15,20 @@ function runFrames(player: LocalPlayer, frames: number, startMs = 0): number {
 }
 
 describe('LocalPlayer', () => {
+  it('刚点击但还没渲染下一帧，以及服务器纠正期间，都不能算站定', () => {
+    const player = new LocalPlayer(emptyMap());
+    player.place(80.5, 80.5);
+    expect(player.hasMovement).toBe(false);
+    player.requestMove(85.5, 80.5);
+    expect(player.moving).toBe(false);
+    expect(player.hasMovement).toBe(true);
+    player.place(80.5, 80.5);
+    player.onServerState(80.5, 86.5, false);
+    expect(player.moving).toBe(false);
+    expect(player.hasMovement).toBe(true);
+    runFrames(player, 180);
+    expect(player.hasMovement).toBe(false);
+  });
   it('点击后立刻按速度朝目标移动，不等服务器', () => {
     const player = new LocalPlayer(emptyMap(256));
     player.place(100, 100);
