@@ -454,6 +454,9 @@ async function main(): Promise<void> {
         case 'swapBag':
           if (client.player) world.swapInventory(client.player.playerId, msg.from, msg.to);
           break;
+        case 'discard':
+          if (client.player) world.discard(client.player.playerId, msg, now);
+          break;
         case 'buy':
           if (client.player) world.buy(client.player.playerId, msg.item, msg.count);
           break;

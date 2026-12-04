@@ -17,6 +17,7 @@ import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
+import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
 import { ShopPanel } from './shop';
 import { factionCrest, itemIcon, uiIcon, uiText } from './ui';
 
@@ -88,6 +89,7 @@ export class Hud {
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
+  onDiscard: ((request: DiscardRequest) => boolean) | null = null;
   onUnequip: ((slot: EquipSlot, item: ItemId) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
   onSell: ((item: ItemId, count: number, index?: number) => void) | null = null;
@@ -289,6 +291,7 @@ export class Hud {
     this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
     this.bag.onSell = (item, index) => this.onSell?.(item, 1, index);
     this.bag.onSwap = (from, to) => this.onSwap?.(from, to);
+    this.bag.onDiscard = request => this.onDiscard?.(request) ?? false;
     this.bag.onSort = () => this.onSort?.();
     this.bag.onClose = () => this.closeBag();
     this.shop.onBuy = (item, count) => this.onBuy?.(item, count);
@@ -439,7 +442,11 @@ export class Hud {
     this.menu.setAppearanceAvailability(available, note);
   }
 
-  setInventory(bag: Bag, gear: Equipment): void {
+  discardError(requestId: string, reason: DiscardErrorReason): void { this.bag.discardError(requestId, reason); }
+
+  resetDiscard(): void { this.bag.resetDiscard(); }
+
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.currentWeapon = weapon;
     this.goldCount = items.gold ?? 0;
@@ -453,7 +460,7 @@ export class Hud {
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
     this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
     this.itemTooltip.setEquipment(gear);
-    this.bag.setInventory(bag, gear);
+    this.bag.setInventory(bag, gear, discarded);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
     this.hasIdleWeapon = weapon === null && ITEM_IDS.some((id) => ITEMS[id].weapon && (items[id] ?? 0) > 0);

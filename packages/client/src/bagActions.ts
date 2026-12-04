@@ -1,7 +1,7 @@
 import { bagRoom, bagTotals, ITEMS, prepareEquipFromBag, sellProblem } from '@mmo/shared';
 import type { Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
 
-export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip';
+export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard';
 export interface BagAction {
   id: BagActionId;
   label: string;
@@ -21,8 +21,9 @@ export function itemContextActions(options: {
   canUse: boolean;
   canUseReason?: string;
   trading: boolean;
+  moveMode?: boolean;
 }): BagAction[] {
-  const { bag, gear, item, alive, canUse, canUseReason, trading } = options;
+  const { bag, gear, item, alive, canUse, canUseReason, trading, moveMode = false } = options;
   const def = ITEMS[item];
   const actions: BagAction[] = [];
   if (def.slot) {
@@ -40,6 +41,8 @@ export function itemContextActions(options: {
   }
   actions.push(action('detail', '查看详情'));
   actions.push(action('move', '调整位置', alive, '倒地时不能整理'));
+  if (item !== 'gold') actions.push(action('discard', '丢弃…', alive && !moveMode,
+    !alive ? '倒地时不能丢弃' : '请先完成位置调整'));
   return actions;
 }
 

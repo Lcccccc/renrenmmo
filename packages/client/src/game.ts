@@ -52,6 +52,7 @@ import { monsterPortraitRequest } from './portraitQueue';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import { QuestView } from './questView';
+import type { DiscardReceipt } from '@mmo/shared';
 import type { Hud } from './hud';
 import { Input, MoveMarker } from './input';
 import type { HoverPoint } from './input';
@@ -292,6 +293,7 @@ export class Game {
     this.hud.onSwap = (from, to) => {
       if (!this.selfDead) this.net.send({ t: 'swapBag', from, to });
     };
+    this.hud.onDiscard = request => this.net.send({ t: 'discard', ...request });
     this.hud.onBuy = (item, count) => {
       if (!this.selfDead) this.net.send({ t: 'buy', item, count });
     };
@@ -421,9 +423,12 @@ export class Game {
         break;
       case 'inv': {
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged);
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded);
         break;
       }
+      case 'discardError':
+        this.hud.discardError(msg.requestId, msg.reason);
+        break;
       case 'progression':
         this.interactions.progression(msg.level);
         this.selfMaxHp = playerMaxHp(msg.level);
@@ -513,6 +518,8 @@ export class Game {
     this.hud.setCamera(null);
     this.hud.onSort = null;
     this.hud.onSwap = null;
+    this.hud.onDiscard = null;
+    this.hud.resetDiscard();
     this.hud.onUsePotion = null;
     this.hud.onSkill = null;
     this.hud.onEquip = null;
@@ -809,15 +816,15 @@ export class Game {
 
   /**
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
-   * 药水少了说明刚喝了一瓶，开始冷却。
+   * 扣除确认丢弃的数量后，再判断是否喝了药水并开始冷却。
    */
-  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false): void {
+  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
     this.inventory = items;
     this.equipment = gear;
-    this.hud.setInventory(bag, gear);
+    this.hud.setInventory(bag, gear, discarded);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;
@@ -825,7 +832,7 @@ export class Game {
     // 第一次是进入世界时的背包，不算捡到。
     if (!before) return;
 
-    const cue = inventorySound(before, gearBefore, items, gear);
+    const cue = inventorySound(before, gearBefore, items, gear, discarded);
     if (cue && !forged) this.sound.play(cue);
     if (cue === 'drink') {
       this.potionReadyAt = performance.now() + POTION_COOLDOWN_MS;

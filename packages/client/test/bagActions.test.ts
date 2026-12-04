@@ -10,16 +10,16 @@ const bag: Bag = {
 describe('背包右键操作', () => {
   it('按物品类型显示穿戴、使用和查看详情，商店关闭时不出售', () => {
     expect(itemContextActions({ bag, gear: {}, item: 'axe_1', alive: true, canUse: true, trading: false })
-      .map(action => action.id)).toEqual(['equip', 'detail', 'move']);
+      .map(action => action.id)).toEqual(['equip', 'detail', 'move', 'discard']);
     expect(itemContextActions({ bag, gear: {}, item: 'potion', alive: true, canUse: true, trading: false })
-      .map(action => action.id)).toEqual(['use', 'detail', 'move']);
+      .map(action => action.id)).toEqual(['use', 'detail', 'move', 'discard']);
     expect(itemContextActions({ bag, gear: {}, item: 'old_book', alive: true, canUse: true, trading: false })
-      .map(action => action.id)).toEqual(['detail', 'move']);
+      .map(action => action.id)).toEqual(['detail', 'move', 'discard']);
   });
 
   it('商店开启时仅给可出售物品增加单件出售，并保留其他操作', () => {
     const actions = itemContextActions({ bag, gear: {}, item: 'potion', alive: true, canUse: true, trading: true });
-    expect(actions.map(action => action.id)).toEqual(['use', 'sell', 'detail', 'move']);
+    expect(actions.map(action => action.id)).toEqual(['use', 'sell', 'detail', 'move', 'discard']);
     expect(actions.find(action => action.id === 'sell')).toMatchObject({ label: '出售 1 件', enabled: true });
   });
 

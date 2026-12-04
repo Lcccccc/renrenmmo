@@ -1,6 +1,7 @@
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
+  DiscardReceipt,
 } from '@mmo/shared';
 import type { MonsterHabitat } from './monsterSpawns';
 
@@ -63,6 +64,9 @@ export interface Player extends EntityBase {
   /** 背包事务改变了补给委托进度，等所有事务确认后再给客户端发一次最新任务状态。 */
   supplyProgressDirty: boolean;
   lootWrites: number;
+  nextDiscardAt: number;
+  /** 只随已确认的完整背包发布一次；其他排队事务结束前保留。 */
+  discarded?: DiscardReceipt;
   /** 倒地时保留死因，重连的玩家也能收到这次全掉落的提示。 */
   diedInPvp: boolean;
   targetSeq?: number;

@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.9.3';
+export const GAME_VERSION = '0.9.4';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 2;
+export const GAME_PROTOCOL_VERSION = 3;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -138,6 +138,10 @@ export const PICKUP_RADIUS = 1.2;
 export const DROP_PICKUP_DELAY_MS = 600;
 /** 地上的物品没人捡，过这么久消失。 */
 export const DROP_LIFETIME_MS = 60000;
+/** 主动丢弃只在拾取半径外落地，避免站定清理背包时立刻捡回。 */
+export const DISCARD_RADII = [1.8, 2.4] as const;
+export const DISCARD_DIRECTIONS = 16;
+export const DISCARD_COOLDOWN_MS = 1000;
 /** PvP 战利品落地后的击杀者独享时间。 */
 export const PVP_LOOT_EXCLUSIVE_MS = 30000;
 /** 物品落在怪物尸体周围这个半径内的随机位置。 */

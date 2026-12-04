@@ -23,6 +23,7 @@ export interface SavedLootStack extends LootStack {
 export type LootTransfer =
   | { kind: 'chest'; worldKey: string; objectId: string; generation: number; cooldownMs: number; stacks: readonly LootStack[] }
   | { kind: 'inventory' }
+  | { kind: 'discard'; stacks: readonly LootStack[] }
   | { kind: 'death'; stacks: readonly LootStack[] }
   | { kind: 'pickup'; key: string; before: number; count: number };
 
@@ -45,7 +46,7 @@ export async function writeLootTransfer(
 ): Promise<TransferResult> {
   const pickup = transfer.kind === 'pickup' ? transfer : null;
   const chest = transfer.kind === 'chest' ? transfer : null;
-  const stacks = transfer.kind === 'death' || transfer.kind === 'chest'
+  const stacks = transfer.kind === 'death' || transfer.kind === 'chest' || transfer.kind === 'discard'
     ? transfer.stacks.map((stack) => ({
         ...stack, id: lootKey(id, stack.item), owner_id: stack.ownerId,
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,

@@ -11,8 +11,9 @@ import {
   SLOT_NAMES,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId } from '@mmo/shared';
+import type { Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
+import { DiscardDialog } from './discardDialog';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { equipmentContextActions, itemContextActions } from './bagActions';
@@ -47,6 +48,7 @@ export class BagPanel {
   onUnequip?: (slot: EquipSlot, item: ItemId) => void;
   onSell?: (item: ItemId, index: number) => void;
   onSwap?: (from: number, to: number) => void;
+  onDiscard?: (request: DiscardRequest) => boolean;
   onSort?: () => void;
   onClose?: () => void;
   private readonly preview = new CharacterPreview();
@@ -57,6 +59,11 @@ export class BagPanel {
   private readonly grid = block('pack-grid');
   private readonly stats = block('gear-stats');
   private readonly detail = block('armory-detail');
+  private readonly notice = block('bag-notice');
+  private readonly discardDialog = new DiscardDialog(request => this.onDiscard?.(request) ?? false, message => {
+    this.notice.textContent = message;
+    if (this.open) this.render();
+  });
   private readonly filters = block('pack-filters');
   private readonly mobileTabs = block('armory-tabs');
   private readonly sortButton: HTMLButtonElement;
@@ -153,9 +160,10 @@ export class BagPanel {
     body.append(character, pack);
     this.detail.setAttribute('aria-live', 'polite');
     this.forgeReturn.hidden = true;
-    this.element.append(header, this.forgeReturn, this.mobileTabs, body, this.detail);
+    this.notice.setAttribute('role', 'status');
+    this.element.append(header, this.forgeReturn, this.mobileTabs, body, this.detail, this.notice);
     this.element.addEventListener('keydown', ev => {
-      if (ev.key !== 'Escape' || !this.moveMode || this.pendingSwap) return;
+      if (ev.key !== 'Escape' || !this.moveMode || this.busy) return;
       ev.preventDefault();
       ev.stopPropagation();
       this.moveMode = false;
@@ -168,6 +176,12 @@ export class BagPanel {
   get open(): boolean {
     return !this.element.hidden;
   }
+
+  private get busy(): boolean { return this.pendingSwap || this.discardDialog.pending; }
+
+  discardError(requestId: string, reason: DiscardErrorReason): void { this.discardDialog.error(requestId, reason); }
+
+  resetDiscard(): void { this.discardDialog.reset(); this.notice.textContent = ''; }
 
   setCharacter(name: string, { faction, appearance }: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
     this.portrait = { name, appearance, assets, items };
@@ -195,6 +209,7 @@ export class BagPanel {
   }
   hide(): void {
     this.tooltip.hide();
+    this.discardDialog.close();
     this.closeContextMenu();
     this.element.hidden = true;
     this.choice = this.slot = undefined;
@@ -209,10 +224,11 @@ export class BagPanel {
       this.preview.show(name, appearance, assets, items);
     }
   }
-  setInventory(bag: Bag, gear: Equipment): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt): void {
     this.closeContextMenu();
     this.bag = bag;
     this.gear = gear;
+    this.discardDialog.inventory(bag, discarded);
     this.pendingSwap = false;
     this.moveFrom = undefined;
     if (this.choice && this.bag.slots[this.choice.index]?.item !== this.choice.item) this.choice = undefined;
@@ -224,6 +240,7 @@ export class BagPanel {
     this.canHeal = canHeal;
     this.canHealReason = reason;
     if (!alive) {
+      this.discardDialog.close();
       this.moveMode = false;
       this.moveFrom = undefined;
       this.closeContextMenu();
@@ -267,11 +284,11 @@ export class BagPanel {
     this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
     this.capacity.textContent = `${this.bag.slots.filter(Boolean).length} / ${BAG_SIZE} 格`;
     this.element.classList.toggle('reorder-mode', this.moveMode);
-    this.element.classList.toggle('swap-pending', this.pendingSwap);
+    this.element.classList.toggle('swap-pending', this.busy);
     this.moveButton.textContent = this.moveMode ? '完成调整' : '调整位置';
     this.moveButton.ariaPressed = String(this.moveMode);
-    this.moveButton.disabled = !this.alive || this.pendingSwap;
-    this.sortButton.disabled = !this.alive || this.moveMode || this.pendingSwap;
+    this.moveButton.disabled = !this.alive || this.busy;
+    this.sortButton.disabled = !this.alive || this.moveMode || this.busy;
     for (const [slot, socket] of this.sockets) {
       const id = preview[slot];
       socket.dataset.quality = id ? ITEMS[id].quality : 'empty';
@@ -283,7 +300,7 @@ export class BagPanel {
     }
     for (const el of this.filters.querySelectorAll('button')) {
       el.ariaPressed = String(!this.slot && el.dataset.filter === this.filter);
-      el.disabled = this.moveMode || this.pendingSwap;
+      el.disabled = this.moveMode || this.busy;
     }
     this.renderGrid();
     this.renderStats(preview);
@@ -303,7 +320,7 @@ export class BagPanel {
   }
 
   private toggleMoveMode(): void {
-    if (!this.alive || this.pendingSwap) return;
+    if (!this.alive || this.busy) return;
     this.closeContextMenu();
     this.moveMode = !this.moveMode;
     this.moveFrom = undefined;
@@ -315,7 +332,7 @@ export class BagPanel {
   }
 
   private beginMove(index: number): void {
-    if (!this.alive || this.pendingSwap || !this.bag.slots[index]) return;
+    if (!this.alive || this.busy || !this.bag.slots[index]) return;
     this.moveMode = true;
     this.moveFrom = index;
     this.choice = undefined;
@@ -326,7 +343,7 @@ export class BagPanel {
   }
 
   private selectMoveTarget(index: number, occupied: boolean): void {
-    if (!this.moveMode || this.pendingSwap) return;
+    if (!this.moveMode || this.busy) return;
     if (this.moveFrom === undefined) {
       if (occupied) {
         this.moveFrom = index;
@@ -343,7 +360,7 @@ export class BagPanel {
   }
 
   private requestSwap(from: number, to: number): void {
-    if (this.pendingSwap || from === to || !this.bag.slots[from] || !this.onSwap) return;
+    if (this.busy || from === to || !this.bag.slots[from] || !this.onSwap) return;
     this.closeContextMenu();
     this.pendingSwap = true;
     this.moveFrom = undefined;
@@ -359,7 +376,7 @@ export class BagPanel {
 
   private addDropTarget(cell: HTMLElement, index: number): void {
     cell.addEventListener('dragover', ev => {
-      if (this.draggingFrom === undefined || this.draggingFrom === index || this.pendingSwap) return;
+      if (this.draggingFrom === undefined || this.draggingFrom === index || this.busy) return;
       ev.preventDefault();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
       cell.classList.add('drag-target');
@@ -377,7 +394,7 @@ export class BagPanel {
     cell.draggable = enabled;
     if (!enabled) return;
     cell.addEventListener('dragstart', ev => {
-      if (this.pendingSwap || !this.bag.slots[index]) {
+      if (this.busy || !this.bag.slots[index]) {
         ev.preventDefault();
         return;
       }
@@ -421,7 +438,7 @@ export class BagPanel {
       cell.classList.toggle('move-source', index === this.moveFrom);
       cell.addEventListener('contextmenu', ev => this.openItemMenu(ev, item, index, cell));
       this.tooltip.bind(cell, () => ({ item, count }));
-      this.addDragSource(cell, index, !filtered && this.alive && !this.pendingSwap);
+      this.addDragSource(cell, index, !filtered && this.alive && !this.busy);
       if (!filtered) this.addDropTarget(cell, index);
       cell.append(itemIcon(item));
       if (def.stackSize > 1) cell.append(uiText('stack-count', String(count)));
@@ -436,6 +453,7 @@ export class BagPanel {
   }
 
   private openItemMenu(ev: MouseEvent, item: ItemId, index: number, source: HTMLElement): void {
+    if (this.busy) { ev.preventDefault(); return; }
     const actions = itemContextActions({
       bag: this.bag,
       gear: this.gear,
@@ -444,6 +462,7 @@ export class BagPanel {
       canUse: this.canHeal,
       canUseReason: this.canHealReason,
       trading: this.trading,
+      moveMode: this.moveMode,
     });
     this.openContextMenu(ev, source, actions, id => {
       switch (id) {
@@ -452,11 +471,13 @@ export class BagPanel {
         case 'use': this.onUse?.(item, index); break;
         case 'sell': this.onSell?.(item, index); break;
         case 'move': this.beginMove(index); break;
+        case 'discard': this.openDiscard(index); break;
       }
     });
   }
 
   private openEquipmentMenu(ev: MouseEvent, slot: EquipSlot, source: HTMLElement): void {
+    if (this.busy) { ev.preventDefault(); return; }
     const item = this.gear[slot];
     if (!item) {
       ev.preventDefault();
@@ -588,13 +609,13 @@ export class BagPanel {
   }
 
   private renderDetail(): void {
-    if (this.moveMode || this.pendingSwap) {
+    if (this.moveMode || this.busy) {
       const title = block('item-detail-name');
       const source = this.moveFrom === undefined ? null : this.bag.slots[this.moveFrom];
       title.append(
-        uiText('detail-title', this.pendingSwap ? '正在确认位置…' : source ? `移动 · ${ITEMS[source.item].name}` : '调整物品位置'),
-        uiText('detail-note', this.pendingSwap
-          ? '服务器确认后会显示新的格子顺序。'
+        uiText('detail-title', this.discardDialog.pending ? '正在确认丢弃…' : this.pendingSwap ? '正在确认位置…' : source ? `移动 · ${ITEMS[source.item].name}` : '调整物品位置'),
+        uiText('detail-note', this.busy
+          ? '服务器确认后会更新背包，请勿重复操作。'
           : source ? '再选择一个格子进行交换；选择原格可取消。' : '先选择一个有物品的格子，再选择目标格。'),
       );
       this.detail.replaceChildren(title);
@@ -656,6 +677,18 @@ export class BagPanel {
       remove.disabled = !this.alive || !room;
       actions.append(remove);
     }
+    if (choice) {
+      const discard = button('armory-action discard-item-action', '丢弃…', () => this.openDiscard(choice.index));
+      discard.disabled = !this.alive || this.busy;
+      actions.append(discard);
+    }
     this.detail.replaceChildren(itemIcon(id), title, actions);
+  }
+
+  private openDiscard(index: number): void {
+    if (!this.alive || this.busy || this.moveMode) return;
+    this.tooltip.hide();
+    this.closeContextMenu();
+    this.discardDialog.show(index);
   }
 }

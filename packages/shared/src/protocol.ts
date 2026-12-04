@@ -17,6 +17,8 @@ import type { QuestSnapshot } from './quests';
 
 import type { BagSlots } from './bag';
 import type { FirearmState } from './firearms';
+import { readDiscardRequestId, validDiscardSelection } from './discard';
+import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './discard';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -168,6 +170,7 @@ export type ClientMsg =
   | { t: 'unequip'; slot: EquipSlot; item: ItemId }
   | { t: 'sortBag' }
   | { t: 'swapBag'; from: number; to: number }
+  | ({ t: 'discard' } & DiscardRequest)
   /** 向商人买 count 个 item。要站在商人旁边。 */
   | { t: 'buy'; item: ItemId; count: number }
   /** index 只用于从右键选中的那一堆出售；旧客户端可以省略。 */
@@ -206,7 +209,8 @@ export type ServerMsg =
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
-  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true }
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true; discarded?: DiscardReceipt }
+  | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
   /** 已穿戴的完整外观同步给视野内玩家，不随快照丢弃。 */
   | { t: 'equipment'; id: number; equipment: Equipment }
   /** 角色在己方新手村确认的新造型。和装备消息一样必须可靠投递。 */
@@ -307,6 +311,12 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'swapBag':
       return isBagIndex(m.from) && isBagIndex(m.to) && m.from !== m.to
         ? { t: 'swapBag', from: m.from, to: m.to } : null;
+    case 'discard': {
+      const request = m as unknown as DiscardRequest;
+      return readDiscardRequestId(request.requestId) && validDiscardSelection(request)
+        ? { t: 'discard', requestId: request.requestId, index: request.index, item: request.item,
+            count: request.count, expectedCount: request.expectedCount } : null;
+    }
     case 'buy':
       return isItemId(m.item) && isTradeCount(m.count) ? { t: 'buy', item: m.item, count: m.count } : null;
     case 'sell':

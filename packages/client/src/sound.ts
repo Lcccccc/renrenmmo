@@ -48,8 +48,8 @@ export function distanceVolume(distance: number): number {
 
 /**
  * 背包从 before 变成 after（weapon 是手里的武器）时该响什么声音，没什么可响的返回 null。
- * 服务器只发整个背包，不说它为什么变了，所以和飘字一样靠前后比较：
- * 金币和物品一增一减是买卖，药水少了是喝掉了，只是多了东西就是捡到的。
+ * 背包变化通常靠前后比较；主动丢弃量随确认回执排除，不能当成饮用：
+ * 金币和物品一增一减是买卖，其余补给减少是使用，只是多了东西就是捡到的。
  * 装备和卸下时总数不变，这里不管，它们的声音跟着 weapon 消息走。
  */
 export function inventorySound(
@@ -57,10 +57,13 @@ export function inventorySound(
   gearBefore: Equipment | ItemId | null,
   after: Inventory,
   gearAfter: Equipment | ItemId | null,
+  discarded?: { item: ItemId; count: number },
 ): SoundId | null {
   const gold = (after.gold ?? 0) - (before.gold ?? 0);
   const previous = carriedItems(before, typeof gearBefore === 'string' ? { mainHand: gearBefore } : gearBefore ?? {});
   const next = carriedItems(after, typeof gearAfter === 'string' ? { mainHand: gearAfter } : gearAfter ?? {});
+  // 只有已确认的丢弃量从比较基线扣除；同批的真正使用、交易和拾取仍按净变化反馈。
+  if (discarded) previous[discarded.item] = Math.max(0, (previous[discarded.item] ?? 0) - discarded.count);
   let consumed = false;
   let gained = false;
   let lost = false;

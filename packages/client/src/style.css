@@ -1580,6 +1580,30 @@ button.bag-cell { cursor: pointer; }
 .armory-action:disabled { filter: saturate(0.2); opacity: 0.6; }
 .armory-tabs { display: none; }
 
+.bag-notice { color: #e3c98b; font-size: 12px; line-height: 1.5; }
+.bag-notice:not(:empty) { padding-top: 8px; }
+.discard-dialog {
+  width: min(400px, calc(100vw - 24px)); max-height: calc(var(--discard-view-height, 100dvh) - 24px); overflow: auto;
+  top: calc(var(--discard-view-top, 0px) + var(--discard-view-height, 100dvh) / 2);
+  bottom: auto; margin: 0 auto; transform: translateY(-50%);
+  padding: 18px; border: 2px solid #92794e; border-radius: 5px;
+  background: linear-gradient(140deg, #30382b, #171f1b 70%); color: var(--cream);
+  box-shadow: 0 12px 50px #000b, var(--inset); font-family: var(--font-ui);
+}
+.discard-dialog::backdrop { background: #070c09b0; }
+.discard-dialog h3 { margin: 0 0 12px; color: #f5d798; font: 700 20px var(--font-display); }
+.discard-item { display: flex; align-items: center; gap: 10px; color: var(--item-name, #ebd8ab); }
+.discard-item .item-icon { width: 42px; height: 42px; flex: none; }
+.discard-dialog p { margin: 12px 0; color: #c9c4ac; font-size: 13px; line-height: 1.5; }
+.discard-quantity { display: flex; align-items: center; gap: 8px; }
+.discard-quantity label { font-size: 13px; }
+.discard-quantity input { width: 70px; min-width: 0; min-height: 36px; padding: 5px; text-align: center; }
+.discard-quantity button { min-width: 36px; }
+.discard-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.armory-actions { flex-wrap: wrap; }
+.discard-item-action, .armory-action.discard-confirm { color: #ffd3b2; border-color: #ac7852; }
+.armory-action.discard-confirm { background: linear-gradient(#69452d, #38291f); }
+
 .bag-context-menu {
   position: fixed; z-index: 10000; display: grid; min-width: 176px; padding: 5px;
   border: 1px solid #9d8558; border-radius: 3px; background: linear-gradient(145deg,#2e382e,#161d19 72%);
@@ -2195,4 +2219,15 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 @media (pointer: coarse) and (orientation: landscape) {
   .hud-firearm { gap: 7px; padding-block: 4px; bottom: calc(100% + 7px); }
+}
+
+@media (pointer: coarse) {
+  .discard-dialog button, .discard-quantity input { min-height: 44px; }
+  .discard-quantity button { min-width: 44px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .discard-dialog { padding: 12px 16px; }
+  .discard-dialog h3 { margin-bottom: 6px; font-size: 18px; }
+  .discard-dialog p { margin: 8px 0; }
+  .discard-actions { margin-top: 10px; }
 }

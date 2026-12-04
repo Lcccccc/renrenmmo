@@ -25,6 +25,13 @@ describe('distanceVolume', () => {
 });
 
 describe('inventorySound', () => {
+  it('确认丢弃药水不当成饮用，实际使用或额外拾取仍有反馈', () => {
+    const discarded = { item: 'potion', count: 2 } as const;
+    expect(inventorySound({ potion: 3 }, {}, { potion: 1 }, {}, discarded)).toBeNull();
+    expect(inventorySound({ potion: 3 }, {}, {}, {}, discarded)).toBe('drink');
+    expect(inventorySound({ potion: 3 }, {}, { potion: 1, sword: 1 }, {}, discarded)).toBe('pickup');
+    expect(inventorySound({ potion: 3 }, {}, { potion: 2 }, {})).toBe('drink');
+  });
   it('捡到金币是金币声，捡到别的东西是拾取声；金币和别的一起捡到时响金币声', () => {
     expect(inventorySound({ gold: 3 }, null, { gold: 8 }, null)).toBe('coin');
     expect(inventorySound({}, null, { gold: 5 }, null)).toBe('coin');

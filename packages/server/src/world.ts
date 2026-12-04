@@ -1,4 +1,5 @@
 import { WorldInteractions } from './worldInteractions';
+import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
 import type { MonsterHabitat } from './monsterSpawns';
 import {
@@ -13,6 +14,7 @@ import {
   equipFromBag, FIELD_LOOT,
   putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
   buyProblem,
+  DISCARD_COOLDOWN_MS, prepareDiscard, readDiscardRequestId,
   levelDamage, levelForXp,
   DROP_LIFETIME_MS,
   DROP_PICKUP_DELAY_MS,
@@ -77,7 +79,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, CharacterProfile, BagSlots, Equipment, EquipSlot,
+  Appearance, CharacterProfile, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason,
   CharacterInfo,
   EntityInfo,
   EntityState,
@@ -232,6 +234,7 @@ export class World {
   /** 普通战利品按出现时间排列。PvP 战利品可能较晚从数据库确认，单独检查它们的时限。 */
   private readonly drops = new Map<number, Drop>();
   private readonly persistentDrops = new Set<Drop>();
+  private readonly discardRequests = new WeakMap<Connection, { session: string; sequence: number }>();
   private readonly dropGrid: DropGrid;
   private readonly ai: MonsterAi;
   private readonly lootRandom: () => number;
@@ -427,6 +430,7 @@ export class World {
       battleFuryUntil: 0,
       supplyProgressDirty: false,
       lootWrites: 0,
+      nextDiscardAt: now,
       diedInPvp: false,
       x: pos.x,
       z: pos.z,
@@ -845,6 +849,38 @@ export class World {
       return false;
     }
     this.commitInventory(p);
+    return true;
+  }
+
+  discard(id: number, request: DiscardRequest, now: number): boolean {
+    const p = this.players.get(id), key = readDiscardRequestId(request.requestId);
+    if (!p || !key) return false;
+    const previous = this.discardRequests.get(p.conn);
+    // 同一连接不允许换会话前缀或倒退序号，重复请求不会再次扣物品或重复确认。
+    if (previous && (previous.session !== key.session || key.sequence <= previous.sequence)) return false;
+    this.discardRequests.set(p.conn, key);
+    const reject = (reason: DiscardErrorReason): false => {
+      p.conn.send({ t: 'discardError', requestId: request.requestId, reason });
+      return false;
+    };
+    if (p.dead) return reject('dead');
+    if (p.lootWrites) return reject('busy');
+    if (p.path || p.moving || p.pendingTarget || p.queued || p.pathJobSeq !== null) return reject('moving');
+    if (now - p.lastCombatAt < REGEN_DELAY_MS || now - p.lastPvpAt < PVP_DISCONNECT_MS) return reject('combat');
+    if (now < p.nextDiscardAt) return reject('cooldown');
+    const bag = prepareDiscard(p.bag, request);
+    if (!bag) return reject('changed');
+    const point = discardPosition(this.map, p, (x, z) => this.pathfinder.lineOfSight(p.x, p.z, x, z));
+    if (!point) return reject('noSpace');
+    p.nextDiscardAt = now + DISCARD_COOLDOWN_MS;
+    p.bag = bag;
+    const stack: LootStack = { ownerId: p.characterId, item: request.item, count: request.count,
+      ...point, exclusiveMs: 0, lifetimeMs: DROP_LIFETIME_MS };
+    this.transferLoot(p, { kind: 'discard', stacks: [stack] }, now, (transferId, settledAt) => {
+      this.restoreLoot({ ...stack, key: lootKey(transferId, stack.item), settledAt,
+        publicAt: settledAt, expiresAt: settledAt + DROP_LIFETIME_MS });
+      p.discarded = { requestId: request.requestId, item: request.item, count: request.count };
+    });
     return true;
   }
 
@@ -1639,7 +1675,9 @@ export class World {
 
   private sendInventory(p: Player): void {
     if (p.lootWrites > 0) return;
-    p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment }, ...(p.diedInPvp ? { lostInPvp: true } : {}) });
+    p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment },
+      ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}) });
+    p.discarded = undefined;
   }
 
   private commitInventory(p: Player): void {
