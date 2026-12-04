@@ -537,8 +537,12 @@ export class EntityView {
     this.hitActions = [action('Hit')].filter((entry) => entry !== null);
     this.death = action('Death');
     this.castAction = action('Cast');
-    for (const once of [...this.punches, ...this.hitActions, this.castAction, this.death]) once?.setLoop(THREE.LoopOnce, 1);
-    if (this.death) this.death.clampWhenFinished = true;
+    for (const once of [...this.punches, ...this.hitActions, this.castAction, this.death]) {
+      if (!once) continue;
+      once.setLoop(THREE.LoopOnce, 1);
+      // 末帧继续参与淡出，避免下一动作淡入时混入模型的绑定姿势。
+      once.clampWhenFinished = true;
+    }
     mixer.addEventListener('finished', (ev) => {
       if (ev.action === this.punch) { this.punching = false; this.refreshAction(); }
       if (ev.action === this.transient) { this.transient = null; this.refreshAction(); }
@@ -668,8 +672,12 @@ export class EntityView {
       this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
       for (const once of [
         ...this.punches, ...this.swings, ...this.pistolShots, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
-      ]) once?.setLoop(THREE.LoopOnce, 1);
-      if (this.death) this.death.clampWhenFinished = true;
+      ]) {
+        if (!once) continue;
+        once.setLoop(THREE.LoopOnce, 1);
+        // finished 回调会启动淡出；若结束时直接禁用动作，过渡期间会露出双臂展开的绑定姿势。
+        once.clampWhenFinished = true;
+      }
       mixer.addEventListener('finished', (ev) => {
         if (ev.action === this.restEnter && this.resting) {
           this.sittingDown = false;

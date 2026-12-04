@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { defaultAppearance } from '@mmo/shared';
+import { CharacterAssets, EntityView } from '../src/entities';
+
+class ElementStub {
+  style = {}; classList = { toggle() {} }; parentNode = null;
+  ownerDocument = { defaultView: { Element: ElementStub } };
+  setAttribute() {} append() {} appendChild() {} remove() {}
+}
+const views: EntityView[] = [];
+beforeEach(() => vi.stubGlobal('document', { createElement: () => new ElementStub(), createTextNode: (data: string) => ({ data }) }));
+afterEach(() => {
+  for (const view of views.splice(0)) view.dispose();
+  vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+
+function fixture(creature = false) {
+  const scene = new THREE.Group(), arm = new THREE.Bone();
+  arm.name = 'arm'; scene.add(arm);
+  // 绑定姿势为 0，站姿为 1，单次动作为 2；若混入绑定姿势，实际骨骼角度会掉到 1 以下。
+  const poses: Record<string, number> = creature ? { Idle: 1, Move: 1.5, Walk: 1.5, Attack: 2, Hit: 2, Cast: 2, Death: .25 } : {
+    Idle_Loop: 1, Jog_Fwd_Loop: 1.5, Idle_Talking_Loop: 1,
+    Idle_LookAround_Loop: 2, Idle_Tired_Loop: 2, Drink: 2,
+    Punch_Jab: 2, Punch_Cross: 2, Sword_Attack: 2, Sword_Idle: 1,
+    Hit_Chest: 2, Hit_Head: 2, Hit_Shoulder_L: 2, Hit_Shoulder_R: 2, Hit_Stomach: 2,
+    Pistol_Idle_Loop: 1, Pistol_Aim_Down: 1, Pistol_Aim_Neutral: 1, Pistol_Aim_Up: 1,
+    Pistol_Shoot: 2, Pistol_Reload: 2,
+    GroundSit_Enter: 2, GroundSit_Idle_Loop: 2, GroundSit_Exit: 2, Interact: 2,
+    Death01: .25, Death02: .25,
+  };
+  const animations = Object.entries(poses).map(([name, value]) => new THREE.AnimationClip(name, 1, [
+    new THREE.NumberKeyframeTrack('arm.rotation[z]', [0, 1], [value, value]),
+  ]));
+  const model = { scene, animations, height: 1.8 }, assets = new CharacterAssets();
+  vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male', base: model });
+  vi.spyOn(assets, 'cachedCreature').mockReturnValue(model);
+  const item = { source: new THREE.Group(), object: new THREE.Group(), height: 1 };
+  const view = new EntityView({
+    id: 7, kind: creature ? 'monster' : 'player', name: '动作衔接验证', hp: 100, maxHp: 100,
+    appearance: defaultAppearance('male'), ...(creature ? { monsterKind: 'slime' as const } : {}),
+  }, !creature, assets, { sword: item, pistol_1: item });
+  views.push(view);
+  const bone = view.root.getObjectByName('arm')!;
+  const current = () => (Reflect.get(view, 'current') as THREE.AnimationAction).getClip().name;
+  function advance(seconds: number, dt = 1 / 60, minimum = 1) {
+    const seen = new Set<string>();
+    for (let frame = 0; frame < Math.ceil(seconds / dt); frame++) {
+      view.update(dt);
+      seen.add(current());
+      expect(bone.rotation.z, `${current()} 第 ${frame} 帧`).toBeGreaterThanOrEqual(minimum - 1e-6);
+    }
+    return seen;
+  }
+  return { view, bone, current, advance };
+}
+
+describe('角色单次动作衔接', () => {
+  it.each([60, 15])('%i FPS 连续待机小动作结束后不回到绑定姿势', fps => {
+    const f = fixture();
+    expect(f.bone.rotation.z).toBe(1);
+    const seen = f.advance(34, 1 / fps);
+    expect(seen.has('Idle_LookAround_Loop')).toBe(true);
+    expect(seen.has('Idle_Tired_Loop')).toBe(true);
+    expect(f.bone.rotation.z).toBeCloseTo(1);
+  });
+
+  const actions: Array<[string, (view: EntityView) => void]> = [
+    ['出拳', view => { view.attack(0, 1); }],
+    ['挥剑', view => { view.setEquipment({ mainHand: 'sword' }); view.attack(0, 1); }],
+    ['射击', view => { view.setEquipment({ mainHand: 'pistol_1' }); view.shoot(0, 5, 1.8, 800); }],
+    ['受击', view => view.reactToHit()],
+    ['饮用', view => view.drink()],
+  ];
+  it.each(actions)('%s 自然结束后平滑回到站姿，重复播放仍然有效', (_name, start) => {
+    const f = fixture();
+    for (let round = 0; round < 3; round++) {
+      start(f.view);
+      f.advance(.3);
+      expect(f.bone.rotation.z).toBeCloseTo(2);
+      f.advance(3);
+      expect(f.bone.rotation.z).toBeCloseTo(1);
+    }
+  });
+
+  it('攻击即将结束时移动抢占，旧动作结束不能使跑步掉回绑定姿势', () => {
+    const f = fixture();
+    f.view.attack(0, 1); f.advance(.9);
+    f.view.setPose(0, 1, true); f.advance(1);
+    expect(f.current()).toBe('Jog_Fwd_Loop');
+    expect(f.bone.rotation.z).toBeCloseTo(1.5);
+    f.view.setPose(0, 1, false); f.advance(.3);
+    expect(f.bone.rotation.z).toBeCloseTo(1);
+  });
+
+  it('连续攻击与同一饮用动作重播不会卡在末帧', () => {
+    const f = fixture();
+    for (let i = 0; i < 6; i++) { f.view.attack(0, 1); f.advance(.6); }
+    f.advance(2); expect(f.bone.rotation.z).toBeCloseTo(1);
+    for (let i = 0; i < 3; i++) { f.view.drink(); f.advance(.3); }
+    f.advance(2); expect(f.bone.rotation.z).toBeCloseTo(1);
+  });
+
+  it('坐下、起身和交互仍能完成，换弹末帧等待可靠状态后退出', () => {
+    const f = fixture();
+    f.view.setResting(true); f.advance(2);
+    expect(f.current()).toBe('GroundSit_Idle_Loop');
+    f.view.setResting(false); f.advance(2);
+    expect(f.bone.rotation.z).toBeCloseTo(1);
+    f.view.interact(); f.advance(2);
+    expect(f.bone.rotation.z).toBeCloseTo(1);
+    f.view.setEquipment({ mainHand: 'pistol_1' }); f.advance(.3);
+    f.view.setReload(2000, 0); f.advance(3);
+    expect(f.current()).toBe('Pistol_Reload');
+    expect(f.bone.rotation.z).toBeCloseTo(2);
+    f.view.setReload(null, 2000); f.advance(.3);
+    expect(f.bone.rotation.z).toBeCloseTo(1);
+  });
+
+  it.each([false, true])('倒地保留最终姿势，复活后可再次攻击（怪物：%s）', creature => {
+    const f = fixture(creature);
+    f.view.attack(0, 1); f.advance(.4);
+    f.view.setDead(true); f.advance(4, 1 / 60, .25);
+    expect(f.bone.rotation.z).toBeCloseTo(.25);
+    f.view.setDead(false); f.advance(.3, 1 / 60, .25);
+    expect(f.bone.rotation.z).toBeCloseTo(1);
+    f.view.attack(0, 1); f.advance(.3);
+    expect(f.bone.rotation.z).toBeCloseTo(2);
+    f.advance(2); expect(f.bone.rotation.z).toBeCloseTo(1);
+  });
+});
+
+describe('怪物单次动作衔接', () => {
+  it.each([
+    ['攻击', (view: EntityView) => view.attack(0, 1)],
+    ['受击', (view: EntityView) => view.reactToHit()],
+    ['施法', (view: EntityView) => view.cast(0)],
+  ] as const)('%s 结束后持续有有效姿势，单一动作可以再次播放', (_name, start) => {
+    const f = fixture(true);
+    for (let round = 0; round < 3; round++) {
+      start(f.view); f.advance(.3);
+      expect(f.bone.rotation.z).toBeCloseTo(2);
+      f.advance(2);
+      expect(f.current()).toBe('Idle');
+      expect(f.bone.rotation.z).toBeCloseTo(1);
+    }
+  });
+});
