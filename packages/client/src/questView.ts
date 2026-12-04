@@ -19,6 +19,7 @@ export interface QuestLandmark extends Point {
 }
 
 const DIRECTIONS = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+const COLLAPSED_KEY = 'mmo25d.questCollapsed';
 const DIFFICULTY = { easy: '简易', normal: '标准', hard: '艰险' } as const;
 const SITE_NAMES = {
   forest: '松影林', meadow: '南风草甸', ruins: '东岸遗迹', outpost: '西岸旧哨站',
@@ -54,6 +55,9 @@ export class QuestView {
   private readonly boardPoint: Point;
   private readonly sites: ReturnType<typeof patrolSites>;
   private readonly title = document.createElement('strong');
+  private readonly toggle = document.createElement('button');
+  private readonly toggleLabel = document.createElement('span');
+  private readonly content = document.createElement('div');
   private readonly story = document.createElement('div');
   private readonly storyButton = document.createElement('button');
   private readonly active = document.createElement('div');
@@ -110,20 +114,35 @@ export class QuestView {
     }).catch((error: unknown) => console.warn('载入任务告示牌素材失败', error));
 
     this.title.textContent = '冒险日志';
+    this.toggle.type = 'button';
+    this.toggle.className = 'quest-toggle';
+    this.toggle.setAttribute('aria-controls', 'quest-content');
+    this.toggle.append(this.title, this.toggleLabel);
+    this.toggle.onclick = () => {
+      this.setCollapsed(!this.content.hidden);
+      try { localStorage.setItem(COLLAPSED_KEY, this.content.hidden ? '1' : '0'); }
+      catch { /* 浏览器禁用存储时，本次游戏仍可折叠。 */ }
+    };
+    this.content.id = 'quest-content';
+    this.content.className = 'quest-content';
     this.story.className = 'quest-story';
     this.storyButton.type = 'button';
+    this.storyButton.className = 'quest-story-action';
     this.storyButton.textContent = '领取章节奖励';
     this.storyButton.onclick = () => this.send({ t: 'storyClaim' });
     this.active.className = 'quest-active';
     this.offers.className = 'quest-offers';
     this.hint.className = 'quest-instruction';
-    const header = document.createElement('div');
-    header.append(this.title);
     const offerDetails = document.createElement('details');
     const summary = document.createElement('summary');
     summary.textContent = '冒险者委托';
     offerDetails.append(summary, this.offers);
-    this.hud.quest.replaceChildren(header, this.story, this.storyButton, this.active, offerDetails, this.hint);
+    this.content.append(this.story, this.storyButton, this.active, offerDetails, this.hint);
+    this.hud.quest.replaceChildren(this.toggle, this.content);
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; }
+    catch { /* 没有本机偏好时默认展开。 */ }
+    this.setCollapsed(collapsed);
     this.hud.quest.hidden = false;
     this.render();
   }
@@ -131,6 +150,15 @@ export class QuestView {
   setState(state: QuestSnapshot): void {
     this.state = state;
     this.render();
+  }
+
+  private setCollapsed(collapsed: boolean): void {
+    this.content.hidden = collapsed;
+    this.toggle.setAttribute('aria-expanded', String(!collapsed));
+    this.toggle.setAttribute('aria-label', `${collapsed ? '展开' : '收起'}冒险日志`);
+    this.toggleLabel.textContent = collapsed ? '展开' : '收起';
+    // 收起长列表后回到标题，避免再次展开时按钮停在可视区外。
+    this.hud.quest.scrollTop = 0;
   }
 
   update(x: number, z: number, _now: number, dead: boolean, dt: number): void {

@@ -500,14 +500,24 @@ button, input, select, summary {
   pointer-events: auto;
 }
 
-.quest-tracker > div:first-child {
+.quest-toggle {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 3px 6px;
+  width: 100%;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #d8bc82;
+  cursor: pointer;
 }
 
+.quest-toggle > span { flex: none; }
+.quest-toggle > span::after { content: '▴'; margin-left: 4px; }
+.quest-toggle[aria-expanded="false"] > span::after { content: '▾'; }
+.quest-toggle:hover { color: #ffe2a4; }
 .quest-tracker strong { color: #f5d798; font: 700 12px/1.35 var(--font-display); }
 .quest-landmark { color: #ffd783; }
 .quest-story { margin-top: 4px; color: #f2e3bd; }
@@ -517,12 +527,12 @@ button, input, select, summary {
 .quest-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; align-items: center; }
 .quest-row.active { grid-template-columns: minmax(0, 1fr) auto auto; }
 .quest-row span { min-width: 0; color: #d7d1ba; line-height: 1.35; }
-.quest-row button, .quest-tracker > button {
+.quest-row button, .quest-story-action {
   min-height: 22px; padding: 2px 4px; border: 1px solid #947342; border-radius: 2px;
   background: linear-gradient(#584326, #2b281c); color: #ffe2a4; box-shadow: var(--inset);
   cursor: pointer; pointer-events: auto;
 }
-.quest-row button:disabled, .quest-tracker > button:disabled { opacity: .48; cursor: default; }
+.quest-row button:disabled, .quest-story-action:disabled { opacity: .48; cursor: default; }
 .quest-instruction { margin: 3px 0 0; color: #c6c9af; }
 
 #hud.panel-open .quest-tracker { visibility: hidden; }
@@ -1376,7 +1386,7 @@ button.bag-cell { cursor: pointer; }
   .shop-row, .weapon-slot { min-height: 49px; }
   .auth-actions button, #controls-guide summary { min-height: 44px; }
   .avatar-fields select, .avatar-rotate { min-height: 44px; min-width: 44px; }
-  .quest-row button, .quest-tracker > button { min-height: 27px; }
+  .quest-row button, .quest-story-action, .quest-toggle { min-height: 27px; }
   .quest-tracker summary { min-height: 27px; line-height: 27px; }
 }
 
