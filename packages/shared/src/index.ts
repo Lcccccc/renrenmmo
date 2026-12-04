@@ -13,6 +13,7 @@ export * from './pathfinding';
 export * from './progression';
 export * from './protocol';
 export * from './quests';
+export * from './story';
 export * from './shop';
 export * from './villages';
 export * from './interactions';

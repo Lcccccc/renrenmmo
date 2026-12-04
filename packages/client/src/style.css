@@ -2231,3 +2231,71 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .discard-dialog p { margin: 8px 0; }
   .discard-actions { margin-top: 10px; }
 }
+
+.quest-story { white-space: pre-line; }
+.quest-story-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0; }
+.quest-story-actions button { padding: 4px 6px; font: inherit; color: #ead5aa; border: 1px solid #8d7547; border-radius: 2px; background: linear-gradient(#48462f, #242c21); cursor: pointer; }
+.quest-story-actions button:hover { border-color: #d4b66a; background: #494b32; }
+.quest-clue { margin: 5px 0; color: #d2c8ac; }
+.quest-clue p { margin: 5px 0; line-height: 1.65; }
+.quest-navigation-notice { margin: 5px 0; color: #f1c890; line-height: 1.6; }
+.story-landmark { color: #ffe6a2; border-color: #b69b59; }
+.game-panel.story-dialog {
+  position: fixed; inset: 0; margin: auto; width: min(580px, calc(100vw - 24px));
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)));
+  padding: 17px; overflow: hidden; color: var(--cream);
+  background: radial-gradient(ellipse at 15% 0%, #4c594536, transparent 65%), var(--metal);
+  box-shadow: 0 24px 80px #030805db;
+}
+.story-dialog[open] { display: flex; flex-direction: column; }
+.story-dialog::backdrop { background: radial-gradient(ellipse, #17231c55, #050907dc); }
+.story-dialog-header { display: flex; flex: none; align-items: center; gap: 13px; padding: 0 0 14px; border-bottom: 1px solid #94774b; }
+.story-dialog .story-crest { width: 48px; height: 54px; flex: none; margin: 0; filter: drop-shadow(0 2px 3px #000); }
+.story-dialog-identity { min-width: 0; flex: 1; }
+.story-eyebrow { display: block; color: #bba47a; font-size: 11px; letter-spacing: .12em; line-height: 1.6; }
+.story-dialog-title { margin: 4px 0 0; color: #ffe3ac; font: 700 23px/1.35 var(--font-display); text-shadow: 0 2px #000; }
+.story-dialog .panel-close { flex: none; display: grid; place-items: center; width: 32px; min-height: 32px; padding: 5px; }
+.story-dialog-content {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  margin: 15px 0; padding: 18px 22px; color: #443824; border: 1px solid #b19b6b;
+  background: radial-gradient(ellipse at 50% 35%, #f0e1b9, #d4be8c);
+  box-shadow: inset 0 0 32px #7e5a2b32, 0 2px 10px #0007;
+  scrollbar-width: thin; scrollbar-color: #897249 #d4be8c;
+}
+.story-dialog-prose p { margin: 0 0 13px; font-size: 15px; line-height: 1.9; }
+.story-dialog-prose p:last-child { margin-bottom: 0; }
+.story-objectives { margin: 17px 0 0; padding: 13px 0 0; list-style: none; border-top: 1px solid #967d4d75; font-size: 13px; line-height: 1.9; }
+.story-objectives .done { color: #3c623c; }
+.story-review-select { width: 100%; min-height: 38px; margin: 0 0 16px; padding: 6px 9px; border: 1px solid #968052; border-radius: 2px; background: #ead9ae; color: #443824; font-size: 14px; }
+.story-dialog-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; flex: none; gap: 8px; }
+.story-dialog-status { flex-basis: 100%; margin: 0 0 6px; color: #b7bca7; font-size: 12px; line-height: 1.6; }
+.story-primary, .story-secondary { min-height: 38px; padding: 7px 15px; border: 1px solid #b99a5d; border-radius: 3px; color: #ffedbe; background: linear-gradient(#6a5837, #3e3826); font-size: 14px; cursor: pointer; touch-action: manipulation; }
+.story-secondary { color: #c4c5b2; border-color: #69705b; background: #242e25; }
+.story-primary:hover, .story-secondary:hover { filter: brightness(1.18); }
+.story-primary:disabled { opacity: .55; cursor: default; }
+.story-dialog :focus-visible, .quest-story-actions button:focus-visible { outline: 2px solid #e4b956; outline-offset: 3px; }
+@media (pointer: coarse) {
+  .story-dialog button, .story-review-select { min-height: 44px; }
+  .story-dialog .panel-close { min-width: 44px; }
+  .quest-story-actions button { min-height: 36px; }
+}
+@media (max-width: 520px) {
+  .game-panel.story-dialog { padding: 10px; }
+  .story-dialog-header { gap: 8px; padding-bottom: 10px; }
+  .story-dialog .story-crest { width: 34px; height: 42px; }
+  .story-dialog-title { font-size: 18px; }
+  .story-eyebrow { font-size: 10px; letter-spacing: .04em; }
+  .story-dialog-content { margin: 10px 0; padding: 14px; }
+  .story-dialog-prose p { font-size: 14px; line-height: 1.8; }
+  .story-primary { flex: 1; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .game-panel.story-dialog { padding: 8px 14px; }
+  .story-dialog-header { gap: 8px; padding-bottom: 6px; }
+  .story-dialog .story-crest { width: 28px; height: 34px; }
+  .story-dialog-title { font-size: 18px; margin-top: 0; }
+  .story-dialog-content { margin: 8px 0; padding: 10px 16px; }
+  .story-dialog-prose p { font-size: 14px; line-height: 1.75; margin-bottom: 8px; }
+  .story-objectives { margin-top: 8px; padding-top: 7px; }
+  .story-dialog-status { flex: 1; margin: 0; }
+}

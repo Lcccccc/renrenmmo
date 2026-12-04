@@ -1,14 +1,17 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.9.5';
+export const GAME_VERSION = '0.10.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 3;
+export const GAME_PROTOCOL_VERSION = 4;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
-/** 地图布局或入场协议不兼容时递增，让旧页面在建角和预测移动前刷新。 */
-export const MAP_LAYOUT_VERSION = 8;
+/** 地图布局改变时递增，让旧页面在建角和预测移动前刷新。 */
+export const MAP_LAYOUT_VERSION = 9;
+/** 只有宝箱布局改变才更新；剧情调查点不能重置已经落库的轮次和冷却。 */
+export const CHEST_LAYOUT_VERSION = 8;
+export function chestWorldKey(seed: number): string { return `${seed}:${CHEST_LAYOUT_VERSION}`; }
 /** 地图中心这个半径内不生成障碍物，留作出生点。 */
 export const SPAWN_CLEAR_RADIUS = 14;
 /** 新玩家出生在地图中心这个半径内。 */

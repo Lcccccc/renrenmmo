@@ -12,6 +12,7 @@ import {
   generateMap,
   isWalkable,
   MAP_LAYOUT_VERSION,
+  chestWorldKey,
   GAME_PROTOCOL_VERSION,
   MONSTER_COUNT,
   monsterPopulation,
@@ -122,7 +123,7 @@ async function main(): Promise<void> {
       scheduleSave(0);
     },
   }, compute);
-  const chestStates = await loadChestStates(pool, `${map.seed}:${MAP_LAYOUT_VERSION}`,
+  const chestStates = await loadChestStates(pool, chestWorldKey(map.seed),
     (map.sites?.objects ?? []).filter(o => o.kind === 'chest').map(o => o.id));
   world.interactions.restore(chestStates.map(state => ({ ...state, until: state.until - performance.timeOrigin })), performance.now());
   const expectedMonsters = Math.min(MONSTER_COUNT, monsterPopulation(villagePositions(map.size).length));
@@ -419,7 +420,13 @@ async function main(): Promise<void> {
           if (client.player) world.useSkill(client.player.playerId, msg.skill, now);
           break;
         case 'storyClaim':
-          if (client.player) world.claimStory(client.player.playerId);
+          if (client.player) world.claimStory(client.player.playerId, msg.chapter);
+          break;
+        case 'storyAccept':
+          if (client.player) world.acceptStory(client.player.playerId, msg.chapter);
+          break;
+        case 'storyInspect':
+          if (client.player) world.inspectStory(client.player.playerId, msg.chapter, msg.id);
           break;
         case 'contract':
           if (client.player) world.contract(client.player.playerId, msg.action, msg.offerId);

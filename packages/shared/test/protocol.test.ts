@@ -155,7 +155,8 @@ describe('protocol', () => {
   it('成长技能、主线和委托严格校验', () => {
     expect(decodeClientMsg('{"t":"skill","skill":"guard","damage":999}')).toEqual({ t: 'skill', skill: 'guard' });
     expect(decodeClientMsg('{"t":"skill","skill":"teleport"}')).toBeNull();
-    expect(decodeClientMsg('{"t":"storyClaim","chapter":99}')).toEqual({ t: 'storyClaim' });
+    expect(decodeClientMsg('{"t":"storyClaim","chapter":99}')).toBeNull();
+    expect(decodeClientMsg('{"t":"storyClaim","chapter":0}')).toEqual({ t: 'storyClaim', chapter: 0 });
     expect(decodeClientMsg('{"t":"contract","action":"accept","offerId":7,"reward":999}'))
       .toEqual({ t: 'contract', action: 'accept', offerId: 7 });
     expect(decodeClientMsg('{"t":"contract","action":"finish","offerId":7}')).toBeNull();

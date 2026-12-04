@@ -1,9 +1,12 @@
 import type { GameMap } from './map';
 import { Terrain } from './map';
 import type { Point } from './pathfinding';
-import { villagePositions } from './villages';
+import { FACTIONS, villagePositions } from './villages';
 import type { Faction } from './villages';
 import type { ChestKind } from './interactions';
+import { SAFE_ZONE_RADIUS } from './constants';
+import { STORY_CLUE_IDS } from './story';
+import type { StoryClueId } from './story';
 
 export interface WorldObject extends Point {
   id: string;
@@ -22,6 +25,57 @@ export interface SceneProp extends Point {
 export interface WorldSites {
   objects: WorldObject[];
   props: SceneProp[];
+  story?: StorySite[];
+}
+
+export interface StorySite extends Point {
+  id: string;
+  faction: Faction;
+  clue: StoryClueId;
+}
+
+export function isStorySiteId(value: unknown): value is string {
+  return typeof value === 'string' && /^story_(stonewatch|tidebound)_(patrol|water)$/.test(value);
+}
+
+/** 取水人把河水留样带回本岸警戒线，避免让新手为调查穿过巨龙或遗迹的活动区。 */
+export function placeStorySites(map: GameMap): StorySite[] {
+  const result: StorySite[] = [];
+  const villages = villagePositions(map.size);
+  for (const village of villages) {
+    const seen = new Uint8Array(map.size * map.size), queue: number[] = [];
+    const visit = (x: number, z: number) => {
+      if (x < 1 || z < 1 || x >= map.size - 1 || z >= map.size - 1) return;
+      const key = z * map.size + x;
+      if (seen[key] || map.blocked[key] || map.terrain[key] === Terrain.Water || map.terrain[key] === Terrain.Bridge) return;
+      // 只在警戒线内寻找点位和路线，不能借桥绕到另一岸。
+      if (Math.hypot(x + .5 - village.x, z + .5 - village.z) >= SAFE_ZONE_RADIUS - .5) return;
+      seen[key] = 1; queue.push(key);
+    };
+    visit(Math.floor(village.x), Math.floor(village.z));
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const key = queue[cursor], x = key % map.size, z = Math.floor(key / map.size);
+      visit(x - 1, z); visit(x + 1, z); visit(x, z - 1); visit(x, z + 1);
+    }
+    for (const clue of STORY_CLUE_IDS) {
+      const towardRiver = village.faction === 'stonewatch' ? 1 : -1;
+      const anchor = { x: village.x + towardRiver * (clue === 'water' ? 9 : -7), z: village.z + (clue === 'water' ? 8 : -10) };
+      const points = queue.map(key => ({ x: key % map.size + .5, z: Math.floor(key / map.size) + .5 }))
+        .filter(p => result.every(other => Math.hypot(p.x - other.x, p.z - other.z) >= 4)
+          && (map.sites?.objects ?? []).every(other => Math.hypot(p.x - other.at.x, p.z - other.at.z) >= 3));
+      points.sort((a, b) => Math.hypot(a.x - anchor.x, a.z - anchor.z) - Math.hypot(b.x - anchor.x, b.z - anchor.z)
+        || a.z - b.z || a.x - b.x);
+      const point = points[0];
+      if (point) result.push({ ...point, id: `story_${village.faction}_${clue}`, faction: village.faction, clue });
+    }
+  }
+  // 小地图两阵营共用同一村址；仍保留各自的个人调查编号，不能让另一阵营卡在调查步骤。
+  if (villages.length === 1) for (const faction of FACTIONS) {
+    if (faction === villages[0].faction) continue;
+    result.push(...result.filter(site => site.faction === villages[0].faction)
+      .map(site => ({ ...site, faction, id: `story_${faction}_${site.clue}` })));
+  }
+  return result;
 }
 
 /** 点位和阻挡一起生成；固定遍历顺序使前后端、寻路线程得到相同布局。 */

@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
   ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems, attackProfile, isPistol,
-  CLIENT_QUEST_INTERACTION_RANGE,
   CLIENT_SHOP_RANGE,
   generateMap,
   INTERP_DELAY_MS,
@@ -242,7 +241,7 @@ export class Game {
       this.playAt(sound, object.x, object.z, sound === 'forge' || sound === 'chestUnlock');
       if (sound === 'forge') { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
     });
-    this.hud.onBeforePanelOpen = () => this.interactions.closeForge();
+    this.hud.onBeforePanelOpen = () => { this.interactions.closeForge(); this.quest?.interrupt(); };
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -403,6 +402,7 @@ export class Game {
         this.onRetaliationHint(msg);
         break;
       case 'hit':
+        if (msg.to === this.selfId) this.quest?.interrupt();
         this.onHit(msg.from, msg.to, msg.damage, msg.shot);
         break;
       case 'firearmState':
@@ -438,6 +438,9 @@ export class Game {
       case 'quests':
         this.questState = msg.state;
         this.quest?.setState(msg.state);
+        break;
+      case 'storyError':
+        this.quest?.dialog.error(msg.chapter, msg.reason);
         break;
       case 'skillState': {
         const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
@@ -578,7 +581,7 @@ export class Game {
           this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
-            (x, z, point) => this.pathfinder.lineOfSight(x, z, point.x, point.z));
+            this.pathfinder, (x, z) => this.requestMove(x, z), () => this.selfView?.interact());
           if (this.questState) this.quest.setState(this.questState);
         }
       } else this.selfView.clearSpeech();
@@ -696,6 +699,7 @@ export class Game {
 
   /** 服务器发来的自己的权威状态。 */
   private onSelfState(x: number, z: number, state: EntityState, hp: number, respawnAt?: number): void {
+    if (hp < this.selfHp || state === STATE_DEAD) this.quest?.interrupt();
     this.selfHp = hp;
     this.selfView?.setHp(hp);
     this.hud.setHp(hp, this.selfMaxHp);
@@ -862,6 +866,7 @@ export class Game {
   }
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
+    if (this.quest?.dialog.open) return;
     if (this.interactions.panel.hidden === false) {
       if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
       return;
@@ -907,15 +912,22 @@ export class Game {
   // ---- 输入 ----
 
   private onMoveInput(x: number, z: number): void {
-    if (!this.selfView || this.selfDead) return;
+    this.quest?.interrupt();
+    this.requestMove(x, z);
+  }
+
+  /** 任务续行复用普通移动，但不能把自己的下一段当作手动取消导航。 */
+  private requestMove(x: number, z: number): boolean {
+    if (!this.selfView || this.selfDead) return false;
     // 点地面就是放弃当前的目标，也不再去找商人。
     this.clearTarget(true, true);
     this.headingToShop = null;
     // 先在本地验证并开始走，再告诉服务器。服务器会用同样的规则重新算一遍。
-    if (!this.local.requestMove(x, z)) return;
+    if (!this.local.requestMove(x, z)) return false;
     this.selfView.setReload(null, this.net.serverNow());
     this.net.send({ t: 'moveTo', x, z });
     this.marker.show(x, z);
+    return true;
   }
 
   private onHover(point: HoverPoint | null): void {
@@ -968,29 +980,14 @@ export class Game {
     if (!this.selfView || this.selfDead) return false;
     const id = this.pickAt(px, py);
     if (id === 0) return false;
+    this.quest?.interrupt();
     if (this.interactions.select(id)) return true;
     const merchant = this.merchants.find((shop) => shop.id === id);
     if (merchant) {
       this.visitMerchant(merchant);
       return true;
     }
-    const site = this.quest?.landmarks.find((point) => point.pickId === id);
-    if (site) {
-      const dx = this.local.x - site.x;
-      const dz = this.local.z - site.z;
-      const distance = Math.hypot(dx, dz);
-      if (distance <= CLIENT_QUEST_INTERACTION_RANGE &&
-        this.pathfinder.lineOfSight(this.local.x, this.local.z, site.x, site.z)) {
-        this.clearTarget(true, true);
-        return true;
-      }
-      const scale = INTERACT_STAND_DISTANCE / distance;
-      const x = site.x + dx * scale;
-      const z = site.z + dz * scale;
-      if (isWalkable(this.map, x, z) && this.pathfinder.lineOfSight(x, z, site.x, site.z)) this.onMoveInput(x, z);
-      else this.onMoveInput(site.x, site.z);
-      return true;
-    }
+    if (this.quest?.select(id)) return true;
     this.headingToShop = null;
     const drop = this.drops.get(id);
     if (drop) {
@@ -1240,7 +1237,7 @@ export class Game {
     }
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
-    this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt);
+    this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt, this.local.hasMovement);
     this.interactions.update(this.local.x,this.local.z,this.net.serverNow(),dt,this.selfDead,this.selfFaction,this.quality.lowDetail);
 
     this.marker.update(dt);

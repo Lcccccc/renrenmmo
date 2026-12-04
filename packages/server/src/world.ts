@@ -54,6 +54,7 @@ import {
   PVP_LOOT_EXCLUSIVE_MS,
   questSnapshot,
   readQuestState,
+  storyClue, storyReady, placeStorySites, chestWorldKey,
   REGEN_DELAY_MS,
   SAFE_ZONE_RADIUS,
   SHOP_RANGE,
@@ -91,6 +92,7 @@ import type {
   ItemId,
   Point,
   QuestState,
+  StorySite, StoryErrorReason,
   RegularMonsterKind,
   SkillId,
   ServerMsg,
@@ -236,6 +238,7 @@ export class World {
   private readonly persistentDrops = new Set<Drop>();
   private readonly discardRequests = new WeakMap<Connection, { session: string; sequence: number }>();
   private readonly dropGrid: DropGrid;
+  readonly storySites: readonly StorySite[];
   private readonly ai: MonsterAi;
   private readonly lootRandom: () => number;
   private readonly nearby: Player[] = [];
@@ -259,6 +262,7 @@ export class World {
     this.villages = villagePositions(map.size);
     this.merchants = this.villages.map(({ faction }) => merchantPosition(map.size, faction));
     this.questSites = patrolSites(map);
+    this.storySites = map.sites?.story ?? placeStorySites(map);
     this.pathfinder = new Pathfinder(map);
     this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
@@ -286,7 +290,7 @@ export class World {
     };
     this.ai = new MonsterAi(host, map.seed);
     this.interactions = new WorldInteractions({
-      worldKey: `${map.seed}:${MAP_LAYOUT_VERSION}`, objects: map.sites?.objects ?? [],
+      worldKey: chestWorldKey(map.seed), objects: map.sites?.objects ?? [],
       reachable: (p, o) => this.pathfinder.lineOfSight(p.x, p.z, o.at.x, o.at.z),
       broadcast: msg => this.broadcastAll(msg),
       rest: (p, object) => {
@@ -656,13 +660,55 @@ export class World {
     } else if (p.firearm.rounds === 0) this.reload(p.id, now);
   }
 
-  claimStory(id: number): boolean {
+  private storyPlayer(id: number, chapter: number): Player | undefined {
     const p = this.players.get(id);
-    const chapter = p && STORY_CHAPTERS[p.quests.storyChapter];
-    if (!p || p.dead || p.lootWrites || !p.faction || !chapter || p.quests.storyCount < chapter.count ||
-      !this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction))) return false;
+    if (!p || p.dead || p.lootWrites || !p.faction || !STORY_CHAPTERS[chapter] || p.quests.storyChapter !== chapter) {
+      this.storyError(p, chapter, 'unavailable'); return;
+    }
+    if (p.moving || p.path || p.pendingTarget) { this.storyError(p, chapter, 'moving'); return; }
+    return p;
+  }
+
+  private storyError(p: Player | undefined, chapter: number, reason: StoryErrorReason): false {
+    p?.conn.send({ t: 'storyError', chapter, reason });
+    return false;
+  }
+
+  acceptStory(id: number, chapter: number): boolean {
+    const p = this.storyPlayer(id, chapter);
+    if (!p) return false;
+    if (!storyClue(chapter) || p.quests.storyAccepted) return this.storyError(p, chapter, 'unavailable');
+    if (!this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction!))) return this.storyError(p, chapter, 'outOfRange');
+    this.interactions.cancel(p); this.cancelReload(p);
+    p.quests.storyAccepted = true;
+    this.checkpoint(p); this.sendQuests(p);
+    return true;
+  }
+
+  inspectStory(id: number, chapter: number, siteId: string): boolean {
+    const p = this.storyPlayer(id, chapter);
+    if (!p) return false;
+    const site = this.storySites.find(s => s.id === siteId), clue = storyClue(chapter);
+    if (!site || !clue || site.faction !== p.faction || site.clue !== clue.id || !p.quests.storyAccepted || p.quests.storyClues.includes(clue.id))
+      return this.storyError(p, chapter, 'notReady');
+    if (!this.nearQuestPoint(p, site)) return this.storyError(p, chapter, 'outOfRange');
+    this.interactions.cancel(p); this.cancelReload(p);
+    p.quests.storyClues.push(clue.id);
+    this.checkpoint(p); this.sendQuests(p);
+    return true;
+  }
+
+  claimStory(id: number, expectedChapter: number): boolean {
+    const p = this.storyPlayer(id, expectedChapter);
+    if (!p) return false;
+    if (!storyReady(p.quests)) return this.storyError(p, expectedChapter, 'notReady');
+    if (!this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction!))) return this.storyError(p, expectedChapter, 'outOfRange');
+    const chapter = STORY_CHAPTERS[p.quests.storyChapter];
+    this.interactions.cancel(p); this.cancelReload(p);
     p.quests.storyChapter++;
     p.quests.storyCount = 0;
+    p.quests.storyAccepted = false;
+    p.quests.storyClues = [];
     this.awardXp(p, chapter.xp);
     this.sendQuests(p);
     this.checkpoint(p);

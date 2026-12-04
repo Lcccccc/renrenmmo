@@ -1,4 +1,4 @@
-import { placeWorldSites } from './worldObjects';
+import { placeStorySites, placeWorldSites } from './worldObjects';
 import type { WorldSites } from './worldObjects';
 import { MAP_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
@@ -206,6 +206,8 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
   }
 
   keepLandConnected(blocked, size, c * size + c, obstacles);
+  // 最后叠加无阻挡调查点，不占用原有布局的随机数或改变宝箱与怪物候选地形。
+  sites.story = placeStorySites({ seed, size, terrain, blocked, obstacles, bridges, landmarks, sites });
   return { seed, size, terrain, blocked, obstacles, bridges, landmarks, sites };
 }
 

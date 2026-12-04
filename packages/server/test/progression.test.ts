@@ -45,11 +45,13 @@ describe('成长、主线和委托', () => {
     const point = mentorPosition(map.size, 'stonewatch');
     const saved = profile(7);
     saved.quests.storyCount = STORY_CHAPTERS[0].count;
+    saved.quests.storyAccepted = true;
+    saved.quests.storyClues = ['patrol'];
     const id = world.join('旅人', new Conn(), 0, point, undefined, {}, null, saved);
 
-    expect(world.claimStory(id)).toBe(true);
+    expect(world.claimStory(id, 0)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ xp: STORY_CHAPTERS[0].xp, quests: { storyChapter: 1, storyCount: 0 } });
-    expect(world.claimStory(id)).toBe(false);
+    expect(world.claimStory(id, 0)).toBe(false);
   });
 
   it('告示牌最多接受三份委托，放弃后可以再接', () => {

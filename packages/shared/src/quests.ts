@@ -6,9 +6,13 @@ import type { Point } from './pathfinding';
 import { MAX_LEVEL, xpForNextLevel } from './progression';
 import type { Faction } from './villages';
 import { villagePosition } from './villages';
+import { storyClue } from './story';
+import type { StoryClueId } from './story';
 
 export const QUEST_INTERACTION_RANGE = 3;
 export const CLIENT_QUEST_INTERACTION_RANGE = 2.5;
+/** 导航停在交互点旁，给网络延迟与模型占地留出余量。 */
+export const CLIENT_QUEST_STAND_DISTANCE = 1.4;
 export const CONTRACT_SLOTS = 5;
 export const MAX_ACTIVE_CONTRACTS = 3;
 export const MAX_CONTRACT_REVISION = 1_000_000;
@@ -69,6 +73,9 @@ export interface ContractProgress {
 export interface QuestState {
   storyChapter: number;
   storyCount: number;
+  storyVersion: 1;
+  storyAccepted: boolean;
+  storyClues: StoryClueId[];
   contractRevisions: [number, number, number, number, number];
   contractLevels: [number, number, number, number, number];
   active: ContractProgress[];
@@ -91,6 +98,14 @@ export function readQuestState(value: unknown, level: number): QuestState {
   const input = value && typeof value === 'object' ? value as Partial<QuestState> : {};
   const storyChapter = safeInt(input.storyChapter, 0, STORY_CHAPTERS.length, 0);
   const story = STORY_CHAPTERS[storyChapter];
+  const storyCount = story ? safeInt(input.storyCount, 0, story.count, 0) : 0;
+  const clue = storyClue(storyChapter);
+  // 旧版待领奖的角色不能被新调查条件拦住。已经完成的章节由章节号解锁回顾。
+  const legacy = input.storyVersion === undefined;
+  const legacyReady = legacy && !!story && storyCount >= story.count;
+  const storyAccepted = !!clue && (legacy ? storyCount > 0 : input.storyAccepted === true);
+  const storyClues = clue && storyAccepted && (legacyReady || Array.isArray(input.storyClues) && input.storyClues.includes(clue.id))
+    ? [clue.id] : [];
   const contractRevisions = tuple(input.contractRevisions, level, true);
   const contractLevels = tuple(input.contractLevels, level, false);
   const active: ContractProgress[] = [];
@@ -108,7 +123,12 @@ export function readQuestState(value: unknown, level: number): QuestState {
       active.push({ offerId: expected, slot, count: safeInt(p.count, 0, 1_000_000, 0), ...(visited ? { visited } : {}) });
     }
   }
-  return { storyChapter, storyCount: story ? safeInt(input.storyCount, 0, story.count, 0) : 0, contractRevisions, contractLevels, active };
+  return { storyChapter, storyCount, storyVersion: 1, storyAccepted, storyClues, contractRevisions, contractLevels, active };
+}
+
+export function storyReady(state: QuestState): boolean {
+  const chapter = STORY_CHAPTERS[state.storyChapter], clue = storyClue(state.storyChapter);
+  return !!chapter && state.storyCount >= chapter.count && (!clue || state.storyAccepted && state.storyClues.includes(clue.id));
 }
 
 function mix(seed: number): number {
@@ -152,6 +172,7 @@ export function contractOffer(characterId: number, slot: number, revision: numbe
 export function questSnapshot(state: QuestState, characterId: number): QuestSnapshot {
   return {
     ...state,
+    storyClues: [...state.storyClues],
     contractRevisions: [...state.contractRevisions],
     contractLevels: [...state.contractLevels],
     active: state.active.map((p) => ({ ...p, ...(p.visited ? { visited: [...p.visited] } : {}) })),

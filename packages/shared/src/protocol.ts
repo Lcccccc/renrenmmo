@@ -1,5 +1,6 @@
 import type { Point } from './pathfinding';
 import { FORGE_RECIPES } from './interactions';
+import { isStorySiteId } from './worldObjects';
 import type { ChestState, InteractionState, InteractionError } from './worldObjects';
 import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT, SNAPSHOT_VERSION } from './constants';
 import { isValidUsername, normalizeUsername } from './account';
@@ -12,8 +13,10 @@ import type { Equipment, EquipSlot, ItemId } from './items';
 import { isSkillId } from './progression';
 import type { ActiveEffect, SkillId, SkillState } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
-import { MAX_CONTRACT_OFFER_ID } from './quests';
+import { MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
 import type { QuestSnapshot } from './quests';
+import { storyClue } from './story';
+import type { StoryRequest, StoryErrorReason } from './story';
 
 import type { BagSlots } from './bag';
 import type { FirearmState } from './firearms';
@@ -159,7 +162,7 @@ export type ClientMsg =
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
   | { t: 'skill'; skill: SkillId }
-  | { t: 'storyClaim' }
+  | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'moveTo'; x: number; z: number }
   /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
@@ -190,6 +193,7 @@ export type ServerMsg =
   | { t: 'creationError' }
   | { t: 'progression'; level: number; xp: number }
   | { t: 'quests'; state: QuestSnapshot }
+  | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
   | ({ t: 'skillState' } & SkillState)
   | { t: 'skillError'; skill: SkillId; reason: 'locked' | 'cooldown' | 'missingItem' | 'dead' }
   | { t: 'level'; id: number; level: number; maxHp: number }
@@ -284,7 +288,15 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'skill':
       return isSkillId(m.skill) ? { t: 'skill', skill: m.skill } : null;
     case 'storyClaim':
-      return { t: 'storyClaim' };
+    case 'storyAccept':
+    case 'storyInspect': {
+      const chapter = m.chapter;
+      if (!Number.isSafeInteger(chapter) || (chapter as number) < 0 || (chapter as number) >= STORY_CHAPTERS.length) return null;
+      if (m.t === 'storyClaim') return { t: m.t, chapter: chapter as number };
+      if (!storyClue(chapter as number)) return null;
+      if (m.t === 'storyAccept') return { t: m.t, chapter: chapter as number };
+      return isStorySiteId(m.id) ? { t: m.t, chapter: chapter as number, id: m.id } : null;
+    }
     case 'contract':
       return (m.action === 'accept' || m.action === 'abandon' || m.action === 'turnIn') &&
         Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_CONTRACT_OFFER_ID
