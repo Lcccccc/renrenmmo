@@ -12,7 +12,9 @@ import type {
 } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
-import { equipmentTint, isOutfitSkinMaterial, outfitTargetBoneName, wornModelRef } from './equipmentModels';
+import { BASE_BODY_LAYERS, equipmentTint, isOutfitSkinMaterial, wornModelRef } from './equipmentModels';
+import type { BodyLayer } from './equipmentModels';
+import { disposeSkeletons, equipmentBindings } from './skinnedEquipment';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { SpeechBubble } from './speechBubble';
@@ -39,6 +41,7 @@ interface WornSource {
   model: CharacterModel;
   part: string;
   shoulders: boolean;
+  covers: readonly BodyLayer[];
 }
 
 /** 创建一个角色的显示对象需要的信息。 */
@@ -195,14 +198,14 @@ export class CharacterAssets {
     const ref = wornModelRef(item, model);
     if (!ref) return null;
     const source = this.ready.get(ref.file);
-    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders } : null;
+    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders, covers: ref.covers } : null;
   }
 
   async loadEquipment(item: ItemId, model: AvatarModel): Promise<WornSource | null> {
     const ref = wornModelRef(item, model);
     if (!ref) return null;
     const source = await this.loadFile(ref.file);
-    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders } : null;
+    return source ? { model: source, part: ref.part!, shoulders: ref.shoulders, covers: ref.covers } : null;
   }
 
   cachedCreature(kind: MonsterKind): CharacterModel | null {
@@ -224,7 +227,7 @@ export class CharacterAssets {
     const anchors: Readonly<Record<string, string>> = AVATAR_HAIR_ANCHORS;
     const hair = Object.hasOwn(anchors, appearance.hair) ? appearance.hair : defaultAppearance(model).hair;
     return {
-      body: body === 'superhero' ? `human_${model}.glb` : `human_${model}_${body}.glb`,
+      body: `characters-v2/${body === 'superhero' ? `human_${model}.glb` : `human_${model}_${body}.glb`}`,
       hair: `hair/${hair}.glb`,
       anchor: anchors[hair] ?? model,
     };
@@ -253,7 +256,7 @@ const UNDERLAY: Record<ArmorMaterial, { colors: [number, number]; roughness: num
   plate: { colors: [0x49575a, 0x3c4855], roughness: 0.42, metalness: 0.28 },
 };
 const BODY_ROUGHNESS: Readonly<Record<string, number>> = {
-  Skin: 0.50, Hair: 0.39, Eyes: 0.16, Shirt: 0.87, Pants: 0.91, Boots: 0.46,
+  Skin: 0.50, Hands: 0.50, Hair: 0.39, Eyes: 0.16, Shirt: 0.87, UpperSleeves: 0.87, LowerSleeves: 0.87, Pants: 0.91, Boots: 0.46,
 };
 let capsuleGeometry: THREE.CapsuleGeometry | undefined;
 let noseGeometry: THREE.BoxGeometry | undefined;
@@ -314,7 +317,8 @@ export class EntityView {
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
   private bindPose: THREE.Object3D | null = null;
-  private readonly worn = new Map<EquipSlot, THREE.Object3D[]>();
+  private readonly worn = new Map<EquipSlot, { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }>();
+  private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
   private weaponObject: THREE.Object3D | null = null;
   private trail: WeaponTrail | null = null;
   private death: THREE.AnimationAction | null = null;
@@ -564,9 +568,10 @@ export class EntityView {
           copy.roughness = BODY_ROUGHNESS[copy.name] ?? copy.roughness;
           copy.metalness = 0;
           this.reflections?.light(copy);
-          const color = look.colors[copy.name as TintSlot];
+          const tint = copy.name === 'Hands' ? 'Skin' : copy.name === 'UpperSleeves' || copy.name === 'LowerSleeves' ? 'Shirt' : copy.name;
+          const color = look.colors[tint as TintSlot];
           if (color !== undefined) copy.color.setHex(color);
-          if (look.plainSkin && copy.name === 'Skin') copy.map = null;
+          if (look.plainSkin && (copy.name === 'Skin' || copy.name === 'Hands')) copy.map = null;
           if (look.eyeGlow !== undefined && copy.name === 'Eyes') copy.emissive.setHex(look.eyeGlow);
           copies.set(mesh.material, copy);
           this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
@@ -749,7 +754,7 @@ export class EntityView {
   }
 
   private tintClothing(): void {
-    const slots = { Shirt: 'chest', Pants: 'legs', Boots: 'feet' } as const;
+    const slots = { Shirt: 'chest', UpperSleeves: 'chest', LowerSleeves: 'chest', Pants: 'legs', Boots: 'feet' } as const;
     for (const { material, color } of this.ownedMaterials) {
       if (!Object.hasOwn(slots, material.name)) continue;
       const id = this.equipment[slots[material.name as keyof typeof slots]];
@@ -766,8 +771,12 @@ export class EntityView {
   get equipmentCount(): number { return Object.keys(this.equipment).length; }
 
   private attachItem(slot: EquipSlot): void {
+    const request = this.equipmentRequests[slot] = (this.equipmentRequests[slot] ?? 0) + 1;
+    const revision = this.loadRevision;
     this.removeWorn(slot);
     const item = this.equipment[slot];
+    const current = () => !this.disposed && !!this.model && revision === this.loadRevision &&
+      this.equipmentRequests[slot] === request && this.equipment[slot] === item;
     const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
     const bodyScale = bodyScales[`${this.appearance.model}-${this.appearance.body}`] ?? 1;
     if (slot === 'mainHand') {
@@ -780,27 +789,22 @@ export class EntityView {
         this.weaponSocket?.add(this.weaponObject);
       }
     }
-    if (item && ITEMS[item].material && slot !== 'mainHand' && slot !== 'offHand') {
+    if (!item || !this.model || !this.bindPose) return;
+    if (ITEMS[item].material && slot !== 'mainHand' && slot !== 'offHand') {
       const avatarModel = this.appearance.model;
-      const revision = this.loadRevision;
       const cached = this.assets.cachedEquipment(item, avatarModel);
       if (cached) this.attachSkinnedEquipment(slot, item, cached);
       else void this.assets.loadEquipment(item, avatarModel).then(source => {
         // 换体型或从简模恢复时会重建整个人物。旧请求即使晚到，也不能挂到新骨架上。
-        if (source && revision === this.loadRevision && this.appearance.model === avatarModel &&
-          !this.disposed && this.model && this.equipment[slot] === item) {
-          this.removeWorn(slot);
-          this.attachSkinnedEquipment(slot, item, source);
-        }
+        if (source && current()) this.attachSkinnedEquipment(slot, item, source);
       });
       this.refreshBaseLayers();
       return;
     }
-    if (!item || !this.model || !this.bindPose) return;
     const asset = this.itemAssets[item];
     if (!asset) {
       void loadItemModel(this.itemAssets, item).then(loaded => {
-        if (loaded && !this.disposed && this.equipment[slot] === item) this.attachItem(slot);
+        if (loaded && current()) this.attachItem(slot);
       });
       return;
     }
@@ -831,30 +835,22 @@ export class EntityView {
       bone.add(mount);
       parts.push(mount);
     }
-    this.worn.set(slot, parts);
+    this.worn.set(slot, { parts, covers: [] });
     this.refreshBaseLayers();
   }
 
   private attachSkinnedEquipment(slot: EquipSlot, item: ItemId, source: WornSource): void {
     const target = this.model;
     if (!target) return;
+    const names = source.shoulders ? [source.part, 'Outfit_shoulders'] : [source.part];
+    const bindings = equipmentBindings(target, source.model.scene, names);
+    if (!bindings) return;
     source.model.scene.updateMatrixWorld(true);
     target.updateMatrixWorld(true);
     const group = new THREE.Group();
     group.name = `item_${item}`;
     const tint = new THREE.Color().setRGB(...equipmentTint(item));
-    const wrappers = [source.model.scene.getObjectByName(source.part)];
-    if (source.shoulders) wrappers.push(source.model.scene.getObjectByName('Outfit_shoulders'));
-    for (const wrapper of wrappers) wrapper?.traverse(child => {
-      const original = child as THREE.SkinnedMesh;
-      if (!original.isSkinnedMesh) return;
-      const bones: THREE.Bone[] = [];
-      const sourceRoot = original.skeleton.bones[0]?.name ?? '';
-      for (const bone of original.skeleton.bones) {
-        const targetBone = target.getObjectByName(outfitTargetBoneName(bone.name, sourceRoot));
-        if (!(targetBone instanceof THREE.Bone)) return;
-        bones.push(targetBone);
-      }
+    for (const { original, bones } of bindings) {
       const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
       const materials = sourceMaterials.map(entry => {
         const material = (entry as THREE.MeshStandardMaterial).clone();
@@ -899,15 +895,15 @@ export class EntityView {
       mesh.receiveShadow = true;
       mesh.boundingSphere = CULLING_SPHERE;
       group.add(mesh);
-    });
-    if (!group.children.length) return;
+    }
     target.add(group);
-    this.worn.set(slot, [group]);
+    this.worn.set(slot, { parts: [group], covers: source.covers });
     this.refreshBaseLayers();
   }
 
   private removeWorn(slot: EquipSlot): void {
-    for (const part of this.worn.get(slot) ?? []) {
+    for (const part of this.worn.get(slot)?.parts ?? []) {
+      disposeSkeletons(part);
       part.traverse(child => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -927,13 +923,11 @@ export class EntityView {
   }
 
   private refreshBaseLayers(): void {
-    const hidden = {
-      Shirt: this.worn.has('chest'),
-      Pants: this.worn.has('legs'),
-      Boots: this.worn.has('feet'),
-    } as const;
+    const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
     for (const { material } of this.ownedMaterials) {
-      if (Object.hasOwn(hidden, material.name)) material.visible = !hidden[material.name as keyof typeof hidden];
+      if (!material.userData.entityEquipment && (BASE_BODY_LAYERS as readonly string[]).includes(material.name)) {
+        material.visible = !hidden.has(material.name as BodyLayer);
+      }
     }
     if (this.hairAnchor) this.hairAnchor.visible = !this.worn.has('head');
   }
@@ -1103,15 +1097,7 @@ export class EntityView {
     this.trail = null;
     this.worn.clear();
     this.bindPose = null;
-    if (this.monsterKind && this.model) {
-      const skeletons = new Set<THREE.Skeleton>();
-      this.model.traverse(child => {
-        const mesh = child as THREE.SkinnedMesh;
-        if (mesh.isSkinnedMesh) skeletons.add(mesh.skeleton);
-      });
-      // cloneSkinned 创建的骨架只属于这只怪物；反复进出视野时及时释放骨骼纹理。
-      for (const skeleton of skeletons) skeleton.dispose();
-    }
+    if (this.model) disposeSkeletons(this.model);
     this.model?.removeFromParent();
     this.model = null;
     this.fallback?.removeFromParent();

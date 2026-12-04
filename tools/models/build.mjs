@@ -1,10 +1,11 @@
 // 把 Quaternius 的素材处理成游戏里用的人物模型。
 //
 // 用法：
-//   node build.mjs <素材目录> [输出目录] [--complete]
+//   node build.mjs <素材目录> [输出目录] [--complete] [--bodies-only]
 //
 // <素材目录> 里可以同时放 Standard 与 Source/Pro 版本（都是 CC0 授权，来源见 README）。
 // --complete 使用 Source 人物和 Pro 动作库，检查六个体型和三十二个发型导出。
+// --bodies-only 只更新身体分区，不重建发型和共享造型目录。
 // 身体和发型分别输出为 GLB，浏览器可以共用配件。
 
 import fs from 'node:fs';
@@ -18,10 +19,11 @@ import sharp from 'sharp';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const complete = args.includes('--complete');
-const [sourceDir, localOut] = args.filter((arg) => arg !== '--complete');
+const bodiesOnly = args.includes('--bodies-only');
+const [sourceDir, localOut] = args.filter((arg) => arg !== '--complete' && arg !== '--bodies-only');
 const outDir = localOut ?? path.join(here, '../../packages/client/public/models');
 if (!sourceDir) {
-  console.error('用法：node build.mjs <素材目录> [输出目录] [--complete]');
+  console.error('用法：node build.mjs <素材目录> [输出目录] [--complete] [--bodies-only]');
   process.exit(1);
 }
 
@@ -111,7 +113,7 @@ function bodySpecs() {
       const skin = matchingTexture(file, new RegExp(`^(?:t_)?(?:${body}_${modelSeries}|${modelSeries}_${body})_(?:ligh|light)(?:_basecolor)?\\.png$`, 'i'));
       if (!skin) throw new Error(`找不到 ${path.basename(file)} 的皮肤贴图`);
       const out = body === 'superhero' ? `human_${modelSeries}.glb` : `human_${modelSeries}_${body}.glb`;
-      specs.push({ id: `${modelSeries}-${body}`, modelSeries, body, file, skin, out });
+      specs.push({ id: `${modelSeries}-${body}`, modelSeries, body, file, skin, out: `characters-v2/${out}` });
     }
   }
   return specs;
@@ -240,8 +242,8 @@ const normalize = (a) => scale(a, 1 / Math.hypot(...a));
 // ---------- 身体 ----------
 
 /**
- * 原始模型只穿着内衣。这里按站立姿势下的位置把身体的三角形分成四块：
- * 皮肤、上衣、裤子、鞋，各用一个材质。上衣、裤子和鞋是纯色的，游戏里可以换色。
+ * 躯干、上臂、前臂和手掌必须能独立隐藏；无袖胸甲不能顺带切掉手臂。
+ * 只分配原有三角面，不改变顶点、UV 或蒙皮。衣袖沿用原先的纯色衬衣。
  */
 function makeClassifier(doc) {
   const at = (name) => nodeByName(doc, name).getWorldTranslation();
@@ -251,13 +253,15 @@ function makeClassifier(doc) {
   const neck = at('neck_01');
   const wrist = Math.abs(at('hand_l')[0]);
   const bootTop = ankle + 0.4 * (knee - ankle);
-  return ([x, y, z]) => {
+  return ([x, y, z], upper, lower) => {
     if (y < bootTop) return 'Boots';
     if (y < waist) return 'Pants';
     // T 形站姿，手臂沿 x 轴伸开：袖子到手腕为止。
-    if (Math.abs(x) > wrist - 0.02) return 'Skin';
+    if (Math.abs(x) > wrist - 0.02) return 'Hands';
     if (y > neck[1] + 0.05) return 'Skin';
     if (y > neck[1] - 0.03 && Math.hypot(x, z - neck[2]) < 0.085) return 'Skin';
+    // 用当前体型的蒙皮权重找肩线和肘部，避免按固定宽度裁掉健壮或少年体型的腋下。
+    if (upper + lower >= 0.5) return lower > upper ? 'LowerSleeves' : 'UpperSleeves';
     return 'Shirt';
   };
 }
@@ -268,6 +272,7 @@ function splitBody(doc, mesh, materials) {
   const [source] = mesh.listPrimitives();
   const position = source.getAttribute('POSITION');
   const indices = source.getIndices().getArray();
+  // 先沿用旧版四个材质区完成压缩，避免增加分区改变共享蒙皮属性的量化结果。
   const groups = { Skin: [], Shirt: [], Pants: [], Boots: [] };
   const a = [0, 0, 0];
   const b = [0, 0, 0];
@@ -277,7 +282,8 @@ function splitBody(doc, mesh, materials) {
     position.getElement(indices[i + 1], b);
     position.getElement(indices[i + 2], c);
     const center = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
-    groups[classify(center)].push(indices[i], indices[i + 1], indices[i + 2]);
+    const region = classify(center, 0, 0);
+    groups[region === 'Hands' ? 'Skin' : region].push(indices[i], indices[i + 1], indices[i + 2]);
   }
   for (const [name, list] of Object.entries(groups)) {
     if (list.length === 0) throw new Error(`${name} 没有分到任何三角形`);
@@ -288,6 +294,57 @@ function splitBody(doc, mesh, materials) {
   }
   mesh.removePrimitive(source);
   source.dispose();
+}
+
+/** 量化完成后只重分索引，骨骼、权重和边界两侧的顶点仍与旧版逐字节一致。 */
+function splitSleeves(doc, mesh) {
+  const classify = makeClassifier(doc);
+  const buffer = doc.getRoot().listBuffers()[0];
+  const skin = mesh.listParents().find(parent => parent.propertyType === PropertyType.NODE && parent.getSkin())?.getSkin();
+  if (!skin) throw new Error('身体缺少用于分区的骨架');
+  const names = skin.listJoints().map(bone => bone.getName());
+  const counts = {};
+  for (const source of mesh.listPrimitives()) {
+    const originalName = source.getMaterial().getName();
+    const indices = source.getIndices().getArray();
+    if (originalName !== 'Skin' && originalName !== 'Shirt') {
+      counts[originalName] = indices.length / 3;
+      continue;
+    }
+    const groups = originalName === 'Skin' ? { Skin: [], Hands: [] } : { Shirt: [], UpperSleeves: [], LowerSleeves: [] };
+    const position = source.getAttribute('POSITION');
+    const joints = source.getAttribute('JOINTS_0'), weights = source.getAttribute('WEIGHTS_0');
+    if (!joints || !weights) throw new Error('身体缺少用于分区的蒙皮数据');
+    for (let i = 0; i < indices.length; i += 3) {
+      const center = [0, 0, 0];
+      let upper = 0, lower = 0;
+      for (let vertex = 0; vertex < 3; vertex++) {
+        const p = [], js = [], ws = [];
+        position.getElement(indices[i + vertex], p);
+        joints.getElement(indices[i + vertex], js); weights.getElement(indices[i + vertex], ws);
+        for (let axis = 0; axis < 3; axis++) center[axis] += p[axis] / 3;
+        for (let channel = 0; channel < 4; channel++) {
+          if (/^upperarm/.test(names[js[channel]])) upper += ws[channel] / 3;
+          if (/^lowerarm/.test(names[js[channel]])) lower += ws[channel] / 3;
+        }
+      }
+      const region = classify(center, upper, lower);
+      if (!groups[region]) throw new Error(`量化前后身体分区边界不一致：${originalName}/${region}`);
+      groups[region].push(indices[i], indices[i + 1], indices[i + 2]);
+    }
+    for (const [name, list] of Object.entries(groups)) {
+      if (!list.length) throw new Error(`${name} 没有分到任何三角形`);
+      const part = source.clone();
+      part.setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(list)).setBuffer(buffer));
+      if (name !== originalName) part.setMaterial(source.getMaterial().clone().setName(name));
+      mesh.addPrimitive(part);
+      counts[name] = list.length / 3;
+    }
+    const oldIndices = source.getIndices();
+    mesh.removePrimitive(source); source.dispose();
+    if (oldIndices.listParents().every(parent => parent.propertyType === PropertyType.ROOT)) oldIndices.dispose();
+  }
+  mesh.setExtras({ bodyLayers: 2, sourceTriangles: Object.values(counts).reduce((sum, count) => sum + count, 0), trianglesByLayer: counts });
 }
 
 function headMeasurements(doc) {
@@ -459,8 +516,9 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
     if (CLOTH_COLORS[name]) m.setBaseColorFactor(CLOTH_COLORS[name]);
     return m;
   };
+  const skinTexture = await texture('Skin', spec.skin, SKIN_TEXTURE_SIZE);
   const materials = {
-    Skin: material('Skin', await texture('Skin', spec.skin, SKIN_TEXTURE_SIZE)),
+    Skin: material('Skin', skinTexture),
     Shirt: material('Shirt'),
     Pants: material('Pants'),
     Boots: material('Boots'),
@@ -509,10 +567,11 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
     // 位置保持原样，其余属性压成整数，文件更小。
     quantize({ pattern: /^(NORMAL|TEXCOORD_\d+|WEIGHTS_\d+)$/ }),
   );
+  splitSleeves(doc, root.listMeshes().find(mesh => mesh.getName() === 'Body'));
 
   const bytes = await io.writeBinary(doc);
   if (bytes.byteLength > 1.5 * 1024 * 1024) throw new Error(`${spec.out} 超过 1.5 MB 人物模型预算`);
-  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(path.dirname(path.join(outDir, spec.out)), { recursive: true });
   fs.writeFileSync(path.join(outDir, spec.out), bytes);
   console.log(`${spec.out}  ${(bytes.byteLength / 1024).toFixed(0)} KB，动作按站立姿势最多修正了 ${largestCorrection.toFixed(1)}°`);
 }
@@ -538,12 +597,12 @@ for (const modelSeries of AVATAR_MODELS) {
 }
 const animationSource = await io.read(ANIMATIONS);
 for (const spec of bodies) await buildCharacter(spec, animationSource, referenceHeads);
-for (const spec of hairs) await buildHair(spec);
+if (!bodiesOnly) for (const spec of hairs) await buildHair(spec);
 const catalogFile = localOut
   ? path.join(outDir, 'avatarCatalog.ts')
   : path.join(here, '../../packages/shared/src/avatarCatalog.ts');
 const emit = (value) => JSON.stringify(value, null, 2);
-fs.writeFileSync(catalogFile, `// 由 tools/models/build.mjs 按实际导出的素材生成。
+if (!bodiesOnly) fs.writeFileSync(catalogFile, `// 由 tools/models/build.mjs 按实际导出的素材生成。
 export const AVATAR_BODIES = ${emit(bodies.map(({ id }) => id))} as const;
 
 export const AVATAR_HAIRSTYLES = ${emit(Object.fromEntries(hairs.map(({ id, label }) => [id, label])))} as const;
@@ -556,4 +615,4 @@ export const AVATAR_HAIR_FAMILIES = ${emit(Object.fromEntries(hairs.map(({ id, f
 
 export const AVATAR_BODY_SCALES = ${emit(Object.fromEntries(bodies.map(({ id, scale }) => [id, Number(scale.toFixed(5))])))} as const;
 `);
-console.log(`已输出 ${bodies.length} 个体型和 ${hairs.length} 款发型`);
+console.log(`已输出 ${bodies.length} 个分区体型${bodiesOnly ? '，沿用既有发型与造型目录' : `和 ${hairs.length} 款发型`}`);

@@ -98,10 +98,7 @@ export class CharacterPortraits {
       context.putImageData(image, 0, 0);
       return canvas.toDataURL('image/png');
     } finally {
-      // 骨骼纹理由克隆人物在渲染时创建，不属于共享 GLB 缓存。
-      const skeletons = new Set<THREE.Skeleton>();
-      view.root.traverse(child => { if (child instanceof THREE.SkinnedMesh) skeletons.add(child.skeleton); });
-      for (const skeleton of skeletons) skeleton.dispose();
+      // EntityView 统一释放实例骨骼纹理，模型缓存中的几何体和贴图继续共用。
       view.dispose();
     }
   }

@@ -1,7 +1,14 @@
 import { ITEMS } from '@mmo/shared';
-import type { ArmorMaterial, AvatarModel, ItemId } from '@mmo/shared';
+import type { ArmorMaterial, AvatarModel, EquipSlot, ItemId } from '@mmo/shared';
 
 export type OutfitStyle = 'peasant' | 'ranger';
+
+export const BASE_BODY_LAYERS = ['Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots'] as const;
+export type BodyLayer = typeof BASE_BODY_LAYERS[number];
+// 胸甲的短袖和肩甲只盖住局部；整条手臂由四套素材各自的 Arms 模块提供。
+const COVERED_LAYERS: Partial<Record<EquipSlot, readonly BodyLayer[]>> = {
+  chest: ['Shirt'], hands: ['UpperSleeves', 'LowerSleeves', 'Hands'], legs: ['Pants'], feet: ['Boots'],
+};
 
 export interface ItemModelRef {
   readonly file: string;
@@ -11,6 +18,7 @@ export interface ItemModelRef {
 
 export interface WornModelRef extends ItemModelRef {
   readonly shoulders: boolean;
+  readonly covers: readonly BodyLayer[];
 }
 
 function outfitStyle(id: ItemId): OutfitStyle {
@@ -39,6 +47,7 @@ export function wornModelRef(id: ItemId, model: AvatarModel): WornModelRef | nul
     file: `outfits/${model}_${style}.glb`,
     part: `Outfit_${def.slot}`,
     shoulders: def.slot === 'chest' && style === 'ranger' && (def.material === 'plate' || def.tier >= 2),
+    covers: COVERED_LAYERS[def.slot] ?? [],
   };
 }
 

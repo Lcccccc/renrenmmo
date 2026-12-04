@@ -15,7 +15,7 @@ const requiredAnimations = [
 
 function bodyFile(id: string): string {
   const [model, body] = id.split('-');
-  return path.join(modelDir, `human_${model}${body === 'superhero' ? '' : `_${body}`}.glb`);
+  return path.join(modelDir, 'characters-v2', `human_${model}${body === 'superhero' ? '' : `_${body}`}.glb`);
 }
 
 function glbJson(file: string): Record<string, unknown> {
@@ -33,8 +33,10 @@ describe('人物发布素材', () => {
       const file = bodyFile(id);
       expect(fs.statSync(file).size, id).toBeLessThanOrEqual(1.5 * 1024 * 1024);
       const json = glbJson(file);
-      expect((json.materials as Array<{ name: string }>).map(material => material.name), id).toContain('Skin');
-      expect((json.nodes as Array<{ name: string }>).map(node => node.name), id).toEqual(expect.arrayContaining(['Head', 'neck_01']));
+      expect((json.materials as Array<{ name: string }>).map(material => material.name), id)
+        .toEqual(expect.arrayContaining(['Skin', 'Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots']));
+      expect((json.nodes as Array<{ name: string }>).map(node => node.name), id)
+        .toEqual(expect.arrayContaining(['Head', 'neck_01', 'Weapon_R', 'hand_l', 'hand_r']));
       const names = (json.animations as Array<{ name?: string }>).map(({ name }) => name);
       expect(names, id).toEqual(expect.arrayContaining(requiredAnimations));
       expect(names, id).toHaveLength(requiredAnimations.length);
