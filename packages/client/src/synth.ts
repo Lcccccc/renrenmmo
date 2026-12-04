@@ -109,20 +109,39 @@ function arpeggio(type: Tone['type'], notes: number[], gap: number, shape: Omit<
   return notes.map((hz, i): Layer => ({ ...shape, type, from: hz, at: i * gap }));
 }
 
+/** 枪械卡扣的短促碰撞。枪体会压住余振，不能像硬币一样长鸣，也不做电子音的滑调。 */
+function mechanismClick(at: number, hz: number, gain: number): Layer[] {
+  return [
+    { type: 'noise', pass: 'band', from: hz, q: .65, at, duration: .031, attack: .0005, decay: .006, gain },
+    { type: 'noise', pass: 'low', from: 650, at, duration: .046, attack: .001, decay: .009, gain: gain * .45 },
+    { type: 'sine', from: hz * .71, at, duration: .028, attack: .0005, decay: .004, gain: gain * .12 },
+    { type: 'sine', from: hz * 1.47, at, duration: .021, attack: .0004, decay: .003, gain: gain * .08 },
+  ];
+}
+
 const RECIPES: Record<SoundId, Layer[]> = {
+  // 宽频爆破提供主体，短低频只补冲击；中频让手机扬声器也能保留枪声的轮廓。
+  // 尾音使用衰减的噪声，避免低频滑音拖成鼓点或科幻武器声。
   gunshot: [
-    { type: 'noise', pass: 'high', from: 1800, duration: .047, decay: .009, gain: 1 },
-    { type: 'sine', from: 180, to: 45, duration: .187, decay: .035, gain: .8 },
-    { type: 'noise', pass: 'low', from: 850, to: 160, duration: .287, decay: .065, gain: .4 },
+    { type: 'noise', pass: 'band', from: 2600, to: 1800, q: .55, duration: .043, attack: .0003, decay: .006, gain: 1 },
+    { type: 'noise', pass: 'low', from: 1800, to: 650, duration: .117, attack: .0007, decay: .019, gain: 1.1 },
+    { type: 'noise', pass: 'low', from: 320, to: 150, duration: .091, attack: .001, decay: .016, gain: .5 },
+    { type: 'noise', pass: 'band', from: 1500, to: 700, q: .6, at: .012, duration: .207, attack: .004, decay: .035, gain: .32 },
+    { type: 'noise', pass: 'low', from: 1400, to: 500, at: .04, duration: .321, attack: .012, decay: .055, gain: .16 },
+    ...mechanismClick(.033, 2200, .12),
   ],
   // 起始和完成分开触发；移动打断后不会再响一声虚假的装填完成。
   reloadStart: [
-    { type: 'noise', pass: 'band', from: 2200, to: 600, duration: .173, decay: .035, gain: .6 },
-    { type: 'triangle', from: 750, to: 380, at: .055, duration: .073, decay: .015, gain: .3 },
+    ...mechanismClick(0, 1850, .85),
+    { type: 'noise', pass: 'band', from: 1200, to: 750, q: .65, at: .055, duration: .14, attack: .022, decay: .042, gain: .28 },
+    ...mechanismClick(.165, 1100, .55),
+    { type: 'noise', pass: 'band', from: 600, q: .55, at: .185, duration: .112, attack: .012, decay: .027, gain: .12 },
   ],
   reloadEnd: [
-    { type: 'noise', pass: 'high', from: 3200, duration: .039, decay: .007, gain: .6 },
-    { type: 'triangle', from: 1300, to: 580, at: .04, duration: .183, decay: .028, gain: .4 },
+    { type: 'noise', pass: 'low', from: 900, duration: .075, attack: .002, decay: .016, gain: .65 },
+    ...mechanismClick(.012, 1400, .8),
+    { type: 'noise', pass: 'band', from: 2100, to: 1400, q: .65, at: .065, duration: .09, attack: .012, decay: .027, gain: .3 },
+    ...mechanismClick(.167, 2450, 1),
   ],
   chestUnlock: [
     { type: 'noise', pass: 'high', from: 2800, duration: .11, decay: .025, gain: .4 },
