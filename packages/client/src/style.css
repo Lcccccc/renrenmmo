@@ -184,6 +184,7 @@ button, input, select, summary {
   --hud-right: max(var(--hud-gap), env(safe-area-inset-right));
   --hud-bottom: max(var(--hud-gap), env(safe-area-inset-bottom));
   --map-size: 160px;
+  --quest-width: 190px;
   --panel-top: 94px;
   --panel-bottom: 93px;
   position: fixed;
@@ -476,16 +477,27 @@ button, input, select, summary {
 .name-label.hostile .name-text, .unit-target.pvp-target .unit-name { color: #ffb4a0; }
 .name-label.hostile .hp-fill { background: linear-gradient(#ec8766, #9c3a2a); }
 .quest-tracker {
+  --quest-max-height: 280px;
   position: absolute;
-  top: calc(var(--hud-top) + var(--map-size) + 13px);
+  top: calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px);
   right: var(--hud-right);
-  width: min(250px, calc(100vw - 2 * var(--hud-right)));
-  padding: 9px 10px;
+  width: min(var(--quest-width), calc(100vw - var(--hud-left) - var(--hud-right)));
+  max-height: var(--quest-max-height);
+  padding: 6px 7px;
   border: 1px solid #b193617a;
   border-radius: 4px;
   background: linear-gradient(136deg, #2a281eea, #13201af0);
   box-shadow: var(--hud-shadow), var(--inset);
-  font-size: 12px;
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: #8d714b #181f1a;
+  pointer-events: auto;
 }
 
 .quest-tracker > div:first-child {
@@ -493,26 +505,25 @@ button, input, select, summary {
   align-items: start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 3px 6px;
 }
 
-.quest-tracker strong { color: #f5d798; font: 700 15px var(--font-display); }
+.quest-tracker strong { color: #f5d798; font: 700 12px/1.35 var(--font-display); }
 .quest-landmark { color: #ffd783; }
-.quest-story { margin-top: 6px; color: #f2e3bd; line-height: 1.4; }
-.quest-active, .quest-offers { display: grid; gap: 4px; margin-top: 6px; }
-.quest-offers { max-height: 176px; overflow-y: auto; scrollbar-color: #8d714b #181f1a; }
-.quest-tracker details { margin-top: 6px; pointer-events: auto; }
+.quest-story { margin-top: 4px; color: #f2e3bd; }
+.quest-active, .quest-offers { display: grid; gap: 3px; margin-top: 4px; }
+.quest-tracker details { margin-top: 4px; }
 .quest-tracker summary { color: #d8bc82; cursor: pointer; }
-.quest-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+.quest-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; align-items: center; }
 .quest-row.active { grid-template-columns: minmax(0, 1fr) auto auto; }
 .quest-row span { min-width: 0; color: #d7d1ba; line-height: 1.35; }
 .quest-row button, .quest-tracker > button {
-  min-height: 27px; padding: 2px 6px; border: 1px solid #947342; border-radius: 2px;
+  min-height: 22px; padding: 2px 4px; border: 1px solid #947342; border-radius: 2px;
   background: linear-gradient(#584326, #2b281c); color: #ffe2a4; box-shadow: var(--inset);
   cursor: pointer; pointer-events: auto;
 }
 .quest-row button:disabled, .quest-tracker > button:disabled { opacity: .48; cursor: default; }
-.quest-instruction { margin: 4px 0 0; color: #c6c9af; line-height: 1.4; }
+.quest-instruction { margin: 3px 0 0; color: #c6c9af; }
 
 #hud.panel-open .quest-tracker { visibility: hidden; }
 
@@ -1294,6 +1305,7 @@ button.bag-cell { cursor: pointer; }
   #hud {
     --hud-gap: 10px;
     --map-size: clamp(83px, 26vw, 112px);
+    --quest-width: 140px;
     --panel-top: 132px;
     --panel-bottom: 133px;
   }
@@ -1335,8 +1347,8 @@ button.bag-cell { cursor: pointer; }
 
   .game-panel { width: 100%; max-height: none; overflow: visible; }
   #banner { top: 19%; font-size: 15px; }
-  .quest-tracker { width: min(177px, calc(48vw - var(--hud-right))); padding: 6px 7px; font-size: 11px; }
-  .quest-tracker strong { font-size: 14px; }
+  .quest-tracker { --quest-max-height: 240px; width: min(var(--quest-width), calc(48vw - var(--hud-right))); padding: 4px 5px; font-size: 9px; }
+  .quest-tracker strong { font-size: 11px; }
 
   #overlay {
     background:
@@ -1364,10 +1376,12 @@ button.bag-cell { cursor: pointer; }
   .shop-row, .weapon-slot { min-height: 49px; }
   .auth-actions button, #controls-guide summary { min-height: 44px; }
   .avatar-fields select, .avatar-rotate { min-height: 44px; min-width: 44px; }
+  .quest-row button, .quest-tracker > button { min-height: 27px; }
+  .quest-tracker summary { min-height: 27px; line-height: 27px; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
-  #hud { --hud-gap: 11px; --map-size: 101px; --quest-width: 185px; --panel-top: 62px; --panel-bottom: 72px; }
+  #hud { --hud-gap: 11px; --map-size: 101px; --quest-width: 145px; --panel-top: 62px; --panel-bottom: 72px; }
   .hud-units { flex-direction: row; gap: 8px; width: auto; }
   .unit-frame { width: min(196px, 33vw); min-height: 53px; gap: 6px; padding: 3px 6px 3px 3px; border-width: 5px; border-image-width: 6px; }
   .unit-target { width: min(172px, 28vw); margin: 0; }
@@ -1417,7 +1431,8 @@ button.bag-cell { cursor: pointer; }
   .avatar-preview { min-height: 185px; }
   .avatar-fields { gap: 6px; grid-template-columns: 1fr; }
   #character-creation h2 { margin-bottom: 7px; }
-  .quest-tracker { width: var(--quest-width); padding: 6px 8px; }
+  .quest-tracker { --quest-max-height: 140px; width: min(var(--quest-width), calc(100vw - var(--hud-left) - var(--hud-right))); padding: 4px 5px; font-size: 9px; }
+  .quest-tracker strong { font-size: 11px; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) and (min-width: 670px) {
@@ -1668,7 +1683,6 @@ button.bag-cell { cursor: pointer; }
 #hud { --hud-scale: 1; --dock-max-width: 790px; }
 .hud-units { transform: scale(var(--hud-scale)); transform-origin: top left; }
 .minimap { transform: scale(var(--hud-scale)); transform-origin: top right; }
-.quest-tracker { top: calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px); }
 .hud-dock {
   width: max-content; max-width: min(var(--dock-max-width), 100%);
 }
@@ -1806,9 +1820,6 @@ button.bag-cell { cursor: pointer; }
   .quest-row { grid-template-columns: 1fr; }
   .quest-row.active { grid-template-columns: 1fr 1fr; }
   .quest-row.active span { grid-column: 1 / -1; }
-  #hud:has(.unit-target:not([hidden])) .quest-tracker {
-    top: max(calc(var(--hud-top) + var(--map-size) * var(--hud-scale) + 13px), calc(var(--hud-top) + 153px * var(--hud-scale)));
-  }
   #hud:has(.unit-target:not([hidden])) .boss-status {
     top: calc(var(--hud-top) + 137px * var(--hud-scale) + 8px);
   }

@@ -1,0 +1,127 @@
+export interface QuestRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const GAP = 8;
+const MIN_HEIGHT = 48;
+
+/** 留下完整按钮的操作空间；右侧不足时，从可见 HUD 的边缘寻找空位。 */
+export function questPlacement(
+  bounds: QuestRect,
+  width: number,
+  maxHeight: number,
+  preferred: { left: number; top: number },
+  occupied: readonly QuestRect[],
+): QuestRect | null {
+  if (width <= 0 || maxHeight <= 0 || bounds.right - bounds.left < width) return null;
+  const obstacles = occupied.filter(r => r.right > r.left && r.bottom > r.top).map(r => ({
+    left: r.left - GAP, right: r.right + GAP, top: r.top - GAP, bottom: r.bottom + GAP,
+  }));
+  const clampX = (left: number): number => Math.max(bounds.left, Math.min(bounds.right - width, left));
+  const at = (left: number, top: number): QuestRect | null => {
+    if (top < bounds.top || top >= bounds.bottom) return null;
+    const right = left + width;
+    let bottom = Math.min(bounds.bottom, top + maxHeight);
+    for (const r of obstacles) {
+      if (right <= r.left || left >= r.right || top >= r.bottom) continue;
+      if (top >= r.top) return null;
+      bottom = Math.min(bottom, r.top);
+    }
+    return bottom > top ? { left, right, top, bottom } : null;
+  };
+  const preferredLeft = clampX(preferred.left);
+  const primary = at(preferredLeft, preferred.top);
+  const height = (r: QuestRect): number => r.bottom - r.top;
+  if (primary && height(primary) >= MIN_HEIGHT) return primary;
+
+  const xs = new Set([bounds.left, bounds.right - width, preferredLeft]);
+  const ys = new Set([bounds.top, preferred.top]);
+  for (const r of obstacles) {
+    xs.add(clampX(r.left - width));
+    xs.add(clampX(r.right));
+    ys.add(r.bottom);
+  }
+  const distance = (r: QuestRect): number => Math.abs(r.left - preferredLeft) + Math.abs(r.top - preferred.top);
+  let best: QuestRect | null = null;
+  let fallback = primary;
+  for (const left of xs) for (const top of ys) {
+    const candidate = at(left, top);
+    if (!candidate) continue;
+    if (!fallback || height(candidate) > height(fallback)) fallback = candidate;
+    if (height(candidate) < MIN_HEIGHT) continue;
+    if (!best || distance(candidate) < distance(best) ||
+        distance(candidate) === distance(best) && height(candidate) > height(best)) best = candidate;
+  }
+  return best ?? fallback;
+}
+
+/** 与 HUD 同属页面生命周期，只在布局或可视视口变化后集中测量一次。 */
+export class QuestTrackerLayout {
+  private frame = 0;
+  private readonly obstacles: HTMLElement[];
+  private readonly minimap: HTMLElement;
+  private readonly units: HTMLElement;
+  private readonly bottom: HTMLElement;
+
+  constructor(private readonly hud: HTMLElement, private readonly tracker: HTMLElement) {
+    this.obstacles = [...hud.querySelectorAll<HTMLElement>(
+      '.unit-frame, .minimap, .boss-status, .hud-dock, .hud-firearm, .chat-panel, .hud-status',
+    )];
+    this.minimap = hud.querySelector<HTMLElement>('.minimap')!;
+    this.units = hud.querySelector<HTMLElement>('.hud-units')!;
+    this.bottom = hud.querySelector<HTMLElement>('.hud-bottom')!;
+    const sizes = new ResizeObserver(this.schedule);
+    for (const element of [hud, tracker, ...this.obstacles]) sizes.observe(element);
+    const attributes = new MutationObserver(this.schedule);
+    for (const element of [hud, this.bottom]) {
+      attributes.observe(element, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+    }
+    for (const element of [tracker, ...this.obstacles]) {
+      attributes.observe(element, { attributes: true, attributeFilter: ['class', 'hidden'] });
+    }
+    window.addEventListener('resize', this.schedule);
+    window.visualViewport?.addEventListener('resize', this.schedule);
+    window.visualViewport?.addEventListener('scroll', this.schedule);
+    this.schedule();
+  }
+
+  private readonly schedule = (): void => {
+    if (!this.frame) this.frame = requestAnimationFrame(this.update);
+  };
+
+  private readonly update = (): void => {
+    this.frame = 0;
+    if (this.hud.hidden || this.tracker.hidden || this.hud.classList.contains('panel-open')) return;
+    const css = getComputedStyle(this.tracker);
+    const width = this.tracker.getBoundingClientRect().width;
+    const map = this.minimap.getBoundingClientRect();
+    const units = this.units.getBoundingClientRect();
+    const bottom = this.bottom.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const bounds: QuestRect = {
+      left: Math.max(units.left, (viewport?.offsetLeft ?? 0) + GAP),
+      right: Math.min(map.right, (viewport?.offsetLeft ?? 0) + (viewport?.width ?? innerWidth) - GAP),
+      top: Math.max(map.top, (viewport?.offsetTop ?? 0) + GAP),
+      bottom: Math.min(bottom.bottom, (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight) - GAP),
+    };
+    const occupied: QuestRect[] = [];
+    for (const element of this.obstacles) {
+      const rect = element.getBoundingClientRect();
+      // 键盘会隐藏整个动作栏；仅检查换弹控件自身的 hidden 无法识别这种情况。
+      if (rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== 'hidden') occupied.push(rect);
+    }
+    const layout = questPlacement(bounds, width, parseFloat(css.getPropertyValue('--quest-max-height')),
+      { left: bounds.right - width, top: map.bottom + 13 }, occupied);
+    if (!layout) return;
+    const set = (property: 'left' | 'right' | 'top' | 'maxHeight', value: string): void => {
+      if (this.tracker.style[property] !== value) this.tracker.style[property] = value;
+    };
+    set('left', `${layout.left}px`);
+    set('right', 'auto');
+    set('top', `${layout.top}px`);
+    set('maxHeight', `${layout.bottom - layout.top}px`);
+  };
+}

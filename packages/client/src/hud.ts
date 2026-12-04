@@ -16,6 +16,7 @@ import type { GameSettings } from './settings';
 import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
+import { QuestTrackerLayout } from './questLayout';
 import { ShopPanel } from './shop';
 import { factionCrest, itemIcon, uiIcon, uiText } from './ui';
 
@@ -310,6 +311,7 @@ export class Hud {
     bottom.className = 'hud-bottom';
     bottom.append(this.chat.element, status, dock);
     el.replaceChildren(frames, this.boss, this.minimap.element, this.quest, panelLayer, bottom);
+    new QuestTrackerLayout(el, this.quest);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
     this.setInventory({ gold: 0, slots: [] }, {});
