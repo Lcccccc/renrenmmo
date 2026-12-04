@@ -12,13 +12,15 @@
     "build:nature": "node build-nature.mjs",
     "build:outfits": "node build-outfits.mjs",
     "build:weapons": "node build-weapons.mjs",
-    "build:props": "node build-props.mjs"
+    "build:props": "node build-props.mjs",
+    "build:portraits": "node build-portraits.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",
     "mikktspace": "1.1.1",
+    "playwright-core": "1.65.1",
     "sharp": "0.35.5",
     "three": "0.187.0",
     "watlas": "1.0.1"

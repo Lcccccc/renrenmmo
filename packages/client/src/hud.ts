@@ -3,7 +3,7 @@ import {
   POTION_COOLDOWN_MS, SKILLS, totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
-  AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId, SkillId, SkillState,
+  AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, GameMap, ItemId, MonsterKind, SkillId, SkillState,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -32,6 +32,9 @@ export interface HudData {
 }
 
 const UPDATE_MS = 500;
+
+export type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
+  | { kind: 'player'; portrait: AvatarModel; faction?: Faction; hostile: boolean };
 
 /** 自己和当前目标共用血条结构，生命值由快照决定。 */
 class UnitFrame {
@@ -374,13 +377,16 @@ export class Hud {
     this.updateCooldown(performance.now());
   }
 
-  showTarget(name: string, hp: number, maxHp: number, player?: { portrait: AvatarModel; faction: Faction; hostile: boolean }): void {
+  showTarget(name: string, hp: number, maxHp: number, identity: TargetIdentity): void {
+    const player = identity.kind === 'player' ? identity : undefined;
     this.target.name.textContent = name;
     this.target.portrait.dataset.portrait = player?.portrait ?? 'monster';
+    if (identity.kind === 'monster' && identity.monsterKind) this.target.portrait.dataset.monsterKind = identity.monsterKind;
+    else delete this.target.portrait.dataset.monsterKind;
     this.target.element.classList.toggle('pvp-target', player?.hostile === true);
     this.target.element.classList.toggle('friendly', player?.hostile === false);
-    this.targetFaction.hidden = !player;
-    if (player) this.targetFaction.replaceChildren(factionCrest(player.faction),
+    this.targetFaction.hidden = !player?.faction;
+    if (player?.faction) this.targetFaction.replaceChildren(factionCrest(player.faction),
       `${player.hostile ? '敌对' : '友方'} · ${FACTION_NAMES[player.faction]}`);
     this.setTargetHp(hp, maxHp);
     this.target.element.hidden = false;
@@ -392,6 +398,8 @@ export class Hud {
 
   hideTarget(): void {
     this.target.element.hidden = true;
+    this.setTargetPortrait(null);
+    delete this.target.portrait.dataset.monsterKind;
   }
 
   setCharacter(name: string, profile: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {

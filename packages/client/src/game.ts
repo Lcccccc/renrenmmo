@@ -47,6 +47,7 @@ import { BossTelegraphs, FloatingTexts, TargetRing } from './effects';
 import { HitSparks } from './meleeEffects';
 import { createGameRenderer } from './renderer';
 import { CharacterPortraits } from './portraits';
+import { monsterPortraitRequest } from './portraitQueue';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import { QuestView } from './questView';
@@ -535,7 +536,7 @@ export class Game {
         }
       } else this.selfView.clearSpeech();
       if (info.appearance) this.selfView.setAppearance(info.appearance);
-      this.portraits.queue.bind('self', { name: info.name, appearance: this.selfView.characterAppearance }, image => this.hud.setPlayerPortrait(image));
+      this.portraits.queue.bind('self', { kind: 'player', name: info.name, appearance: this.selfView.characterAppearance }, image => this.hud.setPlayerPortrait(image));
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.setEffects(info.effects ?? []);
       this.selfView.place(info.x, info.z);
@@ -602,7 +603,7 @@ export class Game {
         const profile = { faction: this.selfFaction, appearance };
         this.hud.setPlayer(this.selfName, appearance.model);
         this.hud.setCharacter(this.selfName, profile, this.assets, this.itemAssets);
-        this.portraits.queue.bind('self', { name: this.selfName, appearance }, image => this.hud.setPlayerPortrait(image));
+        this.portraits.queue.bind('self', { kind: 'player', name: this.selfName, appearance }, image => this.hud.setPlayerPortrait(image));
       }
       this.appearanceEditor.confirmed();
       return;
@@ -610,11 +611,12 @@ export class Game {
     const remote = this.remotes.get(id);
     if (remote && id === this.selectedId && remote.faction) {
       this.hud.showTarget(remote.name, remote.hp, remote.maxHp, {
+        kind: 'player',
         faction: remote.faction,
         portrait: view.portrait,
         hostile: remote.faction !== this.selfFaction,
       });
-      this.portraits.queue.bind('target', { name: remote.name, appearance }, image => this.hud.setTargetPortrait(image));
+      this.portraits.queue.bind('target', { kind: 'player', name: remote.name, appearance }, image => this.hud.setTargetPortrait(image));
     }
   }
 
@@ -937,10 +939,11 @@ export class Game {
     }
     if (this.selectedId === id) return true;
     this.selectedId = id;
-    this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.faction ? {
-      faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
-    } : undefined);
-    this.portraits.queue.bind('target', remote.kind === 'player' ? { name: remote.name, appearance: remote.view.characterAppearance } : null,
+    this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.kind === 'player' ? {
+      kind: 'player', faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
+    } : { kind: 'monster', monsterKind: remote.monsterKind });
+    this.portraits.queue.bind('target', remote.kind === 'player'
+      ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind),
       image => this.hud.setTargetPortrait(image));
     return true;
   }

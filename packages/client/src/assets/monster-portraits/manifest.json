@@ -1,0 +1,178 @@
+{
+  "license": "CC0-1.0",
+  "renderSize": 512,
+  "idleTime": 0.2,
+  "quality": 92,
+  "sourceFiles": [
+    {
+      "file": "tools/models/package.json",
+      "sha256": "3bcb7a83c88d1e8907527e6dbff368b4842f20f2723bf4f2514768ecd332b5e2"
+    },
+    {
+      "file": "tools/models/build-portraits.mjs",
+      "sha256": "049b548e2758a05278427526d0632ee4724b64d7bbb1bb9ca1fd3146a1b5e658"
+    },
+    {
+      "file": "tools/models/portrait-settings.mjs",
+      "sha256": "69d746337baca89087603fc5ede9b06d9b7c3e45a2b3875ce7d0a1fbd44e627d"
+    },
+    {
+      "file": "tools/models/portrait-scene.ts",
+      "sha256": "8b1c7af156ab9d1d7b1fd68569d863b87286ae4859e32090c782bd7710700488"
+    },
+    {
+      "file": "packages/client/src/creatureMaterials.ts",
+      "sha256": "4a44ae2009b0722f1d3582f74b8c89fff1652c4d3aae276e959989628f56d725"
+    },
+    {
+      "file": "packages/client/src/daylight.ts",
+      "sha256": "dcc5d6e8d37ebe09731da82c4c86ae8f61646c18cce942267494ca708991cfec"
+    }
+  ],
+  "assets": [
+    {
+      "kind": "wolf",
+      "file": "wolf.webp",
+      "source": "packages/client/public/models/monster_wolf.glb",
+      "sourceSha256": "0a278605494a25dc32ee3fb6a1b3db284203398f5063f57410c1616d25d0b967",
+      "sha256": "b12a66938ba243dfffb692485bd00010495b9b3bef3b0f1bc20f26ac5ec4df61",
+      "bytes": 10316,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          -0.0019410631693665553,
+          0.9438885686363938,
+          0.8907427010185958
+        ],
+        "span": 0.7036044889107389
+      }
+    },
+    {
+      "kind": "slime",
+      "file": "slime.webp",
+      "source": "packages/client/public/models/monster_slime.glb",
+      "sourceSha256": "3c22e444563072820ecc0e5446988ee782528884a50fdd09e1a8a2127f70bbee",
+      "sha256": "30780407f07afd1aff9946f50ea6e602d5e38e5d38a43bf6337cf4cb17c04768",
+      "bytes": 8692,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          0.036866970624260476,
+          0.4546279323595633,
+          0.018793303938428985
+        ],
+        "span": 1.235560577453872
+      }
+    },
+    {
+      "kind": "mushroom",
+      "file": "mushroom.webp",
+      "source": "packages/client/public/models/monster_mushroom.glb",
+      "sourceSha256": "568043bfecaceeba880facac162f5ec157712fae9347452da84d0e3003d54e2c",
+      "sha256": "d1a6569899c851ac0cf5c56a63eb937ba479d0a9f3edfcf2ad62bb0ac87bd6cd",
+      "bytes": 9308,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          -0.0010658655051188626,
+          0.5523416048204798,
+          3.7800318430925017e-13
+        ],
+        "span": 1.2065453127241552
+      }
+    },
+    {
+      "kind": "bull",
+      "file": "bull.webp",
+      "source": "packages/client/public/models/monster_bull.glb",
+      "sourceSha256": "fb9fbe514bef03ead7c2e799bedcbb0cb78281919bfdd5d66b2429c8d4a67573",
+      "sha256": "7b136867ca45ac620f8dbe2a966afb88136fe81fadf182a1e548c72f92486974",
+      "bytes": 8950,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          -0.009388061437220624,
+          1.2123343817826697,
+          1.4001340404430138
+        ],
+        "span": 1.0205200268638304
+      }
+    },
+    {
+      "kind": "ghost",
+      "file": "ghost.webp",
+      "source": "packages/client/public/models/monster_ghost.glb",
+      "sourceSha256": "2342833c1545124a55bd2ab0a7eb1e44eba1e8be33b9ddb26e08eb8795219bee",
+      "sha256": "4e0c0aea7fc76d81b0e124a6f77664ad51d2c3746c7c141f0357d0e88fae05f7",
+      "bytes": 8794,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          -0.0006577475747003014,
+          1.1461401895987349,
+          0.008646634641743617
+        ],
+        "span": 1.1381900603518416
+      }
+    },
+    {
+      "kind": "skullGhost",
+      "file": "skullGhost.webp",
+      "source": "packages/client/public/models/monster_skullGhost.glb",
+      "sourceSha256": "aa71462dd500b696783a9c59d1cdefa6b3390f67b70aa6a29b396e9be4c8553c",
+      "sha256": "912275d1ef2806b38e8f662500b20b1f7c2e0d7512696a69a17b3053360da43a",
+      "bytes": 9250,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          -0.008379265978154304,
+          1.2819118505361389,
+          -0.01692156420724303
+        ],
+        "span": 1.3787331131932414
+      }
+    },
+    {
+      "kind": "demon",
+      "file": "demon.webp",
+      "source": "packages/client/public/models/monster_demon.glb",
+      "sourceSha256": "e201fdede4c0c18c08ac2a1ddc7b10a48558f5c01f5ac94c1dda4860c57ca0d8",
+      "sha256": "94eb036e2939d75a160b2a374d064f75fd7a1aee7c05df9d486af6061715fb96",
+      "bytes": 13452,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          0.006475256782064341,
+          1.2215217564871728,
+          0.07126751090573599
+        ],
+        "span": 1.5745044355135946
+      }
+    },
+    {
+      "kind": "ancientDragon",
+      "file": "ancientDragon.webp",
+      "source": "packages/client/public/models/monster_ancientDragon.glb",
+      "sourceSha256": "2eb7f4a9702dd4936376c3029835b474fd23626302661d3dd4a94bf439e01cce",
+      "sha256": "304740c81d395e62c15e36d047c4c143eede05a5429a4f3be1b0756031481c6d",
+      "bytes": 14016,
+      "width": 256,
+      "height": 256,
+      "frame": {
+        "center": [
+          -0.0016712289468235886,
+          2.9012916294346325,
+          0.2585952389648794
+        ],
+        "span": 3.2908895492009616
+      }
+    }
+  ]
+}

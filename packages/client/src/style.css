@@ -265,9 +265,17 @@ button, input, select, summary {
 }
 
 .unit-portrait[data-portrait='female']::before { background-position: 50% center; }
-.unit-portrait[data-portrait='monster']::before { background-position: 100% center; }
+.unit-portrait[data-portrait='monster']::before {
+  content: '?';
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 35%, #4c4138, #1c1815 78%);
+  color: #c4ae86;
+  font: bold 25px Georgia, serif;
+}
 
-.unit-portrait.has-character-portrait::before {
+.unit-portrait.has-unit-portrait::before {
+  content: '';
   background: var(--portrait-image) center / cover no-repeat, radial-gradient(circle at 50% 35%, #57665f, #15251f 78%);
 }
 

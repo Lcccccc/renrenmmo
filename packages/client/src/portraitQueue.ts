@@ -1,12 +1,18 @@
-import { appearanceSeed, skinToneFor } from '@mmo/shared';
-import type { Appearance } from '@mmo/shared';
+import { appearanceSeed, isMonsterKind, skinToneFor } from '@mmo/shared';
+import type { Appearance, MonsterKind } from '@mmo/shared';
 
-export interface PortraitRequest { name: string; appearance: Appearance }
+export interface PlayerPortraitRequest { kind: 'player'; name: string; appearance: Appearance }
+export type PortraitRequest = PlayerPortraitRequest | { kind: 'monster'; monsterKind: MonsterKind };
+export function monsterPortraitRequest(kind: unknown): PortraitRequest | null {
+  return isMonsterKind(kind) ? { kind: 'monster', monsterKind: kind } : null;
+}
 type Slot = 'self' | 'target';
 interface Binding { key: string; request: PortraitRequest; show: (image: string | null) => void }
 
-export function portraitKey({ name, appearance }: PortraitRequest): string {
-  return [appearanceSeed(name), appearance.model, appearance.body, appearance.hair, skinToneFor(name, appearance)].join(':');
+export function portraitKey(request: PortraitRequest): string {
+  if (request.kind === 'monster') return `monster:${request.monsterKind}`;
+  const { name, appearance } = request;
+  return ['player', appearanceSeed(name), appearance.model, appearance.body, appearance.hair, skinToneFor(name, appearance)].join(':');
 }
 
 /** 只为当前需要的头像排队，切换目标后的旧结果不能覆盖新头像。 */
@@ -23,7 +29,8 @@ export class PortraitQueue {
     if (!request) { this.bindings.delete(slot); show(null); return; }
     const key = portraitKey(request);
     const previous = this.bindings.get(slot);
-    this.bindings.set(slot, { key, request: { name: request.name, appearance: { ...request.appearance } }, show });
+    this.bindings.set(slot, { key, request: request.kind === 'player'
+      ? { ...request, appearance: { ...request.appearance } } : { ...request }, show });
     if (previous?.key === key) return;
     const image = this.cache.get(key);
     if (image !== undefined) { this.cache.delete(key); this.cache.set(key, image); }

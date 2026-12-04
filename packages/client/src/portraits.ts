@@ -3,7 +3,8 @@ import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import type { WorldReflections } from './daylight';
 import { PortraitQueue } from './portraitQueue';
-import type { PortraitRequest } from './portraitQueue';
+import type { PlayerPortraitRequest } from './portraitQueue';
+import { loadMonsterPortrait } from './monsterPortraits';
 
 const SIZE = 192;
 
@@ -30,7 +31,8 @@ export class CharacterPortraits {
     const rim = new THREE.DirectionalLight(0xaedbe8, 1.4);
     rim.position.set(-3, 2, -2);
     this.scene.add(key, rim, new THREE.HemisphereLight(0xe1ebf8, 0x685141, 1.1));
-    this.queue = new PortraitQueue(request => this.render(request));
+    this.queue = new PortraitQueue(request => request.kind === 'monster'
+      ? loadMonsterPortrait(request.monsterKind) : this.render(request));
   }
 
   dispose(): void {
@@ -39,7 +41,7 @@ export class CharacterPortraits {
     this.target.dispose();
   }
 
-  private async render({ name, appearance }: PortraitRequest): Promise<string> {
+  private async render({ name, appearance }: PlayerPortraitRequest): Promise<string> {
     if (!await this.assets.load(appearance) || this.disposed) throw new Error('头像素材暂不可用');
     const view = new EntityView({ id: 0, kind: 'player', name, hp: 1, maxHp: 1, appearance }, true, this.assets, {}, this.reflections);
     this.scene.add(view.root);
@@ -106,7 +108,7 @@ export class CharacterPortraits {
 }
 
 export function setPortraitImage(element: HTMLElement, image: string | null): void {
-  element.classList.toggle('has-character-portrait', image !== null);
+  element.classList.toggle('has-unit-portrait', image !== null);
   if (image) element.style.setProperty('--portrait-image', `url("${image}")`);
   else element.style.removeProperty('--portrait-image');
 }

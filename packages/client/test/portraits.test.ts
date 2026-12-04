@@ -1,11 +1,11 @@
 import { expect, it, vi } from 'vitest';
 import { Box3, Vector3 } from 'three';
-import { defaultAppearance, skinToneFor } from '@mmo/shared';
-import { PortraitQueue, portraitKey } from '../src/portraitQueue';
-import type { PortraitRequest } from '../src/portraitQueue';
+import { defaultAppearance, MONSTER_KINDS, skinToneFor } from '@mmo/shared';
+import { PortraitQueue, portraitKey, monsterPortraitRequest } from '../src/portraitQueue';
+import type { PlayerPortraitRequest, PortraitRequest } from '../src/portraitQueue';
 import { portraitFrame } from '../src/portraits';
 
-const request = (name = '甲'): PortraitRequest => ({ name, appearance: defaultAppearance('male') });
+const request = (name = '甲'): PlayerPortraitRequest => ({ kind: 'player', name, appearance: defaultAppearance('male') });
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
 
 it('只排一个读回，切换目标和取消后的旧结果不覆盖新头像', async () => {
@@ -26,7 +26,7 @@ it('只排一个读回，切换目标和取消后的旧结果不覆盖新头像'
 });
 
 it('本人和目标共享头像，命中缓存不重绘，超出容量淘汰最久未使用的图', async () => {
-  const render = vi.fn(async ({ name }: PortraitRequest) => name);
+  const render = vi.fn(async (r: PortraitRequest) => r.kind === 'player' ? r.name : r.monsterKind);
   const queue = new PortraitQueue(render, 2), self = vi.fn(), target = vi.fn();
   queue.bind('self', request(), self); queue.bind('target', request(), target);
   queue.update(); await settle(); queue.update();
@@ -39,6 +39,67 @@ it('本人和目标共享头像，命中缓存不重绘，超出容量淘汰最�
   expect(render).toHaveBeenCalledTimes(3);
   queue.bind('target', request('乙'), target); queue.update(); await settle();
   expect(render).toHaveBeenCalledTimes(4);
+});
+
+it('八种怪物按物种共享缓存，玩家与怪物不串图；无效种类只显示占位符', async () => {
+  const render = vi.fn(async (r: PortraitRequest) => portraitKey(r));
+  const queue = new PortraitQueue(render), show = vi.fn();
+  for (let round = 0; round < 3; round++) for (const kind of MONSTER_KINDS) {
+    queue.bind('target', monsterPortraitRequest(kind), show); queue.update(); await settle();
+    expect(show).toHaveBeenLastCalledWith(`monster:${kind}`);
+  }
+  expect(render).toHaveBeenCalledTimes(8);
+  queue.bind('target', request('wolf'), show); queue.update(); await settle();
+  expect(show).toHaveBeenLastCalledWith(portraitKey(request('wolf')));
+  for (const unknown of [undefined, null, '', 'toString', 'dragon', 5]) {
+    expect(monsterPortraitRequest(unknown)).toBeNull();
+    queue.bind('target', monsterPortraitRequest(unknown), show);
+    expect(show).toHaveBeenLastCalledWith(null);
+  }
+  queue.update(); await settle();
+  expect(render).toHaveBeenCalledTimes(9);
+});
+
+it('玩家和怪物加载交错、取消选择或离场时，旧图片不会覆盖新目标', async () => {
+  let finish!: (image: string) => void;
+  const render = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const queue = new PortraitQueue(render), show = vi.fn();
+  queue.bind('target', request(), show); queue.update();
+  queue.bind('target', monsterPortraitRequest('wolf'), show);
+  finish('旧玩家图'); await settle();
+  expect(show).toHaveBeenLastCalledWith(null);
+  queue.update();
+  queue.bind('target', monsterPortraitRequest('bull'), show);
+  finish('旧狼图'); await settle();
+  expect(show).toHaveBeenLastCalledWith(null);
+  queue.update(); finish('牛图'); await settle();
+  expect(show).toHaveBeenLastCalledWith('牛图');
+  queue.bind('target', monsterPortraitRequest('demon'), show); queue.update();
+  queue.bind('target', request('乙'), show);
+  finish('旧恶魔图'); await settle();
+  expect(show).toHaveBeenLastCalledWith(null);
+  queue.update(); queue.bind('target', null, show);
+  finish('离场玩家图'); await settle();
+  expect(show).toHaveBeenLastCalledWith(null);
+  queue.bind('target', monsterPortraitRequest('bull'), show);
+  expect(show).toHaveBeenLastCalledWith('牛图');
+});
+
+it('怪物图片失败后不逐帧或同种切换重试，其他种类仍可加载', async () => {
+  const render = vi.fn(async (r: PortraitRequest) => {
+    if (r.kind === 'monster' && r.monsterKind === 'wolf') throw new Error('图片不存在');
+    return portraitKey(r);
+  });
+  const queue = new PortraitQueue(render), show = vi.fn();
+  queue.bind('target', monsterPortraitRequest('wolf'), show); queue.update(); await settle();
+  for (let i = 0; i < 10; i++) queue.update();
+  expect(show).toHaveBeenLastCalledWith(null);
+  expect(render).toHaveBeenCalledTimes(1);
+  queue.bind('target', monsterPortraitRequest('bull'), show); queue.update(); await settle();
+  expect(show).toHaveBeenLastCalledWith('monster:bull');
+  queue.bind('target', monsterPortraitRequest('wolf'), show); queue.update(); await settle();
+  expect(show).toHaveBeenLastCalledWith(null);
+  expect(render).toHaveBeenCalledTimes(2);
 });
 
 it('失败保留通用头像且不逐帧重试，退出后忽略异步结果', async () => {
