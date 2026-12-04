@@ -107,8 +107,8 @@
               <label><input type="radio" name="hudScale" value="115" />115%</label>
             </div></fieldset>
             <label class="menu-toggle">显示性能信息<input type="checkbox" name="showStats" /></label>
-            <label class="menu-toggle">自动反击怪物<input type="checkbox" name="autoRetaliate" aria-describedby="retaliation-note" /></label>
-            <p id="retaliation-note" class="menu-account-note">站定且没有攻击目标时回击，最多离开反击起点 6 米。点地面可取消；背包和聊天打开时仍会反击。</p>
+            <label class="menu-toggle">自动攻击怪物<input type="checkbox" name="autoAttack" aria-describedby="auto-attack-note" /></label>
+            <p id="auto-attack-note" class="menu-account-note">站定且没有选中目标时，自动攻击当前武器射程内最近且无遮挡的怪物。点地面可取消；手动选敌仍会追击。背包和聊天打开时仍可自动攻击。</p>
           </div>
           <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
         </section>

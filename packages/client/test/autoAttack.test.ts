@@ -1,0 +1,205 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, emptyMap, isWalkable, Pathfinder } from '@mmo/shared';
+import type { ClientMsg, Equipment } from '@mmo/shared';
+import { AutoAttack } from '../src/autoAttack';
+import type { AutoAttackContext, AutoAttackTarget } from '../src/autoAttack';
+import { Game } from '../src/game';
+import { LocalPlayer } from '../src/localPlayer';
+import { Targeting } from '../src/targeting';
+import { InteractionView } from '../src/interactionView';
+
+const self = { x: 100.5, z: 100.5 };
+const melee = attackProfile({}), pistol = attackProfile({ mainHand: 'pistol_1' });
+const target: AutoAttackTarget = { kind: 'monster', dead: false, combatRadius: 0, x: 102, z: 100.5 };
+const context: AutoAttackContext = { now: 10000, self, busy: false, alive: true, foreground: true, selectedId: 0 };
+function setup(blocks: [number, number][] = [], safe: (x: number, z: number) => boolean = () => false) {
+  const map = emptyMap();
+  for (const [x, z] of blocks) map.blocked[z * map.size + x] = 1;
+  const paths = new Pathfinder(map);
+  return new AutoAttack((...args) => paths.lineOfSight(...args), (x, z) => isWalkable(map, x, z) && !safe(x, z));
+}
+const enemies = (enemy = target, id = 7) => new Map([[id, enemy]]);
+
+describe('射程内主动攻击', () => {
+  it('无需受击就选择最近怪物，同距离固定按编号选择，当前目标不被更近的怪物抢走', () => {
+    const auto = setup(), candidates = new Map([[9, { ...target, x: 102.5 }], [8, target], [7, target]]);
+    expect(auto.acquire(context, candidates, melee)).toBe(7);
+    expect(auto.active).toBe(true);
+    expect(auto.acquire({ ...context, now: 11000 }, enemies({ ...target, x: 101 }, 6), melee)).toBe(0);
+    auto.finish();
+    expect(auto.acquire({ ...context, now: 11000 }, enemies({ ...target, x: 101 }, 6), melee)).toBe(6);
+  });
+
+  it.each([melee, pistol])('按当前武器实际射程 %j 选敌，射程边缘也能触发', profile => {
+    const enemy = { ...target, x: self.x + profile.range };
+    expect(setup().acquire(context, enemies(enemy), profile)).toBe(7);
+    expect(setup().acquire(context, enemies({ ...enemy, x: enemy.x + .01 }), profile)).toBe(0);
+  });
+
+  it('大体型按战斗半径计算攻击边缘和距离，换回近战后立即重新检查范围', () => {
+    const boss = { ...target, x: 112.5, combatRadius: 3 };
+    const auto = setup();
+    expect(auto.acquire(context, new Map([[7, boss], [8, { ...target, x: 110 }]]), pistol)).toBe(7);
+    expect(auto.inRange(self, boss, melee)).toBe(false);
+    expect(auto.inRange(self, { ...boss, x: 105.5 }, melee)).toBe(true);
+  });
+
+  it.each([{ busy: true }, { alive: false }, { foreground: false }, { selectedId: 9 }])('操作优先、死亡或后台时不选敌：%j', change => {
+    expect(setup().acquire({ ...context, ...change }, enemies(), melee)).toBe(0);
+  });
+
+  it('跳过玩家、尸体、无效编号和无效坐标，只选择有效怪物', () => {
+    const candidates = new Map<number, AutoAttackTarget>([
+      [1, { ...target, kind: 'player' }], [2, { ...target, dead: true }], [0, target],
+      [3.5, target], [4, { ...target, x: NaN }], [5, { ...target, z: Infinity }], [7, target],
+    ]);
+    expect(setup().acquire(context, candidates, melee)).toBe(7);
+  });
+
+  it('本人或怪物在安全区内、隔墙或落在不可走位置时不选敌', () => {
+    expect(setup([], x => x < 101).acquire(context, enemies(), melee)).toBe(0);
+    expect(setup([], x => x >= 102).acquire(context, enemies(), melee)).toBe(0);
+    expect(setup([[101, 100]]).acquire(context, enemies(), melee)).toBe(0);
+    expect(setup([[102, 100]]).acquire(context, enemies(), melee)).toBe(0);
+    const blocked = { ...target, x: 106.5 };
+    expect(setup([[103, 100]]).acquire(context, new Map([[1, blocked], [7, target]]), pistol)).toBe(7);
+  });
+
+  it('目标出射程、隔墙或死亡后失效，不提供追击落点', () => {
+    const auto = setup([[103, 100]]);
+    auto.acquire(context, enemies(), melee);
+    expect(auto.inRange(self, { ...target, x: 104 }, pistol)).toBe(false);
+    expect(auto.inRange(self, { ...target, x: 103 }, melee)).toBe(false);
+    expect(auto.inRange(self, { ...target, dead: true }, melee)).toBe(false);
+  });
+
+  it('手动操作后保留一秒保护期，开关重置不能缩短；关闭后不自动选择', () => {
+    const auto = setup(); auto.acquire(context, enemies(), melee); auto.manual(context.now);
+    auto.enabled = false; auto.reset();
+    expect(auto.acquire({ ...context, now: 12000 }, enemies(), melee)).toBe(0);
+    auto.enabled = true; auto.reset();
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS - 1 }, enemies(), melee)).toBe(0);
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS }, enemies(), melee)).toBe(7);
+  });
+
+  it('空闲扫描有限频，怪物进入射程后下次扫描即可选择', () => {
+    const auto = setup(), enemy = { ...target, x: 111 }, candidates = enemies(enemy);
+    expect(auto.acquire(context, candidates, pistol)).toBe(0);
+    enemy.x = 110;
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_SCAN_MS - 1 }, candidates, pistol)).toBe(0);
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_SCAN_MS }, candidates, pistol)).toBe(7);
+  });
+});
+
+/** 保留真实 Game 选敌、普通移动与追击；只替换渲染和网络出口。 */
+function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
+  vi.stubGlobal('document', { visibilityState: 'visible' });
+  const map = emptyMap(), local = new LocalPlayer(map), pathfinder = new Pathfinder(map), auto = setup();
+  local.place(self.x, self.z);
+  const remote = { ...target, x: 110.4, name: '灰脊狼', monsterKind: 'wolf', hp: 100, maxHp: 100,
+    view: { root: { position: { x: 110.4, z: self.z } } } };
+  const messages: ClientMsg[] = [], hud = { showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn() };
+  const game: Game = Object.create(Game.prototype);
+  Object.assign(game, {
+    autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
+    selfView: { setReload: vi.fn() }, selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
+    headingToShop: null, interactions: { busy: false }, quest: { busy: false, interrupt: vi.fn() },
+    remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
+    hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
+    marker: { show: vi.fn() }, net: { send: (msg: ClientMsg) => messages.push(msg), serverNow: () => 0 },
+    firearm: { rounds: 6, reloadUntil: null },
+  });
+  const call = (method: string, ...args: unknown[]) => Reflect.get(game, method).apply(game, args);
+  return { game, local, auto, remote, messages, hud, call };
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe('主动攻击接入游戏操作', () => {
+  it('无受击通知即发送普通 target，手枪边缘 9.9 米不自动移动，出射程后取消', () => {
+    const s = gameSetup(); s.call('acquireAutoTarget', 10000);
+    expect(s.messages).toEqual([{ t: 'target', id: 7, seq: 1 }]);
+    for (let t = 10000; t < 11000; t += 50) s.call('chaseTarget', t);
+    expect(s.messages).toHaveLength(1); expect(s.local.hasMovement).toBe(false);
+    expect(s.hud.showTarget.mock.calls[0].at(-1)).toBe(true);
+    s.remote.x = 110.6; s.call('chaseTarget', 11000);
+    expect(s.messages.at(-1)).toEqual({ t: 'target', id: 0, seq: 2 });
+    expect(s.auto.active).toBe(false);
+    expect(s.messages.some(m => m.t === 'moveTo')).toBe(false);
+  });
+
+  it('手动点同一只怪接管目标并恢复远距离追击', () => {
+    const s = gameSetup(); s.call('acquireAutoTarget', 10000);
+    s.call('selectTarget', 7, s.remote, false);
+    expect(s.auto.active).toBe(false); expect(s.hud.showTarget.mock.calls.at(-1)!.at(-1)).toBe(false);
+    s.remote.x = 120.5; s.call('chaseTarget', 11000);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
+  });
+
+  it.each(['死亡', '离开视野', '超出射程'])('保留当前有效目标，%s 后再选择范围内的下一只怪', reason => {
+    const s = gameSetup(); s.call('acquireAutoTarget', 10000);
+    const remotes = Reflect.get(s.game, 'remotes') as Map<number, typeof s.remote>;
+    remotes.set(8, { ...s.remote, x: 103 });
+    s.call('acquireAutoTarget', 10001);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+    if (reason === '死亡') s.remote.dead = true;
+    else if (reason === '离开视野') remotes.delete(7);
+    else s.remote.x = 120;
+    s.call('chaseTarget', 10100); s.call('acquireAutoTarget', 10200);
+    expect(s.messages).toEqual([
+      { t: 'target', id: 7, seq: 1 }, { t: 'target', id: 0, seq: 2 }, { t: 'target', id: 8, seq: 3 },
+    ]);
+  });
+
+  it('点地面立即取消，移动途中不会被范围内的怪物抢回目标', () => {
+    const s = gameSetup(); s.call('acquireAutoTarget', 10000);
+    s.call('onMoveInput', 105.5, 105.5);
+    expect(s.auto.active).toBe(false); expect(s.local.hasMovement).toBe(true);
+    const count = s.messages.length;
+    s.call('acquireAutoTarget', 1e9);
+    expect(s.messages).toHaveLength(count);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 105.5, z: 105.5 });
+  });
+
+  it.each(['headingToShop', 'selfRestAt', 'interactions', 'quest'])('%s 进行期间不抢占交互或导航', field => {
+    const s = gameSetup();
+    Reflect.set(s.game, field, ['interactions', 'quest'].includes(field) ? { busy: true } : { x: 100, z: 100 });
+    s.call('acquireAutoTarget', 10000); expect(s.messages).toEqual([]);
+  });
+
+  it('背包和聊天不会抢焦点，旧的反击通知被忽略', () => {
+    const s = gameSetup(); Object.assign(s.hud, { panelOpen: true });
+    s.game.handleMessage({ t: 'retaliationHint', from: 7, time: 1, targetSeq: 0 });
+    expect(s.messages).toEqual([]);
+    s.call('acquireAutoTarget', 10000);
+    expect(s.messages[0]).toMatchObject({ t: 'target', id: 7 }); expect(s.hud.closePanels).not.toHaveBeenCalled();
+  });
+
+  it('关闭开关立即取消自动目标，但保留手动选中的目标', () => {
+    const s = gameSetup(); s.call('acquireAutoTarget', 10000); s.game.setAutoAttack(false);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0 });
+    s.call('acquireAutoTarget', 11000); expect(s.auto.active).toBe(false);
+    s.game.setAutoAttack(true); s.call('selectTarget', 7, s.remote, false);
+    const count = s.messages.length; s.game.setAutoAttack(false);
+    expect(s.messages).toHaveLength(count); expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+  });
+
+  it('查看友方角色时保留手动选择，不自动切换到附近怪物', () => {
+    const s = gameSetup();
+    s.call('selectTarget', 8, { ...s.remote, kind: 'player', faction: 'stonewatch' }, false);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0 });
+    s.call('acquireAutoTarget', 1e9);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(8); expect(s.messages).toHaveLength(1);
+  });
+
+  it('交互等待、读条与打造时暂停自动选敌，休息被打断后遗留的操作提示不阻止战斗', () => {
+    const view: InteractionView = Object.create(InteractionView.prototype);
+    Object.assign(view, { selected: { kind: 'campfire' }, pending: false, state: null, attempt: null,
+      forgePanel: { open: false }, returningFromBag: false });
+    expect(view.busy).toBe(false);
+    for (const [field, value] of [['pending', true], ['state', { phase: 'opening' }], ['attempt', {}], ['returningFromBag', true]] as const) {
+      const previous = Reflect.get(view, field); Reflect.set(view, field, value);
+      expect(view.busy).toBe(true); Reflect.set(view, field, previous);
+    }
+    Reflect.set(view, 'forgePanel', { open: true }); expect(view.busy).toBe(true);
+  });
+});

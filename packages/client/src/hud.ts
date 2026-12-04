@@ -101,7 +101,7 @@ export class Hud {
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
   private readonly targetFaction = uiText('target-faction', '');
-  private readonly targetRetaliation = uiText('target-retaliation', '自动反击 · 点地面取消');
+  private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 点地面取消');
   private readonly minimap = new Minimap();
   readonly itemTooltip = new ItemTooltip();
   private readonly bag = new BagPanel(this.itemTooltip);
@@ -170,8 +170,8 @@ export class Hud {
     xp.append(this.xpFill, this.xpText);
     this.player.details.append(xp);
     this.target.portrait.dataset.portrait = 'monster';
-    this.targetRetaliation.hidden = true;
-    this.target.details.append(this.targetFaction, this.targetRetaliation);
+    this.targetAutoAttack.hidden = true;
+    this.target.details.append(this.targetFaction, this.targetAutoAttack);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
@@ -414,7 +414,7 @@ export class Hud {
     this.target.element.classList.toggle('pvp-target', player?.hostile === true);
     this.target.element.classList.toggle('friendly', player?.hostile === false);
     this.targetFaction.hidden = !player?.faction;
-    this.targetRetaliation.hidden = !automatic;
+    this.targetAutoAttack.hidden = !automatic;
     if (player?.faction) this.targetFaction.replaceChildren(factionCrest(player.faction),
       `${player.hostile ? '敌对' : '友方'} · ${FACTION_NAMES[player.faction]}`);
     this.setTargetHp(hp, maxHp);
@@ -427,7 +427,7 @@ export class Hud {
 
   hideTarget(): void {
     this.target.element.hidden = true;
-    this.targetRetaliation.hidden = true;
+    this.targetAutoAttack.hidden = true;
     this.setTargetPortrait(null);
     delete this.target.portrait.dataset.monsterKind;
   }

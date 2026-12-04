@@ -70,7 +70,7 @@ import { distanceVolume, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
 import type { SoundId } from './synth';
 import { Targeting } from './targeting';
-import { Retaliation } from './retaliation';
+import { AutoAttack } from './autoAttack';
 import type { LandscapeTextures } from './terrain';
 import type { NatureAssets } from './natureAssets';
 
@@ -133,7 +133,7 @@ export class Game {
   private readonly input: Input;
   private readonly local: LocalPlayer;
   private readonly targeting: Targeting;
-  private readonly retaliation: Retaliation;
+  private readonly autoAttack: AutoAttack;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private nextCrowdAt = 0;
@@ -207,7 +207,7 @@ export class Game {
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
     this.targeting = new Targeting((ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
-    this.retaliation = new Retaliation(
+    this.autoAttack = new AutoAttack(
       (ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz),
       // 与服务器一样按格子中心判定安全区。
       (x, z) => isWalkable(map, x, z) && !villageAt(this.villages, Math.floor(x) + .5, Math.floor(z) + .5),
@@ -352,7 +352,7 @@ export class Game {
         for (const id of msg.ids) {
           if (id === this.selectedId) this.clearTarget(true);
           if (id === this.selfId) {
-            this.retaliation.reset(this.net.serverNow());
+            this.autoAttack.reset();
             this.clearTarget(false);
             this.selfName = null;
             this.selfView?.clearSpeech();
@@ -399,7 +399,7 @@ export class Game {
         if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) this.clearTarget(false);
         break;
       case 'retaliationHint':
-        this.onRetaliationHint(msg);
+        // 兼容旧服务的提示；主动选敌只看当前状态，迟到的受击通知不再触发战斗。
         break;
       case 'hit':
         if (msg.to === this.selfId) this.quest?.interrupt();
@@ -508,7 +508,7 @@ export class Game {
   }
 
   stop(): void {
-    this.retaliation.reset(this.net.serverNow());
+    this.autoAttack.reset();
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
@@ -570,7 +570,7 @@ export class Game {
       this.selfFaction = info.faction;
       if (info.appearance) this.selfAppearance = { ...info.appearance };
       this.local.place(info.x, info.z);
-      this.retaliation.reset(this.net.serverNow());
+      this.autoAttack.reset();
       this.clearTarget(false);
       if (!this.selfView) {
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
@@ -708,7 +708,7 @@ export class Game {
     if (!dead) this.lostInPvp = false;
     if (dead !== this.selfDead) {
       this.selfDead = dead;
-      this.retaliation.reset(this.net.serverNow());
+      this.autoAttack.reset();
       this.selfView?.setDead(dead, respawnAt !== undefined);
       this.input.enabled = !dead && !this.hud.panelOpen;
       if (dead) {
@@ -1004,11 +1004,11 @@ export class Game {
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
   private selectTarget(id: number, remote: Remote, automatic: boolean): void {
     if (!automatic) {
-      if (this.retaliation.active) {
+      if (this.autoAttack.active) {
         this.stopAutomaticMove();
         this.targeting.clear();
       }
-      this.retaliation.manual(performance.now(), this.net.serverNow());
+      this.autoAttack.manual(performance.now());
     }
     const attackId = this.canAttack(remote) ? id : 0;
     if (!attackId && !remote.dead && isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z))
@@ -1086,9 +1086,9 @@ export class Game {
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
   private clearTarget(notify: boolean, manual = false): void {
-    if (this.retaliation.active && !this.selfDead) this.stopAutomaticMove();
-    if (manual) this.retaliation.manual(performance.now(), this.net.serverNow());
-    else this.retaliation.finish(performance.now());
+    if (this.autoAttack.active && !this.selfDead) this.stopAutomaticMove();
+    if (manual) this.autoAttack.manual(performance.now());
+    else this.autoAttack.finish();
     if (notify && (this.targeting.targetId || manual)) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
     this.selectedId = 0;
     this.targeting.clear();
@@ -1102,21 +1102,22 @@ export class Game {
     if (this.local.hasMovement && this.local.requestMove(x, z)) this.net.send({ t: 'moveTo', x, z });
   }
 
-  private onRetaliationHint(hint: Extract<ServerMsg, { t: 'retaliationHint' }>): void {
-    const remote = this.remotes.get(hint.from);
-    if (this.retaliation.tryStart(hint, {
-      now: performance.now(), serverNow: this.net.serverNow(), targetSeq: this.targetSeq, self: this.local,
-      busy: this.local.hasMovement || this.headingToShop !== null,
-      alive: !!this.selfView && !this.selfDead, foreground: document.visibilityState === 'visible',
-      targetId: this.targeting.targetId,
-    }, remote, attackProfile(this.equipment)) && remote) this.selectTarget(hint.from, remote, true);
+  private acquireAutoTarget(now: number): void {
+    const id = this.autoAttack.acquire({
+      now, self: this.local,
+      busy: this.local.hasMovement || this.headingToShop !== null || this.selfRestAt !== null ||
+        this.interactions.busy || !!this.quest?.busy,
+      alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
+      selectedId: this.selectedId,
+    }, this.remotes, attackProfile(this.equipment));
+    if (id) this.selectTarget(id, this.remotes.get(id)!, true);
   }
 
-  setAutoRetaliate(enabled: boolean): void {
-    if (this.retaliation.enabled === enabled) return;
-    if (!enabled && this.retaliation.active) this.clearTarget(true);
-    this.retaliation.enabled = enabled;
-    this.retaliation.reset(this.net.serverNow());
+  setAutoAttack(enabled: boolean): void {
+    if (this.autoAttack.enabled === enabled) return;
+    if (!enabled && this.autoAttack.active) this.clearTarget(true);
+    this.autoAttack.enabled = enabled;
+    this.autoAttack.reset();
   }
 
   /**
@@ -1133,19 +1134,18 @@ export class Game {
     }
     if (!this.targeting.targetId) return;
     const profile = attackProfile(this.equipment);
-    const destination = this.retaliation.active
-      ? this.retaliation.destination(this.local, remote, profile, this.local.hasMovement) : remote;
-    if (!destination) {
+    if (this.autoAttack.active && !this.autoAttack.inRange(this.local, remote, profile)) {
       this.clearTarget(true);
       return;
     }
     const pos = remote.view.root.position;
     this.ring.show(pos.x, pos.z);
+    // 自动模式只原地攻击；手动点选才交给追击器，防止射程边缘自动向前挪动。
+    if (this.autoAttack.active) return;
     if (this.firearm.reloadUntil !== null && isPistol(this.equipment) && !this.local.moving) return;
-    const order = this.targeting.update(now, { x: this.local.x, z: this.local.z, moving: this.local.hasMovement }, remote, profile, destination);
+    const order = this.targeting.update(now, { x: this.local.x, z: this.local.z, moving: this.local.hasMovement }, remote, profile);
     if (order) {
       if (this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
-      else if (this.retaliation.active) this.clearTarget(true);
     }
   }
 
@@ -1200,6 +1200,7 @@ export class Game {
     } else {
       this.chaseTarget(now);
       this.local.update(dt, now);
+      this.acquireAutoTarget(now);
       this.updateSteps(dt);
     }
     if (this.selfView) {

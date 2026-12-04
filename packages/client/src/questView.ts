@@ -212,6 +212,8 @@ export class QuestView {
     this.render();
   }
 
+  get busy(): boolean { return this.pendingVisit !== null || this.dialog.open; }
+
   /** 导航仍走普通移动，到达后才打开对话，不在移动途中提交任务。 */
   select(id: number): boolean {
     const site = this.landmarks.find(s => s.pickId === id);

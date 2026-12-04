@@ -15,7 +15,7 @@ describe('本机游戏设置', () => {
     local.setItem('mmo25d.muted', '1');
     local.setItem('mmo25d.session', '登录状态');
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, muted: true });
-    const settings = { muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoRetaliate: false } as const;
+    const settings = { muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false } as const;
     saveSettings(settings, local);
     expect(loadSettings(local)).toEqual(settings);
     saveSettings(DEFAULT_SETTINGS, local);
@@ -46,12 +46,35 @@ describe('本机游戏设置', () => {
     expect(() => saveSettings({ volume: 0 }, { setItem: denied })).not.toThrow();
   });
 
-  it('旧设置默认开启反击，只接受布尔偏好，并与其他标签页的设置独立保存', () => {
+  it('旧设置默认开启主动攻击，只接受布尔偏好，并与其他标签页的设置独立保存', () => {
     const local = storage();
-    local.setItem('mmo25d.settings', '{"volume":42,"autoRetaliate":"false"}');
-    expect(loadSettings(local)).toMatchObject({ volume: 42, autoRetaliate: true });
-    saveSettings({ autoRetaliate: false }, local);
+    local.setItem('mmo25d.settings', '{"volume":42,"autoAttack":"false"}');
+    expect(loadSettings(local)).toMatchObject({ volume: 42, autoAttack: true });
+    saveSettings({ autoAttack: false }, local);
     saveSettings({ volume: 70 }, local);
-    expect(loadSettings(local)).toMatchObject({ volume: 70, autoRetaliate: false });
+    expect(loadSettings(local)).toMatchObject({ volume: 70, autoAttack: false });
+  });
+
+  it('迁移旧反击的关闭偏好，字段存储优先于旧整份设置，新主动攻击设置优先级最高', () => {
+    const local = storage();
+    local.setItem('mmo25d.settings', '{"autoRetaliate":false}');
+    expect(loadSettings(local).autoAttack).toBe(false);
+    local.setItem('mmo25d.settings', '{"autoRetaliate":true}');
+    local.setItem('mmo25d.settings.autoRetaliate', 'false');
+    expect(loadSettings(local).autoAttack).toBe(false);
+    saveSettings({ autoAttack: true }, local);
+    expect(loadSettings(local).autoAttack).toBe(true);
+    saveSettings({ autoAttack: false }, local);
+    local.setItem('mmo25d.settings.autoRetaliate', 'true');
+    expect(loadSettings(local).autoAttack).toBe(false);
+  });
+
+  it('损坏的旧反击字段回退到有效整份偏好，两者无效时使用默认开启', () => {
+    const local = storage();
+    local.setItem('mmo25d.settings', '{"autoRetaliate":false}');
+    local.setItem('mmo25d.settings.autoRetaliate', '"false"');
+    expect(loadSettings(local).autoAttack).toBe(false);
+    local.setItem('mmo25d.settings', '{"autoRetaliate":"false"}');
+    expect(loadSettings(local).autoAttack).toBe(true);
   });
 });

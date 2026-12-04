@@ -319,7 +319,7 @@ button, input, select, summary {
   white-space: nowrap;
 }
 .unit-target.friendly { --health-light: #8ac964; --health-mid: #4b8b43; --health-deep: #315f31; }
-.target-retaliation {
+.target-auto-attack {
   grid-column: 1 / -1;
   grid-row: 3;
   color: #e7c887;

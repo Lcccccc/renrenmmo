@@ -61,6 +61,9 @@ export class InteractionView {
   readonly targets: Target[] = [];
   private readonly forgePanel: ForgePanel;
   get panel(): HTMLElement { return this.forgePanel.element; }
+  get busy(): boolean {
+    return this.pending || this.state !== null || this.attempt !== null || this.forgePanel.open || this.returningFromBag;
+  }
   private readonly prompt = document.createElement('section');
   private readonly title = document.createElement('h2');
   private readonly hint = document.createElement('p');

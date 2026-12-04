@@ -1,7 +1,7 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.10.0';
+export const GAME_VERSION = '0.10.1';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
 export const GAME_PROTOCOL_VERSION = 4;
 
@@ -70,12 +70,10 @@ export const ATTACK_RANGE = 2;
 /** 客户端追到这个距离内就停下来打。比 ATTACK_RANGE 小，给服务端位置的滞后留余量。 */
 export const CLIENT_ATTACK_RANGE = 1.5;
 export const CLIENT_HOLD_RANGE = 1.8;
-/** 自动反击只允许在本轮起点附近移动，连续受击不刷新起点。 */
-export const AUTO_RETALIATE_RADIUS = 6;
-export const AUTO_RETALIATE_IDLE_MS = 6000;
-/** 主动操作后短暂让出控制权，迟到的受击通知也不能补触发反击。 */
-export const AUTO_RETALIATE_MANUAL_GRACE_MS = 1000;
-export const AUTO_RETALIATE_MAX_AGE_MS = 1500;
+/** 仅无目标时限频扫描附近怪物，避免逐帧遍历整个视野。 */
+export const AUTO_ATTACK_SCAN_MS = 200;
+/** 手动操作后短暂让出控制权，自动攻击不能立即重新抢回目标。 */
+export const AUTO_ATTACK_MANUAL_GRACE_MS = 1000;
 export const PISTOL_RANGE = 10;
 export const CLIENT_PISTOL_RANGE = 9.5;
 export const CLIENT_PISTOL_HOLD_RANGE = 9.8;

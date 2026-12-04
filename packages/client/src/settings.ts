@@ -7,11 +7,11 @@ export interface GameSettings {
   quality: QualityMode;
   hudScale: HudScale;
   showStats: boolean;
-  autoRetaliate: boolean;
+  autoAttack: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
-  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: true, autoRetaliate: true,
+  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: true, autoAttack: true,
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
 const settingNames = Object.keys(DEFAULT_SETTINGS) as (keyof GameSettings)[];
@@ -40,7 +40,13 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
     if (saved.quality === 'auto' || saved.quality === 'low' || saved.quality === 'high') settings.quality = saved.quality;
     if (saved.hudScale === 85 || saved.hudScale === 100 || saved.hudScale === 115) settings.hudScale = saved.hudScale;
     if (typeof saved.showStats === 'boolean') settings.showStats = saved.showStats;
-    if (typeof saved.autoRetaliate === 'boolean') settings.autoRetaliate = saved.autoRetaliate;
+    if (typeof saved.autoAttack === 'boolean') settings.autoAttack = saved.autoAttack;
+    else {
+      // 旧版既有整份设置，也有按字段保存的设置；沿用玩家已关闭的战斗辅助偏好。
+      const legacy = parseValue(source.getItem(SETTINGS_KEY + '.autoRetaliate'));
+      if (typeof legacy === 'boolean') settings.autoAttack = legacy;
+      else if (typeof saved.autoRetaliate === 'boolean') settings.autoAttack = saved.autoRetaliate;
+    }
   } catch {
     // 浏览器禁用存储时，沿用已经读到的偏好。
   }
