@@ -1463,7 +1463,7 @@ button.bag-cell { cursor: pointer; }
 }
 
 @media (pointer: fine) {
-  #app { --camera-default-distance: 40; }
+  #app { --camera-default-distance: 44; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
