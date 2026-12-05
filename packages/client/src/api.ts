@@ -1,7 +1,8 @@
 import { API_PATH } from '@mmo/shared';
-import type { ApiError, AuthRequest, AuthSuccess } from '@mmo/shared';
+import type { ApiError, ApiErrorCode, AuthRequest, AuthSuccess, ChangePasswordRequest } from '@mmo/shared';
 
 export type AuthOutcome = ({ ok: true } & AuthSuccess) | { ok: false; message: string };
+export type PasswordOutcome = { ok: true } | { ok: false; message: string; error?: ApiErrorCode };
 
 const SESSION_KEY = 'mmo25d.session';
 
@@ -18,6 +19,26 @@ export function login(username: string, password: string): Promise<AuthOutcome> 
 /** 让服务端的会话失效。失败也没关系，本地的令牌已经清掉了。 */
 export function logout(token: string): void {
   fetch(`${API_PATH}/logout`, { method: 'POST', keepalive: true, headers: { authorization: `Bearer ${token}` } }).catch(() => {});
+}
+
+export async function changePassword(token: string, body: ChangePasswordRequest): Promise<PasswordOutcome> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const res = await fetch(`${API_PATH}/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (res.status === 204) return { ok: true };
+    const data = await res.json().catch(() => null) as Partial<ApiError> | null;
+    return { ok: false, error: data?.error, message: typeof data?.message === 'string' ? data.message : '服务器暂时不可用，请稍后再试。' };
+  } catch {
+    return { ok: false, message: '未能确认修改结果，请检查网络；若登录失效，请尝试用新密码登录。' };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function postAuth(action: 'register' | 'login', body: AuthRequest): Promise<AuthOutcome> {

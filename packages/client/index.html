@@ -69,6 +69,7 @@
           <p id="menu-appearance-note" class="menu-account-note">回到己方新手村并站定后，可以修改人物造型。</p>
           <footer class="menu-footer">
             <button type="button" id="menu-appearance" class="menu-action primary">修改造型</button>
+            <button type="button" id="menu-change-password" class="menu-action">修改密码</button>
             <button type="button" id="menu-switch" class="menu-action">退出并切换账号</button>
           </footer>
         </section>
@@ -119,6 +120,23 @@
             <div><dt>项目源码</dt><dd><a href="https://github.com/renrencodex/renrenmmo" target="_blank" rel="noopener noreferrer">GitHub</a></dd></div>
           </dl>
           <p class="menu-about-note">允许使用、修改、分发和商业使用。重新发行时须保留许可证与署名声明。</p>
+        </section>
+        <section id="menu-password" aria-labelledby="menu-password-title" hidden>
+          <h3 id="menu-password-title">修改密码</h3>
+          <p class="menu-account-note">修改成功后，所有设备都需要重新登录。角色与存档会保留，PvP 交战时仍遵循离线滞留规则。</p>
+          <form id="password-form" novalidate aria-labelledby="menu-password-title">
+            <input type="text" name="username" autocomplete="username" hidden readonly />
+            <label class="auth-field"><span>当前密码</span><input name="currentPassword" type="password" autocomplete="current-password" required /></label>
+            <label class="auth-field"><span>新密码</span><input name="newPassword" type="password" autocomplete="new-password" aria-describedby="password-length-note" required /></label>
+            <label class="auth-field"><span>确认新密码</span><input name="confirmPassword" type="password" autocomplete="new-password" required /></label>
+            <p id="password-length-note" class="menu-account-note"></p>
+            <label class="password-reveal"><input type="checkbox" />显示密码</label>
+            <p class="password-message" role="status" aria-live="polite" aria-atomic="true"></p>
+            <footer class="menu-footer">
+              <button type="button" id="password-back" class="menu-action">返回账号</button>
+              <button type="submit" class="menu-action primary">确认修改</button>
+            </footer>
+          </form>
         </section>
         <section id="menu-confirm" aria-labelledby="menu-confirm-title" hidden>
           <h3 id="menu-confirm-title">退出并切换账号？</h3>

@@ -6,6 +6,8 @@ import {
   CHAT_VERSION,
   CLOSE_AUTH_FAILED,
   CLOSE_MAP_MISMATCH,
+  CLOSE_PASSWORD_CHANGED,
+  CLOSE_PASSWORD_UNCERTAIN,
   CLOSE_REPLACED,
   CLOSE_SERVER_FULL,
   decodeClientMsg,
@@ -62,6 +64,7 @@ interface Client {
   readonly ws: WebSocket;
   conn: Connection;
   joining: boolean;
+  session: Session | null;
   creation: Session | null;
   choosing: boolean;
   allowKeyframeAt: number;
@@ -102,6 +105,7 @@ async function main(): Promise<void> {
   const findChatCharacter = (name: string) => characters.findChatCharacterId(name);
   /** 在线玩家，按账号索引。同一个账号同一时间只能有一个连接在世界里。 */
   const online = new Map<number, OnlinePlayer>();
+  const clients = new Set<Client>();
   const detached = new Set<OnlinePlayer>();
   const saveBuckets = Array.from({ length: SAVE_BUCKETS }, () => new Set<OnlinePlayer>());
   const compute = new ComputePool(map, config.pathWorkers, config.syncWorker);
@@ -223,6 +227,34 @@ async function main(): Promise<void> {
 
   // ---- 进入世界 ----
 
+  function disconnect(client: Client): void {
+    const player = client.player;
+    if (!player) return;
+    client.player = null;
+    player.client = null;
+    world.disconnect(player.playerId);
+    if (world.canLeave(player.playerId, performance.now())) removeFromWorld(player);
+    else detached.add(player);
+  }
+
+  auth.onSessionsInvalidated = (accountId) => {
+    for (const client of clients) {
+      if (client.session?.accountId === accountId) checkSession(client, client.session);
+    }
+  };
+
+  function checkSession(client: Client, session: Session): boolean {
+    const reason = auth.sessionInvalidation(session);
+    if (!reason) return true;
+    client.creation = null;
+    // 立即停止操作，存档及 PvP 离线滞留仍沿用普通断线流程。
+    disconnect(client);
+    const uncertain = reason === 'password_uncertain';
+    client.ws.close(uncertain ? CLOSE_PASSWORD_UNCERTAIN : CLOSE_PASSWORD_CHANGED,
+      uncertain ? 'password update uncertain' : 'password changed');
+    return false;
+  }
+
   async function enter(client: Client, token: string): Promise<void> {
     let session: Session | null;
     let saved: SavedCharacter | null | undefined;
@@ -232,6 +264,7 @@ async function main(): Promise<void> {
         client.ws.close(CLOSE_AUTH_FAILED, 'invalid session');
         return;
       }
+      client.session = session;
       saved = await characters.load(session.characterId);
     } catch (err) {
       console.error(`[join] 读取会话或角色失败：${errorText(err)}`);
@@ -244,6 +277,7 @@ async function main(): Promise<void> {
       return;
     }
     if (shuttingDown || client.ws.readyState !== WebSocket.OPEN) return;
+    if (!checkSession(client, session)) return;
     if (!saved?.profile) {
       client.creation = session;
       client.conn.send({ t: 'createCharacter' });
@@ -254,7 +288,7 @@ async function main(): Promise<void> {
 
   async function chooseCharacter(client: Client, profile: CharacterProfile): Promise<void> {
     const session = client.creation;
-    if (!session || client.choosing) return;
+    if (!session || client.choosing || !checkSession(client, session)) return;
     client.choosing = true;
     try {
       const home = villagePosition(map.size, profile.faction);
@@ -275,6 +309,7 @@ async function main(): Promise<void> {
     // 从这里开始没有 await：检查在线状态和进入世界是一个整体，
     // 同一个账号的两个连接不会在中间交错。
     if (shuttingDown || client.ws.readyState !== WebSocket.OPEN) return;
+    if (!checkSession(client, session)) return;
 
     const existing = online.get(session.accountId);
     if (existing) {
@@ -361,7 +396,8 @@ async function main(): Promise<void> {
   const alive = new WeakMap<WebSocket, boolean>();
 
   wss.on('connection', (ws) => {
-    const client: Client = { ws, conn: createConnection(ws, undefined, wire, true), joining: false, creation: null, choosing: false, player: null, allowKeyframeAt: 0 };
+    const client: Client = { ws, conn: createConnection(ws, undefined, wire, true), joining: false, session: null, creation: null, choosing: false, player: null, allowKeyframeAt: 0 };
+    clients.add(client);
     let tokens = MESSAGE_BURST;
     let lastMessageAt = performance.now();
     alive.set(ws, true);
@@ -369,6 +405,7 @@ async function main(): Promise<void> {
     ws.on('pong', () => alive.set(ws, true));
 
     ws.on('message', (data, isBinary) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
       const now = performance.now();
       tokens = Math.min(MESSAGE_BURST, tokens + ((now - lastMessageAt) / 1000) * MESSAGES_PER_SECOND);
       lastMessageAt = now;
@@ -477,13 +514,8 @@ async function main(): Promise<void> {
     });
 
     ws.on('close', () => {
-      const player = client.player;
-      if (!player) return;
-      client.player = null;
-      player.client = null;
-      world.disconnect(player.playerId);
-      if (world.canLeave(player.playerId, performance.now())) removeFromWorld(player);
-      else detached.add(player);
+      clients.delete(client);
+      disconnect(client);
     });
 
     ws.on('error', () => ws.terminate());

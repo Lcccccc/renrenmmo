@@ -19,13 +19,13 @@ class HttpError extends Error {
 }
 
 export interface HttpDeps {
-  auth: Auth;
+  auth: Pick<Auth, 'register' | 'login' | 'logout' | 'changePassword'>;
   stats: (histograms: boolean) => unknown;
   /** 构建好的客户端页面。不提供时（比如开发时页面由 Vite 提供）只有接口可用。 */
   staticFiles?: StaticFiles;
 }
 
-/** 游戏服务器的 HTTP 接口：/stats 和 /api 下的注册、登录、退出；配置了的话还提供客户端页面。 */
+/** 游戏服务器的 HTTP 接口：/stats 和 /api 下的注册、登录、改密、退出；配置了的话还提供客户端页面。 */
 export function createHttpHandler(deps: HttpDeps): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
     handle(deps, req, res).catch((err: unknown) => {
@@ -68,6 +68,19 @@ async function handle(deps: HttpDeps, req: IncomingMessage, res: ServerResponse)
     if (token) await deps.auth.logout(token);
     res.writeHead(204);
     res.end();
+    return;
+  }
+  if (req.method === 'POST' && path === `${API_PATH}/password`) {
+    const token = bearerToken(req);
+    if (!token) {
+      sendJson(res, 401, { error: 'invalid_session', message: '请先登录。' } satisfies ApiError);
+      return;
+    }
+    const result = await deps.auth.changePassword(token, await readJsonBody(req));
+    if (result.ok) {
+      res.writeHead(204, { 'cache-control': 'no-store' });
+      res.end();
+    } else sendJson(res, result.status, { error: result.error, message: result.message });
     return;
   }
   if (deps.staticFiles && serveStatic(deps.staticFiles, req, res)) return;

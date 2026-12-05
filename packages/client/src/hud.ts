@@ -548,7 +548,7 @@ export class Hud {
   }
 
   private closeMenu(): void {
-    this.menu.element.close();
+    this.menu.hide();
     this.syncPanels();
     this.menuButton.focus({ preventScroll: true });
     this.onPanelSound?.();

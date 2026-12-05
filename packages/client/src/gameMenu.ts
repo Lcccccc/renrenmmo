@@ -5,9 +5,10 @@ import { DEFAULT_SETTINGS } from './settings';
 import type { GameSettings, HudScale, QualityMode } from './settings';
 import { factionCrest, uiIcon } from './ui';
 import { setPortraitImage } from './portraits';
+import { PasswordForm } from './passwordForm';
 
 const CAMERA_STEP = 5;
-type MenuPage = 'account' | 'system' | 'about' | 'confirm';
+type MenuPage = 'account' | 'system' | 'about' | 'confirm' | 'password';
 
 export class GameMenu {
   camera: Pick<CameraRig, 'rotateBy' | 'resetAngles'> | null = null;
@@ -15,6 +16,7 @@ export class GameMenu {
   onLogout?: () => void;
   onEditAppearance?: () => void;
   onChange?: (change: Partial<GameSettings>) => void;
+  readonly password: PasswordForm;
   private readonly muted: HTMLInputElement;
   private readonly volume: HTMLInputElement;
   private readonly percent: HTMLOutputElement;
@@ -24,6 +26,8 @@ export class GameMenu {
   private readonly scales: NodeListOf<HTMLInputElement>;
 
   constructor(readonly element: HTMLDialogElement) {
+    this.password = new PasswordForm(element.querySelector<HTMLFormElement>('#password-form')!);
+    element.addEventListener('close', () => { if (!element.open) this.password.reset(); });
     element.querySelector('#menu-title')!.prepend(uiIcon('settings'));
     const close = element.querySelector<HTMLButtonElement>('.panel-close')!;
     close.append(uiIcon('close'));
@@ -60,6 +64,14 @@ export class GameMenu {
     };
     this.button('#menu-logout').onclick = () => this.onLogout?.();
     this.button('#menu-appearance').onclick = () => this.onEditAppearance?.();
+    this.button('#menu-change-password').onclick = () => {
+      this.page('password');
+      this.password.focus();
+    };
+    this.button('#password-back').onclick = () => {
+      this.page('account');
+      this.button('#menu-change-password').focus();
+    };
     element.querySelector('#menu-pvp-note')!.textContent =
       `PvP 交战后退出，角色最多仍会在场上停留 ${PVP_DISCONNECT_MS / 1000} 秒。`;
 
@@ -87,6 +99,7 @@ export class GameMenu {
   setCharacter(name: string, { faction, appearance }: CharacterProfile): void {
     const { model, body, hair } = appearance;
     this.element.querySelector('#menu-name')!.textContent = name;
+    this.password.setUsername(name);
     this.element.querySelector<HTMLElement>('.unit-portrait')!.dataset.portrait = model;
     this.element.querySelector('#menu-faction')!.replaceChildren(factionCrest(faction), FACTION_NAMES[faction]);
     this.element.querySelector('#menu-village')!.textContent = VILLAGE_NAMES[faction];
@@ -124,10 +137,17 @@ export class GameMenu {
     this.button('#menu-account-tab').focus({ preventScroll: true });
   }
 
+  hide(): void {
+    // close 事件异步派发；离开面板的当下就移除密码，避免残留到下一帧。
+    this.password.reset();
+    this.element.close();
+  }
+
   private page(page: MenuPage): void {
+    this.password.reset();
     const id = 'menu-' + page;
     for (const section of this.element.querySelectorAll('section')) section.hidden = section.id !== id;
-    this.element.querySelector<HTMLElement>('.menu-tabs')!.hidden = page === 'confirm';
+    this.element.querySelector<HTMLElement>('.menu-tabs')!.hidden = page === 'confirm' || page === 'password';
     for (const tab of this.element.querySelectorAll<HTMLButtonElement>('.menu-tabs button')) {
       const selected = tab.getAttribute('aria-controls') === id;
       tab.ariaSelected = String(selected);

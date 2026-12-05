@@ -2,6 +2,8 @@ import './style.css';
 import {
   CHAT_VERSION,
   CLOSE_AUTH_FAILED,
+  CLOSE_PASSWORD_CHANGED,
+  CLOSE_PASSWORD_UNCERTAIN,
   CLOSE_MAP_MISMATCH,
   CLOSE_REPLACED,
   CLOSE_SERVER_FULL,
@@ -11,11 +13,12 @@ import {
   normalizeUsername,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  PASSWORD_CHANGE_UNCERTAIN_MESSAGE,
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
 } from '@mmo/shared';
 import type { AuthSuccess, ServerMsg } from '@mmo/shared';
-import { clearSession, loadSession, login, logout, register, saveSession } from './api';
+import { changePassword, clearSession, loadSession, login, logout, register, saveSession } from './api';
 import { loadItemAssets } from './drops';
 import type { CharacterEditor } from './characterEditor';
 import { CharacterAssets } from './entities';
@@ -55,6 +58,18 @@ hud.setSettings(settings);
 hud.onToggleSound = () => changeSettings({ muted: !settings.muted });
 menu.onChange = changeSettings;
 menu.onLogout = switchAccount;
+menu.password.onSubmit = async (body) => {
+  const current = session;
+  if (!current) return { ok: false, message: '请重新登录后修改密码。' };
+  const outcome = await changePassword(current.token, body);
+  // HTTP 结果与关闭通知可能以任意顺序到达，也不能影响已切换的新账号。
+  if (session?.token !== current.token) return outcome;
+  if (outcome.ok) returnToLogin('密码已修改，请使用新密码重新登录。', current.name);
+  else if (outcome.error === 'invalid_session' || outcome.error === 'password_changed' || outcome.error === 'password_uncertain') {
+    returnToLogin(outcome.message, current.name);
+  }
+  return outcome;
+};
 hud.onPanelSound = () => sound.play('click');
 
 let view: View = 'login';
@@ -144,6 +159,11 @@ function forgetSession(): void {
 
 function switchAccount(): void {
   const token = session?.token;
+  returnToLogin();
+  if (token) logout(token);
+}
+
+function returnToLogin(text?: string, name = ''): void {
   forgetSession();
   const previous = connection;
   connection = null;
@@ -151,10 +171,11 @@ function switchAccount(): void {
   hud.chat.reset();
   game?.stop();
   game = null;
-  if (token) logout(token);
-  usernameInput.value = passwordInput.value = '';
-  show('login');
-  usernameInput.focus();
+  menu.password.reset();
+  usernameInput.value = name;
+  passwordInput.value = '';
+  show('login', text);
+  (name ? passwordInput : usernameInput).focus();
 }
 
 async function authenticate(action: 'login' | 'register'): Promise<void> {
@@ -267,7 +288,11 @@ function enterWorld(): void {
     game?.stop();
     game = null;
     if (startupFailed) return;
-    if (code === CLOSE_AUTH_FAILED) {
+    if (code === CLOSE_PASSWORD_CHANGED) {
+      returnToLogin('密码已修改，请使用新密码重新登录。', name);
+    } else if (code === CLOSE_PASSWORD_UNCERTAIN) {
+      returnToLogin(PASSWORD_CHANGE_UNCERTAIN_MESSAGE, name);
+    } else if (code === CLOSE_AUTH_FAILED) {
       forgetSession();
       if (entered) show('ended', '登录已失效，请重新进入后再登录。');
       else show('login', '登录已过期，请重新登录。');

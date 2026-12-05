@@ -17,12 +17,38 @@ export interface AuthSuccess {
   name: string;
 }
 
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+export const PASSWORD_CHANGE_UNCERTAIN_MESSAGE =
+  '密码修改结果未能确认，已退出登录。请先用新密码登录；若不成功，再尝试原密码。';
+
+/** 客户端用于即时提示，服务端仍须独立校验。密码保留原样，不去空格或做字符归一化。 */
+export function passwordChangeProblem(body: Record<string, unknown>): string | null {
+  const { currentPassword, newPassword, confirmPassword } = body;
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || typeof confirmPassword !== 'string') {
+    return '请求格式不正确。';
+  }
+  if (!isValidPassword(currentPassword)) return '请填写有效的当前密码。';
+  if (!isValidPassword(newPassword)) return `新密码需要 ${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} 位。`;
+  if (newPassword !== confirmPassword) return '两次输入的新密码不一致。';
+  if (newPassword === currentPassword) return '新密码不能与当前密码相同。';
+  return null;
+}
+
 export type ApiErrorCode =
   | 'bad_request'
   | 'invalid_username'
   | 'invalid_password'
   | 'username_taken'
   | 'bad_credentials'
+  | 'invalid_session'
+  | 'incorrect_password'
+  | 'password_changed'
+  | 'password_uncertain'
   | 'too_many_attempts'
   | 'unavailable';
 

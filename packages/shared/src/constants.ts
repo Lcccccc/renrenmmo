@@ -206,3 +206,7 @@ export const CLOSE_AUTH_FAILED = 4001;
 export const CLOSE_REPLACED = 4002;
 /** 地图布局不同，需要重新加载客户端。 */
 export const CLOSE_MAP_MISMATCH = 4003;
+/** 密码已修改，所有旧会话需要重新登录。 */
+export const CLOSE_PASSWORD_CHANGED = 4004;
+/** 改密提交结果不明，撤销旧连接后由玩家重新登录确认。 */
+export const CLOSE_PASSWORD_UNCERTAIN = 4005;

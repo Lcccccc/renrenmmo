@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isValidPassword, isValidUsername, normalizeUsername } from '../src/index';
+import { isValidPassword, isValidUsername, normalizeUsername, passwordChangeProblem } from '../src/index';
 
 describe('account', () => {
   it('normalizeUsername 统一全角字符并去掉首尾空白', () => {
@@ -24,5 +24,20 @@ describe('account', () => {
     expect(isValidPassword('123456')).toBe(true);
     expect(isValidPassword('p'.repeat(72))).toBe(true);
     expect(isValidPassword('p'.repeat(73))).toBe(false);
+  });
+
+  it('改密严格校验三项输入，保留密码中的空格和原始字符', () => {
+    const valid = { currentPassword: 'old123', newPassword: ' new123 ', confirmPassword: ' new123 ' };
+    expect(passwordChangeProblem(valid)).toBeNull();
+    for (const field of ['currentPassword', 'newPassword', 'confirmPassword']) {
+      for (const invalid of [null, undefined, 123456, [], {}]) {
+        expect(passwordChangeProblem({ ...valid, [field]: invalid })).not.toBeNull();
+      }
+    }
+    expect(passwordChangeProblem({ ...valid, newPassword: '12345', confirmPassword: '12345' })).not.toBeNull();
+    expect(passwordChangeProblem({ ...valid, newPassword: 'a'.repeat(72), confirmPassword: 'a'.repeat(72) })).toBeNull();
+    expect(passwordChangeProblem({ ...valid, newPassword: 'a'.repeat(73), confirmPassword: 'a'.repeat(73) })).not.toBeNull();
+    expect(passwordChangeProblem({ ...valid, confirmPassword: 'new123' })).toContain('不一致');
+    expect(passwordChangeProblem({ ...valid, newPassword: 'old123', confirmPassword: 'old123' })).toContain('相同');
   });
 });
