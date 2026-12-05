@@ -60,6 +60,13 @@ button, input, select, summary {
   touch-action: none;
 }
 
+/* 剑尖就是点击位置；只覆盖场景画布，保留控件与右键旋转各自的指针。 */
+@media (any-hover: hover) and (any-pointer: fine) {
+  #app > canvas:not(.rotating) {
+    cursor: url('/ui/cursor-sword.svg') 3 3, default;
+  }
+}
+
 .ui-icon {
   display: block;
   flex: none;
