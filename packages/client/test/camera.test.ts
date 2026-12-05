@@ -54,6 +54,21 @@ describe('narrowScreenScale', () => {
 });
 
 describe('CameraRig', () => {
+  it('较远的初始镜头仍保留手动缩放，转屏与回正不重置距离', () => {
+    const rig = new CameraRig(dom, 16 / 9, 40);
+    expect(distanceOf(rig)).toBeCloseTo(40);
+    rig.zoomBy(0.8);
+    settle(rig);
+    rig.resize(390 / 844);
+    rig.rotateBy(30, 15);
+    rig.smoothResetAngles();
+    settle(rig);
+    expect(distanceOf(rig)).toBeCloseTo(32 * narrowScreenScale(390 / 844));
+    rig.resize(16 / 9);
+    expect(distanceOf(rig)).toBeCloseTo(32);
+    expectAngles(rig, 45, 45);
+  });
+
   it('水平可向两侧连续绕圈，跨过 0° 后也能立即反转', () => {
     const rig = new CameraRig(dom, 1);
     expectAngles(rig, 45, 45);

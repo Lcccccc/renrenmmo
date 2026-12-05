@@ -51,6 +51,7 @@ button, input, select, summary {
 }
 
 #app {
+  --camera-default-distance: 34;
   position: fixed;
   inset: 0;
 }
@@ -1459,6 +1460,10 @@ button.bag-cell { cursor: pointer; }
   .avatar-fields .game-select, .avatar-rotate { min-height: 44px; min-width: 44px; }
   .quest-row button, .quest-story-action, .quest-toggle { min-height: 27px; }
   .quest-tracker summary { min-height: 27px; line-height: 27px; }
+}
+
+@media (pointer: fine) {
+  #app { --camera-default-distance: 40; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) {

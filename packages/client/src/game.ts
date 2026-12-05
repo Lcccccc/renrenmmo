@@ -264,7 +264,9 @@ export class Game {
 
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', () => this.hud.chat.collapse());
-    this.rig = new CameraRig(canvas, 1);
+    // 只在进场时读取样式中的默认距离，转屏或回正不能覆盖玩家选好的缩放。
+    const cameraDistance = parseFloat(getComputedStyle(container).getPropertyValue('--camera-default-distance'));
+    this.rig = new CameraRig(canvas, 1, cameraDistance);
     this.rig.snapTo(map.size / 2, map.size / 2);
     this.input = new Input(
       canvas,

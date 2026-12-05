@@ -47,13 +47,17 @@ export class CameraRig {
   private pitch = DEFAULT_PITCH;
   private angleReset: { yaw: number; pitch: number; yawDelta: number; elapsed: number } | null = null;
   /** 玩家调的远近。实际的距离还要乘上 scale。 */
-  private distance = DEFAULT_DISTANCE;
-  private targetDistance = DEFAULT_DISTANCE;
+  private distance: number;
+  private targetDistance: number;
   private scale: number;
 
-  constructor(dom: HTMLElement, aspect: number) {
+  constructor(dom: HTMLElement, aspect: number, initialDistance = DEFAULT_DISTANCE) {
     this.camera = new THREE.PerspectiveCamera(FOV, aspect, 1, 500);
     this.scale = narrowScreenScale(aspect);
+    this.distance = this.targetDistance = THREE.MathUtils.clamp(
+      Number.isFinite(initialDistance) ? initialDistance : DEFAULT_DISTANCE,
+      MIN_DISTANCE, this.maxDistance(),
+    );
     dom.addEventListener(
       'wheel',
       (ev) => {
