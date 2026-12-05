@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { AuthAttempt, authProblems } from '../src/authState';
+import { AuthAttempt, authProblems, capsLockActive } from '../src/authState';
 import type { AuthOutcome } from '../src/api';
 
 const input = { username: '冒险者', password: 'good123', confirmPassword: 'good123' };
@@ -17,6 +17,30 @@ it('指出每个无效字段，不截断或修剪密码', () => {
   expect(authProblems('register', { ...input, password: ' 1234 ', confirmPassword: ' 1234 ' })).toEqual({});
   expect(authProblems('login', { ...input, username: 'a'.repeat(17), password: 'a'.repeat(73) }))
     .toMatchObject({ username: expect.any(String), password: expect.any(String) });
+});
+
+it.each(['keydown', 'keyup'])('普通 %s 事件不提供修饰键查询时安全隐藏提示', type => {
+  expect(capsLockActive(new Event(type))).toBe(false);
+});
+
+it.each([undefined, null, true, 'CapsLock', {}])('无效的修饰键查询属性 %j 不会被调用', getModifierState => {
+  const event = Object.assign(new Event('keydown'), { getModifierState });
+  expect(capsLockActive(event)).toBe(false);
+});
+
+it('查询时保留事件作为接收者，正确反映大写锁定的开启与关闭', () => {
+  let locked = true;
+  const event = new Event('keydown');
+  const query = vi.fn(function (this: Event, key: string) {
+    expect(this).toBe(event);
+    expect(key).toBe('CapsLock');
+    return locked;
+  });
+  Object.assign(event, { getModifierState: query });
+  expect(capsLockActive(event)).toBe(true);
+  locked = false;
+  expect(capsLockActive(event)).toBe(false);
+  expect(query).toHaveBeenCalledTimes(2);
 });
 
 function deferred() {

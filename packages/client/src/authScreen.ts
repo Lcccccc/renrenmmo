@@ -1,6 +1,6 @@
 import { normalizeUsername, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, USERNAME_MAX_LENGTH } from '@mmo/shared';
 import type { AuthOutcome } from './api';
-import { authProblems } from './authState';
+import { authProblems, capsLockActive } from './authState';
 import type { AuthField, AuthInput, AuthMode } from './authState';
 
 export type AuthView = AuthMode | 'resume' | 'creation' | 'ended';
@@ -104,7 +104,7 @@ export class AuthScreen {
         if (this.message.dataset.tone === 'error') this.setMessage('');
       });
       if (field !== 'username') {
-        const updateCaps = (event: KeyboardEvent) => { this.caps.hidden = !event.getModifierState('CapsLock'); };
+        const updateCaps = (event: KeyboardEvent) => { this.caps.hidden = !capsLockActive(event); };
         input.addEventListener('keydown', updateCaps);
         input.addEventListener('keyup', updateCaps);
         input.addEventListener('blur', () => { this.caps.hidden = true; });

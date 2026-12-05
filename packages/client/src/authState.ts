@@ -19,6 +19,12 @@ export function authProblems(mode: AuthMode, input: AuthInput): Partial<Record<A
   return errors;
 }
 
+/** 无法查询修饰键的输入事件只隐藏提示，不能打断账号输入。 */
+export function capsLockActive(event: Event): boolean {
+  const keyboard = event as Partial<KeyboardEvent>;
+  return typeof keyboard.getModifierState === 'function' && keyboard.getModifierState('CapsLock');
+}
+
 /** 切换账号后，旧请求不能清除新请求的等待状态或覆盖新会话。 */
 export class AuthAttempt {
   pending = false;
