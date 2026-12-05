@@ -2108,10 +2108,31 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .chat-keyboard .chat-address[hidden] + .chat-compose { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) {
-  .chat-panel { --chat-width: 300px; }
-  .chat-panel :is(input, .chat-open, .chat-compose button:where(:not(.game-select)), .chat-notices button, .chat-failure button) { min-height: calc(44px / var(--hud-scale)); }
-  .chat-panel :is(.chat-open, .chat-compose button:where(:not(.game-select)), .chat-notices button, .chat-failure button) { min-width: calc(44px / var(--hud-scale)); }
+  .chat-panel {
+    --chat-width: 260px;
+    --chat-line: max(16px, calc(16px / var(--hud-scale)));
+    --chat-control-size: calc(36px / var(--hud-scale));
+    --chat-label-size: max(11px, calc(11px / var(--hud-scale)));
+    gap: 1px;
+    font-size: var(--chat-label-size);
+  }
+  .chat-log { max-height: calc(var(--chat-lines) * var(--chat-line) + 2px); padding: 1px 4px; }
+  .chat-editor { gap: 1px; }
+  .chat-compose, .chat-address { padding: 0; }
+  .chat-open { gap: 3px; padding-inline: 6px; }
+  .chat-open .ui-icon { width: 14px; height: 14px; }
+  .chat-panel :is(input, .chat-open, .chat-compose button:where(:not(.game-select)), .chat-notices button, .chat-failure button) { min-height: var(--chat-control-size); }
+  .chat-panel :is(.chat-open, .chat-compose button:where(:not(.game-select)), .chat-notices button, .chat-failure button) {
+    min-width: var(--chat-control-size);
+    font-size: var(--chat-label-size);
+  }
+  .chat-panel :is(.chat-feedback, .chat-failure-message, .chat-failure-count) { font-size: var(--chat-label-size); }
+  .chat-failure { gap: 3px; padding: 1px 3px 1px 5px; }
+  /* 输入框保留 16px 字号，避免手机聚焦输入时自动放大页面。 */
   .chat-panel input { font-size: max(16px, calc(16px / var(--hud-scale))); }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) and (min-width: 690px) {
+  .chat-keyboard .chat-panel { width: min(480px, calc(100% - (var(--quest-width) + 8px) / var(--hud-scale))); }
 }
 .name-label.crowd-compact .name-text, .name-label.crowd-compact .hp-bar { display: none; }
 
@@ -2465,8 +2486,9 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .game-select { min-width: 44px; min-height: 44px; }
   .game-select-option { min-height: 44px; padding-top: 12px; padding-bottom: 12px; }
   .chat-panel .game-select {
-    min-width: calc(44px / var(--hud-scale)); min-height: calc(44px / var(--hud-scale));
-    font-size: max(14px, calc(14px / var(--hud-scale)));
+    min-width: var(--chat-control-size); min-height: var(--chat-control-size);
+    gap: 4px; padding: 1px 4px;
+    font-size: max(12px, calc(12px / var(--hud-scale)));
   }
 }
 
