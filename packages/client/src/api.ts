@@ -1,10 +1,11 @@
 import { API_PATH } from '@mmo/shared';
 import type { ApiError, ApiErrorCode, AuthRequest, AuthSuccess, ChangePasswordRequest } from '@mmo/shared';
 
-export type AuthOutcome = ({ ok: true } & AuthSuccess) | { ok: false; message: string };
+export type AuthOutcome = ({ ok: true } & AuthSuccess) | { ok: false; message: string; error?: ApiErrorCode };
 export type PasswordOutcome = { ok: true } | { ok: false; message: string; error?: ApiErrorCode };
 
 const SESSION_KEY = 'mmo25d.session';
+export const AUTH_TIMEOUT_MS = 20_000;
 
 // 接口和页面同源：开发时由 Vite 代理到游戏服务器，上线时由反向代理转发。
 
@@ -42,26 +43,35 @@ export async function changePassword(token: string, body: ChangePasswordRequest)
 }
 
 async function postAuth(action: 'register' | 'login', body: AuthRequest): Promise<AuthOutcome> {
-  let res: Response;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
   try {
-    res = await fetch(`${API_PATH}/${action}`, {
+    const res = await fetch(`${API_PATH}/${action}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
+    // 超时覆盖读取响应体，避免代理已返回响应头但始终不发送正文。
+    const data = await res.json().catch((error: unknown) => {
+      if (controller.signal.aborted) throw error;
+      return null;
+    }) as Partial<AuthSuccess & ApiError> | null;
+    if (res.ok && typeof data?.token === 'string' && typeof data.name === 'string') {
+      return { ok: true, token: data.token, name: data.name };
+    }
+    return {
+      ok: false,
+      error: data?.error,
+      message: typeof data?.message === 'string' ? data.message : '服务器暂时不可用，请稍后再试。',
+    };
   } catch {
-    return { ok: false, message: '连不上游戏服务器，请确认它已经启动。' };
+    return { ok: false, message: action === 'register'
+      ? '注册结果尚未确认，请检查网络后尝试登录；若尚未注册成功，可稍后再试。'
+      : controller.signal.aborted ? '登录等待超时，请检查网络后重试。' : '暂时无法连接服务器，请检查网络后重试。' };
+  } finally {
+    clearTimeout(timeout);
   }
-  let data: Partial<AuthSuccess & ApiError> | null = null;
-  try {
-    data = (await res.json()) as Partial<AuthSuccess & ApiError>;
-  } catch {
-    // 不是 JSON（比如代理返回的错误页），按失败处理。
-  }
-  if (res.ok && typeof data?.token === 'string' && typeof data.name === 'string') {
-    return { ok: true, token: data.token, name: data.name };
-  }
-  return { ok: false, message: typeof data?.message === 'string' ? data.message : `服务器返回了错误（${res.status}）。` };
 }
 
 // ---- 本地保存的登录状态 ----
