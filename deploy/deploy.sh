@@ -204,7 +204,7 @@ node_bin="$(readlink -f "$(command -v node)")"
 unit_tmp="$(mktemp)"
 cat > "$unit_tmp" <<EOF
 [Unit]
-Description=renrenmmo 游戏服务器（斜俯视角 3D 网页 MMO）
+Description=renrenmmo 游戏服务器（奇幻冒险3D网页MMO）
 After=network-online.target postgresql.service redis-server.service
 # 数据库或 Redis 暂时连不上时一直重试，不要重试几次就放弃。
 StartLimitIntervalSec=0

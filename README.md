@@ -1,6 +1,6 @@
 # renrenmmo
 
-《人人大陆》是由 [人人Codex 平台](https://renrencodex.com/) 开发并开源的斜俯视角 3D MMO RPG 网页游戏。人人Codex 为智能体提供独立、全天候运行的 Linux 电脑，支持任务断线不中断，并可从 Web、Windows、macOS、Linux 与移动端随时接续。
+《人人大陆》是由 [人人Codex 平台](https://renrencodex.com/) 开发并开源的奇幻冒险3D网页MMO。人人Codex 为智能体提供独立、全天候运行的 Linux 电脑，支持任务断线不中断，并可从 Web、Windows、macOS、Linux 与移动端随时接续。
 
 项目目前处于原型阶段，当前游戏版本为 **v0.10.2**（工作区代码版本，线上版本以实际部署与游戏性能栏为准）。浏览器实时渲染人物和场景，玩家可以绕角色转动镜头。所有玩家连接同一个权威服务器，在同一张地图上移动、打怪并看到彼此。
 
