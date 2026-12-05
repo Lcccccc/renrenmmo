@@ -2502,8 +2502,6 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 #overlay.creating :is(.auth-chapter, .auth-story, .auth-world-note, .auth-credit) { display: none; }
 
 #overlay:not(.creating) #auth-form {
-  --auth-metal-grain: repeating-linear-gradient(0deg, #fff6d908 0 1px, #30200b03 1px 2px);
-  --auth-metal-glint: linear-gradient(110deg, transparent 15%, #fff5d708 34%, #fff5d738 40%, #fff5d70a 46%, transparent 60%);
   position: relative; min-width: 0; gap: 20px; padding: 28px;
   border: 1px solid #b59a635c; border-image: none; border-radius: 8px;
   background: linear-gradient(150deg, #252a29f5, #111a1bf5 65%);
@@ -2513,21 +2511,13 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .auth-kicker { margin: 0; color: #c5aa73; font-size: 11px; letter-spacing: .16em; }
 #auth-title { margin: 0; color: #f0dfb8; font: 700 26px/1.4 var(--font-display); }
 #auth-description { margin: 0; color: #babfb5; font-size: 12px; line-height: 1.65; }
-#auth-modes { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; gap: 4px; border: 1px solid #a58b553d; border-radius: 5px; background: #090f10b3; box-shadow: inset 0 1px 5px #0008, 0 1px #e8d3a514; }
+#auth-modes { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; gap: 4px; border: 1px solid #8f765347; border-radius: 5px; background: #101b16; }
 #auth-modes button {
   min-height: 44px; padding: 6px 12px; border: 1px solid transparent; border-radius: 3px;
   background: transparent; color: #afb6af; font-size: 14px; cursor: pointer; touch-action: manipulation;
 }
-#overlay:not(.creating) #auth-modes button {
-  border-color: #777a6959 #41463c #292e27; color: #c7cabf;
-  background-image: var(--auth-metal-glint), var(--auth-metal-grain), linear-gradient(#3c423d, #242b28 48%, #1a211f 51%, #2b322b);
-  box-shadow: inset 0 1px #f0e4bd20, inset 0 -1px #0008, 0 2px 3px #0005;
-  text-shadow: 0 1px 2px #000c;
-}
 #overlay:not(.creating) #auth-modes button[aria-pressed='true'] {
-  color: #fff0bc; border-color: #e5c584 #ab874b #72512a;
-  background-image: var(--auth-metal-glint), var(--auth-metal-grain), linear-gradient(#78633e, #55442d 45%, #3a3023 50%, #58442b);
-  box-shadow: inset 0 1px #fff1bc70, inset 0 -1px #201a11b3, 0 2px 5px #0008, 0 0 10px #dbac3f12;
+  color: var(--gold); border-color: var(--bronze); background: #304134; font-weight: 600;
 }
 #overlay:not(.creating) #login-fields { gap: 16px; }
 #login-fields .auth-field { gap: 7px; font-size: 13px; font-weight: 500; color: #d6d4c3; }
@@ -2542,35 +2532,21 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   border: 0; border-radius: 3px; background: transparent; color: #d7c295; font-size: 12px; cursor: pointer; touch-action: manipulation;
 }
 #overlay:not(.creating) .auth-reveal {
-  border-left: 1px solid #bba36b45; border-radius: 0 3px 3px 0; color: #dfcda2;
-  background-image: var(--auth-metal-glint), var(--auth-metal-grain), linear-gradient(#343a32, #1b2422 48%, #17201e 51%, #293129);
-  box-shadow: inset 0 1px #f5deb520, inset 0 -1px #0008; text-shadow: 0 1px #000;
+  border-left: 1px solid #bba36b33; border-radius: 0 3px 3px 0; color: #cdbb91; background: #18251e;
 }
-#overlay:not(.creating) .auth-reveal[aria-pressed='true'] { color: #ffe6a7; border-left-color: #d6b36d9c; box-shadow: inset 0 1px 5px #0008, inset 0 -2px #c6a05b; }
+#overlay:not(.creating) .auth-reveal[aria-pressed='true'] { color: var(--gold); border-left-color: var(--bronze); background: #304134; }
 .auth-field-error, .auth-field-hint { margin: 0; font-size: 12px; line-height: 1.6; font-weight: 400; overflow-wrap: anywhere; }
 .auth-field-error { color: #f3ae97; }
 .auth-field-hint { color: #a6b1a8; }
 #auth-caps { margin: 0; color: #eed299; font-size: 12px; line-height: 1.6; }
 #overlay:not(.creating) .auth-actions { grid-template-columns: 1fr; gap: 6px; }
-#overlay:not(.creating) .auth-actions button { position: relative; min-height: 46px; border-radius: 4px; font-size: 14px; font-weight: 600; letter-spacing: .06em; }
+#overlay:not(.creating) .auth-actions button { min-height: 46px; border-radius: 4px; font-size: 14px; font-weight: 600; letter-spacing: .06em; box-shadow: none; text-shadow: none; }
 #overlay:not(.creating) #primary-button {
-  --auth-metal-glint: linear-gradient(110deg, transparent 15%, #fff9dc10 30%, #fff9dc80 40%, #fff9dc18 48%, transparent 60%);
-  border-color: #ffedba #cba760 #7d5928 #d6b473; color: #21190b;
-  background-image: var(--auth-metal-glint), var(--auth-metal-grain), linear-gradient(#f8e6ad, #dab979 8%, #c39b58 45%, #b38a46 49%, #d5b675 52%, #c09a56 90%, #84602f);
-  box-shadow: inset 0 1px #fffbd8cc, inset 0 -1px #6d431de6, inset 1px 0 #fff0b45e, inset -1px 0 #fff0b42e, 0 2px #332512, 0 6px 14px #0007, 0 0 18px #b4852921;
-  text-shadow: 0 1px #fff0bf70;
+  border-color: #a58a55; color: #f5e4bd; background: #304938;
+  box-shadow: 0 3px 10px #050b073d;
 }
-/* 高光留在背景里，内框使用 ::after，避免遮挡文字或占用加载指示器。 */
-#overlay:not(.creating) .auth-actions button::after {
-  content: ''; position: absolute; inset: 3px; border: 1px solid #ffe9b533; border-bottom-color: #18170f66;
-  border-radius: 2px; pointer-events: none;
-}
-#overlay:not(.creating) #primary-button::after { border-color: #fff5ca66; border-bottom-color: #79532466; }
 #overlay:not(.creating) #secondary-button {
-  border-color: #aaa284 #71684e #3f3b2c; color: #e4d9bc;
-  background-image: var(--auth-metal-glint), var(--auth-metal-grain), linear-gradient(#4b5045, #2c342e 46%, #202822 50%, #343c30);
-  box-shadow: inset 0 1px #f9edc140, inset 0 -1px #101812cc, 0 2px #0a100d, 0 4px 9px #0005;
-  text-shadow: 0 1px 2px #000c;
+  border-color: #776847; color: #ddd2b8; background: #1b2822;
 }
 #auth-form[aria-busy='true'] #primary-button::before {
   content: ''; display: inline-block; width: 13px; height: 13px; margin-right: 9px; vertical-align: -2px;
@@ -2584,19 +2560,17 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 #auth-slow p { margin: 0; }
 #auth-reload { min-height: 44px; padding: 6px 0; border: 0; background: transparent; color: #e4c385; text-decoration: underline; cursor: pointer; }
 #overlay:not(.creating) #auth-reload {
-  margin-top: 8px; padding-inline: 14px; border: 1px solid; border-color: #aaa284 #71684e #3f3b2c; border-radius: 3px;
-  background-image: var(--auth-metal-glint), var(--auth-metal-grain), linear-gradient(#41473b, #242d26 48%, #1d251f 51%, #30392c);
-  box-shadow: inset 0 1px #f9edc133, inset 0 -1px #0008, 0 2px 4px #0005; text-shadow: 0 1px #000; text-decoration: none;
+  margin-top: 8px; padding-inline: 14px; border: 1px solid #776847; border-radius: 3px;
+  color: #ddd2b8; background: #1b2822; text-decoration: none;
 }
 #overlay:not(.creating) :is(#auth-modes button, .auth-actions button, .auth-reveal, #auth-reload) {
-  background-size: 200% 100%, auto, auto; background-position: 60% 0, 0 0, 0 0; background-repeat: no-repeat, repeat, no-repeat;
-  transition: background-position 360ms ease, filter 140ms, box-shadow 140ms, border-color 140ms;
+  filter: none; transition: background-color 140ms, color 140ms, border-color 140ms, box-shadow 140ms, filter 140ms;
 }
 #overlay:not(.creating) :is(#auth-modes button, .auth-actions button, .auth-reveal, #auth-reload):active:not(:disabled) {
-  filter: brightness(.94); box-shadow: inset 0 2px 5px #0008, inset 0 -1px #ffedb633; transition-duration: 70ms;
+  filter: brightness(.9); box-shadow: none; transition-duration: 70ms;
 }
 #overlay:not(.creating) :is(#auth-modes button, .auth-actions button, .auth-reveal, #auth-reload):disabled {
-  opacity: .65; filter: saturate(.5); cursor: default;
+  opacity: .65; cursor: default;
 }
 #overlay:not(.creating) #controls-guide { padding-top: 8px; border-color: #a8996a33; font-size: 12px; }
 #overlay:not(.creating) #controls-guide summary { min-height: 44px; padding: 12px 0; color: #c6bc9f; }
@@ -2608,11 +2582,13 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 @keyframes auth-spin { to { transform: rotate(360deg); } }
 @media (hover: hover) {
   #overlay:not(.creating) :is(#auth-modes button, .auth-actions button, .auth-reveal, #auth-reload):hover:not(:disabled):not(:active) {
-    background-position: 20% 0, 0 0, 0 0; border-color: #e6c88d; filter: brightness(1.1);
+    color: #f5e4bd; border-color: #b99a60; background-color: #2b3c30;
+  }
+  #overlay:not(.creating) #auth-modes button[aria-pressed='true']:hover:not(:disabled):not(:active) {
+    color: var(--gold); background-color: #3a4c3b;
   }
   #overlay:not(.creating) button#primary-button:hover:not(:disabled):not(:active) {
-    filter: brightness(1.06);
-    box-shadow: inset 0 1px #fffbd8ee, inset 0 -1px #6d431de6, inset 1px 0 #fff0b480, inset -1px 0 #fff0b44d, 0 2px #332512, 0 6px 16px #0007, 0 0 22px #d7a73e38;
+    border-color: #d0ac66; background-color: #3c5742; box-shadow: 0 4px 12px #050b0752;
   }
 }
 @media (max-width: 760px) {
