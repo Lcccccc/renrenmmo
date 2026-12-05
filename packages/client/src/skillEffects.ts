@@ -1,0 +1,321 @@
+import * as THREE from 'three';
+import { SKILLS, SKILL_IDS } from '@mmo/shared';
+import type { ActiveEffect, SkillHitFx, SkillId, WeaponKind } from '@mmo/shared';
+import { SkillParticles } from './skillParticles';
+import type { EffectTextureLoader, SkillTexture } from './skillParticles';
+
+export interface SkillActor {
+  readonly root: THREE.Object3D;
+  readonly height: number;
+  readonly alive: boolean;
+  readonly weaponKind: WeaponKind | undefined;
+  skillAnchor(out: THREE.Vector3): void;
+}
+
+interface ActorState {
+  actor: SkillActor;
+  effects: Map<SkillId, number>;
+}
+interface Burst {
+  owner: number;
+  actor: SkillActor;
+  skill: SkillId;
+  hit: boolean;
+  at: number;
+  duration: number;
+  direction: THREE.Vector3;
+  emitted: boolean;
+  slash: boolean;
+}
+interface Particle {
+  owner: number;
+  actor: SkillActor;
+  hit: boolean;
+  at: number;
+  life: number;
+  origin: THREE.Vector3;
+  velocity: THREE.Vector3;
+  size: number;
+  rotation: number;
+  color: number;
+}
+
+const COLORS: Record<SkillId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928 };
+const MAX_BURSTS = 32;
+const MAX_PARTICLES = 256;
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** 状态光效使用服务器时钟；短促命中只消费 hit 中的标记，不反推任何战斗状态。 */
+export class SkillEffects {
+  private readonly actors = new Map<number, ActorState>();
+  private readonly bursts: Burst[] = [];
+  private readonly particles: Particle[] = [];
+  private readonly freeBursts: Burst[] = [];
+  private readonly freeParticles: Particle[] = [];
+  private readonly batch: SkillParticles;
+  private enhanced = new Set<number>();
+  private selfId = 0;
+  private selectedId = 0;
+  private attackerId = 0;
+  private low = false;
+  private disposed = false;
+  private drawnParticles = 0;
+  private readonly point = new THREE.Vector3();
+  private readonly anchor = new THREE.Vector3();
+  private readonly direction = new THREE.Vector3();
+
+  constructor(scene: THREE.Scene, loader?: EffectTextureLoader) {
+    this.batch = new SkillParticles(scene, loader);
+  }
+
+  track(id: number, actor: SkillActor, effects: readonly ActiveEffect[], now: number): void {
+    if (this.disposed) return;
+    this.remove(id);
+    this.actors.set(id, { actor, effects: new Map() });
+    this.set(id, effects, now, true);
+  }
+
+  set(id: number, effects: readonly ActiveEffect[], now: number, restore = false): void {
+    const entry = this.actors.get(id);
+    if (!entry || this.disposed) return;
+    const previous = entry.effects;
+    const next = new Map<SkillId, number>();
+    for (const effect of effects) {
+      if (!SKILL_IDS.includes(effect.id) || effect.until <= now || !entry.actor.alive) continue;
+      next.set(effect.id, effect.until);
+      if (!restore && previous.get(effect.id) !== effect.until)
+        this.burst(id, entry.actor, effect.id, false, now);
+    }
+    entry.effects = next;
+  }
+
+  remove(id: number): void {
+    const actor = this.actors.get(id)?.actor;
+    this.actors.delete(id);
+    this.enhanced.delete(id);
+    for (let i = this.bursts.length - 1; i >= 0; i--) if (this.bursts[i].owner === id || this.bursts[i].actor === actor)
+      this.freeBursts.push(...this.bursts.splice(i, 1));
+    for (let i = this.particles.length - 1; i >= 0; i--) if (this.particles[i].owner === id || this.particles[i].actor === actor)
+      this.freeParticles.push(...this.particles.splice(i, 1));
+  }
+
+  impact(from: number, to: number, attacker: SkillActor | undefined, target: SkillActor, fx: SkillHitFx, now: number): void {
+    if (this.disposed || !target.root.parent) return;
+    this.direction.copy(attacker?.root.position ?? target.root.position).sub(target.root.position).setY(0);
+    if (this.direction.lengthSq() < .001) this.direction.set(0, 0, 1);
+    this.direction.normalize();
+    // 命中归属不随选中目标改变；攻击者在视野外时才由受击者承接反馈。
+    const owner = this.actors.has(from) ? from : to;
+    if (fx.chargedStrike) this.burst(owner, target, 'chargedStrike', true, now, this.direction,
+      attacker?.weaponKind === 'blade' || attacker?.weaponKind === 'axe');
+    if (fx.battleFury) this.burst(owner, target, 'battleFury', true, now, this.direction);
+    if (fx.guarded) this.burst(to, target, 'guard', true, now, this.direction);
+  }
+
+  private priority(id: number): number {
+    return id === this.selfId ? 3 : id === this.selectedId ? 2 : id === this.attackerId ? 1 : 0;
+  }
+
+  private distance(id: number): number {
+    const self = this.actors.get(this.selfId)?.actor.root.position;
+    const other = this.actors.get(id)?.actor.root.position;
+    return self && other ? self.distanceToSquared(other) : Infinity;
+  }
+
+  private compare(a: number, b: number): number {
+    return this.priority(b) - this.priority(a) || this.distance(a) - this.distance(b) || a - b;
+  }
+
+  private burst(owner: number, actor: SkillActor, skill: SkillId, hit: boolean, now: number, direction = UP, slash = false): void {
+    const limit = this.low ? 12 : MAX_BURSTS;
+    if (this.bursts.length >= limit) {
+      let worst = 0;
+      for (let i = 1; i < this.bursts.length; i++)
+        if (this.compare(this.bursts[i].owner, this.bursts[worst].owner) >= 0) worst = i;
+      if (this.compare(owner, this.bursts[worst].owner) > 0) return;
+      this.freeBursts.push(...this.bursts.splice(worst, 1));
+    }
+    const burst = this.freeBursts.pop() ?? { direction: new THREE.Vector3() } as Burst;
+    Object.assign(burst, { owner, actor, skill, hit, at: now, emitted: false, slash,
+      duration: hit ? (skill === 'guard' ? 240 : 420) : 480 });
+    burst.direction.copy(direction);
+    this.bursts.push(burst);
+  }
+
+  update(now: number, camera: THREE.Camera, selfId: number, selectedId: number, attackerId: number, low: boolean): void {
+    if (this.disposed) return;
+    this.selfId = selfId; this.selectedId = selectedId; this.attackerId = attackerId; this.low = low;
+    const candidates: number[] = [];
+    for (const [id, entry] of this.actors) {
+      if (!entry.actor.alive || !entry.actor.root.parent) entry.effects.clear();
+      for (const [skill, until] of entry.effects) if (until <= now) entry.effects.delete(skill);
+      if (entry.effects.size || this.bursts.some(b => b.owner === id) || this.particles.some(p => p.owner === id))
+        candidates.push(id);
+    }
+    candidates.sort((a, b) => this.compare(a, b));
+    this.enhanced = new Set(candidates.filter(id => id !== selfId &&
+      (this.priority(id) > 0 || this.distance(id) <= (low ? 24 : 36) ** 2)).slice(0, low ? 4 : 8));
+    this.enhanced.add(selfId);
+    this.bursts.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
+    while (this.bursts.length > (low ? 12 : MAX_BURSTS)) this.freeBursts.push(this.bursts.pop()!);
+    this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
+    while (this.particles.length > (low ? 96 : MAX_PARTICLES)) this.freeParticles.push(this.particles.pop()!);
+
+    this.batch.begin(camera);
+    this.drawnParticles = 0;
+    for (const [id, entry] of this.actors) for (const [skill, until] of entry.effects)
+      this.aura(entry.actor, skill, until, now, this.enhanced.has(id));
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const burst = this.bursts[i];
+      const age = now - burst.at;
+      if (age >= burst.duration || !burst.actor.root.parent || (!burst.hit && !burst.actor.alive)) {
+        this.freeBursts.push(...this.bursts.splice(i, 1)); continue;
+      }
+      if (!this.enhanced.has(burst.owner) && !this.priority(burst.owner)) continue;
+      if (!burst.emitted) {
+        burst.emitted = true;
+        // 后台恢复或加载完成时不补播已经错过的释放火星。
+        if (age < 100) this.emit(burst);
+      }
+      this.drawBurst(burst, Math.max(0, age / burst.duration));
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const particle = this.particles[i];
+      const age = (now - particle.at) / 1000;
+      if (age >= particle.life || !particle.actor.root.parent || (!particle.hit && !particle.actor.alive)) {
+        this.freeParticles.push(...this.particles.splice(i, 1));
+      }
+    }
+    this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
+    for (const particle of this.particles) {
+      if (!this.enhanced.has(particle.owner) && !this.priority(particle.owner)) continue;
+      const age = (now - particle.at) / 1000;
+      const t = Math.max(0, age / particle.life);
+      this.point.copy(particle.origin).addScaledVector(particle.velocity, age);
+      this.point.y -= .65 * age * age;
+      this.particle('spark_04', this.point, particle.size * (1 - .65 * t), particle.size * 1.7,
+        particle.color, (1 - t) ** 2, particle.rotation + age);
+    }
+    this.batch.end();
+  }
+
+  private particle(texture: SkillTexture, at: THREE.Vector3, width: number, height: number,
+    color: number, opacity: number, rotation = 0): void {
+    if (this.drawnParticles >= (this.low ? 96 : MAX_PARTICLES)) return;
+    this.drawnParticles++;
+    this.batch.quad(texture, at, width, height, color, opacity, rotation);
+  }
+
+  private aura(actor: SkillActor, skill: SkillId, until: number, now: number, full: boolean): void {
+    const time = now / 1000;
+    const fade = Math.min(1, (until - now) / 250, Math.max(0, (now - until + SKILLS[skill].durationMs) / 150));
+    const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' ? 7 : 4));
+    const color = COLORS[skill];
+    const layer = SKILL_IDS.indexOf(skill);
+    this.point.copy(actor.root.position); this.point.y += .055 + layer * .018;
+    const size = (skill === 'guard' ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
+    this.batch.quad(skill === 'guard' && full ? 'magic_02' : 'circle_03', this.point, size, size, color,
+      fade * (full ? .55 : .28), time * (skill === 'guard' ? -.35 : .4), true);
+    if (!full) return;
+    if (skill === 'chargedStrike') {
+      actor.skillAnchor(this.anchor);
+      this.batch.quad('light_01', this.anchor, .72, .72, color, fade * pulse * .85, -time);
+      for (let i = 0; i < (this.low ? 2 : 5); i++) {
+        const angle = time * 3 + i * Math.PI * 2 / 5;
+        this.point.copy(this.anchor);
+        this.point.x += Math.sin(angle) * .23; this.point.y += Math.cos(angle * 1.3) * .15; this.point.z += Math.cos(angle) * .23;
+        this.particle('spark_04', this.point, .12, .2, 0xffe8a6, fade * .85, angle);
+      }
+    } else if (skill === 'guard') {
+      this.point.copy(actor.root.position); this.point.y += actor.height * .55;
+      this.batch.quad('circle_03', this.point, actor.height * 1.05, actor.height * 1.35, color,
+        fade * pulse * (this.low ? .25 : .38));
+      // 两道相对旋转的弧光勾勒护盾，中心保持透明，避免遮住身体。
+      for (let i = 0; i < (this.low ? 1 : 2); i++) {
+        const angle = time * .65 + i * Math.PI;
+        this.direction.set(Math.sin(angle), 0, Math.cos(angle));
+        this.point.copy(actor.root.position).addScaledVector(this.direction, .48);
+        this.point.y += actor.height * .52;
+        this.batch.quad('slash_02', this.point, actor.height * .95, actor.height * 1.15, color,
+          fade * (.4 + pulse * .2), i ? Math.PI : 0, false, this.direction);
+      }
+    } else {
+      actor.skillAnchor(this.anchor);
+      this.batch.quad('light_01', this.anchor, .55, .7, color, fade * pulse * .6);
+      for (let i = 0; i < (this.low ? 2 : 5); i++) {
+        const phase = (time * .85 + i / 5) % 1;
+        const angle = i * 2.4 + time * .45;
+        this.point.copy(actor.root.position);
+        this.point.x += Math.sin(angle) * .43; this.point.z += Math.cos(angle) * .43;
+        this.point.y += actor.height * (.27 + phase * .65);
+        this.particle('flame_05', this.point, .5 * (1 - phase) + .4, .9 + phase * .45, color,
+          fade * Math.sin(phase * Math.PI) * .9, Math.sin(angle) * .2);
+      }
+    }
+  }
+
+  private drawBurst(burst: Burst, t: number): void {
+    const { actor, skill, hit, direction } = burst;
+    const color = COLORS[skill];
+    const fade = 1 - t * t;
+    const expand = 1 - (1 - t) ** 3;
+    this.point.copy(actor.root.position);
+    if (hit) {
+      this.point.y += actor.height * .58;
+      this.point.addScaledVector(direction, .25);
+      if (skill === 'guard') {
+        this.batch.quad('magic_02', this.point, .65 + expand * .7, .65 + expand * .7, color, fade * .9, t);
+        this.batch.quad('circle_03', this.point, .4 + expand, .4 + expand, color, fade * .7);
+      } else {
+        this.batch.quad('light_01', this.point, .5 + expand * 1.15, .5 + expand * 1.15, color, fade * .9, t * 2);
+        this.batch.quad('circle_03', this.point, .4 + expand * 1.2, .4 + expand * 1.2, color, fade * .65);
+        if (burst.slash) this.batch.quad('slash_02', this.point, 2.1, 2.1, 0xffeaa8, fade, -.65 + expand * .9);
+      }
+    } else {
+      this.point.y += .07;
+      const size = .7 + expand * 1.9;
+      this.batch.quad('circle_03', this.point, size, size, color, fade * .85, 0, true);
+      if (skill === 'guard') this.batch.quad('magic_02', this.point, size * .85, size * .85, color, fade * .8, t, true);
+      this.point.y += actor.height * (skill === 'battleFury' ? .4 + t * .35 : .45);
+      this.batch.quad(skill === 'battleFury' ? 'flame_05' : 'light_01', this.point,
+        .7 + expand * .8, skill === 'battleFury' ? actor.height * (1 + t) : 1 + expand * .6, color, fade * .8);
+    }
+  }
+
+  private emit(burst: Burst): void {
+    const limit = this.low ? 96 : MAX_PARTICLES;
+    const count = this.low ? 5 : burst.skill === 'battleFury' ? 18 : 14;
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length >= limit) {
+        let worst = 0;
+        for (let j = 1; j < this.particles.length; j++)
+          if (this.compare(this.particles[j].owner, this.particles[worst].owner) > 0) worst = j;
+        if (this.compare(burst.owner, this.particles[worst].owner) > 0) break;
+        this.freeParticles.push(...this.particles.splice(worst, 1));
+      }
+      const particle = this.freeParticles.pop() ?? { origin: new THREE.Vector3(), velocity: new THREE.Vector3() } as Particle;
+      const angle = i * 2.4 + burst.at * .001;
+      const speed = .65 + (i % 4) * .35;
+      Object.assign(particle, { owner: burst.owner, actor: burst.actor, hit: burst.hit, at: burst.at,
+        life: .28 + (i % 5) * .065, size: .08 + (i % 3) * .025, rotation: angle, color: COLORS[burst.skill] });
+      particle.origin.copy(burst.actor.root.position);
+      particle.origin.y += burst.actor.height * (burst.hit ? .58 : .35);
+      if (burst.hit) particle.origin.addScaledVector(burst.direction, .3);
+      particle.velocity.set(Math.sin(angle) * speed, .7 + (i % 3) * .45, Math.cos(angle) * speed);
+      this.particles.push(particle);
+    }
+  }
+
+  get stats(): { actors: number; enhanced: number; bursts: number; particles: number; quads: number; drawCalls: number } {
+    return { actors: this.actors.size, enhanced: Math.max(0, this.enhanced.size - 1), bursts: this.bursts.length,
+      particles: this.drawnParticles, ...this.batch.stats };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.drawnParticles = 0;
+    this.actors.clear(); this.enhanced.clear(); this.bursts.length = this.particles.length = 0;
+    this.freeBursts.length = this.freeParticles.length = 0;
+    this.batch.dispose();
+  }
+}

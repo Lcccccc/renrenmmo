@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WeaponKind } from '@mmo/shared';
+import type { SkillHitFx, WeaponKind } from '@mmo/shared';
 
 const TRAIL_SAMPLES = 14;
 const TRAIL_LIFETIME = 0.16;
@@ -10,6 +10,8 @@ const MAX_BURSTS = 16;
 
 const bladeColors = [0x4897af, 0x99d9ed, 0xfff6d8].map(color => new THREE.Color(color));
 const axeColors = [0xa86736, 0xffba72, 0xffedbc].map(color => new THREE.Color(color));
+const chargedColors = [0xe08924, 0xffcf50, 0xfff4bb].map(color => new THREE.Color(color));
+const furyColors = [0xd63215, 0xff7e24, 0xffe3a1].map(color => new THREE.Color(color));
 
 export interface WeaponEdge { inner: THREE.Vector3; tip: THREE.Vector3 }
 
@@ -29,6 +31,7 @@ export class WeaponTrail {
   private readonly edgeMatrix = new THREE.Matrix4();
   private readonly middle = new THREE.Vector3();
   private palette = bladeColors;
+  private lifetime = TRAIL_LIFETIME;
   private count = 0;
   private time = Infinity;
 
@@ -46,14 +49,15 @@ export class WeaponTrail {
     this.mesh.visible = false;
   }
 
-  start(owner: THREE.Object3D, kind: 'blade' | 'axe'): void {
+  start(owner: THREE.Object3D, kind: 'blade' | 'axe', skillFx?: SkillHitFx): void {
     this.clear();
     if (!owner.parent) return;
     owner.parent.add(this.mesh);
     this.mesh.position.copy(owner.position);
     this.mesh.updateWorldMatrix(true, false);
     this.toLocal.copy(this.mesh.matrixWorld).invert();
-    this.palette = kind === 'axe' ? axeColors : bladeColors;
+    this.palette = skillFx?.chargedStrike ? chargedColors : skillFx?.battleFury ? furyColors : kind === 'axe' ? axeColors : bladeColors;
+    this.lifetime = skillFx?.chargedStrike ? .24 : skillFx?.battleFury ? .2 : TRAIL_LIFETIME;
     this.time = 0;
   }
 
@@ -62,12 +66,12 @@ export class WeaponTrail {
   update(dt: number, socket: THREE.Object3D | null, edge?: WeaponEdge): void {
     if (this.time === Infinity) return;
     this.time += dt;
-    if (this.time >= SWEEP_END + TRAIL_LIFETIME) {
+    if (this.time >= SWEEP_END + this.lifetime) {
       this.clear();
       return;
     }
     // 数组从新到旧。高刷新率下限制采样频率，拖尾长度只取决于时间。
-    while (this.count && this.time - this.history[this.count - 1].at >= TRAIL_LIFETIME) this.count--;
+    while (this.count && this.time - this.history[this.count - 1].at >= this.lifetime) this.count--;
     if (socket && edge && this.time <= SWEEP_END && (!this.count || this.time - this.history[0].at >= 1 / 100)) {
       const sample = this.history.pop()!;
       this.history.unshift(sample);
@@ -82,7 +86,7 @@ export class WeaponTrail {
     if (!this.mesh.visible) return;
     for (let i = 0; i < this.count; i++) {
       const { at, inner, tip } = this.history[i];
-      const fade = 1 - (this.time - at) / TRAIL_LIFETIME;
+      const fade = 1 - (this.time - at) / this.lifetime;
       this.middle.lerpVectors(inner, tip, 0.82);
       const j = i * 3;
       this.positions.setXYZ(j, inner.x, inner.y, inner.z);
@@ -151,6 +155,7 @@ interface Burst {
 
 interface Contact {
   target: THREE.Object3D;
+  attacker?: THREE.Object3D;
   height: number;
   kind?: WeaponKind;
   onImpact?: () => void;
@@ -162,15 +167,23 @@ const burstSize: Record<WeaponKind, number> = { hammer: 1.2, axe: 1.04, blade: 0
 export class HitSparks {
   private readonly geometry = sparkGeometry();
   private readonly bursts: Burst[] = [];
-  private readonly pending: (Contact & { yaw: number; delay: number })[] = [];
+  private readonly pending: (Contact & { yaw: number; delay: number; expiresAt: number })[] = [];
   private sequence = 0;
 
-  constructor(private readonly scene: THREE.Scene) {}
+  constructor(private readonly scene: THREE.Scene, private readonly now: () => number = () => performance.now()) {}
 
   hit({ from, swing, ...contact }: Contact & { from?: THREE.Vector3; swing: boolean }): void {
     const { position } = contact.target;
     const yaw = from ? Math.atan2(from.x - position.x, from.z - position.z) : 0;
-    this.pending.push({ ...contact, yaw, delay: swing ? CONTACT_TIME : 0 });
+    const delay = swing ? CONTACT_TIME : 0;
+    this.pending.push({ ...contact, yaw, delay, expiresAt: this.now() + (delay + BURST_LIFETIME) * 1000 });
+  }
+
+  cancelFor(actor: THREE.Object3D): void {
+    let waiting = 0;
+    for (const contact of this.pending)
+      if (contact.target !== actor && contact.attacker !== actor) this.pending[waiting++] = contact;
+    this.pending.length = waiting;
   }
 
   private emit({ target, height, kind }: Contact, yaw: number, age: number): void {
@@ -200,12 +213,15 @@ export class HitSparks {
 
   update(dt: number): void {
     for (const burst of this.bursts) burst.age += dt;
+    const now = this.now();
     let waiting = 0;
     for (const contact of this.pending) {
+      // 动画 dt 会被截断；用实际经过时间丢弃后台期间错过的接触，避免恢复后补播。
+      if (now >= contact.expiresAt || !contact.target.parent || (contact.attacker && !contact.attacker.parent)) continue;
       contact.delay -= dt;
       if (contact.delay > 0) {
         this.pending[waiting++] = contact;
-      } else if (contact.target.parent) {
+      } else {
         // 出招期间对手可能移动，闪色、数字和碎光都在接触这一帧落位。
         contact.onImpact?.();
         this.emit(contact, contact.yaw, -contact.delay);

@@ -36,6 +36,7 @@ import type {
   Point,
   QuestSnapshot,
   ServerMsg,
+  SkillHitFx,
   Village,
 } from '@mmo/shared';
 import { AppearanceEditor } from './appearanceEditor';
@@ -45,6 +46,7 @@ import type { ItemAssets } from './drops';
 import { BossTelegraphs, FloatingTexts, TargetRing } from './effects';
 import { HitSparks } from './meleeEffects';
 import { FirearmEffects } from './firearmEffects';
+import { SkillEffects } from './skillEffects';
 import { createGameRenderer } from './renderer';
 import { CharacterPortraits } from './portraits';
 import { monsterPortraitRequest } from './portraitQueue';
@@ -146,6 +148,7 @@ export class Game {
   private readonly floating: FloatingTexts;
   private readonly sparks: HitSparks;
   private readonly firearmEffects: FirearmEffects;
+  private readonly skillEffects: SkillEffects;
   private firearm: FirearmState = { rounds: 0, reloadUntil: null };
   private readonly muzzle = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
@@ -219,6 +222,7 @@ export class Game {
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
     this.firearmEffects = new FirearmEffects(this.world.scene);
+    this.skillEffects = new SkillEffects(this.world.scene);
     this.telegraphs = new BossTelegraphs(this.world.scene);
     this.appearanceEditor = new AppearanceEditor(assets);
     this.appearanceEditor.onSave = (appearance) => this.net.send({ t: 'changeAppearance', appearance });
@@ -354,6 +358,9 @@ export class Game {
         break;
       case 'leave':
         for (const id of msg.ids) {
+          const view = this.viewOf(id);
+          if (view) this.sparks.cancelFor(view.root);
+          this.skillEffects.remove(id);
           if (id === this.selectedId) this.clearTarget(true);
           if (id === this.selfId) {
             this.autoAttack.reset();
@@ -407,7 +414,7 @@ export class Game {
         break;
       case 'hit':
         if (msg.to === this.selfId) this.quest?.interrupt();
-        this.onHit(msg.from, msg.to, msg.damage, msg.shot);
+        this.onHit(msg.from, msg.to, msg.damage, msg.shot, msg.skillFx);
         break;
       case 'firearmState':
         this.firearm = { rounds: msg.rounds, reloadUntil: msg.reloadUntil };
@@ -450,7 +457,7 @@ export class Game {
         const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
           [skill, performance.now() + Math.max(0, until - this.net.serverNow())]));
         this.hud.setSkillState({ cooldowns, effects: msg.effects });
-        this.selfView?.setEffects(msg.effects);
+        this.skillEffects.set(this.selfId, msg.effects, this.net.serverNow());
         break;
       }
       case 'skillError':
@@ -473,7 +480,7 @@ export class Game {
         break;
       }
       case 'effects':
-        this.viewOf(msg.id)?.setEffects(msg.effects);
+        this.skillEffects.set(msg.id, msg.effects, this.net.serverNow());
         break;
       case 'bossCast':
         this.telegraphs.set(msg.id, msg.cast);
@@ -552,6 +559,7 @@ export class Game {
     this.hud.setTargetPortrait(null);
     this.sparks.dispose();
     this.firearmEffects.dispose();
+    this.skillEffects.dispose();
     this.hud.onReload = null;
     this.telegraphs.dispose();
     this.world.dispose();
@@ -593,11 +601,11 @@ export class Game {
       this.portraits.queue.bind('self', { kind: 'player', name: info.name, appearance: this.selfView.characterAppearance }, image => this.hud.setPlayerPortrait(image));
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.setReload(info.reloadUntil ?? null, this.net.serverNow());
-      this.selfView.setEffects(info.effects ?? []);
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
       this.hud.show();
       this.onSelfState(info.x, info.z, info.state, info.hp, info.respawnAt);
+      this.skillEffects.track(info.id, this.selfView, info.effects ?? [], this.net.serverNow());
       return;
     }
 
@@ -632,10 +640,10 @@ export class Game {
     remote.view.setHp(info.hp);
     remote.view.setEquipment(info.equipment ?? {});
     remote.view.setReload(info.reloadUntil ?? null, this.net.serverNow());
-    remote.view.setEffects(info.effects ?? []);
     if (info.cast) this.telegraphs.set(info.id, info.cast);
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
     this.setRemoteDead(remote, info.state === STATE_DEAD, true);
+    if (info.kind === 'player') this.skillEffects.track(info.id, remote.view, info.effects ?? [], this.net.serverNow());
     // 先放一个初始状态，之后的快照会接着它插值。
     remote.buffer.push(this.net.serverNow(), info.x, info.z, info.state === STATE_MOVING);
   }
@@ -740,7 +748,7 @@ export class Game {
     return true;
   }
 
-  private onHit(from: number, to: number, damage: number, shot?: Extract<ServerMsg, { t: 'hit' }>['shot']): void {
+  private onHit(from: number, to: number, damage: number, shot?: Extract<ServerMsg, { t: 'hit' }>['shot'], skillFx?: SkillHitFx): void {
     if (to === this.selfId) { this.attackerId = from; this.attackerUntil = performance.now() + 6000; }
     const attacker = this.viewOf(from);
     const target = this.viewOf(to);
@@ -750,7 +758,7 @@ export class Game {
       attacker?.shoot(position.x, position.z, height, shot.interval);
       if (attacker?.muzzlePosition(this.muzzle)) {
         this.shotTarget.set(position.x, height, position.z);
-        this.firearmEffects.shoot(this.muzzle, this.shotTarget);
+        this.firearmEffects.shoot(this.muzzle, this.shotTarget, skillFx);
       }
       this.playAt('gunshot', shot.origin.x, shot.origin.z, from === this.selfId);
     }
@@ -758,10 +766,12 @@ export class Game {
     if (to !== this.selfId && from !== this.selfId && to !== this.selectedId && from !== this.selectedId &&
         !target.detailed && !attacker?.detailed) return;
     const { x, z } = target.root.position;
-    const swing = shot ? false : attacker?.attack(x, z) ?? false;
+    const swing = shot ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
-      target: target.root, height: target.height, from: attacker?.root.position, kind: shot ? 'pistol' : attacker?.weaponKind, swing,
+      target: target.root, attacker: attacker?.root, height: target.height,
+      from: attacker?.root.position, kind: shot ? 'pistol' : attacker?.weaponKind, swing,
       onImpact: () => {
+        if (skillFx) this.skillEffects.impact(from, to, attacker ?? undefined, target, skillFx, this.net.serverNow());
         target.flash();
         target.reactToHit();
         const at = target.root.position;
@@ -1256,6 +1266,8 @@ export class Game {
     this.telegraphs.update(this.net.serverNow());
     this.updateBossStatus();
     this.rig.update(this.local.x, this.local.z, dt);
+    this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,
+      now < this.attackerUntil ? this.attackerId : 0, this.quality.lowDetail);
     this.world.followSun(this.local.x, this.local.z);
     this.world.update(this.rig.camera, now / 1000);
 

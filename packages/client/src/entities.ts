@@ -8,7 +8,7 @@ import {
 } from '@mmo/shared';
 import type {
   ActiveEffect, Appearance, ArmorMaterial, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
-  ItemId, MonsterKind, WeaponKind,
+  ItemId, MonsterKind, SkillHitFx, WeaponKind,
 } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
@@ -300,7 +300,6 @@ export class EntityView {
   private readonly faction?: Faction;
   private readonly monsterKind?: MonsterKind;
   private readonly creatureMaterials = new CreatureMaterials();
-  private readonly effectAura = new THREE.Group();
   private compactElapsed = 0;
   private travelPhase = 0;
   /** 这个角色自己的材质，以及各自平时的自发光颜色（受击闪烁之后要恢复）。 */
@@ -417,16 +416,16 @@ export class EntityView {
       if (this.speech?.active) this.speech.align(projectedSpeaker.setFromMatrixPosition(this.label.matrixWorld).project(camera).x);
     };
     this.root.add(this.label);
-    this.root.add(this.effectAura);
     this.setHp(info.hp);
 
     this.appearance = info.appearance ?? defaultAppearance(look.model);
     this.faction = info.faction;
-    this.setEffects(info.effects ?? []);
     this.showDetail();
   }
 
   get detailed(): boolean { return !this.compact; }
+
+  get alive(): boolean { return !this.dead; }
 
   get characterAppearance(): Appearance { return { ...this.appearance }; }
 
@@ -549,30 +548,6 @@ export class EntityView {
     });
     this.refreshAction();
     if (this.dead && this.death) this.death.time = this.death.getClip().duration;
-  }
-
-  setEffects(effects: readonly ActiveEffect[]): void {
-    this.clearEffects();
-    for (const effect of effects) {
-      const color = effect.id === 'guard' ? 0x5db8ff : effect.id === 'battleFury' ? 0xff5b32 : 0xffd75d;
-      const geometry = new THREE.RingGeometry(.48, .58, 32);
-      geometry.rotateX(-Math.PI / 2);
-      const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .56, depthWrite: false });
-      const ring = new THREE.Mesh(geometry, material);
-      ring.position.y = .04 + this.effectAura.children.length * .025;
-      ring.userData.effectUntil = effect.until;
-      this.effectAura.add(ring);
-    }
-  }
-
-  private clearEffects(): void {
-    for (const child of this.effectAura.children) {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        if (!Array.isArray(child.material)) child.material.dispose();
-      }
-    }
-    this.effectAura.clear();
   }
 
   private installOutfit(outfit: Outfit | null): void {
@@ -983,7 +958,7 @@ export class EntityView {
   }
 
   /** 朝目标攻击一次，返回是否播出了需要等到接触帧的持械挥击。 */
-  attack(x: number, z: number): boolean {
+  attack(x: number, z: number, skillFx?: SkillHitFx): boolean {
     this.setResting(false, true);
     if (this.dead) return false;
     const dx = x - this.root.position.x;
@@ -1004,7 +979,7 @@ export class EntityView {
       const kind = this.weaponKind;
       if (this.weaponSocket && (kind === 'blade' || kind === 'axe')) {
         this.trail ??= new WeaponTrail();
-        this.trail.start(this.root, kind);
+        this.trail.start(this.root, kind, skillFx);
       }
     }
     return armed;
@@ -1049,6 +1024,17 @@ export class EntityView {
     this.root.updateMatrixWorld(true);
     muzzle.getWorldPosition(out);
     return true;
+  }
+
+  /** 每帧读取当前握点；换装或异步模型加载期间仍有身体光效，不缓存旧骨骼。 */
+  skillAnchor(out: THREE.Vector3): void {
+    if (this.muzzlePosition(out)) return;
+    if (this.weaponSocket && !this.compact) {
+      this.weaponSocket.updateWorldMatrix(true, false);
+      const edge = this.weapon ? this.itemAssets[this.weapon]?.held?.edge : undefined;
+      if (edge) out.copy(edge.inner).lerp(edge.tip, .7).applyMatrix4(this.weaponSocket.matrixWorld);
+      else this.weaponSocket.getWorldPosition(out);
+    } else out.copy(this.root.position).addScaledVector(THREE.Object3D.DEFAULT_UP, this.height * .55);
   }
 
   /** 被打中时闪一下。 */
@@ -1102,7 +1088,6 @@ export class EntityView {
       const action = this.walking && this.walk ? this.walk : this.run;
       action?.setEffectiveTimeScale(Math.max(.4, Math.min(1.4, this.motionRatio / (this.walking && this.walk ? .65 : 1))));
     }
-    this.effectAura.rotation.y += dt * 1.8;
     if (this.compact) {
       this.compactElapsed += dt;
       if (this.compactElapsed < 1 / 12) return;
@@ -1179,7 +1164,6 @@ export class EntityView {
     this.clearSpeech();
     this.root.removeFromParent();
     this.label.element.remove();
-    this.clearEffects();
     this.clearOutfit();
   }
 

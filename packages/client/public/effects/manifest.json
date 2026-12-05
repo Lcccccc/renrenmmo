@@ -10,6 +10,26 @@
     {
       "name": "spark_04.png",
       "sourceSha256": "e3fac37e94127b3b5fcfaaf91eca8c157dc32d08a760e8c9df35dc5fcf017407"
+    },
+    {
+      "name": "slash_02.png",
+      "sourceSha256": "37a55c91023d5130ea816d2bd1f5083fe5230842e8308823fd957d38ad15145f"
+    },
+    {
+      "name": "magic_02.png",
+      "sourceSha256": "8f3594c9a8efdd8945a83e51b11b445a7450a4c46eedaf8f67154fbf472ecece"
+    },
+    {
+      "name": "circle_03.png",
+      "sourceSha256": "5c0d9704ed222df863a6a8602dca952ffcd04421136ea439a0be2f257ebb8c73"
+    },
+    {
+      "name": "light_01.png",
+      "sourceSha256": "e15db5a8ccea012f4df82689f1a829bdaac04fd8a3066a723f157e0b01ffbf0a"
+    },
+    {
+      "name": "flame_05.png",
+      "sourceSha256": "8252c743eec07c0f9d241bfe4eb0d703239f1102a31dcd08d3b9a5e071e4edc6"
     }
   ]
 }

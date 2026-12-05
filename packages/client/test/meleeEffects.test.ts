@@ -64,6 +64,52 @@ describe('武器轨迹', () => {
 });
 
 describe('命中碎光', () => {
+  it.each([5, 10, 60])('正常近战在 %s 帧/秒下仍只在接触时反馈一次', fps => {
+    const scene = new THREE.Scene(), target = new THREE.Group();
+    scene.add(target);
+    let now = 0;
+    const sparks = new HitSparks(scene, () => now), onImpact = vi.fn();
+    sparks.hit({ target, height: 2, swing: true, onImpact });
+    const dt = Math.min(.1, 1 / fps);
+    for (let frame = 1; frame <= Math.ceil(.17 / dt); frame++) {
+      now = frame * 1000 / fps;
+      sparks.update(dt);
+      expect(onImpact).toHaveBeenCalledTimes(frame * dt < .17 ? 0 : 1);
+    }
+    expect(scene.getObjectByName('命中碎光')?.visible).toBe(true);
+    now += 1000; sparks.update(.1);
+    expect(onImpact).toHaveBeenCalledOnce();
+    sparks.dispose();
+  });
+
+  it.each([false, true])('后台恢复后不因截断帧时长而补播过期命中（延迟接触：%s）', swing => {
+    const scene = new THREE.Scene(), target = new THREE.Group();
+    scene.add(target);
+    let now = 1000;
+    const sparks = new HitSparks(scene, () => now), onImpact = vi.fn();
+    sparks.hit({ target, height: 2, swing, onImpact });
+    now += 6000;
+    sparks.update(.1); sparks.update(.1);
+    expect(onImpact).not.toHaveBeenCalled();
+    expect(scene.getObjectByName('命中碎光')).toBeUndefined();
+    sparks.hit({ target, height: 2, swing, onImpact });
+    now += 200; sparks.update(.1); sparks.update(.1);
+    expect(onImpact).toHaveBeenCalledOnce();
+    expect(scene.getObjectByName('命中碎光')?.visible).toBe(true);
+    sparks.dispose();
+  });
+
+  it('接触前目标已离开场景时立即取消，重新挂回也不会补播', () => {
+    const scene = new THREE.Scene(), target = new THREE.Group();
+    scene.add(target);
+    const sparks = new HitSparks(scene), onImpact = vi.fn();
+    sparks.hit({ target, height: 2, swing: true, onImpact });
+    target.removeFromParent(); sparks.update(.01);
+    scene.add(target); sparks.update(.2);
+    expect(onImpact).not.toHaveBeenCalled();
+    sparks.dispose();
+  });
+
   it('武器接触时跟到受击者的新位置，之后独立消散，目标提前离开视野会取消', () => {
     const scene = new THREE.Scene(), target = new THREE.Group();
     scene.add(target);

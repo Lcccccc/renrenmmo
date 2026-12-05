@@ -1349,10 +1349,14 @@ export class World {
     p.nextAttackAt = now + p.stats.interval *
       (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1);
     let damage = levelDamage(p.stats.damage, p.level);
+    // 重击先消耗并广播状态，再发送 hit；必须把本次强化带到命中，不能让客户端猜。
+    const skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {};
     if (p.battleFuryUntil > now) {
+      skillFx.battleFury = true;
       damage = Math.max(1, Math.round(damage * BATTLE_FURY_DAMAGE_MULTIPLIER));
     }
     if (p.chargedStrikeUntil > now) {
+      skillFx.chargedStrike = true;
       damage = Math.max(1, Math.round(damage * CHARGED_STRIKE_DAMAGE_MULTIPLIER));
       p.chargedStrikeUntil = 0;
       this.sendSkillState(p, now);
@@ -1365,7 +1369,7 @@ export class World {
     }
     this.dealDamage(p, target, damage, now, pistol ? {
       origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
-    } : undefined);
+    } : undefined, skillFx);
   }
 
   private attackTarget(p: Player, targetId: number): Character | undefined {
@@ -1378,11 +1382,15 @@ export class World {
   }
 
   private dealDamage(attacker: Character, target: Character, amount: number, now: number,
-    shot?: Extract<ServerMsg, { t: 'hit' }>['shot']): void {
+    shot?: Extract<ServerMsg, { t: 'hit' }>['shot'],
+    skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {}): void {
     if (target.dead) return;
     if (target.kind === 'player') {
       this.interactions.cancel(target);
-      if (target.guardUntil > now) amount = Math.max(1, Math.round(amount * GUARD_DAMAGE_MULTIPLIER));
+      if (target.guardUntil > now) {
+        amount = Math.max(1, Math.round(amount * GUARD_DAMAGE_MULTIPLIER));
+        skillFx.guarded = true;
+      }
       amount = armoredDamage(amount, target.stats.armor);
     }
     amount = Math.min(target.hp, amount);
@@ -1397,7 +1405,8 @@ export class World {
       this.pinPlayer(target, attacker);
     }
 
-    this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: amount, ...(shot ? { shot } : {}) });
+    this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: amount,
+      ...(shot ? { shot } : {}), ...(Object.keys(skillFx).length ? { skillFx } : {}) });
 
     // hit 会在拥堵时丢弃，选敌不能依赖它。这里只提示本人，不代替客户端选敌或追击。
     if (attacker.kind === 'monster' && target.kind === 'player' && amount > 0 && target.hp > 0 &&

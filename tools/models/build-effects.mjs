@@ -12,7 +12,7 @@ fs.mkdirSync(output, { recursive: true });
 const license = fs.readFileSync(path.join(source, 'LICENSE.txt'), 'utf8');
 if (!license.includes('Creative Commons Zero, CC0')) throw Error('特效素材许可证不符');
 const files = [];
-for (const name of ['flame_01.png', 'spark_04.png']) {
+for (const name of ['flame_01.png', 'spark_04.png', 'slash_02.png', 'magic_02.png', 'circle_03.png', 'light_01.png', 'flame_05.png']) {
   const bytes = fs.readFileSync(path.join(source, name));
   await sharp(bytes).resize(256, 256, { fit: 'inside' }).png().toFile(new URL(name, output).pathname);
   files.push({ name, sourceSha256: createHash('sha256').update(bytes).digest('hex') });

@@ -4,7 +4,9 @@ it('特效贴图完整、限制解码尺寸并保留授权来源', () => {
   const dir = new URL('../public/effects/', import.meta.url);
   const manifest = JSON.parse(fs.readFileSync(new URL('manifest.json', dir), 'utf8'));
   expect(manifest.license).toBe('CC0-1.0');
-  expect(manifest.files.map((f: { name: string }) => f.name)).toEqual(['flame_01.png', 'spark_04.png']);
+  expect(manifest.files.map((f: { name: string }) => f.name)).toEqual([
+    'flame_01.png', 'spark_04.png', 'slash_02.png', 'magic_02.png', 'circle_03.png', 'light_01.png', 'flame_05.png',
+  ]);
   for (const { name, sourceSha256 } of manifest.files) {
     const data = fs.readFileSync(new URL(name, dir));
     expect(data.subarray(1,4).toString()).toBe('PNG');

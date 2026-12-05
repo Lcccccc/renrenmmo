@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SkillHitFx } from '@mmo/shared';
 
 const MAX_SHOTS = 24;
 const LIFE = .12;
@@ -10,12 +11,13 @@ export class FirearmEffects {
     flash: THREE.Sprite;
     trace: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
     age: number;
+    strength: number;
   }[] = [];
   private cursor = 0;
 
   constructor(private readonly scene: THREE.Scene) {}
 
-  shoot(from: THREE.Vector3, to: THREE.Vector3): void {
+  shoot(from: THREE.Vector3, to: THREE.Vector3, skillFx?: SkillHitFx): void {
     const index = this.cursor++ % MAX_SHOTS;
     let shot = this.shots[index];
     if (!shot) {
@@ -32,12 +34,15 @@ export class FirearmEffects {
       trace.name = '手枪瞬时弹道';
       trace.frustumCulled = false;
       this.scene.add(flash, trace);
-      shot = { flash, trace, age: 0 };
+      shot = { flash, trace, age: 0, strength: 1 };
       this.shots[index] = shot;
     }
     shot.age = 0;
     shot.flash.position.copy(from);
-    shot.flash.scale.setScalar(.32);
+    shot.strength = skillFx?.chargedStrike ? 1.8 : skillFx?.battleFury ? 1.4 : 1;
+    shot.flash.scale.setScalar(.32 * shot.strength);
+    shot.flash.material.color.setHex(skillFx?.chargedStrike ? 0xffdc6b : skillFx?.battleFury ? 0xff682c : 0xffc875);
+    shot.trace.material.color.setHex(skillFx?.chargedStrike ? 0xffe69a : skillFx?.battleFury ? 0xff9545 : 0xffda9a);
     shot.flash.material.rotation = (this.cursor % 7) * .91;
     const positions = shot.trace.geometry.getAttribute('position');
     positions.setXYZ(0, from.x, from.y, from.z);
@@ -45,7 +50,7 @@ export class FirearmEffects {
     positions.needsUpdate = true;
     shot.flash.visible = shot.trace.visible = true;
     shot.flash.material.opacity = 1;
-    shot.trace.material.opacity = .65;
+    shot.trace.material.opacity = Math.min(1, .65 * shot.strength);
   }
 
   update(dt: number): void {
@@ -54,7 +59,7 @@ export class FirearmEffects {
       shot.flash.visible = shot.age < .065;
       shot.trace.visible = shot.age < LIFE;
       shot.flash.material.opacity = Math.max(0, 1 - shot.age / .065);
-      shot.trace.material.opacity = Math.max(0, .65 * (1 - shot.age / LIFE));
+      shot.trace.material.opacity = Math.max(0, Math.min(1, .65 * shot.strength) * (1 - shot.age / LIFE));
     }
   }
 

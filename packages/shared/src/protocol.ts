@@ -34,6 +34,13 @@ export const STATE_MOVING = 1;
 export const STATE_DEAD = 2;
 export type EntityState = typeof STATE_IDLE | typeof STATE_MOVING | typeof STATE_DEAD;
 
+/** 本次伤害结算时的战技标记；只供视觉使用，不能据此维护增益或血量。 */
+export interface SkillHitFx {
+  chargedStrike?: true;
+  battleFury?: true;
+  guarded?: true;
+}
+
 /** 玩家或怪物进入视野时下发的完整信息。 */
 export interface CharacterInfo {
   /** 进场时恢复装填进度，避免从头播放。 */
@@ -209,6 +216,7 @@ export type ServerMsg =
   | { t: 'retaliationHint'; from: number; time: number; targetSeq: number }
   /** 一次命中。只用来播放动作和显示伤害数字，血量以快照为准。 */
   | { t: 'hit'; from: number; to: number; damage: number;
+      skillFx?: SkillHitFx;
       shot?: { origin: Point; target: Point; interval: number } }
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number }

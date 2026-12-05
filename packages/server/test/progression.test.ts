@@ -141,6 +141,7 @@ describe('成长、主线和委托', () => {
     expect(chargedConn.messages).toContainEqual({
       t: 'hit', from: charged, to: chargedMonster,
       damage: Math.round(levelDamage(PLAYER_ATTACK_DAMAGE, 3) * 1.6),
+      skillFx: { chargedStrike: true },
     });
     const consumed = chargedConn.messages.filter((message) => message.t === 'skillState').at(-1);
     expect(consumed).toMatchObject({ t: 'skillState', effects: [] });
@@ -156,7 +157,7 @@ describe('成长、主线和委托', () => {
     furyWorld.setTarget(fury, furyMonster);
     furySim.tick();
     const furyDamage = Math.round(levelDamage(PLAYER_ATTACK_DAMAGE, 15) * 1.25);
-    expect(furyConn.messages).toContainEqual({ t: 'hit', from: fury, to: furyMonster, damage: furyDamage });
+    expect(furyConn.messages).toContainEqual({ t: 'hit', from: fury, to: furyMonster, damage: furyDamage, skillFx: { battleFury: true } });
     furySim.runMs(PLAYER_ATTACK_INTERVAL_MS * .8 - TICK_MS);
     expect(furyConn.messages.filter((message) => message.t === 'hit' && message.from === fury)).toHaveLength(1);
     furySim.tick();
@@ -165,13 +166,15 @@ describe('成长、主线和委托', () => {
     const guardWorld = new World(emptyMap(256));
     const guardSim = new Sim(guardWorld);
     guardWorld.spawnMonster(100.5, 100.5, 'wolf', 1);
-    const guard = guardWorld.join('守卫', new Conn(), 0, { x: 101.5, z: 100.5 }, undefined,
+    const guardConn = new Conn();
+    const guard = guardWorld.join('守卫', guardConn, 0, { x: 101.5, z: 100.5 }, undefined,
       { battle_sigil: 1 }, null, profile(23, totalXpForLevel(8)));
     expect(guardWorld.useSkill(guard, 'guard', 0)).toBe(true);
     guardSim.tick();
     expect(guardWorld.getPlayer(guard)!.hp).toBe(
       playerMaxHp(8) - Math.max(1, Math.round(monsterDamage('wolf', 1) * .65)),
     );
+    expect(guardConn.messages).toContainEqual(expect.objectContaining({ t: 'hit', to: guard, skillFx: { guarded: true } }));
   });
 });
 
