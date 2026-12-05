@@ -5,6 +5,7 @@ import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { WorldReflections } from './daylight';
 import { createGameRenderer } from './renderer';
+import { uiIcon } from './ui';
 
 /** 选角和装备窗口共用地图上的人物渲染。关闭时释放绘图上下文，模型仍可从资源缓存取回。 */
 export class CharacterPreview {
@@ -28,15 +29,16 @@ export class CharacterPreview {
     this.status.className = 'avatar-preview-status';
     this.status.setAttribute('role', 'status');
     this.surface.append(this.status);
-    for (const [label, glyph, angle] of [
-      ['向左旋转', '↶', -1],
-      ['向右旋转', '↷', 1],
+    for (const [label, icon, angle] of [
+      ['向左旋转', 'rotate-left', -1],
+      ['向右旋转', 'rotate-right', 1],
     ] as const) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'avatar-rotate';
       button.ariaLabel = label;
-      button.textContent = glyph;
+      // 手机系统字体可能缺少旋转箭头字形，统一使用矢量图标。
+      button.append(uiIcon(icon));
       button.onclick = () => {
         this.yaw += (angle * Math.PI) / 6;
       };

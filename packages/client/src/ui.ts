@@ -3,7 +3,7 @@ import type { Faction, ItemId } from '@mmo/shared';
 import stonewatch from './assets/stonewatch.svg';
 import tidebound from './assets/tidebound.svg';
 
-type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat';
+type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'rotate-left' | 'rotate-right';
 
 export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };
 
