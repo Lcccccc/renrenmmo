@@ -3,9 +3,7 @@ import type { ArmorSlot, AvatarModel, EquipSlot, ItemId } from '@mmo/shared';
 import catalog from './outfitCatalog.json';
 
 export type OutfitStyle = 'peasant' | 'ranger' | 'wizard' | 'knight';
-export const BASE_OUTFIT_SLOTS = ['chest', 'hands', 'legs', 'feet'] as const;
-export type BaseOutfitSlot = typeof BASE_OUTFIT_SLOTS[number];
-
+// 名字兼容旧模型与 NPC；玩家将这些分区显示为原素材皮肤，而不是纯色衣服。
 export const BASE_BODY_LAYERS = ['Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots'] as const;
 export type BodyLayer = typeof BASE_BODY_LAYERS[number];
 // 各套胸甲和上衣只替换躯干；完整手臂由 Arms 模块替换，不能随胸甲一起隐藏。
@@ -22,14 +20,6 @@ export interface ItemModelRef {
 export interface WornModelRef extends ItemModelRef {
   readonly parts: readonly string[];
   readonly covers: readonly BodyLayer[];
-}
-
-export function baseOutfitFile(model: AvatarModel): string {
-  return `${catalog.directory}/${model}_peasant.glb`;
-}
-
-export function baseOutfitRef(model: AvatarModel, slot: BaseOutfitSlot): WornModelRef {
-  return { file: baseOutfitFile(model), parts: [`Outfit_${slot}`], covers: COVERED_LAYERS[slot] ?? [] };
 }
 
 export function itemModelRef(id: ItemId): ItemModelRef {

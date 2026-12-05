@@ -33,7 +33,7 @@ function fixture(creature = false) {
     new THREE.NumberKeyframeTrack('arm.rotation[z]', [0, 1], [value, value]),
   ]));
   const model = { scene, animations, height: 1.8 }, assets = new CharacterAssets();
-  vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male', base: model });
+  vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male' });
   vi.spyOn(assets, 'cachedCreature').mockReturnValue(model);
   const item = { source: new THREE.Group(), object: new THREE.Group(), height: 1 };
   const view = new EntityView({

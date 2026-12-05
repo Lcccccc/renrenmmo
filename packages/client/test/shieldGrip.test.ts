@@ -47,7 +47,7 @@ function shield(): ItemModel {
 
 function fixture() {
   const model = body(), assets = new CharacterAssets(), items: ItemAssets = {};
-  vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male', base: model });
+  vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male' });
   const view = new EntityView({ id: 1, kind: 'player', name: '持盾验证', hp: 100, maxHp: 100, appearance: defaultAppearance('male') }, true, assets, items);
   views.push(view);
   const pending: Array<{ id: ItemId; finish: (model: ItemModel | null) => void }> = [];

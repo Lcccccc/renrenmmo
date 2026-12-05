@@ -13,8 +13,8 @@ function gltf(): GLTF {
   return { scene, animations: [] } as unknown as GLTF;
 }
 
-describe('人物和基础衣物资源加载', () => {
-  it('衣物失败后仍可同步取得身体供头像和预览使用，下一次加载可恢复', async () => {
+describe('人物与装备资源加载', () => {
+  it('装备失败不影响基础身体、头像和预览，装备可独立重试', async () => {
     const { CharacterAssets } = await import('../src/entities');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     let unavailable = true;
@@ -23,29 +23,30 @@ describe('人物和基础衣物资源加载', () => {
       return gltf();
     });
     const assets = new CharacterAssets(), appearance = defaultAppearance('female', 'teen');
-    const fallback = await assets.load(appearance, false, true);
-    expect(fallback?.base).toBeNull();
-    expect(fallback?.model.height).toBeGreaterThan(0);
-    expect(assets.cached(appearance, false, true)).toEqual(fallback);
+    const body = await assets.load(appearance);
+    expect(body?.model.height).toBeGreaterThan(0);
+    expect(loader.mock.calls.some(([file]) => file.includes('outfits-v2'))).toBe(false);
+    expect(await assets.loadEquipment('plate_chest_1', 'female')).toBeNull();
+    expect(assets.cached(appearance)).toEqual(body);
     unavailable = false;
-    const recovered = await assets.load(appearance, false, true);
-    expect(recovered?.base).not.toBeNull();
-    expect(recovered?.model).toBe(fallback?.model);
-    expect(assets.cached(appearance, false, true)).toEqual(recovered);
+    expect(await assets.loadEquipment('plate_chest_1', 'female')).not.toBeNull();
+    expect((await assets.load(appearance))?.model).toBe(body?.model);
+    expect(assets.cached(appearance)).toEqual(body);
     expect(loader.mock.calls.filter(([file]) => file.includes('outfits-v2'))).toHaveLength(2);
     expect(loader.mock.calls.filter(([file]) => file.includes('characters-v2'))).toHaveLength(1);
   });
 
-  it('同体型并发请求复用资源；NPC 不加载基础衣物，玩家加载结果仍包含四部位的源包', async () => {
+  it('出生、预览和 NPC 复用同一身体缓存，未装备时不请求服装包', async () => {
     const { CharacterAssets } = await import('../src/entities');
     const loader = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async () => gltf());
     const assets = new CharacterAssets(), appearance = defaultAppearance('male');
-    await assets.load(appearance);
-    expect(loader.mock.calls.some(([file]) => file.includes('outfits-v2'))).toBe(false);
-    const loaded = await Promise.all(Array.from({ length: 5 }, () => assets.load(appearance, false, true)));
-    expect(loader.mock.calls.filter(([file]) => file.includes('outfits-v2'))).toHaveLength(1);
-    expect(loaded[0]?.base).not.toBeNull();
-    expect(loaded.every(outfit => outfit?.base === loaded[0]?.base)).toBe(true);
+    const npc = await assets.load(appearance, true);
+    const loaded = await Promise.all(Array.from({ length: 5 }, () => assets.load(appearance)));
+    expect(loaded[0]?.model).toBe(npc?.model);
+    expect(loaded.every(outfit => outfit?.model === loaded[0]?.model && outfit?.hair === loaded[0]?.hair)).toBe(true);
+    expect(loader.mock.calls.filter(([file]) => file.includes('characters-v2'))).toHaveLength(1);
+    expect(loader.mock.calls.filter(([file]) => file.includes('/hair/'))).toHaveLength(1);
+    expect(loader.mock.calls.some(([file]) => file.includes('outfits'))).toBe(false);
   });
 
   it('穿戴和掉落同时请求同一套装时共用解析结果，其他模型仍由原有缓存管理', async () => {

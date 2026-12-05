@@ -245,7 +245,7 @@ const normalize = (a) => scale(a, 1 / Math.hypot(...a));
 
 /**
  * 躯干、上臂、前臂和手掌必须能独立隐藏；无袖胸甲不能顺带切掉手臂。
- * 只分配原有三角面，不改变顶点、UV 或蒙皮。衣袖沿用原先的纯色衬衣。
+ * 只分配原有三角面，不改变顶点、UV 或蒙皮。旧材质名继续供装备遮盖和 NPC 配色使用。
  */
 function makeClassifier(doc) {
   const at = (name) => nodeByName(doc, name).getWorldTranslation();
@@ -567,8 +567,8 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
 
   await doc.transform(
     resample(),
-    // 挂武器的节点是空的，默认会被当成没用的东西清掉。
-    prune({ keepLeaves: true }),
+    // 空挂点不能清掉；纯色身体分区的 UV 也要保留，玩家会在运行时复用原皮肤贴图。
+    prune({ keepLeaves: true, keepAttributes: true }),
     // 材质不合并：上衣、裤子、鞋要各自换色。
     dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.TEXTURE] }),
     // 位置保持原样，其余属性压成整数，文件更小。

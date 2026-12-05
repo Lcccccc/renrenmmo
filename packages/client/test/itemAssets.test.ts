@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { AVATAR_MODELS, ITEMS, ITEM_IDS } from '@mmo/shared';
-import { BASE_OUTFIT_SLOTS, baseOutfitRef, itemModelRef, outfitTargetBoneName, wornModelRef } from '../src/equipmentModels';
+import { itemModelRef, outfitTargetBoneName, wornModelRef } from '../src/equipmentModels';
 import catalog from '../src/outfitCatalog.json';
 
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
@@ -120,11 +120,12 @@ describe('道具发布素材', () => {
     }
   });
 
-  it('基础衣物覆盖四个部位且旧服装和图标仍能加载', () => {
-    for (const model of AVATAR_MODELS) for (const slot of BASE_OUTFIT_SLOTS) {
-      const ref = baseOutfitRef(model, slot), file = path.join(publicDir, 'models', ref.file);
-      expect(ref.covers.length).toBeGreaterThan(0);
-      for (const part of ref.parts) expect(glbJson(file).nodes!.some(node => node.name === part)).toBe(true);
+  it('农夫资源、旧服装和图标仍保留，兼容已打开的旧客户端', () => {
+    for (const model of AVATAR_MODELS) {
+      const file = path.join(publicDir, 'models', catalog.directory, `${model}_peasant.glb`);
+      for (const slot of ['chest', 'hands', 'legs', 'feet']) {
+        expect(glbJson(file).nodes!.some(node => node.name === `Outfit_${slot}`)).toBe(true);
+      }
     }
     for (const model of AVATAR_MODELS) for (const style of ['peasant', 'ranger']) {
       expect(fs.existsSync(path.join(publicDir, 'models/outfits', `${model}_${style}.glb`))).toBe(true);

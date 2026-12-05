@@ -7,12 +7,12 @@ import {
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, Appearance, ArmorMaterial, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
+  ActiveEffect, Appearance, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
   ItemId, MonsterKind, SkillHitFx, WeaponKind,
 } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
-import { BASE_BODY_LAYERS, BASE_OUTFIT_SLOTS, baseOutfitFile, baseOutfitRef, wornModelRef } from './equipmentModels';
+import { BASE_BODY_LAYERS, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
@@ -38,7 +38,6 @@ interface Outfit {
   model: CharacterModel;
   hair: CharacterModel | null;
   anchor: string;
-  base: CharacterModel | null;
 }
 
 interface WornSource {
@@ -136,7 +135,7 @@ const MONSTER_LOOK: Look = {
   runRate: MONSTER_RUN_RATE,
 };
 
-/** 商人：紫色的长衣、花白的头发，比玩家高一点。玩家的上衣颜色是随机的，但不会有花白的头发。 */
+/** 商人沿用紫色长衣和花白头发，比玩家高一点。 */
 const MERCHANT_LOOK: Look = {
   model: 'male',
   size: 1.08,
@@ -145,19 +144,18 @@ const MERCHANT_LOOK: Look = {
   runRate: 1,
 };
 
-/** 造型与肤色使用存档；未指定肤色的旧角色、发色和基础衣色沿用名字映射。 */
+/** 造型与肤色使用存档；未指定肤色的旧角色和发色沿用名字映射。 */
 function playerLook(name: string, appearance?: Appearance): Look {
   const hash = appearanceSeed(name);
-  const shirt = new THREE.Color().setHSL(((hash >>> 8) % 360) / 360, 0.6, 0.5).getHex();
+  const skin = SKIN_TONES[skinToneFor(name, appearance)].tint;
   return {
     model: appearance?.model ?? (hash & 1 ? 'female' : 'male'),
     size: 1,
     colors: {
-      Skin: SKIN_TONES[skinToneFor(name, appearance)].tint,
+      Skin: skin,
       Hair: HAIR_COLORS[(hash >>> 3) % HAIR_COLORS.length],
-      Shirt: shirt,
     },
-    fallbackColor: shirt,
+    fallbackColor: new THREE.Color(0xc79878).multiply(new THREE.Color(skin)).getHex(),
     runRate: PLAYER_RUN_RATE,
   };
 }
@@ -185,27 +183,19 @@ export class CharacterAssets {
   private readonly loader = new GLTFLoader();
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
-  private readonly failed = new Set<string>();
-
-  cached(appearance: Appearance, bald = false, withBase = false): Outfit | null {
+  cached(appearance: Appearance, bald = false): Outfit | null {
     const { body, hair, anchor } = this.files(appearance);
     const model = this.ready.get(body);
     const style = bald ? null : this.ready.get(hair);
-    const baseFile = baseOutfitFile(appearance.model);
-    const base = withBase ? this.ready.get(baseFile) : null;
-    // 预览和头像预加载失败后，也要能同步取得完整身体，不能再次变成空模型。
-    const baseSettled = !withBase || base || this.failed.has(baseFile);
-    return model && (bald || style) && baseSettled ? { model, hair: style ?? null, anchor, base: base ?? null } : null;
+    return model && (bald || style) ? { model, hair: style ?? null, anchor } : null;
   }
 
-  async load(appearance: Appearance, bald = false, withBase = false): Promise<Outfit | null> {
+  async load(appearance: Appearance, bald = false): Promise<Outfit | null> {
     const { body, hair, anchor } = this.files(appearance);
-    const [model, style, base] = await Promise.all([
+    const [model, style] = await Promise.all([
       this.loadFile(body), bald ? null : this.loadFile(hair),
-      withBase ? this.loadFile(baseOutfitFile(appearance.model)) : null,
     ]);
-    // 基础衣物失败时仍显示完整原身体，不能让第三个资源拖垮人物加载。
-    return model && (bald || style) ? { model, hair: style, anchor, base } : null;
+    return model && (bald || style) ? { model, hair: style, anchor } : null;
   }
 
   cachedEquipment(item: ItemId, model: AvatarModel): WornSource | null {
@@ -252,11 +242,9 @@ export class CharacterAssets {
     if (existing) return existing;
     const loading = loadModel(this.loader, file).then((model) => {
       this.ready.set(file, model);
-      this.failed.delete(file);
       return model;
     }).catch((err: unknown) => {
       this.pending.delete(file);
-      this.failed.add(file);
       console.warn('载入人物素材失败', file, err);
       return null;
     });
@@ -265,12 +253,6 @@ export class CharacterAssets {
   }
 }
 
-// 护甲下的衣袖和长裤沿用角色的蒙皮，可随肘、膝自然弯曲。
-const UNDERLAY: Record<ArmorMaterial, { colors: [number, number]; roughness: number; metalness: number }> = {
-  cloth: { colors: [0x58617a, 0x414e71], roughness: 0.89, metalness: 0 },
-  leather: { colors: [0x584637, 0x3b4b3c], roughness: 0.48, metalness: 0 },
-  plate: { colors: [0x49575a, 0x3c4855], roughness: 0.42, metalness: 0.28 },
-};
 const BODY_ROUGHNESS: Readonly<Record<string, number>> = {
   Skin: 0.50, Hands: 0.50, Hair: 0.39, Eyes: 0.16, Shirt: 0.87, UpperSleeves: 0.87, LowerSleeves: 0.87, Pants: 0.91, Boots: 0.46,
 };
@@ -342,8 +324,6 @@ export class EntityView {
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
   private bindPose: THREE.Object3D | null = null;
   private readonly worn = new Map<EquipSlot, WornLayer>();
-  /** 基础衣物只参与渲染，不写入装备状态或装备数量。 */
-  private readonly baseWorn = new Map<EquipSlot, WornLayer>();
   private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
   private weaponObject: THREE.Object3D | null = null;
   private trail: WeaponTrail | null = null;
@@ -480,12 +460,11 @@ export class EntityView {
       this.root.add(this.fallback);
       return;
     }
-    const cached = this.assets.cached(this.appearance, this.look.bald, this.player);
+    const cached = this.assets.cached(this.appearance, this.look.bald);
     this.installOutfit(cached);
-    if (!cached || (this.player && !cached.base)) {
-      void this.assets.load(this.appearance, this.look.bald, this.player).then((outfit) => {
-        if (outfit && revision === this.loadRevision && !this.compact && !this.disposed &&
-          (!this.model || (!cached?.base && outfit.base))) this.installOutfit(outfit);
+    if (!cached) {
+      void this.assets.load(this.appearance, this.look.bald).then((outfit) => {
+        if (outfit && revision === this.loadRevision && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
       });
     }
   }
@@ -563,6 +542,16 @@ export class EntityView {
       model.scale.setScalar(look.size);
       this.hairAnchor = model.getObjectByName(`Hair_${outfit.anchor}`) ?? null;
       if (outfit.hair) this.hairAnchor?.add(outfit.hair.scene.clone(true));
+      // 同一身体的各分区共用原 UV 和完整皮肤贴图，内衣图案也来自这张素材。
+      // 只改玩家实例的材质，NPC 和缓存中的源模型继续保留原配色。
+      let skinMap: THREE.Texture | null = null;
+      if (this.player) model.traverse(child => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const skin = materials.find(material => material.name === 'Skin') as THREE.MeshStandardMaterial | undefined;
+        if (skin?.map) skinMap = skin.map;
+      });
       // 每个角色用自己的一份材质，这样换色和受击闪烁互不影响；贴图仍然是共用的。
       const copies = new Map<THREE.Material, THREE.MeshStandardMaterial>();
       model.traverse((child) => {
@@ -572,10 +561,15 @@ export class EntityView {
         let copy = copies.get(mesh.material);
         if (!copy) {
           copy = (mesh.material as THREE.MeshStandardMaterial).clone();
-          copy.roughness = BODY_ROUGHNESS[copy.name] ?? copy.roughness;
+          const bareSkin = this.player && (copy.name === 'Skin' || (BASE_BODY_LAYERS as readonly string[]).includes(copy.name));
+          if (bareSkin) {
+            copy.map = skinMap;
+            copy.userData.entitySkin = true;
+          }
+          copy.roughness = BODY_ROUGHNESS[bareSkin ? 'Skin' : copy.name] ?? copy.roughness;
           copy.metalness = 0;
           this.reflections?.light(copy);
-          const tint = copy.name === 'Hands' ? 'Skin' : copy.name === 'UpperSleeves' || copy.name === 'LowerSleeves' ? 'Shirt' : copy.name;
+          const tint = bareSkin || copy.name === 'Hands' ? 'Skin' : copy.name === 'UpperSleeves' || copy.name === 'LowerSleeves' ? 'Shirt' : copy.name;
           const color = look.colors[tint as TintSlot];
           if (color !== undefined) copy.color.setHex(color);
           if (look.plainSkin && (copy.name === 'Skin' || copy.name === 'Hands')) copy.map = null;
@@ -592,15 +586,7 @@ export class EntityView {
       this.shieldSocket = model.getObjectByName('Shield_L') ?? null;
       this.shieldPose = ShieldGripPose.fromModel(model);
       this.bindPose = source.scene;
-      if (this.player && outfit.base) {
-        for (const slot of BASE_OUTFIT_SLOTS) {
-          const ref = baseOutfitRef(this.appearance.model, slot);
-          const layer = this.createSkinnedLayer({ model: outfit.base, parts: ref.parts, covers: ref.covers });
-          if (layer) this.baseWorn.set(slot, layer);
-        }
-      }
       this.refreshBaseLayers();
-      this.tintClothing();
       for (const slot of EQUIP_SLOTS) if (this.equipment[slot]) this.attachItem(slot);
 
       const mixer = new THREE.AnimationMixer(model);
@@ -781,7 +767,6 @@ export class EntityView {
   setEquipment(gear: Equipment): void {
     const before = this.equipment;
     this.equipment = { ...gear };
-    if (before.chest !== gear.chest || before.legs !== gear.legs || before.feet !== gear.feet) this.tintClothing();
     for (const slot of EQUIP_SLOTS) if (before[slot] !== gear[slot]) this.attachItem(slot);
     if (before.mainHand !== gear.mainHand) {
       this.trail?.clear();
@@ -789,21 +774,6 @@ export class EntityView {
       this.guardLeft = 0;
       this.reloadDeadline = null;
       this.refreshAction();
-    }
-  }
-
-  private tintClothing(): void {
-    const slots = { Shirt: 'chest', UpperSleeves: 'chest', LowerSleeves: 'chest', Pants: 'legs', Boots: 'feet' } as const;
-    for (const { material, color } of this.ownedMaterials) {
-      if (!Object.hasOwn(slots, material.name)) continue;
-      const id = this.equipment[slots[material.name as keyof typeof slots]];
-      const def = id && ITEMS[id];
-      const surface = def?.material && UNDERLAY[def.material];
-      if (surface) material.color.setHex(surface.colors[def.tier === 2 ? 1 : 0]);
-      else material.color.copy(color);
-      material.roughness = surface?.roughness ?? BODY_ROUGHNESS[material.name];
-      // 板甲之间露出来的是暗色衬层，金属甲片的抛光由装备模型本身提供。
-      material.metalness = surface?.metalness ?? 0;
     }
   }
 
@@ -891,7 +861,7 @@ export class EntityView {
     this.refreshBaseLayers();
   }
 
-  private createSkinnedLayer(source: WornSource, item?: ItemId): WornLayer | null {
+  private createSkinnedLayer(source: WornSource, item: ItemId): WornLayer | null {
     const target = this.model;
     if (!target) return null;
     const bindings = equipmentBindings(target, source.model.scene, source.parts);
@@ -899,7 +869,7 @@ export class EntityView {
     source.model.scene.updateMatrixWorld(true);
     target.updateMatrixWorld(true);
     const group = new THREE.Group();
-    group.name = item ? `item_${item}` : `base_${source.parts.join('_')}`;
+    group.name = `item_${item}`;
     for (const { original, bones } of bindings) {
       const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
       const materials = sourceMaterials.map(entry => {
@@ -907,7 +877,7 @@ export class EntityView {
         tintOutfitMaterial(material, item, this.look.colors.Skin ?? 0xffffff);
         this.reflections?.light(material);
         material.userData.entityOutfit = true;
-        material.userData.entityEquipment = !!item;
+        material.userData.entityEquipment = true;
         this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
         return material;
       });
@@ -954,11 +924,6 @@ export class EntityView {
 
   private refreshBaseLayers(): void {
     const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
-    for (const [slot, layer] of this.baseWorn) {
-      const visible = !this.worn.has(slot);
-      for (const part of layer.parts) part.visible = visible;
-      if (visible) for (const cover of layer.covers) hidden.add(cover);
-    }
     for (const { material } of this.ownedMaterials) {
       if (!material.userData.entityOutfit && (BASE_BODY_LAYERS as readonly string[]).includes(material.name)) {
         material.visible = !hidden.has(material.name as BodyLayer);
@@ -1184,7 +1149,6 @@ export class EntityView {
     this.trail?.dispose();
     this.trail = null;
     this.worn.clear();
-    this.baseWorn.clear();
     this.bindPose = null;
     if (this.model) disposeSkeletons(this.model);
     this.model?.removeFromParent();

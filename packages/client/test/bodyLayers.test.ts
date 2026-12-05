@@ -29,9 +29,17 @@ function read(file: string) {
     });
   }
   const body = json.meshes.find(mesh => mesh.name === 'Body')!;
+  const skin = body.primitives.find(primitive => json.materials[primitive.material].name === 'Skin')!;
   const layers = new Map<string, string[]>();
   for (const primitive of body.primitives) {
-    const attributes = Object.entries(primitive.attributes).sort(([a], [b]) => a.localeCompare(b));
+    const restored = { ...primitive.attributes };
+    if (restored.TEXCOORD_0 === undefined) {
+      // 旧兼容模型的纯色分区省略了 UV，但与 Skin 共用整身顶点。
+      // 用旧 Skin 的原始 UV 补齐对照，仍逐三角面比较 UV，而不是忽略新增属性。
+      expect(restored.POSITION).toBe(skin.attributes.POSITION);
+      restored.TEXCOORD_0 = skin.attributes.TEXCOORD_0;
+    }
+    const attributes = Object.entries(restored).sort(([a], [b]) => a.localeCompare(b));
     const vertexData = attributes.map(([, id]) => elements(id));
     const vertices = vertexData[0].map((_, i) => vertexData.map(attribute => attribute[i].toString('hex')).join('/'));
     const indices = elements(primitive.indices).map(value => value.readUIntLE(0, value.length));

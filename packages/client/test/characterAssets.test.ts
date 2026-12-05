@@ -83,6 +83,29 @@ describe('人物发布素材', () => {
     expect(new Set(positions.map(p => JSON.stringify(p))).size).toBe(6);
   });
 
+  it('六种身体的全部分区保留同一套 UV，运行时皮肤与原素材内衣不会错位', () => {
+    for (const id of AVATAR_BODIES) {
+      const json = glbJson(bodyFile(id));
+      const materials = json.materials as Array<{ name: string; pbrMetallicRoughness?: { baseColorTexture?: { index: number } } }>;
+      const meshes = json.meshes as Array<{ name: string; primitives: Array<{ material: number; attributes: Record<string, number> }> }>;
+      const accessors = json.accessors as Array<{ count: number; type: string }>;
+      const parts = meshes.find(mesh => mesh.name === 'Body')!.primitives;
+      const skin = parts.find(part => materials[part.material]!.name === 'Skin')!;
+      expect(materials[skin.material]!.pbrMetallicRoughness?.baseColorTexture).toBeDefined();
+      expect(parts).toHaveLength(7);
+      for (const part of parts) {
+        const uv = part.attributes.TEXCOORD_0;
+        expect(uv, `${id}/${materials[part.material]!.name}`).toBeDefined();
+        expect(uv).toBe(skin.attributes.TEXCOORD_0);
+        expect(accessors[uv!]!.type).toBe('VEC2');
+        expect(accessors[uv!]!.count).toBe(accessors[part.attributes.POSITION!]!.count);
+        for (const name of ['POSITION', 'JOINTS_0', 'WEIGHTS_0']) {
+          expect(part.attributes[name]).toBe(skin.attributes[name]);
+        }
+      }
+    }
+  });
+
   it('32 种发型都有可按需载入的 GLB', () => {
     expect(Object.keys(AVATAR_HAIRSTYLES)).toHaveLength(32);
     for (const id of Object.keys(AVATAR_HAIRSTYLES)) {
