@@ -9,7 +9,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CLIENT_INTERACTION_RANGE, CHESTS, ITEMS, prepareForge } from '@mmo/shared';
+import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ITEMS, prepareForge } from '@mmo/shared';
 import type {
   Bag,
   ChestState,
@@ -76,6 +76,7 @@ export class InteractionView {
   private readonly batches: Decoration[] = [];
   private readonly resources: THREE.Object3D[] = [];
   private selected: WorldObject | null = null;
+  private arrived = false;
   private bag: Bag = { gold: 0, slots: [] };
   private level = 1;
   private state: InteractionState | null = null;
@@ -415,6 +416,7 @@ export class InteractionView {
     this.returningFromBag = false;
     this.forgeEligible = false;
     this.selected = null;
+    this.arrived = false;
   }
   closeForge(): void {
     if (this.selected?.kind === 'forge') this.close();
@@ -578,10 +580,12 @@ export class InteractionView {
     if (!o) return;
     const distance = Math.hypot(o.at.x - x, o.at.z - z),
       near = distance <= CLIENT_INTERACTION_RANGE;
-    if (dead) {
+    // 初次接近时保留提示；到达后用服务端边界关闭，给位置校正留出余量。
+    if (dead || (this.arrived && distance > INTERACTION_RANGE)) {
       this.close();
       return;
     }
+    if (near) this.arrived = true;
     this.forgeEligible = near && o.kind === 'forge' && faction === o.faction;
     this.syncForge();
     if (!this.forgeEligible && o.kind === 'forge') {

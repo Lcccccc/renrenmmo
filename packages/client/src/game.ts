@@ -237,7 +237,11 @@ export class Game {
     this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => {
       if (msg.t === 'interact' || msg.t === 'forge') this.clearTarget(true, true);
       net.send(msg);
-    }, (x,z) => this.onMoveInput(x,z), (sound, object) => {
+    }, (x,z) => {
+      // 前往交互点保留自己的提示，普通地面移动才取消旧选择。
+      this.quest?.interrupt();
+      this.requestMove(x,z);
+    }, (sound, object) => {
       this.playAt(sound, object.x, object.z, sound === 'forge' || sound === 'chestUnlock');
       if (sound === 'forge') { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
     });
@@ -912,6 +916,7 @@ export class Game {
   // ---- 输入 ----
 
   private onMoveInput(x: number, z: number): void {
+    this.interactions.close();
     this.quest?.interrupt();
     this.requestMove(x, z);
   }
@@ -982,6 +987,7 @@ export class Game {
     if (id === 0) return false;
     this.quest?.interrupt();
     if (this.interactions.select(id)) return true;
+    this.interactions.close();
     const merchant = this.merchants.find((shop) => shop.id === id);
     if (merchant) {
       this.visitMerchant(merchant);

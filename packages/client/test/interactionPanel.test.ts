@@ -1,0 +1,134 @@
+import { describe, expect, it, vi } from 'vitest';
+import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE } from '@mmo/shared';
+import type { ChestKind, WorldObject } from '@mmo/shared';
+import { Game } from '../src/game';
+import { InteractionView } from '../src/interactionView';
+
+function setup(kind: WorldObject['kind'] = 'chest', chest: ChestKind = 'supply') {
+  const object: WorldObject = {
+    id: 'object_a', kind, chest, faction: 'stonewatch', name: '测试交互点', model: 'Chest_Wood',
+    x: 11, z: 20, at: { x: 10, z: 20 },
+  };
+  const other: WorldObject = { ...object, id: 'object_b', x: 31, at: { x: 30, z: 20 } };
+  const panel = { open: false, hide: vi.fn(() => { panel.open = false; }), activity: vi.fn(), feedback: vi.fn() };
+  const prompt = { hidden: true }, action = { disabled: false }, progress = { hidden: true };
+  const send = vi.fn(), move = vi.fn(), cue = vi.fn();
+  const hud = { setExternalPanel: vi.fn(), clearForgeReturn: vi.fn(), panelOpen: false };
+  const view: InteractionView = Object.create(InteractionView.prototype);
+  Object.assign(view, {
+    selected: null, arrived: false, pending: false, state: null, attempt: null, forgePhase: 'idle',
+    forgePanel: panel, forgeEligible: false, returningFromBag: false, hud, prompt, action, progress,
+    title: {}, hint: {}, lastUi: 0, notice: {}, noticeUntil: 0, nextFireSound: Infinity,
+    effects: { update: vi.fn() }, decorations: [], batches: [], send, move, cue, notify: vi.fn(),
+    states: new Map([object, other].map(o => [o.id, { id: o.id, phase: 'ready', generation: 0, until: 0 }])),
+    targets: [object, other].map((o, i) => ({ object: o, pickId: -100 - i, root: {}, label: {} })),
+  });
+  const update = (distance = 0, dead = false) => view.update(object.at.x + distance, object.at.z, 1000, .016, dead, 'stonewatch', false);
+  const activate = () => Reflect.apply(Reflect.get(view, 'activate'), view, []);
+  return { view, prompt, action, progress, panel, hud, send, move, cue, object, update, activate };
+}
+
+describe('场景操作对话框的生命周期', () => {
+  it.each(['supply', 'iron', 'treasure'] as const)('%s 宝箱离开范围后关闭，冷却广播和回到附近不会自行弹回', chest => {
+    const s = setup('chest', chest);
+    s.view.select(-100); s.update();
+    expect(s.prompt.hidden).toBe(false);
+    expect(s.action.disabled).toBe(false);
+    s.update(INTERACTION_RANGE + .1);
+    expect(s.prompt.hidden).toBe(true);
+    s.view.chests([{ id: s.object.id, phase: 'cooldown', generation: 1, until: 10000 }]);
+    s.view.receive(null); s.update();
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.send).not.toHaveBeenCalled();
+    s.view.select(-100); s.update();
+    expect(s.prompt.hidden).toBe(false);
+    expect(s.action.disabled).toBe(true);
+  });
+
+  it('初次远距离接近保留提示，抵达后允许边界余量，走出服务端范围才关闭', () => {
+    const s = setup(); s.view.select(-100); s.update(20);
+    expect(s.move).toHaveBeenCalledWith(s.object.at.x, s.object.at.z);
+    expect(s.prompt.hidden).toBe(false);
+    expect(s.action.disabled).toBe(true);
+    s.update(CLIENT_INTERACTION_RANGE);
+    expect(s.action.disabled).toBe(false);
+    s.update(INTERACTION_RANGE);
+    expect(s.prompt.hidden).toBe(false);
+    expect(s.action.disabled).toBe(true);
+    s.update(INTERACTION_RANGE + .01);
+    expect(s.prompt.hidden).toBe(true);
+  });
+
+  it.each(['opening', 'settling'] as const)('%s 时走远只关闭界面，仍等待权威状态且不重发请求', phase => {
+    const s = setup(); s.view.select(-100); s.update(); s.activate();
+    s.view.receive({ objectId: s.object.id, phase, until: 4000 });
+    s.update(); s.update(20); s.update(30);
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.view.busy).toBe(true);
+    expect(s.send.mock.calls).toEqual([[{ t: 'interact', id: s.object.id }]]);
+    s.view.receive(null); s.update();
+    expect(s.view.busy).toBe(false);
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.cue.mock.calls.some(([sound]) => sound === 'chestOpen')).toBe(false);
+  });
+
+  it.each(['campfire', 'forge'] as const)('%s 使用同样的距离关闭规则并清掉背包返回入口', kind => {
+    const s = setup(kind); s.view.select(-100); s.update();
+    s.panel.open = kind === 'forge';
+    Reflect.set(s.view, 'returningFromBag', kind === 'forge');
+    s.update(20);
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.panel.open).toBe(false);
+    expect(s.hud.clearForgeReturn).toHaveBeenCalled();
+    expect(Reflect.get(s.view, 'selected')).toBeNull();
+  });
+
+  it('选另一个远处交互点重新开始接近，死亡时立即关闭', () => {
+    const s = setup(); s.view.select(-100); s.update();
+    s.view.select(-101); s.update();
+    expect(s.prompt.hidden).toBe(false);
+    expect(s.action.disabled).toBe(true);
+    s.update(0, true);
+    expect(s.prompt.hidden).toBe(true);
+  });
+});
+
+describe('手动操作取消旧场景对话框', () => {
+  function gameSetup() {
+    const s = setup();
+    const game: Game = Object.create(Game.prototype);
+    const requestMove = vi.fn(() => true), pickAt = vi.fn(() => 7), selectTarget = vi.fn(), visitMerchant = vi.fn();
+    Object.assign(game, {
+      interactions: s.view, selfView: {}, selfDead: false, requestMove, pickAt, selectTarget, visitMerchant,
+      quest: { interrupt: vi.fn(), select: vi.fn(() => false) }, merchants: [],
+      drops: new Map(), remotes: new Map([[7, {}]]),
+    });
+    const call = (method: string, ...args: unknown[]) => Reflect.apply(Reflect.get(game, method), game, args);
+    s.view.select(-100); s.update(20);
+    return { ...s, game, call, requestMove, pickAt, selectTarget, visitMerchant };
+  }
+
+  it('尚未抵达时点地面改道也关闭提示，并正常发起新移动', () => {
+    const s = gameSetup(); s.call('onMoveInput', 50, 60);
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.requestMove).toHaveBeenCalledWith(50, 60);
+    expect(s.send).not.toHaveBeenCalled();
+  });
+
+  it('选择怪物清掉宝箱提示，并保留原有的选敌入口', () => {
+    const s = gameSetup(); s.call('onPick', 100, 100);
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.selectTarget).toHaveBeenCalledWith(7, {}, false);
+  });
+
+  it('选择商人清掉宝箱提示，选择另一个宝箱则保留新的提示', () => {
+    const s = gameSetup(), merchant = { id: -1 };
+    Reflect.set(s.game, 'merchants', [merchant]); s.pickAt.mockReturnValue(-1);
+    s.call('onPick', 100, 100);
+    expect(s.prompt.hidden).toBe(true);
+    expect(s.visitMerchant).toHaveBeenCalledWith(merchant);
+    s.pickAt.mockReturnValue(-101); s.call('onPick', 100, 100);
+    expect(s.prompt.hidden).toBe(false);
+    expect(s.move).toHaveBeenLastCalledWith(30, 20);
+  });
+});

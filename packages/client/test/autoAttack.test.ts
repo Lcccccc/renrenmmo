@@ -103,7 +103,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   Object.assign(game, {
     autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfView: { setReload: vi.fn() }, selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
-    headingToShop: null, interactions: { busy: false }, quest: { busy: false, interrupt: vi.fn() },
+    headingToShop: null, interactions: { busy: false, close: vi.fn() }, quest: { busy: false, interrupt: vi.fn() },
     remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
     marker: { show: vi.fn() }, net: { send: (msg: ClientMsg) => messages.push(msg), serverNow: () => 0 },
