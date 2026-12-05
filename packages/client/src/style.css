@@ -14,6 +14,13 @@
     linear-gradient(150deg, #34372d, #1c221e 46%, #101512);
   --inset: inset 0 1px #ffffff16, inset 0 -2px 5px #0009;
   --hud-shadow: 0 4px 14px #10120ed9;
+  --control-height: 32px;
+  --control-compact-height: 28px;
+  --control-primary-height: 36px;
+  --control-icon-size: 28px;
+  --control-padding-block: 3px;
+  --control-padding-inline: 8px;
+  --control-font-size: 12px;
 }
 
 *, *::before, *::after {
@@ -178,6 +185,21 @@ button, input, select, summary {
 
 /* HUD 的空白处留给地图接收指针事件。 */
 #hud {
+  --action-size: 50px;
+  --action-min-size: 0px;
+  --action-icon-size: 26px;
+  --action-label-size: 11px;
+  --action-label-line: 14px;
+  --action-cooldown-size: 16px;
+  --action-padding-inline: 2px;
+  --action-gap: 4px;
+  --action-columns: 7;
+  --dock-border: 6px;
+  --dock-padding: 3px;
+  --reload-height: 36px;
+  --firearm-row-height: max(37px, var(--reload-height));
+  --firearm-padding: 4px;
+  --firearm-offset: 8px;
   --hud-gap: 19px;
   --hud-top: max(var(--hud-gap), env(safe-area-inset-top));
   --hud-left: max(var(--hud-gap), env(safe-area-inset-left));
@@ -557,10 +579,10 @@ button, input, select, summary {
   justify-self: center;
   display: flex;
   align-items: stretch;
-  gap: 9px;
-  padding: 4px;
-  border: 8px solid transparent;
-  border-image: var(--frame) 24 / 9px stretch;
+  gap: 6px;
+  padding: var(--dock-padding);
+  border: var(--dock-border) solid transparent;
+  border-image: var(--frame) 24 / calc(var(--dock-border) + 1px) stretch;
   background: var(--metal);
   filter: drop-shadow(0 4px 5px #090c08d9);
 }
@@ -588,7 +610,7 @@ button, input, select, summary {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 9px 5px 7px;
+  padding: 3px 6px;
   border-radius: 2px;
   pointer-events: auto;
 }
@@ -596,11 +618,11 @@ button, input, select, summary {
 .hud-weapon-icon {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
 }
 
-.hud-weapon-icon > .ui-icon, .hud-weapon-icon .item-icon { width: 30px; height: 30px; }
+.hud-weapon-icon > .ui-icon, .hud-weapon-icon .item-icon { width: 26px; height: 26px; }
 
 .hud-weapon-info {
   display: grid;
@@ -608,25 +630,31 @@ button, input, select, summary {
   white-space: nowrap;
 }
 
-.hud-weapon-name { color: var(--cream); font-size: 14px; font-weight: 650; }
-.hud-weapon-power { color: var(--muted); font-size: 12px; }
+.hud-weapon-name { color: var(--cream); font-size: 12px; font-weight: 650; }
+.hud-weapon-power { color: var(--muted); font-size: 11px; }
 
 .hud-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(var(--action-columns), minmax(var(--action-min-size), 1fr));
+  width: calc(var(--action-columns) * var(--action-size) + (var(--action-columns) - 1) * var(--action-gap));
+  min-width: 0;
+  flex: 0 1 auto;
   align-items: stretch;
-  gap: 5px;
+  gap: var(--action-gap);
   pointer-events: auto;
 }
 
 .hud-button {
   position: relative;
   display: grid;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   justify-items: center;
   align-items: center;
-  width: 60px;
-  min-height: 61px;
-  padding: 4px 5px 3px;
+  width: 100%;
+  min-width: 0;
+  height: var(--action-size);
+  min-height: var(--action-size);
+  padding: 2px var(--action-padding-inline);
   border-radius: 3px;
   background:
     radial-gradient(ellipse at 50% 24%, var(--slot-glow, #a88d4344), transparent 61%),
@@ -639,8 +667,8 @@ button, input, select, summary {
 
 .hud-button > :is(.ui-icon, .item-icon) {
   grid-area: 1 / 1;
-  width: 32px;
-  height: 32px;
+  width: var(--action-icon-size);
+  height: var(--action-icon-size);
   color: #e2c383;
   filter: drop-shadow(0 2px 1px #000c);
 }
@@ -648,26 +676,27 @@ button, input, select, summary {
 .hud-action-label {
   z-index: 1;
   grid-area: 2 / 1;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--action-label-size);
+  line-height: var(--action-label-line);
+  white-space: nowrap;
   text-shadow: 0 1px #000;
 }
 
 .hud-key, .hud-potion-count {
   position: absolute;
   z-index: 1;
-  min-width: 14px;
+  min-width: 12px;
   padding: 0 2px;
   border-radius: 2px;
   background: #13140ebf;
   color: #fff3d3;
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 10px;
+  line-height: 12px;
   text-align: center;
 }
 
 .hud-key { top: 2px; left: 3px; color: #dad0af; }
-.hud-potion-count { right: 3px; bottom: 17px; font-weight: 750; }
+.hud-potion-count { right: 2px; bottom: calc(var(--action-label-line) + 2px); font-weight: 750; }
 .hud-potion { --slot-glow: #9f3b465c; }
 .hud-button:disabled { cursor: default; }
 .hud-potion.empty > .item-icon { opacity: 0.42; }
@@ -683,10 +712,10 @@ button, input, select, summary {
 .hud-skill { --slot-glow: #8358a65c; }
 .hud-skill.skill-guard { --slot-glow: #427ba260; }
 .hud-skill.skill-battleFury { --slot-glow: #a24e355e; }
-.hud-skill-glyph { grid-area: 1 / 1; color: #f1cf82; font: 800 28px/1 var(--font-display); text-shadow: 0 0 7px #c88940; }
+.hud-skill-glyph { grid-area: 1 / 1; color: #f1cf82; font: 800 var(--action-icon-size)/1 var(--font-display); text-shadow: 0 0 7px #c88940; }
 .hud-skill.locked { filter: grayscale(.8); opacity: .5; }
 .hud-skill-seconds {
-  position: absolute; top: 36%; left: 50%; z-index: 2; color: #ffe9aa; font-size: 18px; font-weight: 800;
+  position: absolute; top: 36%; left: 50%; z-index: 2; color: #ffe9aa; font-size: var(--action-cooldown-size); font-weight: 800;
   text-shadow: 0 1px 2px #000, 0 0 6px #000; transform: translate(-50%, -50%);
 }
 
@@ -712,7 +741,7 @@ button, input, select, summary {
   left: 50%;
   z-index: 1;
   color: #ffe9aa;
-  font-size: 19px;
+  font-size: var(--action-cooldown-size);
   font-weight: 800;
   line-height: 1;
   text-shadow: 0 1px 2px #000, 0 0 6px #000;
@@ -855,7 +884,7 @@ button, input, select, summary {
 
 .panel-close, .shop-bulk, .bag-action {
   flex: none;
-  min-height: 32px;
+  min-height: var(--control-height);
   border: 1px solid #987549;
   border-radius: 2px;
   background: linear-gradient(#654335, #332620);
@@ -871,11 +900,12 @@ button, input, select, summary {
 .panel-close {
   display: grid;
   place-items: center;
-  width: 34px;
+  width: var(--control-icon-size);
+  min-height: var(--control-icon-size);
   padding: 0;
 }
 
-.panel-close .ui-icon { width: 17px; height: 17px; }
+.panel-close .ui-icon { width: 16px; height: 16px; }
 
 .bag-title {
   display: flex;
@@ -992,7 +1022,7 @@ button.bag-cell { cursor: pointer; }
 .shop-section + .shop-section { margin-top: 12px; }
 
 .shop-bulk {
-  padding: 0 9px;
+  padding: 0 var(--control-padding-inline);
   background: linear-gradient(#3c4032, #22281e);
   font-size: 12px;
   white-space: nowrap;
@@ -1352,12 +1382,11 @@ button.bag-cell { cursor: pointer; }
   .minimap-north { width: 21px; height: 19px; font-size: 12px; }
 
   .hud-bottom { grid-template-areas: 'chat' 'dock' 'stats'; }
-  .hud-dock { gap: 6px; border-width: 6px; border-image-width: 7px; }
+  .hud-dock { gap: 4px; }
   .hud-dock::before, .hud-dock::after { display: none; }
   .hud-weapon { gap: 4px; padding-inline: 4px; }
   .hud-weapon-icon, .hud-weapon-icon > .ui-icon, .hud-weapon-icon .item-icon { width: 24px; height: 24px; }
   .hud-weapon-power { font-size: 11px; }
-  .hud-button { width: 54px; }
   .hud-status { justify-self: stretch; justify-content: center; font-size: 11px; }
 
   .hud-panels, .hud-panels:has(.shop[hidden]) {
@@ -1394,7 +1423,6 @@ button.bag-cell { cursor: pointer; }
 
 @media (pointer: coarse) {
   .hud-key, .shop-hint { display: none; }
-  .hud-button { min-width: 48px; min-height: 57px; }
   .panel-close, .shop-bulk { min-width: 44px; min-height: 44px; }
   .shop-row, .weapon-slot { min-height: 49px; }
   .auth-actions button, #controls-guide summary { min-height: 44px; }
@@ -1413,10 +1441,8 @@ button.bag-cell { cursor: pointer; }
   .unit-health { height: 17px; }
   .unit-health-value { line-height: 15px; }
   .hud-bottom { grid-template: 'chat dock' auto 'stats dock' auto / minmax(0, 1fr) auto; column-gap: 8px; }
-  .hud-dock { justify-self: end; border-width: 6px; border-image-width: 7px; }
+  .hud-dock { justify-self: end; }
   .hud-dock::after, .hud-dock::before { display: none; }
-  .hud-button { width: 52px; min-height: 50px; }
-  .hud-button > :is(.ui-icon, .item-icon) { width: 27px; height: 27px; }
   .hud-status { justify-self: start; font-size: 11px; }
   .hud-panels, .hud-panels:has(.shop[hidden]) { flex-direction: row; align-items: flex-start; gap: 10px; width: auto; }
   .game-panel {
@@ -1563,11 +1589,12 @@ button.bag-cell { cursor: pointer; }
 .armory-pack { display: flex; flex-direction: column; background: #171d19; }
 .pack-header { background: linear-gradient(110deg,#393b2c,#242920); }
 .armory-action, .pack-filter, .armory-tab {
-  border: 1px solid #776448; border-radius: 2px; padding: 5px 10px; background: linear-gradient(#363c30,#23291f); color: #e3d9b8; cursor: pointer;
+  min-height: var(--control-compact-height);
+  border: 1px solid #776448; border-radius: 2px; padding: var(--control-padding-block) var(--control-padding-inline); background: linear-gradient(#363c30,#23291f); color: #e3d9b8; cursor: pointer;
 }
 .armory-action:hover, .pack-filter:hover, .armory-tab:hover { border-color: #c5ad75; }
-.pack-header .armory-action { padding: 3px 8px; font-size: 12px; }
-.pack-filters, .armory-tabs { display: flex; gap: 4px; padding: 7px; }
+.pack-header .armory-action { padding: var(--control-padding-block) var(--control-padding-inline); font-size: var(--control-font-size); }
+.pack-filters, .armory-tabs { display: flex; gap: 3px; padding: 5px 7px; }
 .pack-filter, .armory-tab { flex: 1; font-size: 12px; }
 .pack-filter[aria-pressed="true"], .armory-tab[aria-pressed="true"] { border-color: #b9a06c; background: linear-gradient(#59553a,#3c3e29); color: #ffebba; }
 .pack-grid { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); align-content: start; gap: 4px; padding: 1px 7px 8px; }
@@ -1587,8 +1614,8 @@ button.bag-cell { cursor: pointer; }
 .item-detail-name { display: grid; gap: 3px; min-width: 0; }
 .detail-title { color: var(--item-name,#ebd8ab); font: 600 15px var(--font-display); }
 .detail-note { color: #c0bfac; font-size: 12px; }
-.armory-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.armory-action { white-space: nowrap; font-size: 13px; }
+.armory-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.armory-action { white-space: nowrap; font-size: var(--control-font-size); }
 .armory-action.primary { background: linear-gradient(#765a32,#49391f); border-color: #b99a62; color: #ffebbb; }
 .armory-action:disabled { filter: saturate(0.2); opacity: 0.6; }
 .armory-tabs { display: none; }
@@ -1611,8 +1638,8 @@ button.bag-cell { cursor: pointer; }
 .discard-quantity { display: flex; align-items: center; gap: 8px; }
 .discard-quantity label { font-size: 13px; }
 .discard-quantity input { width: 70px; min-width: 0; min-height: 36px; padding: 5px; text-align: center; }
-.discard-quantity button { min-width: 36px; }
-.discard-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.discard-quantity button { min-width: var(--control-height); }
+.discard-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
 .armory-actions { flex-wrap: wrap; }
 .discard-item-action, .armory-action.discard-confirm { color: #ffd3b2; border-color: #ac7852; }
 .armory-action.discard-confirm { background: linear-gradient(#69452d, #38291f); }
@@ -1625,7 +1652,8 @@ button.bag-cell { cursor: pointer; }
 }
 .bag-context-action, .target-context-action {
   display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 12px; align-items: center;
-  min-height: 32px; padding: 5px 9px; border: 0; border-bottom: 1px solid #b9a5741f;
+  min-height: var(--control-height); padding: var(--control-padding-block) var(--control-padding-inline); border: 0; border-bottom: 1px solid #b9a5741f;
+  font-size: var(--control-font-size);
   background: transparent; color: inherit; text-align: left; cursor: pointer;
 }
 .bag-context-action:last-child, .target-context-action:last-child { border-bottom: 0; }
@@ -1636,7 +1664,7 @@ button.bag-cell { cursor: pointer; }
 .bag-context-reason { color: #9e9b88; font-size: 11px; white-space: nowrap; }
 .target-context-menu { min-width: min(176px, calc(100vw - 16px)); max-width: min(260px, calc(100vw - 16px)); }
 .target-context-name { padding: 5px 9px 8px; border-bottom: 1px solid #b9a57440; color: #c6b793; font-size: 12px; overflow-wrap: anywhere; }
-.target-context-action { min-height: 38px; font: 650 14px var(--font-ui); }
+.target-context-action { font: 650 var(--control-font-size) var(--font-ui); }
 
 .item-tooltip {
   position: fixed; z-index: 10020; width: max-content; max-width: min(292px,calc(100vw - 16px));
@@ -1739,7 +1767,6 @@ button.bag-cell { cursor: pointer; }
 }
 .hud-weapon, .hud-weapon-info { min-width: 0; }
 .hud-weapon-name { overflow: hidden; text-overflow: ellipsis; }
-.hud-actions { flex: none; }
 #app canvas.rotating { cursor: grabbing; }
 
 .game-menu {
@@ -1754,12 +1781,12 @@ button.bag-cell { cursor: pointer; }
 .game-menu .panel-header { position: static; flex: none; margin: 0 0 10px; padding: 0 0 9px; background: none; }
 .game-menu .panel-title { gap: 10px; font-size: 23px; }
 .game-menu .panel-close { display: grid; place-items: center; padding: 5px; }
-.menu-tabs { display: flex; flex: none; gap: 4px; margin-bottom: 12px; }
+.menu-tabs { display: flex; flex: none; gap: 3px; margin-bottom: 9px; }
 .menu-tabs button, .menu-action, .menu-segments label {
   border: 1px solid #756348; border-radius: 2px; color: #d7cfb9; font: inherit;
   background: linear-gradient(#343b31, #1b241e); box-shadow: var(--inset); cursor: pointer;
 }
-.menu-tabs button { flex: 1; min-height: 35px; font-family: var(--font-display); font-weight: 700; }
+.menu-tabs button { flex: 1; min-height: var(--control-height); font-family: var(--font-display); font-weight: 700; font-size: var(--control-font-size); }
 .menu-tabs button[aria-selected="true"], .menu-segments label:has(:checked) {
   border-color: #c2a16b; color: #ffe6b1; background: linear-gradient(#605338, #383729);
   box-shadow: inset 0 -2px #b89a60;
@@ -1778,8 +1805,8 @@ button.bag-cell { cursor: pointer; }
 .menu-profile > div { padding: 9px 13px; background: #202a23; }
 .menu-profile dd { margin: 3px 0 0; color: #e9dec3; font-size: 15px; }
 .menu-account-note { margin: 9px 2px 0; color: #c8c2a9; font-size: 12px; line-height: 1.5; }
-.menu-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 13px; }
-.menu-action { min-height: 35px; padding: 5px 14px; font-size: 13px; }
+.menu-footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.menu-action { min-height: var(--control-height); padding: var(--control-padding-block) var(--control-padding-inline); font-size: var(--control-font-size); }
 .menu-action.primary { border-color: #b99a62; color: #ffebbb; background: linear-gradient(#765a32,#49391f); }
 .menu-action:disabled { cursor: not-allowed; filter: saturate(.2); opacity: .55; }
 #menu-switch, #menu-logout { color: #f2cdaf; border-color: #917455; background: linear-gradient(#624439, #352924); }
@@ -1800,7 +1827,7 @@ button.bag-cell { cursor: pointer; }
 .menu-pref fieldset { position: relative; margin: 0; padding: 8px 0; min-width: 0; border: 0; }
 .menu-pref fieldset legend { float: left; display: flex; align-items: center; height: 32px; font-size: 14px; }
 .menu-segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; width: 66%; margin-left: auto; }
-.menu-segments label { position: relative; display: grid; place-items: center; min-height: 32px; font-size: 13px; }
+.menu-segments label { position: relative; display: grid; place-items: center; min-height: var(--control-height); font-size: var(--control-font-size); }
 .menu-segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .menu-segments label:has(:focus-visible) { outline: 2px solid #ffe8ab; outline-offset: 1px; }
 .menu-about-card {
@@ -1832,6 +1859,9 @@ button.bag-cell { cursor: pointer; }
 .appearance-editor .avatar-preview { min-height: 350px; }
 .appearance-editor .avatar-fields { align-content: center; }
 .appearance-status { min-height: 1.5em; margin: 8px 2px 0; color: #c8c2a9; font-size: 12px; }
+.appearance-editor .avatar-rotate { min-width: var(--control-icon-size); min-height: var(--control-icon-size); font-size: 18px; }
+.appearance-editor .skin-options { grid-template-columns: repeat(4, minmax(var(--control-height), 1fr)); }
+.appearance-editor .skin-options button { min-width: var(--control-height); min-height: var(--control-height); padding: var(--control-padding-block); }
 .appearance-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 @media (max-width: 560px) and (orientation: portrait) {
@@ -1852,12 +1882,20 @@ button.bag-cell { cursor: pointer; }
 }
 
 @media (max-width: 690px) and (orientation: portrait) {
+  #hud {
+    --action-size: max(44px, calc(44px / var(--hud-scale)));
+    --action-min-size: calc(44px / var(--hud-scale));
+    --action-icon-size: calc(22px / var(--hud-scale));
+    --action-label-size: calc(10px / var(--hud-scale));
+    --action-label-line: calc(12px / var(--hud-scale));
+    --action-padding-inline: calc(.5px / var(--hud-scale));
+    --action-gap: 2px;
+    --dock-border: 4px;
+    --dock-padding: 2px;
+  }
   .hud-units { width: min(230px, calc((100vw - var(--hud-left) - var(--hud-right) - 14px) / var(--hud-scale) - var(--map-size))); }
-  .hud-button { width: clamp(42px, 11.4vw, 50px); padding-inline: 2px; }
   .hud-dock { gap: 4px; }
   .hud-weapon { display: none; }
-  .hud-actions { gap: 3px; }
-  .hud-action-label { font-size: 10px; }
   .boss-status {
     top: calc(var(--hud-top) + 66px * var(--hud-scale) + 8px);
     left: var(--hud-left);
@@ -1876,7 +1914,31 @@ button.bag-cell { cursor: pointer; }
   }
 }
 @media (pointer: coarse) {
-  .hud-button { min-width: calc(44px / var(--hud-scale)); min-height: max(52px, calc(44px / var(--hud-scale))); }
+  :root {
+    --control-height: 44px;
+    --control-compact-height: 44px;
+    --control-primary-height: 44px;
+    --control-icon-size: 44px;
+    --control-padding-block: 2px;
+    --control-padding-inline: 6px;
+  }
+  #hud {
+    --action-size: max(44px, calc(44px / var(--hud-scale)));
+    --action-min-size: calc(44px / var(--hud-scale));
+    /* 触摸按钮缩放后仍容得下四字名称，85% 档也保持清晰。 */
+    --action-icon-size: calc(22px / var(--hud-scale));
+    --action-label-size: calc(10px / var(--hud-scale));
+    --action-label-line: calc(12px / var(--hud-scale));
+    --action-cooldown-size: calc(14px / var(--hud-scale));
+    --action-padding-inline: calc(.5px / var(--hud-scale));
+    --action-gap: 2px;
+    --dock-border: 4px;
+    --dock-padding: 2px;
+    --reload-height: calc(44px / var(--hud-scale));
+  }
+  .hud-potion-count { font-size: calc(10px / var(--hud-scale)); line-height: calc(12px / var(--hud-scale)); }
+  .game-menu .menu-action, .world-interaction button, .story-dialog button, .discard-dialog button,
+  .forge-panel :is(.forge-submit, .forge-secondary, .forge-back, .forge-candidate) { min-width: 44px; }
   .target-avatar-action {
     inset: auto; top: 50%; left: 50%; transform: translate(-50%, -50%);
     width: max(100%, calc(44px / var(--hud-scale))); height: max(100%, calc(44px / var(--hud-scale)));
@@ -1885,14 +1947,13 @@ button.bag-cell { cursor: pointer; }
   .game-menu :is(.panel-close, .menu-action, .menu-tabs button, .menu-toggle, .menu-volume input, .menu-segments label) { min-height: 44px; }
   .game-menu .panel-close { min-width: 44px; }
   .menu-pref fieldset legend { height: 44px; }
+  .menu-segments { min-width: 138px; grid-template-columns: repeat(3, minmax(44px, 1fr)); }
   .menu-camera-actions { flex-basis: 232px; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
   .menu-about-links > div { min-height: 44px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   #hud { --dock-max-width: 570px; }
   .hud-weapon { display: none; }
-  .hud-actions { gap: 3px; }
-  .hud-action-label { font-size: 10px; }
   .boss-status { top: 4px; min-width: 250px; padding-block: 2px; }
   #hud:has(.unit-target:not([hidden])) .boss-status {
     top: calc(var(--hud-top) + 66px * var(--hud-scale) + 8px);
@@ -1902,6 +1963,10 @@ button.bag-cell { cursor: pointer; }
   .game-menu .panel-header { margin-bottom: 4px; padding-bottom: 4px; }
   .menu-tabs { margin-bottom: 5px; }
   .menu-footer { margin-top: 6px; }
+}
+
+@media (max-width: 359px) and (orientation: portrait) {
+  #hud { --action-columns: 4; }
 }
 
 @media (orientation: landscape) and (max-height: 520px) and (min-width: 600px) {
@@ -1951,7 +2016,7 @@ button.bag-cell { cursor: pointer; }
 .chat-faction { margin-right: 4px; color: #ddd2b7; font-size: .87em; }
 .chat-name { padding: 0; border: 0; color: inherit; background: none; font: inherit; font-weight: 650; text-shadow: inherit; }
 button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878; text-underline-offset: 2px; cursor: pointer; }
-.chat-notices, .chat-compose, .chat-address { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.chat-notices, .chat-compose, .chat-address { display: flex; align-items: center; gap: 3px; min-width: 0; }
 .chat-notices { justify-content: flex-end; }
 .chat-open, .chat-notices button, .chat-compose, .chat-address, .chat-failure {
   border: 1px solid #a18a5d99; border-radius: 3px;
@@ -1960,20 +2025,21 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 .chat-open {
   display: inline-flex; align-items: center; justify-self: start; gap: 6px;
-  padding: 2px 10px; color: var(--gold); font-family: var(--font-display); cursor: pointer;
+  padding: 2px 8px; color: var(--gold); font-family: var(--font-display); font-size: 12px; cursor: pointer;
 }
 .chat-open .ui-icon { width: 19px; height: 19px; }
 .chat-failure-count { color: #ffce99; font-size: 12px; }
 .chat-failure-count:empty { display: none; }
 .chat-editor { display: grid; gap: 3px; min-width: 0; }
-.chat-compose, .chat-address { padding: 2px; }
+.chat-compose, .chat-address { padding: 1px; }
 .chat-panel :is(input, select, .chat-open, .chat-compose button, .chat-notices button, .chat-failure button) { min-width: 0; min-height: 30px; }
 .chat-panel input { flex: 1; width: 0; padding: 2px 6px; border: 0; color: #fff3dc; background: transparent; user-select: text; }
 .chat-panel input::placeholder { color: #c0bcab; }
 .chat-panel :is(input, select, button):focus-visible { outline-offset: -2px; }
 .chat-panel select, .chat-compose button, .chat-notices button, .chat-failure button {
-  padding: 2px 7px; border: 0; border-radius: 2px; background: #323b2c; color: #f8db9e; cursor: pointer;
+  padding: 2px 5px; border: 0; border-radius: 2px; background: #323b2c; color: #f8db9e; cursor: pointer;
 }
+.chat-panel :is(.chat-compose button, .chat-notices button, .chat-failure button) { font-size: 12px; }
 .chat-channel { font-family: var(--font-display); font-weight: 700; }
 .chat-compose .chat-send { background: linear-gradient(#564930, #3b3425); box-shadow: inset 0 0 0 1px #ad915a88; font-weight: 650; }
 .chat-compose .chat-close { background: transparent; color: #ded2b8; }
@@ -2024,7 +2090,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .world-interaction { position: absolute; z-index: 5; right: 18px; bottom: 110px; width: min(350px, calc(100vw - 32px)); padding: 14px; pointer-events: auto; color: #ead9b4; background: linear-gradient(135deg,#242920f5,#141a18f5); border: 2px solid #84704b; border-radius: 6px; box-shadow: 0 6px 24px #0009; }
 .world-interaction h2 { font-size: 17px; margin: 0 0 8px; color: #efd49b; }
 .world-interaction p { font-size: 13px; line-height: 1.5; }
-.world-interaction button { min-height: 44px; padding: 7px 12px; margin: 4px; color: #efdcac; background: #30382c; border: 1px solid #8f784c; border-radius: 4px; cursor: pointer; }
+.world-interaction button { min-height: var(--control-height); padding: var(--control-padding-block) var(--control-padding-inline); margin: 3px; color: #efdcac; background: #30382c; border: 1px solid #8f784c; border-radius: 4px; cursor: pointer; font-size: var(--control-font-size); }
 .world-interaction button:disabled { opacity: .5; cursor: default; }
 .world-interaction progress { width: 100%; accent-color: #cfb263; }
 @media (pointer: coarse) { .world-interaction { bottom: 210px; right: 8px; padding: 10px; width: min(310px, calc(100vw - 16px)); } }
@@ -2057,11 +2123,11 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .forge-player-level { color: #b5b6a5; }
 .forge-wallet { display: flex; align-items: center; gap: 5px; color: #f1ca79; font-variant-numeric: tabular-nums; }
 .forge-wallet .item-icon { width: 19px; height: 19px; }
-.forge-header .panel-close { width: 36px; min-height: 36px; margin-left: 2px; }
+.forge-header .panel-close { width: var(--control-icon-size); min-height: var(--control-icon-size); margin-left: 2px; }
 .forge-workspace { display: grid; grid-template-columns: 270px minmax(0,1fr); gap: 16px; min-height: 0; flex: 1; padding-top: 14px; }
 .forge-sidebar { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid #78674466; padding-right: 14px; }
 .forge-filters { display: flex; gap: 3px; flex: none; padding-bottom: 9px; }
-.forge-filter { flex: 1; min-width: 0; padding: 8px 4px; border: 1px solid #665b4480; border-radius: 2px; color: #bfb69f; background: #10171385; font-size: 12px; }
+.forge-filter { flex: 1; min-width: 0; min-height: var(--control-height); padding: var(--control-padding-block) 4px; border: 1px solid #665b4480; border-radius: 2px; color: #bfb69f; background: #10171385; font-size: var(--control-font-size); }
 .forge-filter[aria-pressed="true"] { border-color: #af8f59; background: linear-gradient(#6b5337,#3c3326); color: #ffe3a5; box-shadow: inset 0 1px #e3c08040; }
 .forge-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 2px; scrollbar-width: thin; scrollbar-color: #7f6c4a #121713; }
 .forge-recipe { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 65px; margin: 0 0 5px; padding: 7px 8px; border: 1px solid #62573e60; border-radius: 3px; background: linear-gradient(110deg,#32362c75,#171d1880); color: #d4cbb6; text-align: left; }
@@ -2099,10 +2165,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .forge-inputs { padding: 12px 2px 8px; }
 .forge-input-note { display: block; font-size: 12px; line-height: 1.5; color: #b9bea9; }
 .forge-candidates { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-.forge-candidate { display: flex; align-items: center; gap: 5px; min-height: 44px; padding: 5px 8px; border: 1px solid #5c624d; background: #131c17; color: #c9c8af; border-radius: 2px; font-size: 11px; }
-.forge-candidate .item-icon { width: 27px; height: 27px; }
+.forge-candidate { display: flex; align-items: center; gap: 4px; min-height: var(--control-height); padding: var(--control-padding-block) var(--control-padding-inline); border: 1px solid #5c624d; background: #131c17; color: #c9c8af; border-radius: 2px; font-size: 11px; }
+.forge-candidate .item-icon { width: 22px; height: 22px; }
 .forge-candidate[aria-pressed="true"] { border-color: #ceb476; background: #4b4a32; color: #ffe4b0; }
-.forge-secondary, .forge-back { min-height: 44px; padding: 6px 12px; border: 1px solid #887650; border-radius: 3px; background: linear-gradient(#393f30,#252c22); color: #efd8a8; font-size: 12px; }
+.forge-secondary, .forge-back { min-height: var(--control-height); padding: var(--control-padding-block) var(--control-padding-inline); border: 1px solid #887650; border-radius: 3px; background: linear-gradient(#393f30,#252c22); color: #efd8a8; font-size: var(--control-font-size); }
 .forge-secondary { margin-top: 8px; }
 .forge-requirements { display: grid; gap: 7px; padding: 6px 2px 0; }
 .forge-section-title { color: #cdb583; font: 700 14px var(--font-display); }
@@ -2118,10 +2184,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .forge-status[data-tone="success"], .forge-status[data-tone="ready"] { color: #aedb95; }
 .forge-status[data-tone="error"] { color: #f1ab93; }
 .forge-status[data-tone="pending"] { color: #e7c48d; }
-.forge-actions { display: flex; align-items: center; gap: 14px; }
+.forge-actions { display: flex; align-items: center; gap: 8px; }
 .forge-price { display: grid; gap: 3px; }
 .forge-cost { color: #f0cf84; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.forge-submit { flex: 1; min-height: 46px; margin-left: 8px; padding: 8px 12px; border: 1px solid #d6a266; border-radius: 3px; background: linear-gradient(#98572e,#633b25); color: #ffe9b1; font: 700 18px var(--font-display); letter-spacing: .12em; box-shadow: inset 0 1px #f8d79866, inset 0 -2px #311d17, 0 0 15px #cc7a2820; }
+.forge-submit { flex: 1; min-height: var(--control-primary-height); margin-left: 4px; padding: var(--control-padding-block) var(--control-padding-inline); border: 1px solid #d6a266; border-radius: 3px; background: linear-gradient(#98572e,#633b25); color: #ffe9b1; font: 700 14px var(--font-display); letter-spacing: .08em; box-shadow: inset 0 1px #f8d79866, inset 0 -2px #311d17, 0 0 15px #cc7a2820; }
 .forge-submit:hover:not([aria-disabled="true"]) { background: linear-gradient(#ac6838,#76472a); }
 .forge-submit[aria-disabled="true"] { color: #aaa18b; border-color: #665c46; background: linear-gradient(#3b3e32,#2b3028); box-shadow: inset 0 1px #ffffff0c; cursor: default; }
 .forge-guarantee { display: block; padding-top: 7px; text-align: center; font-size: 10px; color: #a39d86; }
@@ -2171,7 +2237,6 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .forge-quality { display: none; }
   .forge-footer { margin-top: 3px; padding-top: 5px; }
   .forge-status { min-height: 23px; font-size: 11px; }
-  .forge-submit { min-height: 44px; font-size: 16px; }
   .forge-guarantee { padding-top: 4px; font-size: 9px; }
 }
 
@@ -2208,27 +2273,28 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 
 .quaternius-pistol-art { display: block; width: 100%; height: 100%; object-fit: contain; }
 .hud-firearm {
-  position: absolute; right: 0; bottom: calc(100% + 12px); display: flex; align-items: stretch;
-  gap: 10px; padding: 6px 7px 6px 12px; border: 1px solid #997944; border-radius: 3px;
+  position: absolute; right: 0; bottom: calc(100% + var(--firearm-offset)); display: flex; align-items: stretch;
+  gap: 8px; padding: var(--firearm-padding) 6px; border: 1px solid #997944; border-radius: 3px;
   background: linear-gradient(135deg, #272a20f5, #111812f5); box-shadow: 0 3px 12px #0009, inset 0 0 0 1px #d0b56d18;
   color: var(--cream); pointer-events: auto;
 }
 .hud-firearm[hidden] { display: none; }
-.hud-ammunition { min-width: 160px; display: grid; align-content: center; gap: 3px; }
-.hud-ammo { font-size: 14px; color: #f4d590; font-variant-numeric: tabular-nums; }
-.hud-reload-hint { font-size: 11px; color: #c8c1a9; white-space: nowrap; }
+.hud-ammunition { min-width: 140px; min-height: var(--firearm-row-height); display: grid; align-content: center; gap: 2px; }
+.hud-ammo { font-size: 13px; line-height: 16px; color: #f4d590; font-variant-numeric: tabular-nums; }
+.hud-reload-hint { font-size: 11px; line-height: 14px; color: #c8c1a9; white-space: nowrap; }
 .hud-reload-progress { height: 3px; overflow: hidden; background: #080d08; }
 .hud-reload-progress > span { display: block; height: 100%; background: linear-gradient(90deg, #967338, #f5d78c); }
 .hud-reload-button {
-  position: relative; min-width: 52px; min-height: 44px; border: 1px solid #97784a; border-radius: 2px;
+  position: relative; min-width: 44px; min-height: var(--reload-height); border: 1px solid #97784a; border-radius: 2px;
   background: linear-gradient(#51452c, #24291e); color: #ffe3a6; cursor: pointer; touch-action: manipulation;
+  font-size: 12px;
 }
 .hud-reload-button:disabled { opacity: .5; cursor: default; }
 .hud-reload-button:focus-visible { outline: 2px solid #f5d78c; outline-offset: 3px; }
 #hud.panel-open .hud-firearm { visibility: hidden; }
 /* 单列 HUD 要为上方弹匣条留出真实高度，聊天记录展开后也不会盖住输入框。 */
 @media (max-width: 1120px) {
-  .hud-dock:has(.hud-firearm:not([hidden])) { margin-top: calc(44px / var(--hud-scale) + 28px); }
+  .hud-dock:has(.hud-firearm:not([hidden])) { margin-top: calc(var(--firearm-row-height) + 2 * var(--firearm-padding) + 2px + var(--firearm-offset)); }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   .hud-dock:has(.hud-firearm:not([hidden])) { margin-top: 0; }
@@ -2237,10 +2303,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .hud-reload-button { min-width: calc(44px / var(--hud-scale)); min-height: calc(44px / var(--hud-scale)); }
 }
 @media (max-width: 520px) {
-  .hud-firearm { right: 0; bottom: calc(100% + 9px); gap: 8px; padding: 5px 6px 5px 9px; }
+  .hud-firearm { gap: 6px; }
 }
 @media (pointer: coarse) and (orientation: landscape) {
-  .hud-firearm { gap: 7px; padding-block: 4px; bottom: calc(100% + 7px); }
+  .hud-firearm { gap: 6px; }
 }
 
 @media (pointer: coarse) {
@@ -2276,7 +2342,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .story-dialog-identity { min-width: 0; flex: 1; }
 .story-eyebrow { display: block; color: #bba47a; font-size: 11px; letter-spacing: .12em; line-height: 1.6; }
 .story-dialog-title { margin: 4px 0 0; color: #ffe3ac; font: 700 23px/1.35 var(--font-display); text-shadow: 0 2px #000; }
-.story-dialog .panel-close { flex: none; display: grid; place-items: center; width: 32px; min-height: 32px; padding: 5px; }
+.story-dialog .panel-close { flex: none; display: grid; place-items: center; width: var(--control-icon-size); min-height: var(--control-icon-size); padding: 4px; }
 .story-dialog-content {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
   margin: 15px 0; padding: 18px 22px; color: #443824; border: 1px solid #b19b6b;
@@ -2289,10 +2355,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .story-objectives { margin: 17px 0 0; padding: 13px 0 0; list-style: none; border-top: 1px solid #967d4d75; font-size: 13px; line-height: 1.9; }
 .story-objectives .done { color: #3c623c; }
 .story-review-select { width: 100%; min-height: 38px; margin: 0 0 16px; padding: 6px 9px; border: 1px solid #968052; border-radius: 2px; background: #ead9ae; color: #443824; font-size: 14px; }
-.story-dialog-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; flex: none; gap: 8px; }
+.story-dialog-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; flex: none; gap: 6px; }
 .story-dialog-status { flex-basis: 100%; margin: 0 0 6px; color: #b7bca7; font-size: 12px; line-height: 1.6; }
-.story-primary, .story-secondary { min-height: 38px; padding: 7px 15px; border: 1px solid #b99a5d; border-radius: 3px; color: #ffedbe; background: linear-gradient(#6a5837, #3e3826); font-size: 14px; cursor: pointer; touch-action: manipulation; }
-.story-secondary { color: #c4c5b2; border-color: #69705b; background: #242e25; }
+.story-primary, .story-secondary { min-height: var(--control-primary-height); padding: var(--control-padding-block) var(--control-padding-inline); border: 1px solid #b99a5d; border-radius: 3px; color: #ffedbe; background: linear-gradient(#6a5837, #3e3826); font-size: var(--control-font-size); cursor: pointer; touch-action: manipulation; }
+.story-secondary { min-height: var(--control-height); color: #c4c5b2; border-color: #69705b; background: #242e25; }
 .story-primary:hover, .story-secondary:hover { filter: brightness(1.18); }
 .story-primary:disabled { opacity: .55; cursor: default; }
 .story-dialog :focus-visible, .quest-story-actions button:focus-visible { outline: 2px solid #e4b956; outline-offset: 3px; }
