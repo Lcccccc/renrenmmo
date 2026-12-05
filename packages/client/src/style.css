@@ -1026,7 +1026,30 @@ button.bag-cell { cursor: pointer; }
 }
 
 .bag-list { display: grid; gap: 4px; }
+.game-panel.shop {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: min(660px, calc(100dvh - var(--hud-top) - var(--hud-bottom) - var(--panel-top) - var(--panel-bottom) - 8px));
+  max-height: none;
+  overflow: hidden;
+}
+/* 标题留在滚动区外，手机也不会把关闭按钮滑出屏幕。 */
+.shop .panel-header { position: static; flex: none; }
+.shop-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-color: #8d714b #181f1a;
+  scrollbar-width: thin;
+}
+.shop-section { min-width: 0; }
 .shop-section + .shop-section { margin-top: 12px; }
+/* 长物品说明需要撑开所在行，固定高度的滚动列表不能把它压进相邻商品。 */
+.shop-list { align-content: start; grid-auto-rows: max-content; padding: 2px; }
+.hud-panel-layer:has(.shop:not([hidden])):not(:has(.armory:not([hidden]))) { overflow: hidden; }
 
 .shop-bulk {
   padding: 0 var(--control-padding-inline);
@@ -1061,7 +1084,7 @@ button.bag-cell { cursor: pointer; }
 .shop-row:disabled { opacity: 0.82; cursor: default; }
 .shop-row:disabled .item-icon { opacity: 0.6; }
 .shop-row:disabled .bag-action { border-color: #645246; background: #35231f; color: #f5baa5; }
-.shop-hint { display: block; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.shop-hint { display: block; flex: none; margin-top: 8px; color: var(--muted); font-size: 12px; }
 
 #banner {
   position: fixed;
@@ -1753,15 +1776,30 @@ button.bag-cell { cursor: pointer; }
   .armory-detail { flex-shrink: 0; min-height: 46px; margin-top: 4px; padding: 1px 5px; }
 }
 
-/* 交易时宽屏可以对照行囊，窄屏收起装备窗口就回到原来的商人列表。 */
-@media (min-width: 1100px) {
-  .hud-panels:has(.armory:not([hidden])):has(.shop:not([hidden])) {
-    display: grid; width: min(1200px, 100%); grid-template-columns: minmax(270px, 1fr) minmax(0, 2.5fr); align-items: center;
+/* 买卖分别滚动，只有主指针精细且宽度足够时才并排，手机横屏仍用上下列表。 */
+@media (min-width: 800px) and (pointer: fine) {
+  .shop { width: 760px; }
+  .shop-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; overflow: hidden; }
+  .shop-section { display: flex; flex-direction: column; min-height: 0; }
+  .shop-section + .shop-section { margin-top: 0; }
+  .shop-section > .bag-title { flex: none; }
+  .shop-list {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    scrollbar-color: #8d714b #181f1a; scrollbar-width: thin; scrollbar-gutter: stable;
   }
-  .hud-panels:has(.armory:not([hidden])) .shop { width: 100%; max-height: calc(100dvh - 24px); }
 }
-@media (max-width: 1099px) {
-  .hud-panels:has(.armory:not([hidden])) .shop { display: none; }
+
+/* 打开行囊时先留足各窗口宽度，关闭后恢复商店及其滚动位置。 */
+.hud-panels:has(.armory:not([hidden])) .shop { display: none; }
+@media (min-width: 1600px) and (pointer: fine) {
+  .hud-panels:has(.armory:not([hidden])):has(.shop:not([hidden])) {
+    display: grid; width: min(1600px, 100%); gap: 16px;
+    grid-template-columns: minmax(640px, 1fr) minmax(740px, 1.1fr); align-items: center;
+  }
+  .hud-panels:has(.armory:not([hidden])) .shop {
+    display: flex; width: 100%;
+    height: min(660px, calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom))));
+  }
 }
 
 /* 只缩放常驻 HUD，菜单和行囊始终按屏幕可用空间排版。 */

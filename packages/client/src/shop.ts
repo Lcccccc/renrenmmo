@@ -21,7 +21,7 @@ interface Row {
 }
 
 /**
- * 商店面板：上半部分是商人卖的东西，下半部分是背包里能卖给他的东西。
+ * 商店面板：电脑端买卖并排，触摸与窄屏上下排列，标题操作区不随商品滚动。
  * 点一下买卖一个；按住 Shift 点，或者先点亮标题旁边的“一次 5 个”（手机上没有 Shift），是五个。
  * 面板只负责显示和把点击告诉外面；买卖成不成由服务器决定，结果通过下一次 setInventory 反映出来。
  * 按钮能不能点用的是和服务器相同的规则（buyProblem、sellProblem），所以一般不会发出注定失败的请求。
@@ -69,7 +69,7 @@ export class ShopPanel {
     this.setBulk(false);
 
     const buyList = document.createElement('div');
-    buyList.className = 'bag-list';
+    buyList.className = 'bag-list shop-list';
     for (const id of SHOP_GOODS) {
       const row = this.createRow(id, 'buy', ITEMS[id].buyPrice as number, '买');
       row.button.addEventListener('click', (ev) => {
@@ -81,7 +81,7 @@ export class ShopPanel {
     }
 
     const sellList = document.createElement('div');
-    sellList.className = 'bag-list';
+    sellList.className = 'bag-list shop-list';
     for (const id of ITEM_IDS) {
       const price = ITEMS[id].sellPrice;
       if (price === undefined) continue;
@@ -95,10 +95,15 @@ export class ShopPanel {
     }
     sellList.append(this.nothingToSell);
 
-    this.element.append(
-      header,
+    const body = document.createElement('div');
+    body.className = 'shop-body';
+    body.append(
       section('商人出售', buyList),
       section('商人收购', sellList),
+    );
+    this.element.append(
+      header,
+      body,
       uiText('shop-hint', `按住 Shift 点击，最多交易 ${BULK_COUNT} 件`),
     );
     this.setInventory({});
