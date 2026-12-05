@@ -10,7 +10,7 @@ import catalog from '../src/outfitCatalog.json';
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
 
 function glbJson(file: string): {
-  scenes?: Array<{ extras?: { cuttingEdge?: unknown } }>;
+  scenes?: Array<{ extras?: { cuttingEdge?: unknown; shieldGrip?: { position: number[]; rotation: number[] } } }>;
   nodes?: Array<{ name?: string; mesh?: number; skin?: number }>;
   skins?: Array<{ joints: number[] }>;
   animations?: unknown[];
@@ -50,6 +50,25 @@ describe('道具发布素材', () => {
         [expect.any(Number), expect.any(Number), expect.any(Number)],
       ]);
     }
+  });
+
+  it('三种盾牌分别标注背面握把，资源清单与生成脚本保持一致', () => {
+    const positions: number[][] = [];
+    const modelDir = path.join(publicDir, 'models');
+    const manifest = JSON.parse(fs.readFileSync(path.join(modelDir, 'weapons-manifest.json'), 'utf8'));
+    expect(manifest.builderSha256).toBe(createHash('sha256').update(fs.readFileSync(fileURLToPath(new URL('../../../tools/models/build-weapons.mjs', import.meta.url)))).digest('hex'));
+    for (let tier = 1; tier <= 3; tier++) {
+      const file = path.join(modelDir, `item_shield_${tier}.glb`), json = glbJson(file);
+      const grip = json.scenes![0]!.extras!.shieldGrip!;
+      expect(grip.position).toHaveLength(3);
+      expect(grip.position.every(Number.isFinite)).toBe(true);
+      expect(grip.position[0]).toBeGreaterThan(0);
+      expect(grip.position[2]).toBeLessThan(0);
+      expect(grip.rotation).toEqual([0, 0, 0, 1]);
+      expect(manifest.assets.find((asset: { id: string }) => asset.id === `shield_${tier}`).bytes).toBe(fs.statSync(file).size);
+      positions.push(grip.position);
+    }
+    expect(new Set(positions.map(p => JSON.stringify(p))).size).toBe(3);
   });
 
   it('男女角色的每件护甲都有对应的真实蒙皮部件', () => {

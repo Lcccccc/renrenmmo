@@ -23,6 +23,7 @@ import { SpeechBubble } from './speechBubble';
 import { crowdFigure } from './crowd';
 import { updateSkinTint } from './skinTint';
 import { CreatureMaterials } from './creatureMaterials';
+import { createShieldMount, ShieldGripPose } from './shieldGrip';
 import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
@@ -334,6 +335,8 @@ export class EntityView {
   /** 右手上挂武器的节点。没有模型、用胶囊体代替时没有。 */
   private weaponSocket: THREE.Object3D | null = null;
   private pistolSocket: THREE.Object3D | null = null;
+  private shieldSocket: THREE.Object3D | null = null;
+  private shieldPose: ShieldGripPose | null = null;
   private hairAnchor: THREE.Object3D | null = null;
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
@@ -586,6 +589,8 @@ export class EntityView {
       this.model = model;
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
       this.pistolSocket = model.getObjectByName('Pistol_R') ?? null;
+      this.shieldSocket = model.getObjectByName('Shield_L') ?? null;
+      this.shieldPose = ShieldGripPose.fromModel(model);
       this.bindPose = source.scene;
       if (this.player && outfit.base) {
         for (const slot of BASE_OUTFIT_SLOTS) {
@@ -844,10 +849,18 @@ export class EntityView {
       return;
     }
     if (slot === 'mainHand') return;
+    if (slot === 'offHand') {
+      const mount = this.shieldSocket && this.shieldPose && createShieldMount(asset.source, bodyScale);
+      if (!mount) return;
+      mount.name = 'item_' + item;
+      this.reflections?.lightItem(mount);
+      this.shieldSocket!.add(mount);
+      this.worn.set(slot, { parts: [mount], covers: [] });
+      return;
+    }
     const parts: THREE.Object3D[] = [];
     for (const piece of asset.source.children) {
-      const shield = slot === 'offHand';
-      const name = shield ? 'hand_l' : piece.name;
+      const name = piece.name;
       const bone = this.model.getObjectByName(name);
       const rest = this.bindPose.getObjectByName(name);
       if (!bone || !rest) continue;
@@ -859,10 +872,7 @@ export class EntityView {
       this.reflections?.lightItem(mesh);
       mesh.position.set(0, 0, 0);
       mesh.scale.multiplyScalar(bodyScale);
-      if (shield) {
-        mesh.position.set(0.048, 0.046, 0.045);
-        mesh.rotation.set(0.0, -0.35, Math.PI / 2);
-      } else if (this.portrait === 'female' && (slot === 'chest' || slot === 'head')) {
+      if (this.portrait === 'female' && (slot === 'chest' || slot === 'head')) {
         const x = slot === 'head' ? 0.97 : 0.86;
         mesh.scale.multiply(new THREE.Vector3(x, 0.96, 1.01));
       }
@@ -1015,7 +1025,7 @@ export class EntityView {
     // 命中是即时结算；枪口第一帧就对准射击方向，避免刚选中身后目标时弹道横穿身体。
     this.yaw = this.targetYaw;
     this.root.rotation.y = this.yaw;
-    this.mixer?.update(.035);
+    this.updateAnimation(.035);
   }
 
   muzzlePosition(out: THREE.Vector3): boolean {
@@ -1139,7 +1149,7 @@ export class EntityView {
     const steps = this.punching && this.trail?.sampling && edge ? Math.max(1, Math.ceil(dt * 60)) : 1;
     const step = dt / steps;
     for (let i = 0; i < steps; i++) {
-      this.mixer?.update(step);
+      this.updateAnimation(step);
       this.trail?.update(step, this.punching ? this.weaponSocket : null, edge);
     }
   }
@@ -1168,6 +1178,9 @@ export class EntityView {
   }
 
   private clearOutfit(): void {
+    this.shieldPose?.restore();
+    this.shieldPose = null;
+    this.shieldSocket = null;
     this.trail?.dispose();
     this.trail = null;
     this.worn.clear();
@@ -1218,14 +1231,20 @@ export class EntityView {
     } else {
       // 首帧直接采用站姿，慢设备加载完模型时也不会先显示张臂的绑定姿势。
       next?.reset().play();
-      this.mixer?.update(0);
+      this.updateAnimation(0);
     }
     this.current = next;
     if (reloading && next) {
       const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / PISTOL_RELOAD_MS));
       next.time = progress * next.getClip().duration;
-      this.mixer?.update(0);
+      this.updateAnimation(0);
     }
+  }
+
+  private updateAnimation(dt: number): void {
+    this.shieldPose?.restore();
+    this.mixer?.update(dt);
+    this.shieldPose?.apply(dt, this.worn.has('offHand'), FADE_SECONDS);
   }
 
   private playTransient(action: THREE.AnimationAction): void {

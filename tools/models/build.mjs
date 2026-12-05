@@ -15,6 +15,7 @@ import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, resample } from '@gltf-transform/functions';
 import sharp from 'sharp';
+import { addShieldSocket } from './shield-socket.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -562,6 +563,7 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
   addHairSockets(doc, referenceHeads, head);
   addWeaponSocket(doc);
   const largestCorrection = copyAnimations(doc, animationSource);
+  addShieldSocket(doc);
 
   await doc.transform(
     resample(),

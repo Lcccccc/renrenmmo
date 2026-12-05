@@ -443,6 +443,7 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 - 原始人物只穿内衣。脚本先沿用原有皮肤、上衣、裤子、鞋分区完成压缩，再将上衣拆成躯干、上臂衣袖、前臂衣袖，将双手从皮肤分离。分区只改变索引归属，保留原有顶点、法线、UV、蒙皮和动作；这些纯色身体分区供 NPC 和衣物加载失败时使用，玩家正常显示 Source 模块衣物。
 - 身体和发型分开导出。客户端把共用的发型挂到对应头部节点，身体带有换算到自身骨架的动作。
 - 在右手的骨头下面加一个叫 `Weapon_R` 的空节点，位置在握拳的手心，方向顺着手里握的东西。客户端把近战武器挂在此节点；手枪使用独立的 `Pistol_R` 节点，枪管沿 +Z，枪口火光定位于原模型的 `Muzzle` 节点。
+- 左手使用 `Shield_L` 挂点，由 `shield-socket.mjs` 按六种体型的手掌和手指计算。挂点的 `shieldGripPose` 保存从待机动作提取并调整的 15 个左手手指局部旋转；客户端在原动画之后叠加握把手型，卸盾时平滑恢复，保留手腕、手臂和身体动作。
 - 贴图缩小并转成 WebP，去掉用不到的数据。脚本生成共享的造型目录，选角界面和服务端都从中读取实际存在的造型。
 - 从动作库只抽取游戏会用到的 27 段无根位移动作，避免动画自己改变权威位置。
 
@@ -453,6 +454,8 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 狼和蛮牛额外通过 `watlas` 展开 UV，再由 `tools/models/creature-skins/bake.mjs` 把 TextureCan 毛皮图投射到绑定姿态，烘焙为每种动物各三张共享图集：1024 像素颜色、1024 像素法线、512 像素粗糙度。颜色使用 WebP，数据贴图使用无损 PNG；两组纹理连同 mipmap 的 RGBA8 显存预算约 24 MiB，全部八种怪物下载总量仍受 8 MiB 上限约束。源图、许可和重建说明见 [毛皮素材说明](tools/models/creature-skins/README.md)，运行构建不需要联网或调用 AI。
 
 30 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。武器脚本把官方 OBJ/MTL 转成保留原网格和材质分区的 GLB；剑、斧、锤和盾各等级都有 Quaternius 源模型，不再使用程序拼出的替代物。
+
+三种盾牌分别在 `build-weapons.mjs` 中标定原 OBJ 背面握把中段的截面中心，通过场景的 `shieldGrip` 导出位置和旋转。挂载时将该坐标系对准左手握点，盾面朝手背外侧，另一条握带朝向前臂；网格原点、量化缩放、掉落姿态与图标保持兼容。重建盾牌时运行 `node tools/models/build-weapons.mjs /root/workspace/material`，重建人物握点和手型时运行 `node tools/models/build.mjs /root/workspace/material --complete --bodies-only`，两者须配套更新。此调整只改善装备显示，不增加举盾防御动作或格挡规则。
 
 玩家衣物来自 Modular Character Outfits - Fantasy Source 的农夫、法师、游侠和骑士套装，男女各四包输出到 `models/outfits-v2/`。农夫的四个部位作为无属性基础衣物；布甲用法师服和游侠兜帽，皮甲用游侠服（二阶胸甲带肩甲），板甲用骑士甲、Armet 头盔和一阶圆肩甲／二阶尖肩甲。部件与染色配置统一放在 `packages/client/src/outfitCatalog.json`，供构建脚本、穿戴和掉落使用；图标输出到 `ui/quaternius-outfits-v2.webp`。
 

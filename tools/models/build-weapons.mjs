@@ -57,6 +57,13 @@ const specs = [
 
 const TARGET_SIZE = { blade: 1.38, axe: 1.18, hammer: 1.18, shield: 0.78 };
 const GRIP_RATIO = { blade: 0.12, axe: 0.28, hammer: 0.28 };
+// 原 OBJ 正 X 一侧握把中段的截面中心，另一条握带朝向前臂。
+// 盾面朝 +Z、握把沿 +Y。保留网格中心，避免改变掉落和旧客户端的摆放。
+const SHIELD_GRIPS = {
+  Shield_Round: [(.30805 + .482763) / 2, -.08341, (-.37244 - .301311) / 2],
+  Shield_Heater_2: [(.31664 + .491353) / 2, 0, (-.150709 - .079579) / 2],
+  Shield_Celtic_Golden: [(.310689 + .485403) / 2, -.124085, (-.189889 - .11876) / 2],
+};
 
 function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -150,6 +157,14 @@ function convert(spec) {
   const buffer = doc.createBuffer();
   const scene = doc.createScene(spec.id);
   if (cuttingEdge) scene.setExtras({ cuttingEdge });
+  if (spec.kind === 'shield') {
+    const grip = SHIELD_GRIPS[spec.source];
+    if (!grip) throw new Error(`${spec.source} 缺少真实握把标定`);
+    scene.setExtras({ shieldGrip: {
+      position: [(grip[0] - sourceCenter.x) * scale, (grip[1] - sourceCenter.y) * scale, (grip[2] - sourceCenter.z) * scale],
+      rotation: [0, 0, 0, 1],
+    } });
+  }
   doc.getRoot().setDefaultScene(scene);
   const materials = new Map();
   let triangles = 0;
@@ -257,6 +272,7 @@ await sharp({
 
 fs.writeFileSync(path.join(outDir, 'weapons-manifest.json'), JSON.stringify({
   generatedBy: 'tools/models/build-weapons.mjs',
+  builderSha256: sha256(fileURLToPath(import.meta.url)),
   sourcePack: packName,
   sourcePage,
   license: 'CC0-1.0',

@@ -1,5 +1,6 @@
 {
   "generatedBy": "tools/models/build-weapons.mjs",
+  "builderSha256": "5480036a70a23a4d1c66a2399b173e7d03832ab52a659e3b91b4a59506fda393",
   "sourcePack": "Medieval Weapons Pack by Quaternius",
   "sourcePage": "https://quaternius.itch.io/lowpoly-medieval-weapons",
   "license": "CC0-1.0",
@@ -162,7 +163,7 @@
       "mtlSha256": "fb80906ca24e17fca64e2d051839d4216bcb86a843661f04bc229eb91aedbf4e",
       "license": "CC0-1.0",
       "triangles": 1056,
-      "bytes": 60120
+      "bytes": 60224
     },
     {
       "id": "shield_2",
@@ -172,7 +173,7 @@
       "mtlSha256": "251b2125d713bee8576d0a267382282041a5b3c19b4b7bda35c923f3882ef7e2",
       "license": "CC0-1.0",
       "triangles": 1292,
-      "bytes": 72860
+      "bytes": 72984
     },
     {
       "id": "shield_3",
@@ -182,7 +183,7 @@
       "mtlSha256": "6c283188db76c2b4422151e1006b41f94d87a9ab0876b1acead4c73e9d9ec1cb",
       "license": "CC0-1.0",
       "triangles": 832,
-      "bytes": 60492
+      "bytes": 60616
     }
   ]
 }
