@@ -56,17 +56,17 @@ describe('narrowScreenScale', () => {
 describe('CameraRig', () => {
   it('水平可向两侧连续绕圈，跨过 0° 后也能立即反转', () => {
     const rig = new CameraRig(dom, 1);
-    expectAngles(rig, 45, 55);
+    expectAngles(rig, 45, 45);
     rig.rotateBy(314, 0);
-    expectAngles(rig, -1, 55);
+    expectAngles(rig, -1, 45);
     rig.rotateBy(2, 0);
-    expectAngles(rig, 1, 55);
+    expectAngles(rig, 1, 45);
     rig.rotateBy(-2, 0);
-    expectAngles(rig, -1, 55);
+    expectAngles(rig, -1, 45);
     rig.rotateBy(720, 0);
-    expectAngles(rig, -1, 55);
+    expectAngles(rig, -1, 45);
     rig.rotateBy(-1080 - 90, 0);
-    expectAngles(rig, -91, 55);
+    expectAngles(rig, -91, 45);
   });
 
   it('俯角限制在 30° 到 80°，到达边界时仍能水平旋转和立即回转', () => {
@@ -90,18 +90,18 @@ describe('CameraRig', () => {
     const rig = new CameraRig(dom, 1);
     rig.rotateBy(-30, 7);
     for (let i = 0; i < 200; i++) rig.update(9, 18, 0.05);
-    expectAngles(rig, 15, 62, new Vector3(9, 0, 18));
+    expectAngles(rig, 15, 52, new Vector3(9, 0, 18));
     rig.snapTo(24, 16);
     rig.resize(390 / 844);
-    expectAngles(rig, 15, 62, new Vector3(24, 0, 16));
+    expectAngles(rig, 15, 52, new Vector3(24, 0, 16));
   });
 
   it('从各方向俯视时，头顶标签的偏移投影到屏幕上都正好向上', () => {
     const rig = new CameraRig(dom, 390 / 844);
     const head = new Vector3(2, 1.8, -3);
-    for (const pitch of [30, 55, 80]) {
+    for (const pitch of [30, 45, 80]) {
       rig.resetAngles();
-      rig.rotateBy(0, pitch - 55);
+      rig.rotateBy(0, pitch - 45);
       for (let turn = 0; turn < 4; turn++) {
         rig.rotateBy(90, 0);
         rig.camera.updateMatrixWorld();
@@ -121,7 +121,7 @@ describe('CameraRig', () => {
     rig.update(0, 0, 0.02);
     const distance = rig.camera.position.length();
     rig.resetAngles();
-    expectAngles(rig, 45, 55);
+    expectAngles(rig, 45, 45);
     expect(rig.camera.position.length()).toBeCloseTo(distance);
     settle(rig);
     expect(distanceOf(rig)).toBeCloseTo(distanceOf(new CameraRig(dom, 1)) / 2);
@@ -133,15 +133,15 @@ describe('CameraRig', () => {
     settle(rig);
     const distance = distanceOf(rig);
     rig.rotateBy(-55, 20);
-    expectAngles(rig, -10, 75);
+    expectAngles(rig, -10, 65);
     rig.smoothResetAngles();
-    expectAngles(rig, -10, 75);
+    expectAngles(rig, -10, 65);
     rig.update(0, 0, 0.225);
     // -10° 到 45° 跨过 0° 是最近方向，smootherstep 在一半时间也正好走到一半。
-    expectAngles(rig, 17.5, 65);
+    expectAngles(rig, 17.5, 55);
     expect(rig.camera.position.length()).toBeCloseTo(distance);
     rig.update(0, 0, 0.225);
-    expectAngles(rig, 45, 55);
+    expectAngles(rig, 45, 45);
     expect(rig.camera.position.length()).toBeCloseTo(distance);
   });
 
@@ -202,7 +202,6 @@ describe('CameraRig', () => {
     const rig = new CameraRig(dom, aspect);
     rig.zoomBy(1000);
     settle(rig);
-    rig.rotateBy(0, -10);
     const far = farGround(rig);
     const distance = distanceOf(rig);
     for (let n = 0; n < 3; n++) {
@@ -217,7 +216,7 @@ describe('CameraRig', () => {
     const rig = new CameraRig(dom, 16 / 9);
     rig.zoomBy(1000);
     settle(rig);
-    rig.rotateBy(0, -25);
+    rig.rotateBy(0, -15);
     const limit = distanceOf(rig);
     rig.zoomBy(0.9);
     rig.update(0, 0, 0.02);

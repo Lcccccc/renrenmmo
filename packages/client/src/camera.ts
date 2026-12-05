@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const FOV = 35;
 const DEFAULT_YAW = 45;
-const DEFAULT_PITCH = 55;
+const DEFAULT_PITCH = 45;
 /** 最低俯角大于一半的垂直视场角，让画面上沿仍朝向地面。 */
 const MIN_PITCH = 30;
 const MAX_PITCH = 80;
