@@ -1,18 +1,19 @@
 import { CHAT_NEARBY_RADIUS, CHAT_TEXT_LIMIT, FACTION_NAMES, isValidUsername } from '@mmo/shared';
-import type { ChatChannel, ChatError, ChatMessage, ChatSend, Faction } from '@mmo/shared';
+import type { ChatChannel, ChatError, ChatMessage, ChatSend } from '@mmo/shared';
 import { ChatLog } from './chatLog';
 import { ChatSession } from './chatSession';
 import { uiIcon } from './ui';
 
 const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊' };
 const scopes: Record<ChatChannel, string> = {
-  nearby: `附近 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家`, world: '两个阵营的在线玩家', whisper: '指定的同阵营玩家',
+  nearby: `附近 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家`, world: '两个阵营的在线玩家', whisper: '指定的在线玩家，可跨阵营',
 };
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
+export type ChatInputMode = 'mouse' | 'touch' | 'keyboard';
+
 export class ChatPanel {
   readonly element = document.querySelector<HTMLElement>('#chat-panel')!;
-  faction?: Faction;
   private readonly log = this.element.querySelector<HTMLOListElement>('.chat-log')!;
   private readonly launcher = this.element.querySelector<HTMLButtonElement>('.chat-open')!;
   private readonly failureCount = this.launcher.querySelector<HTMLElement>('.chat-failure-count')!;
@@ -101,7 +102,7 @@ export class ChatPanel {
     };
     this.log.onclick = ev => {
       const name = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-reply]')?.dataset.reply : undefined;
-      if (name) this.select('whisper', name);
+      if (name) this.openWhisper(name, ev.detail === 0 ? 'keyboard' : this.touchInput ? 'touch' : 'mouse');
     };
     this.log.onscroll = () => {
       if (this.element.hidden) return;
@@ -132,7 +133,6 @@ export class ChatPanel {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.session = null;
-    this.faction = undefined;
     this.element.hidden = true;
     this.touchInput = false;
     this.history.reset();
@@ -161,6 +161,18 @@ export class ChatPanel {
     if (this.element.hidden) return false;
     this.touchInput = false;
     this.openEditor();
+    return true;
+  }
+
+  canWhisper(name: string): boolean {
+    return !!this.session && !this.element.hidden && isValidUsername(name) && !this.session.isSelf(name);
+  }
+
+  openWhisper(name: string, inputMode: ChatInputMode): boolean {
+    if (!this.canWhisper(name)) return false;
+    // 头像入口在聊天面板之外，也要携带触摸来源，才能沿用软键盘避让。
+    this.touchInput = inputMode === 'touch';
+    this.select('whisper', name);
     return true;
   }
 
@@ -318,7 +330,7 @@ export class ChatPanel {
     }
     const outgoing = s.isSelf(m.from);
     const name = m.channel === 'whisper' && outgoing ? m.to : m.from;
-    const reply = !s.isSelf(name) && this.faction === m.faction;
+    const reply = !s.isSelf(name);
     const who = document.createElement(reply ? 'button' : 'strong');
     who.className = 'chat-name';
     who.textContent = s.isSelf(name) ? '我' : name;

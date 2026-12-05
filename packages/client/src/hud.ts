@@ -9,6 +9,7 @@ import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
 import { ChatPanel } from './chatPanel';
+import { TargetMenu } from './targetMenu';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
 import { setPortraitImage } from './portraits';
@@ -100,6 +101,8 @@ export class Hud {
   onBeforePanelOpen: (() => void) | null = null;
   private readonly player = new UnitFrame('player', '角色状态');
   private readonly target = new UnitFrame('target', '当前目标');
+  private readonly targetMenu: TargetMenu;
+  private selfName = '';
   private readonly targetFaction = uiText('target-faction', '');
   private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 点地面取消');
   private readonly minimap = new Minimap();
@@ -158,6 +161,9 @@ export class Hud {
     private readonly banner: HTMLElement,
     private readonly menu: GameMenu,
   ) {
+    this.targetMenu = new TargetMenu(this.target.portrait,
+      name => !this.el.hidden && !this.panelOpen && this.chat.canWhisper(name),
+      (name, mode) => { this.chat.openWhisper(name, mode); });
     const gold = document.createElement('div');
     gold.className = 'hud-gold';
     gold.setAttribute('aria-label', ITEMS.gold.name);
@@ -323,6 +329,7 @@ export class Hud {
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
   private syncPanels(): void {
     const open = this.panelOpen;
+    if (open) this.targetMenu.close();
     this.bag.setTrading(this.shop.open);
     this.chat.setHudVisible(!open && !this.el.hidden);
     this.el.classList.toggle('panel-open', open);
@@ -355,6 +362,7 @@ export class Hud {
   }
 
   hide(): void {
+    this.targetMenu.close();
     this.itemTooltip.hide();
     this.el.hidden = true;
     this.chat.setHudVisible(false);
@@ -369,6 +377,7 @@ export class Hud {
   }
 
   setPlayer(name: string, portrait: AvatarModel): void {
+    this.selfName = name;
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
   }
@@ -407,6 +416,7 @@ export class Hud {
 
   showTarget(name: string, hp: number, maxHp: number, identity: TargetIdentity, automatic = false): void {
     const player = identity.kind === 'player' ? identity : undefined;
+    this.targetMenu.setTarget(player && name !== this.selfName ? name : null);
     this.target.name.textContent = name;
     this.target.portrait.dataset.portrait = player?.portrait ?? 'monster';
     if (identity.kind === 'monster' && identity.monsterKind) this.target.portrait.dataset.monsterKind = identity.monsterKind;
@@ -426,6 +436,7 @@ export class Hud {
   }
 
   hideTarget(): void {
+    this.targetMenu.setTarget(null);
     this.target.element.hidden = true;
     this.targetAutoAttack.hidden = true;
     this.setTargetPortrait(null);
@@ -433,7 +444,6 @@ export class Hud {
   }
 
   setCharacter(name: string, profile: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
-    this.chat.faction = profile.faction;
     this.bag.setCharacter(name, profile, assets, items);
     this.menu.setCharacter(name, profile);
   }

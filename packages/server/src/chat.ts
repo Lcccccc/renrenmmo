@@ -62,7 +62,7 @@ export class WorldChat {
       // 查名期间可能离场或被顶号。旧请求只属于发起它的连接。
       if (this.players.get(id) !== sender || sender.conn !== connection || !reachable(sender)) return;
       if (characterId !== undefined) target = this.characters.get(characterId);
-      if (!reachable(target) || target.faction !== sender.faction) {
+      if (!reachable(target)) {
         this.stats.unavailable++;
         sender.conn.send({ t: 'chatError', reason: 'unavailable', requestId });
         return;

@@ -1,14 +1,27 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatPanel } from '../src/chatPanel';
+import type { ChatMessage, ChatSend } from '@mmo/shared';
 
 vi.mock('../src/ui', () => ({ uiIcon: () => null }));
+vi.mock('../src/chatLog', () => ({ ChatLog: class {
+  following = true;
+  constructor(private readonly root: HTMLElement) {}
+  reset(): void { this.root.replaceChildren(); }
+  render(messages: readonly ChatMessage[], row: (m: ChatMessage) => HTMLElement): void {
+    this.root.replaceChildren(...messages.map(row));
+  }
+  isVisible(): boolean { return false; }
+} }));
 afterEach(() => vi.unstubAllGlobals());
 
 function setup() {
   const controls = new Map<string, Control>();
   let focused: Control | null = null;
+  let frame: FrameRequestCallback | undefined;
   class Control extends EventTarget {
     value = '';
+    hidden = false;
+    children: (Control | string)[] = [];
     readonly dataset: Record<string, string> = {};
     oninput?: () => void;
     onclick?: (ev: MouseEvent) => void;
@@ -32,25 +45,32 @@ function setup() {
     }
     blur(): void { if (focused === this) { focused = null; this.onblur?.(); } }
     prepend(): void {}
-    replaceChildren(): void {}
+    append(...children: (Control | string)[]): void { this.children.push(...children); }
+    replaceChildren(...children: (Control | string)[]): void { this.children = children; }
     setAttribute(): void {}
   }
+  class Button extends Control {}
   const root = new Control();
-  const doc = Object.assign(new EventTarget(), { querySelector: () => root });
+  const doc = Object.assign(new EventTarget(), {
+    querySelector: () => root,
+    createElement: (tag: string) => tag === 'button' ? new Button(tag) : new Control(tag),
+  });
   Object.defineProperty(doc, 'activeElement', { get: () => focused });
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('Element', Control);
   vi.stubGlobal('HTMLElement', Control);
+  vi.stubGlobal('HTMLButtonElement', Button);
   vi.stubGlobal('Option', class {});
   vi.stubGlobal('ResizeObserver', class { observe(): void {} });
-  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
   vi.stubGlobal('cancelAnimationFrame', () => {});
   for (const button of ['.chat-close', '.chat-retry', '.chat-dismiss', '.chat-send']) {
     controls.set(button, new Control('button', root));
   }
   const chat = new ChatPanel();
-  chat.start('松风', () => true);
+  const sent: ChatSend[] = [];
+  chat.start('松风', message => { sent.push(message); return true; });
   chat.setHudVisible(true);
   chat.focusFromGame();
   const body = controls.get('#chat-text')!;
@@ -70,7 +90,8 @@ function setup() {
     Object.defineProperty(click, 'target', { value: button });
     log.onclick!(click as MouseEvent);
   };
-  return { Control, controls, root, body, channel, press, edit, replyTo };
+  const render = () => { const pending = frame; frame = undefined; pending?.(0); };
+  return { Control, controls, root, body, channel, press, edit, replyTo, chat, sent, render };
 }
 
 it('打字时触摸收起或队友名字会保留焦点到点击，仍可切换输入框和使用原生选择框', () => {
@@ -108,4 +129,60 @@ it('选词期间点另一位队友，确认的正文留在原私聊，输入框�
   expect(body.value).toBe('集市见');
   replyTo('青竹');
   expect(body.value).toBe('东门集合');
+});
+
+it('头像私聊只填写收件人并聚焦，按收件人保留草稿，不自动发送', () => {
+  const { chat, body, controls, channel, edit, sent } = setup();
+  edit('附近的便条');
+  expect(chat.openWhisper('晨潮信使', 'mouse')).toBe(true);
+  expect(channel.value).toBe('whisper');
+  expect(controls.get('#chat-recipient')!.value).toBe('晨潮信使');
+  expect(document.activeElement).toBe(body);
+  expect(body.value).toBe('');
+  edit('桥边见');
+  chat.openWhisper('石溪队友', 'touch');
+  expect(body.value).toBe('');
+  chat.openWhisper('晨潮信使', 'keyboard');
+  expect(body.value).toBe('桥边见');
+  channel.value = 'nearby';
+  (channel as unknown as HTMLSelectElement).onchange!(new Event('change'));
+  expect(body.value).toBe('附近的便条');
+  expect(sent).toEqual([]);
+});
+
+it('头像入口切换时先提交输入法到原草稿，隐藏或结束聊天后不能再次打开', () => {
+  const { chat, root, body, edit } = setup();
+  chat.openWhisper('晨潮信使', 'touch');
+  root.dispatchEvent(new Event('compositionstart'));
+  edit('qiao');
+  body.onblur = () => {
+    edit('桥上等');
+    root.dispatchEvent(new Event('compositionend'));
+  };
+  expect(chat.openWhisper('石溪队友', 'mouse')).toBe(true);
+  body.onblur = undefined;
+  chat.openWhisper('晨潮信使', 'mouse');
+  expect(body.value).toBe('桥上等');
+  expect(chat.openWhisper('松风', 'mouse')).toBe(false);
+  expect(chat.openWhisper('非法 名字', 'mouse')).toBe(false);
+  chat.setHudVisible(false);
+  expect(chat.openWhisper('晨潮信使', 'mouse')).toBe(false);
+  chat.reset();
+  chat.setHudVisible(true);
+  expect(chat.openWhisper('晨潮信使', 'mouse')).toBe(false);
+});
+
+it('敌方世界发言、收到的跨阵营私聊与发出的私聊都提供对方名字入口', () => {
+  const { chat, controls, render, Control } = setup();
+  const common = { t: 'chatMessage' as const, time: 1, text: '集合' };
+  chat.receive({ ...common, id: 1, channel: 'world', from: '晨潮信使', faction: 'tidebound' });
+  chat.receive({ ...common, id: 2, channel: 'whisper', from: '晨潮信使', to: '松风', faction: 'tidebound' });
+  chat.receive({ ...common, id: 3, channel: 'whisper', from: '松风', to: '晨潮信使', faction: 'stonewatch' });
+  chat.receive({ ...common, id: 4, channel: 'world', from: '松风', faction: 'stonewatch' });
+  render();
+  const rows = controls.get('.chat-log')!.children as InstanceType<typeof Control>[];
+  expect(rows).toHaveLength(4);
+  const reply = (row: InstanceType<typeof Control>) => row.children.find(child => child instanceof Control && child.dataset.reply);
+  for (const row of rows.slice(0, 3)) expect(reply(row)).toMatchObject({ dataset: { reply: '晨潮信使' } });
+  expect(reply(rows[3])).toBeUndefined();
 });

@@ -1,0 +1,151 @@
+import type { ChatInputMode } from './chatPanel';
+
+/** 目标头像只提供聊天入口；菜单不接管地图输入或改变战斗目标。 */
+export class TargetMenu {
+  readonly button = document.createElement('button');
+  private name: string | null = null;
+  private menu: HTMLElement | null = null;
+  private inputMode: ChatInputMode = 'mouse';
+
+  constructor(
+    private readonly portrait: HTMLElement,
+    private readonly canWhisper: (name: string) => boolean,
+    private readonly whisper: (name: string, mode: ChatInputMode) => void,
+  ) {
+    const button = this.button;
+    button.type = 'button';
+    button.className = 'target-avatar-action';
+    button.hidden = true;
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', 'target-player-menu');
+    portrait.append(button);
+    button.onpointerdown = ev => {
+      ev.stopPropagation();
+      this.inputMode = ev.pointerType === 'mouse' ? 'mouse' : 'touch';
+    };
+    button.onclick = ev => {
+      ev.stopPropagation();
+      if (ev.detail === 0) this.inputMode = 'keyboard';
+      this.open();
+    };
+    button.oncontextmenu = ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.open();
+    };
+    button.onkeydown = ev => {
+      if (!['Enter', ' ', 'ContextMenu', 'ArrowDown'].includes(ev.key) && !(ev.shiftKey && ev.key === 'F10')) return;
+      ev.stopPropagation();
+      if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10') || ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        this.inputMode = 'keyboard';
+        this.open();
+      }
+    };
+  }
+
+  setTarget(name: string | null): void {
+    if (name !== this.name) this.close();
+    this.name = name;
+    this.button.hidden = name === null;
+    // 只有可操作头像才暴露按钮，怪物图片仍是装饰，避免读出备用图案。
+    if (name === null) this.portrait.setAttribute('aria-hidden', 'true');
+    else this.portrait.removeAttribute('aria-hidden');
+    this.button.title = name ? `右键或点击头像：私聊 ${name}` : '';
+    this.button.setAttribute('aria-label', name ? `${name} 的玩家操作` : '玩家操作');
+  }
+
+  close(refocus = false): void {
+    if (!this.menu) return;
+    this.menu.remove();
+    this.menu = null;
+    this.button.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', this.dismissPointer, true);
+    document.removeEventListener('keydown', this.dismissKey, true);
+    document.removeEventListener('focusin', this.dismissFocus);
+    window.removeEventListener('resize', this.place);
+    window.removeEventListener('scroll', this.dismissScroll, true);
+    window.visualViewport?.removeEventListener('resize', this.place);
+    window.visualViewport?.removeEventListener('scroll', this.place);
+    if (refocus && this.button.isConnected && !this.button.hidden) this.button.focus({ preventScroll: true });
+  }
+
+  private open(): void {
+    const name = this.name;
+    if (name === null || !this.canWhisper(name) || this.menu) return;
+    const menu = document.createElement('div');
+    menu.id = 'target-player-menu';
+    menu.className = 'target-context-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', `${name} 的玩家操作`);
+    const title = document.createElement('div');
+    title.className = 'target-context-name';
+    title.textContent = name;
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'target-context-action';
+    action.setAttribute('role', 'menuitem');
+    action.textContent = '私聊';
+    action.onpointerdown = ev => {
+      ev.stopPropagation();
+      this.inputMode = ev.pointerType === 'mouse' ? 'mouse' : 'touch';
+    };
+    action.onclick = ev => {
+      ev.stopPropagation();
+      // 点击抬起前可能已经换目标或隐藏 HUD，旧按钮不能打开上一位玩家的对话。
+      if (this.menu !== menu) return;
+      if (this.name !== name || !this.canWhisper(name)) { this.close(); return; }
+      const mode = ev.detail === 0 ? 'keyboard' : this.inputMode;
+      this.close();
+      this.whisper(name, mode);
+    };
+    menu.oncontextmenu = ev => { ev.preventDefault(); ev.stopPropagation(); };
+    menu.onkeydown = ev => {
+      ev.stopPropagation();
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
+        ev.preventDefault();
+        action.focus({ preventScroll: true });
+      } else if (ev.key === 'Tab') this.close(true);
+    };
+    menu.append(title, action);
+    this.menu = menu;
+    document.body.append(menu);
+    this.button.setAttribute('aria-expanded', 'true');
+    this.place();
+    document.addEventListener('pointerdown', this.dismissPointer, true);
+    document.addEventListener('keydown', this.dismissKey, true);
+    document.addEventListener('focusin', this.dismissFocus);
+    window.addEventListener('resize', this.place);
+    window.addEventListener('scroll', this.dismissScroll, true);
+    window.visualViewport?.addEventListener('resize', this.place);
+    window.visualViewport?.addEventListener('scroll', this.place);
+    action.focus({ preventScroll: true });
+  }
+
+  private readonly place = (): void => {
+    if (!this.menu) return;
+    const anchor = this.button.getBoundingClientRect(), bounds = this.menu.getBoundingClientRect();
+    const vp = window.visualViewport;
+    const left = (vp?.offsetLeft ?? 0) + 8, top = (vp?.offsetTop ?? 0) + 8;
+    const right = left + (vp?.width ?? window.innerWidth) - 16;
+    const bottom = top + (vp?.height ?? window.innerHeight) - 16;
+    const y = anchor.bottom + 6 + bounds.height <= bottom ? anchor.bottom + 6 : anchor.top - bounds.height - 6;
+    this.menu.style.left = `${Math.max(left, Math.min(anchor.left, right - bounds.width))}px`;
+    this.menu.style.top = `${Math.max(top, Math.min(y, bottom - bounds.height))}px`;
+  };
+
+  private readonly dismissPointer = (ev: PointerEvent): void => {
+    if (!this.menu?.contains(ev.target as Node)) this.close();
+  };
+  private readonly dismissFocus = (ev: FocusEvent): void => {
+    if (!this.menu?.contains(ev.target as Node) && ev.target !== this.button) this.close();
+  };
+  private readonly dismissKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape' || !this.menu) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    this.close(true);
+  };
+  private readonly dismissScroll = (): void => this.close();
+}

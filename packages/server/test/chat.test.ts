@@ -6,7 +6,7 @@ import type { ChatDestination, Faction, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 
 function room() {
-  const world = new World(emptyMap(256));
+  const world = new World(emptyMap(256), () => 0.5);
   const registered = new Map<string, number>();
   const findCharacter = async (name: string) => registered.get(name);
   let account = 0, seq = 0;
@@ -47,7 +47,7 @@ describe('聊天投递', () => {
     for (const p of [a, b, c, d]) expect(p.chats()).toHaveLength(1);
   });
 
-  it('跨距离私聊，回显一次，统一拒绝离线、旧版与敌方', async () => {
+  it('跨距离私聊，回显一次，统一拒绝离线、不存在与旧版', async () => {
     const { world, join } = room();
     const a = join('勇士', 32), b = join('Friend远', 201), enemy = join('敌方', 32, 'tidebound');
     const old = join('旧客户端', 32, 'stonewatch', false);
@@ -58,7 +58,7 @@ describe('聊天投递', () => {
     expect(b.chats()[0]).toMatchObject({ to: 'Friend远', from: '勇士' });
     expect(enemy.chats()).toEqual([]); expect(old.chats()).toEqual([]);
     world.disconnect(b.id);
-    for (const name of ['Friend远', '敌方', '不存在', '旧客户端']) {
+    for (const name of ['Friend远', '不存在', '旧客户端']) {
       await a.say({ channel: 'whisper', to: name });
       expect(a.chats()).toEqual([{ t: 'chatError', reason: 'unavailable', requestId: expect.any(Number) }]);
     }
@@ -68,6 +68,26 @@ describe('聊天投递', () => {
     world.reconnect(b.id, b.conn, CHAT_WINDOW_MS);
     await b.say({ channel: 'whisper', to: 'Friend远' }, CHAT_WINDOW_MS);
     expect(b.chats()).toHaveLength(1);
+  });
+
+  it('两个阵营可以跨距离双向私聊，只有双方收到，附近频道仍不跨阵营', async () => {
+    const { join } = room();
+    const a = join('石溪信使', 32), b = join('晨潮信使', 220, 'tidebound');
+    const ally = join('石溪旁观', 33), enemy = join('晨潮旁观', 34, 'tidebound');
+    for (const [sender, target, to, faction] of [
+      [a, b, '晨潮信使', 'stonewatch'], [b, a, '石溪信使', 'tidebound'],
+    ] as const) {
+      await sender.say({ channel: 'whisper', to });
+      const own = sender.chats(), received = target.chats();
+      expect(own).toHaveLength(1); expect(received).toHaveLength(1);
+      expect(own[0]).toMatchObject({ t: 'chatMessage', channel: 'whisper', to, faction, requestId: expect.any(Number) });
+      expect(received[0]).toMatchObject({ t: 'chatMessage', channel: 'whisper', to, faction });
+      expect(received[0]).not.toHaveProperty('requestId');
+      expect(ally.chats()).toEqual([]); expect(enemy.chats()).toEqual([]);
+    }
+    await a.say({ channel: 'nearby' });
+    expect(ally.chats()).toHaveLength(1);
+    expect(enemy.chats()).toEqual([]); expect(b.chats()).toEqual([]);
   });
 
   it('倒地时仍能与队友交流，断线留场后立即停止投递', async () => {
@@ -81,10 +101,15 @@ describe('聊天投递', () => {
     expect(ally.chats()[0]).toMatchObject({ from: '斥候' });
     await ally.say({ channel: 'whisper', to: '斥候' }, 200);
     expect(fallen.chats().at(-1)).toMatchObject({ from: '同伴' });
+    await enemy.say({ channel: 'whisper', to: '斥候' }, 250);
+    expect(fallen.chats()).toEqual([expect.objectContaining({ t: 'chatMessage', channel: 'whisper', from: '对手' })]);
     world.disconnect(fallen.id);
     expect(world.canLeave(fallen.id, 300)).toBe(false);
     await ally.say({ channel: 'whisper', to: '斥候' }, 300);
     expect(ally.chats().at(-1)).toMatchObject({ reason: 'unavailable' });
+    expect(fallen.chats()).toEqual([]);
+    await enemy.say({ channel: 'whisper', to: '斥候' }, 350);
+    expect(enemy.chats().at(-1)).toMatchObject({ reason: 'unavailable' });
     expect(fallen.chats()).toEqual([]);
   });
 
