@@ -2,6 +2,7 @@ import { ANCIENT_DRAGON, FACTION_NAMES, MONSTERS, STORY_CHAPTERS, STORY_CONTENT,
 import type { Faction, QuestSnapshot, StoryErrorReason, StoryRequest, StorySite } from '@mmo/shared';
 import type { Hud } from './hud';
 import { factionCrest, uiIcon } from './ui';
+import { GameSelect } from './gameSelect';
 
 export type StoryDialogMode = 'mentor' | 'clue' | 'review' | 'debrief';
 
@@ -29,7 +30,7 @@ export class StoryDialog {
   private readonly status = node('p', 'story-dialog-status');
   private readonly action = node('button', 'story-primary');
   private readonly closeButton = node('button', 'panel-close');
-  private readonly selector = node('select', 'story-review-select');
+  private readonly selector = new GameSelect('选择回顾章节', 'story-review-select');
   private readonly back = node('button', 'story-secondary');
   private state: QuestSnapshot | null = null;
   private mode: StoryDialogMode | null = null;
@@ -48,9 +49,8 @@ export class StoryDialog {
     identity.append(this.eyebrow, this.title); header.append(crest, identity, this.closeButton);
     this.closeButton.type = 'button'; this.closeButton.setAttribute('aria-label', '关闭剧情');
     this.closeButton.append(uiIcon('close')); this.closeButton.onclick = () => this.close();
-    this.selector.setAttribute('aria-label', '选择回顾章节');
-    this.selector.onchange = () => { this.chapter = Number(this.selector.value); this.render(); this.content.scrollTop = 0; };
-    this.content.append(this.selector, this.paragraphs, this.objectives);
+    this.selector.onChange = value => { this.chapter = Number(value); this.render(); this.content.scrollTop = 0; };
+    this.content.append(this.selector.element, this.paragraphs, this.objectives);
     this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite');
     const footer = node('footer', 'story-dialog-footer');
     this.back.type = this.action.type = 'button'; this.back.textContent = '关闭'; this.back.onclick = () => this.close();
@@ -114,6 +114,7 @@ export class StoryDialog {
   }
 
   close(): void {
+    this.selector.close();
     if (!this.open) return;
     this.mode = null; this.pending = null;
     this.element.close(); this.hud.setExternalPanel(false);
@@ -133,8 +134,8 @@ export class StoryDialog {
     this.eyebrow.textContent = `${STORY_TITLE} · ${FACTION_NAMES[this.faction]} · ${this.mode === 'review' ? '剧情回顾' : this.mode === 'clue' ? '现场调查' : '战团导师'}`;
     this.selector.hidden = this.mode !== 'review';
     if (this.mode === 'review') {
-      this.selector.replaceChildren(...STORY_CONTENT.slice(0, Math.min(state.storyChapter + 1, STORY_CONTENT.length)).map((entry, index) =>
-        new Option(`第 ${index + 1} 章 · ${entry.title}${index === state.storyChapter ? '（进行中）' : ''}`, String(index))));
+      this.selector.setOptions(STORY_CONTENT.slice(0, Math.min(state.storyChapter + 1, STORY_CONTENT.length)).map((entry, index) =>
+        ({ value: String(index), label: `第 ${index + 1} 章 · ${entry.title}${index === state.storyChapter ? '（进行中）' : ''}` })));
       this.selector.value = String(this.chapter);
     }
     const clue = content.clue;
@@ -179,5 +180,5 @@ export class StoryDialog {
       (this.mode === 'review' ? '已完成的旅程与发现，都记录在这里。' : '阅读可随时关闭，留意周围的动静。');
   }
 
-  dispose(): void { this.close(); this.element.remove(); }
+  dispose(): void { this.close(); this.selector.dispose(); this.element.remove(); }
 }

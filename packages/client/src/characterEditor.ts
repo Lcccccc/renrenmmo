@@ -8,6 +8,7 @@ import type { AvatarModel, CharacterProfile, Faction } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import { factionCrest, uiText } from './ui';
 import { SkinPicker } from './skinPicker';
+import { GameSelect } from './gameSelect';
 
 const OATHS: Record<Faction, string> = {
   stonewatch: '我们守着山口，也守着身后的家园。',
@@ -20,21 +21,21 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
   return node;
 }
 
-function labeled(text: string, select: HTMLSelectElement): HTMLElement {
+function labeled(text: string, select: GameSelect): HTMLElement {
   const label = element('label', 'auth-field');
   const caption = element('span');
   caption.textContent = text;
-  select.setAttribute('aria-label', text);
-  label.append(caption, select);
+  label.htmlFor = select.element.id;
+  label.append(caption, select.element);
   return label;
 }
 
 /** 选角和游戏共用同一个模型缓存，预览只绘制当前选择。 */
 export class CharacterEditor {
   private readonly factionButtons = new Map<Faction, HTMLButtonElement>();
-  private readonly model = element('select');
-  private readonly body = element('select');
-  private readonly hair = element('select');
+  private readonly model = new GameSelect('人物模型');
+  private readonly body = new GameSelect('体型');
+  private readonly hair = new GameSelect('发型');
   private readonly skin = new SkinPicker();
   private readonly preview = new CharacterPreview();
   private faction: Faction = 'stonewatch';
@@ -60,14 +61,13 @@ export class CharacterEditor {
       this.factionButtons.set(faction, button);
       factions.append(button);
     }
-    for (const model of AVATAR_MODELS) {
-      if (BODY_TYPES.some((body) => bodyAvailable(model, body))) this.model.add(new Option(MODEL_NAMES[model], model));
-    }
-    this.model.addEventListener('change', () => {
+    this.model.setOptions(AVATAR_MODELS.filter(model => BODY_TYPES.some(body => bodyAvailable(model, body)))
+      .map(value => ({ value, label: MODEL_NAMES[value] })));
+    this.model.onChange = () => {
       const model = AVATAR_MODELS.find((id) => id === this.model.value);
       if (model) this.selectModel(model);
-    });
-    this.body.addEventListener('change', () => {
+    };
+    this.body.onChange = () => {
       const body = BODY_TYPES.find((type) => type === this.body.value);
       if (body) {
         this.appearance.body = body;
@@ -75,11 +75,11 @@ export class CharacterEditor {
         this.updateHairChoices();
       }
       this.updatePreview();
-    });
-    this.hair.addEventListener('change', () => {
+    };
+    this.hair.onChange = () => {
       this.appearance.hair = this.hair.value;
       this.updatePreview();
-    });
+    };
     this.skin.onChange = skinTone => {
       this.appearance.skinTone = skinTone;
       this.updatePreview();
@@ -108,6 +108,7 @@ export class CharacterEditor {
   }
 
   close(): void {
+    for (const control of [this.model, this.body, this.hair]) control.close();
     this.root.hidden = true;
     this.preview.hide();
   }
@@ -129,7 +130,7 @@ export class CharacterEditor {
     this.appearance = { ...this.appearance, model, body };
     this.appearance.hair = matchingHairstyle(model, body, this.appearance.hair);
     this.model.value = model;
-    this.body.replaceChildren(...choices.map((id) => new Option(BODY_TYPE_NAMES[id], id)));
+    this.body.setOptions(choices.map(value => ({ value, label: BODY_TYPE_NAMES[value] })));
     this.body.value = body;
     this.updateHairChoices();
     this.updatePreview();
@@ -138,7 +139,7 @@ export class CharacterEditor {
   private updateHairChoices(): void {
     const names: Readonly<Record<string, string>> = AVATAR_HAIRSTYLES;
     const choices = availableHairstyles(this.appearance.model, this.appearance.body);
-    this.hair.replaceChildren(...choices.map((id) => new Option(names[id] ?? id, id)));
+    this.hair.setOptions(choices.map(value => ({ value, label: names[value] ?? value })));
     this.hair.value = this.appearance.hair;
   }
 

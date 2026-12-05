@@ -3,6 +3,7 @@ import type { ChatChannel, ChatError, ChatMessage, ChatSend } from '@mmo/shared'
 import { ChatLog } from './chatLog';
 import { ChatSession } from './chatSession';
 import { uiIcon } from './ui';
+import { GameSelect } from './gameSelect';
 
 const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊' };
 const scopes: Record<ChatChannel, string> = {
@@ -18,10 +19,10 @@ export class ChatPanel {
   private readonly launcher = this.element.querySelector<HTMLButtonElement>('.chat-open')!;
   private readonly failureCount = this.launcher.querySelector<HTMLElement>('.chat-failure-count')!;
   private readonly editor = this.element.querySelector<HTMLElement>('.chat-editor')!;
-  private readonly channel = this.element.querySelector<HTMLSelectElement>('.chat-channel')!;
+  private readonly channel = new GameSelect('发送频道', 'chat-channel');
   private readonly address = this.element.querySelector<HTMLElement>('.chat-address')!;
   private readonly recipient = this.element.querySelector<HTMLInputElement>('#chat-recipient')!;
-  private readonly contacts = this.element.querySelector<HTMLSelectElement>('.chat-contacts')!;
+  private readonly contacts = new GameSelect('最近私聊', 'chat-contacts');
   private readonly input = this.element.querySelector<HTMLInputElement>('#chat-text')!;
   private readonly button = this.element.querySelector<HTMLButtonElement>('.chat-send')!;
   private readonly feedback = this.element.querySelector<HTMLElement>('.chat-feedback')!;
@@ -42,13 +43,21 @@ export class ChatPanel {
   private focusViewport: { width: number; height: number } | null = null;
 
   constructor() {
+    this.element.querySelector('.chat-channel-slot')!.replaceWith(this.channel.element);
+    this.element.querySelector('.chat-contacts-slot')!.replaceWith(this.contacts.element);
+    this.channel.setOptions((Object.keys(labels) as ChatChannel[]).map(value => ({ value, label: labels[value] })));
+    this.contacts.hidden = true;
     this.launcher.prepend(uiIcon('chat'));
     this.launcher.onclick = () => this.openEditor();
     this.editor.querySelector<HTMLButtonElement>('.chat-close')!.onclick = () => this.collapse();
     this.input.maxLength = CHAT_TEXT_LIMIT * 2;
-    this.channel.onchange = () => this.select(this.channel.value as ChatChannel);
-    this.contacts.onchange = () => {
-      if (this.contacts.value) this.select('whisper', this.contacts.value);
+    this.channel.onChange = (value, mode) => {
+      this.touchInput = mode === 'touch';
+      this.select(value as ChatChannel);
+    };
+    this.contacts.onChange = (value, mode) => {
+      this.touchInput = mode === 'touch';
+      if (value) this.select('whisper', value);
       this.contacts.value = '';
     };
     this.recipient.oninput = () => { this.session?.editRecipient(this.recipient.value); this.updateComposer(); };
@@ -136,7 +145,7 @@ export class ChatPanel {
     this.element.hidden = true;
     this.touchInput = false;
     this.history.reset();
-    this.contacts.replaceChildren();
+    this.contacts.setOptions([]);
     this.contactOptions = this.recipient.value = this.input.value = this.feedback.textContent = '';
     this.updateFailure();
     this.unread.hidden = this.latest.hidden = true;
@@ -177,6 +186,8 @@ export class ChatPanel {
   }
 
   collapse(): void {
+    this.channel.close();
+    this.contacts.close();
     this.blurControl();
     this.editor.hidden = true;
     this.launcher.hidden = false;
@@ -187,7 +198,9 @@ export class ChatPanel {
   private readonly layoutKeyboard = (): void => {
     const parent = this.element.parentElement;
     if (!parent) return;
-    const editing = document.activeElement === this.input || document.activeElement === this.recipient;
+    // 选择频道时焦点暂时移到按钮，软键盘收起动画完成前仍保留避让位置。
+    const editing = [this.input, this.recipient, this.channel.element, this.contacts.element]
+      .some(control => control === document.activeElement);
     if (!editing) this.focusViewport = null;
     const vp = window.visualViewport;
     const inset = vp ? Math.max(0, window.innerHeight - vp.height - vp.offsetTop) : 0;
@@ -283,8 +296,9 @@ export class ChatPanel {
     if (signature === this.contactOptions) return;
     this.contactOptions = signature;
     this.contacts.hidden = options.length === 0;
-    this.contacts.replaceChildren(new Option('最近私聊', ''), ...options.map(({ name, unread }) =>
-      new Option(unread ? `${name}（${unread}）` : name, name)));
+    this.contacts.setOptions([{ value: '', label: '最近私聊' }, ...options.map(({ name, unread }) =>
+      ({ value: name, label: unread ? `${name}（${unread}）` : name }))]);
+    this.contacts.value = '';
   }
 
   private readonly scheduleRender = (): void => {

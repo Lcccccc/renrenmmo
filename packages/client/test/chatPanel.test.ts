@@ -3,6 +3,22 @@ import { ChatPanel } from '../src/chatPanel';
 import type { ChatMessage, ChatSend } from '@mmo/shared';
 
 vi.mock('../src/ui', () => ({ uiIcon: () => null }));
+// 控件的浏览、确认与取消由 SelectState 和浏览器交互验收覆盖；这里检查聊天草稿的接入。
+vi.mock('../src/gameSelect', () => ({ GameSelect: class {
+  readonly element: HTMLButtonElement;
+  constructor(_label: string, className: string) {
+    this.element = document.querySelector('#chat-panel')!.querySelector('.' + className)!;
+  }
+  get value(): string { return this.element.value; }
+  set value(value: string) { this.element.value = value; }
+  set hidden(value: boolean) { this.element.hidden = value; }
+  set title(value: string) { this.element.title = value; }
+  set onChange(callback: (value: string, mode: 'keyboard') => void) {
+    this.element.onchange = () => callback(this.value, 'keyboard');
+  }
+  setOptions(): void {}
+  close(): void {}
+} }));
 vi.mock('../src/chatLog', () => ({ ChatLog: class {
   following = true;
   constructor(private readonly root: HTMLElement) {}
@@ -23,10 +39,14 @@ function setup() {
     hidden = false;
     children: (Control | string)[] = [];
     readonly dataset: Record<string, string> = {};
+    readonly classes = new Set<string>();
+    readonly classList = { toggle: (name: string, enabled: boolean) => enabled ? this.classes.add(name) : this.classes.delete(name) };
+    readonly style = { setProperty: () => {}, removeProperty: () => {} };
     oninput?: () => void;
     onclick?: (ev: MouseEvent) => void;
     onfocus?: () => void;
     onblur?: () => void;
+    onchange?: () => void;
     constructor(readonly tag = 'div', readonly parentElement: Control | null = null) { super(); }
     querySelector(selector: string): Control {
       if (!controls.has(selector)) controls.set(selector, new Control('div', this));
@@ -47,21 +67,24 @@ function setup() {
     prepend(): void {}
     append(...children: (Control | string)[]): void { this.children.push(...children); }
     replaceChildren(...children: (Control | string)[]): void { this.children = children; }
+    replaceWith(): void {}
     setAttribute(): void {}
   }
   class Button extends Control {}
-  const root = new Control();
+  const parent = new Control(), root = new Control('div', parent);
   const doc = Object.assign(new EventTarget(), {
     querySelector: () => root,
     createElement: (tag: string) => tag === 'button' ? new Button(tag) : new Control(tag),
   });
   Object.defineProperty(doc, 'activeElement', { get: () => focused });
   vi.stubGlobal('document', doc);
-  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('window', Object.assign(new EventTarget(), {
+    innerWidth: 390, innerHeight: 844,
+    visualViewport: Object.assign(new EventTarget(), { height: 844, offsetTop: 0 }),
+  }));
   vi.stubGlobal('Element', Control);
   vi.stubGlobal('HTMLElement', Control);
   vi.stubGlobal('HTMLButtonElement', Button);
-  vi.stubGlobal('Option', class {});
   vi.stubGlobal('ResizeObserver', class { observe(): void {} });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
   vi.stubGlobal('cancelAnimationFrame', () => {});
@@ -91,11 +114,11 @@ function setup() {
     log.onclick!(click as MouseEvent);
   };
   const render = () => { const pending = frame; frame = undefined; pending?.(0); };
-  return { Control, controls, root, body, channel, press, edit, replyTo, chat, sent, render };
+  return { Control, controls, root, parent, body, channel, press, edit, replyTo, chat, sent, render };
 }
 
-it('打字时触摸收起或队友名字会保留焦点到点击，仍可切换输入框和使用原生选择框', () => {
-  const { Control, controls, root, body, channel, press } = setup();
+it('打字时触摸收起或队友名字会保留焦点到点击，仍可切换输入框', () => {
+  const { Control, controls, root, body, press } = setup();
   const close = controls.get('.chat-close')!, recipient = controls.get('#chat-recipient')!;
   const name = new Control('button', controls.get('.chat-log'));
   const icon = new Control('span', name);
@@ -104,7 +127,6 @@ it('打字时触摸收起或队友名字会保留焦点到点击，仍可切换�
   recipient.focus();
   expect(press(icon)).toBe(true);
   expect(press(body)).toBe(false);
-  expect(press(channel)).toBe(false);
   expect(press(controls.get('.chat-log')!)).toBe(false);
   expect(press(close, 'mouse')).toBe(false);
   expect(press(controls.get('.chat-retry')!, 'mouse')).toBe(true);
@@ -145,7 +167,7 @@ it('头像私聊只填写收件人并聚焦，按收件人保留草稿，不自�
   chat.openWhisper('晨潮信使', 'keyboard');
   expect(body.value).toBe('桥边见');
   channel.value = 'nearby';
-  (channel as unknown as HTMLSelectElement).onchange!(new Event('change'));
+  channel.onchange!();
   expect(body.value).toBe('附近的便条');
   expect(sent).toEqual([]);
 });
@@ -185,4 +207,18 @@ it('敌方世界发言、收到的跨阵营私聊与发出的私聊都提供对�
   const reply = (row: InstanceType<typeof Control>) => row.children.find(child => child instanceof Control && child.dataset.reply);
   for (const row of rows.slice(0, 3)) expect(reply(row)).toMatchObject({ dataset: { reply: '晨潮信使' } });
   expect(reply(rows[3])).toBeUndefined();
+});
+
+it('软键盘尚未收起时，下拉控件获得焦点仍保留聊天避让位置', () => {
+  const { chat, channel, parent } = setup();
+  Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 544 });
+  chat.openWhisper('云杉', 'touch');
+  window.visualViewport!.dispatchEvent(new Event('resize'));
+  expect(parent.classes.has('chat-keyboard')).toBe(true);
+  channel.focus();
+  window.visualViewport!.dispatchEvent(new Event('resize'));
+  expect(parent.classes.has('chat-keyboard')).toBe(true);
+  Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 844 });
+  window.visualViewport!.dispatchEvent(new Event('resize'));
+  expect(parent.classes.has('chat-keyboard')).toBe(false);
 });

@@ -31,14 +31,10 @@
           <div class="chat-address" hidden>
             <label for="chat-recipient">发给</label>
             <input id="chat-recipient" type="text" autocomplete="off" placeholder="在线角色名（可跨阵营）" enterkeyhint="next" />
-            <select class="chat-contacts" aria-label="最近私聊" hidden></select>
+            <span class="chat-contacts-slot"></span>
           </div>
           <form class="chat-compose" aria-label="发送消息">
-            <select class="chat-channel" aria-label="发送频道">
-              <option value="nearby">附近</option>
-              <option value="world">世界</option>
-              <option value="whisper">私聊</option>
-            </select>
+            <span class="chat-channel-slot"></span>
             <input id="chat-text" type="text" aria-label="消息内容" autocomplete="off" enterkeyhint="send" placeholder="输入消息…" />
             <button type="submit" class="chat-send">发送</button>
             <button type="button" class="chat-close" aria-controls="chat-editor" aria-keyshortcuts="Escape">收起</button>

@@ -13,15 +13,16 @@ import type { Appearance, AvatarModel, BodyType } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import type { CharacterAssets } from './entities';
 import { SkinPicker } from './skinPicker';
+import { GameSelect } from './gameSelect';
 
-function select(label: string): { field: HTMLLabelElement; control: HTMLSelectElement } {
+function select(label: string): { field: HTMLLabelElement; control: GameSelect } {
   const field = document.createElement('label');
   field.className = 'auth-field';
   const caption = document.createElement('span');
   caption.textContent = label;
-  const control = document.createElement('select');
-  control.setAttribute('aria-label', label);
-  field.append(caption, control);
+  const control = new GameSelect(label);
+  field.htmlFor = control.element.id;
+  field.append(caption, control.element);
   return { field, control };
 }
 
@@ -87,14 +88,13 @@ export class AppearanceEditor {
     dialog.append(header, options, this.status, footer);
     document.body.append(dialog);
 
-    for (const model of AVATAR_MODELS) {
-      if (BODY_TYPES.some((body) => bodyAvailable(model, body))) this.model.control.add(new Option(MODEL_NAMES[model], model));
-    }
-    this.model.control.onchange = () => {
+    this.model.control.setOptions(AVATAR_MODELS.filter(model => BODY_TYPES.some(body => bodyAvailable(model, body)))
+      .map(value => ({ value, label: MODEL_NAMES[value] })));
+    this.model.control.onChange = () => {
       const model = AVATAR_MODELS.find((value) => value === this.model.control.value);
       if (model) this.selectModel(model);
     };
-    this.body.control.onchange = () => {
+    this.body.control.onChange = () => {
       const body = BODY_TYPES.find((value) => value === this.body.control.value);
       if (!body) return;
       this.appearance.body = body;
@@ -102,7 +102,7 @@ export class AppearanceEditor {
       this.updateHair();
       this.updatePreview();
     };
-    this.hair.control.onchange = () => {
+    this.hair.control.onChange = () => {
       this.appearance.hair = this.hair.control.value;
       this.updatePreview();
     };
@@ -124,7 +124,7 @@ export class AppearanceEditor {
     this.setBusy(false);
     this.selectModel(appearance.model, appearance.body, appearance.hair);
     this.element.showModal();
-    this.model.control.focus({ preventScroll: true });
+    this.model.control.focus();
   }
 
   confirmed(): void {
@@ -139,12 +139,14 @@ export class AppearanceEditor {
   }
 
   dispose(): void {
+    for (const { control } of [this.model, this.body, this.hair]) control.dispose();
     this.preview.hide();
     this.element.remove();
   }
 
   private close(): void {
     if (this.save.disabled) return;
+    for (const { control } of [this.model, this.body, this.hair]) control.close();
     if (this.element.open) this.element.close();
     this.preview.hide();
     this.onClose?.();
@@ -162,7 +164,7 @@ export class AppearanceEditor {
     const current = preferredHair ?? this.appearance.hair;
     this.appearance = { ...this.appearance, model, body, hair: matchingHairstyle(model, body, current) };
     this.model.control.value = model;
-    this.body.control.replaceChildren(...bodies.map((value) => new Option(BODY_TYPE_NAMES[value], value)));
+    this.body.control.setOptions(bodies.map(value => ({ value, label: BODY_TYPE_NAMES[value] })));
     this.body.control.value = body;
     this.updateHair();
     this.updatePreview();
@@ -171,7 +173,7 @@ export class AppearanceEditor {
   private updateHair(): void {
     const names: Readonly<Record<string, string>> = AVATAR_HAIRSTYLES;
     const styles = availableHairstyles(this.appearance.model, this.appearance.body);
-    this.hair.control.replaceChildren(...styles.map((id) => new Option(names[id] ?? id, id)));
+    this.hair.control.setOptions(styles.map(value => ({ value, label: names[value] ?? value })));
     this.hair.control.value = this.appearance.hair;
   }
 
