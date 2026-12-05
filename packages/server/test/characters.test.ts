@@ -172,16 +172,38 @@ describe('CharacterStore', () => {
       },
     };
     const store = new CharacterStore(db);
-    const quests = readQuestState({ storyChapter: 2, storyCount: 3 }, 2);
+    const quests = readQuestState({
+      storyChapter: 2, storyCount: 3, contractRevisions: [0, 1, 0, 0, 0], contractVariants: [0, 1, 0, 0, 0],
+      active: [{ slot: 1, offerId: 7, count: 3 }],
+    }, 2);
     store.markDirty(1, { ...state(5, 6, 90), xp: 777, quests });
     await store.flush();
     expect((batchParams[0][9] as number[])[0]).toBe(777);
-    expect(JSON.parse((batchParams[0][10] as string[])[0])).toMatchObject({ storyChapter: 2, storyCount: 3 });
+    expect(JSON.parse((batchParams[0][10] as string[])[0])).toEqual(quests);
 
     store.queueLoot(1, { ...state(7, 8, 80), xp: 888, quests }, { kind: 'inventory' }, () => {});
     await store.flush();
     expect(transferParams[0][14]).toBe(888);
-    expect(JSON.parse(transferParams[0][15] as string)).toMatchObject({ storyChapter: 2, storyCount: 3 });
+    expect(JSON.parse(transferParams[0][15] as string)).toEqual(quests);
+  });
+
+  it('备用委托选择与已接进度在存档副本及重新读取后保持一致', async () => {
+    let row: Record<string, unknown> = { ...state(5, 6, 90) };
+    const db: Queryable = { async query(sql, params) {
+      if (sql.startsWith('SELECT')) return { rows: [row] };
+      row = { ...row, xp: (params[9] as number[])[0], quests: JSON.parse((params[10] as string[])[0]) };
+      return { rows: [] };
+    } };
+    const store = new CharacterStore(db);
+    const quests = readQuestState({ contractRevisions: [0, 1, 0, 0, 0], contractVariants: [0, 1, 0, 0, 0],
+      active: [{ slot: 1, offerId: 7, count: 3 }] }, 15);
+    const expected = structuredClone(quests);
+    store.markDirty(1, { ...state(5, 6, 90), quests });
+    quests.contractVariants[1] = 0;
+    quests.active[0].count = 9;
+    expect((await store.load(1))?.quests).toEqual(expected);
+    await store.flush();
+    expect((await new CharacterStore(db).load(1))?.quests).toEqual(expected);
   });
 
   it('未写回的状态仍从数据库取得已确认的阵营与造型，保留旧版发型', async () => {

@@ -54,6 +54,7 @@ import {
   PVP_LOOT_EXCLUSIVE_MS,
   questSnapshot,
   readQuestState,
+  contractObjective, refreshContractBoard,
   storyClue, storyReady, placeStorySites, chestWorldKey,
   REGEN_DELAY_MS,
   SAFE_ZONE_RADIUS,
@@ -409,13 +410,15 @@ export class World {
     const xp = profile?.xp ?? 0;
     const level = levelForXp(xp);
     const quests = readQuestState(profile?.quests, level);
+    const characterId = profile?.characterId ?? id;
+    const repairedBoard = refreshContractBoard(quests, characterId);
     const equipment = readEquipment(profile?.equipment, weapon);
     const player: Player = {
       kind: 'player',
       id,
       name: sanitizeName(name, `玩家${id}`),
       conn,
-      characterId: profile?.characterId ?? id,
+      characterId,
       faction: profile?.faction,
       appearance: profile?.appearance,
       nextAppearanceAt: now,
@@ -467,6 +470,7 @@ export class World {
     this.entities.set(id, player);
     this.sendWelcome(player, now);
     this.addToView(player);
+    if (repairedBoard) this.checkpoint(player);
     return id;
   }
 
@@ -723,6 +727,7 @@ export class World {
     const active = p.quests.active.find((entry) => entry.offerId === offerId);
     if (action === 'accept') {
       if (!offer || active || p.quests.active.length >= MAX_ACTIVE_CONTRACTS) return false;
+      if (p.quests.active.some(entry => contractObjective(offers[entry.slot]) === contractObjective(offer))) return false;
       p.quests.active.push({ offerId, slot: offer.slot, count: 0, ...(offer.kind === 'patrol' ? { visited: [] } : {}) });
       this.refreshSupplyProgress(p);
       this.sendQuests(p);
@@ -732,6 +737,7 @@ export class World {
     if (!offer || !active) return false;
     if (action === 'abandon') {
       p.quests.active = p.quests.active.filter((entry) => entry !== active);
+      refreshContractBoard(p.quests, p.characterId);
       this.sendQuests(p);
       this.checkpoint(p);
       return true;
@@ -756,6 +762,7 @@ export class World {
         p.quests.contractRevisions[offer.slot] + 1,
       );
       p.quests.contractLevels[offer.slot] = p.level;
+      refreshContractBoard(p.quests, p.characterId, [offer.slot]);
     }
     this.sendQuests(p);
     this.commitInventory(p);
@@ -1558,14 +1565,17 @@ export class World {
       p.maxHp = playerMaxHp(p.level);
       if (!p.dead) p.hp = Math.min(p.maxHp, p.hp + p.maxHp - oldMax);
       const activeSlots = new Set(p.quests.active.map((entry) => entry.slot));
+      const refreshed: number[] = [];
       for (let slot = 0; slot < p.quests.contractLevels.length; slot++) {
         if (activeSlots.has(slot)) continue;
+        refreshed.push(slot);
         p.quests.contractLevels[slot] = p.level;
         p.quests.contractRevisions[slot] = Math.min(
           MAX_CONTRACT_REVISION,
           p.quests.contractRevisions[slot] + 1,
         );
       }
+      refreshContractBoard(p.quests, p.characterId, refreshed);
       this.broadcastNear(p.id, { t: 'level', id: p.id, level: p.level, maxHp: p.maxHp });
       this.sendQuests(p);
     }
