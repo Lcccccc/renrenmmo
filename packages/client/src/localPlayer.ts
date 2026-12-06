@@ -5,9 +5,10 @@ import {
   MOVE_SPEED,
   Pathfinder,
   setPath,
+  sampleCombatMotion,
   stepMover,
 } from '@mmo/shared';
-import type { GameMap, Mover, Point } from '@mmo/shared';
+import type { CombatMotion, GameMap, Mover, Point } from '@mmo/shared';
 
 interface TrailPoint extends Point {
   time: number;
@@ -36,6 +37,15 @@ export class LocalPlayer implements Mover {
   /** 预测被服务端纠正的次数。 */
   corrections = 0;
 
+  private motion?: CombatMotion;
+  private motionUntil = -Infinity;
+  get inCombatMotion(): boolean { return !!this.motion; }
+
+  setCombatMotion(motion: CombatMotion): void {
+    this.place(this.x, this.z);
+    this.motion = motion; this.motionUntil = motion.until; this.moving = true;
+  }
+
   private readonly pathfinder: Pathfinder;
   private trail: TrailPoint[] = [];
   private following = false;
@@ -54,6 +64,7 @@ export class LocalPlayer implements Mover {
 
   /** 直接放到某个位置（进入世界时）。 */
   place(x: number, z: number): void {
+    this.motion = undefined; this.motionUntil = -Infinity;
     this.x = x;
     this.z = z;
     this.serverX = x;
@@ -67,6 +78,7 @@ export class LocalPlayer implements Mover {
 
   /** 尝试朝 (x, z) 移动。目标无效或走不到时返回 false，这时不应该发给服务器。 */
   requestMove(x: number, z: number): boolean {
+    if (this.motion) return false;
     if (!isValidMoveTarget(this.map, this.x, this.z, x, z, CLIENT_MOVE_DISTANCE)) return false;
     const path = this.pathfinder.findPath(this.x, this.z, x, z);
     if (!path) return false;
@@ -76,7 +88,8 @@ export class LocalPlayer implements Mover {
   }
 
   /** 收到快照里自己的权威位置。 */
-  onServerState(x: number, z: number, moving: boolean): void {
+  onServerState(x: number, z: number, moving: boolean, sampleTime = Infinity): void {
+    if (this.motion || sampleTime < this.motionUntil) return;
     this.serverX = x;
     this.serverZ = z;
     this.serverMoving = moving;
@@ -89,6 +102,13 @@ export class LocalPlayer implements Mover {
   }
 
   update(dt: number, now: number): void {
+    if (this.motion) {
+      const motion = this.motion;
+      const point = sampleCombatMotion(motion, now);
+      this.x = point.x; this.z = point.z; this.moving = now < motion.until;
+      if (!this.moving) { this.motion = undefined; this.serverX = point.x; this.serverZ = point.z; this.serverMoving = false; }
+      this.recordTrail(now); return;
+    }
     if (this.following) {
       const dx = this.serverX - this.x;
       const dz = this.serverZ - this.z;

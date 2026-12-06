@@ -56,7 +56,7 @@ export class MonsterSeparation {
     pending.length = 0;
     for (let i = 0; i < monsters.length; i++) {
       const m = monsters[i];
-      if (m.dead || !m.inWorld || m.ai === 'idle') continue;
+      if (m.motion || m.dead || !m.inWorld || m.ai === 'idle') continue;
       if (this.plan(m, monsters, host)) pending.push(i, this.outX, this.outZ);
     }
     for (let k = 0; k < pending.length; k += 3) {

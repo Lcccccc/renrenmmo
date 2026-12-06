@@ -1,3 +1,4 @@
+import { ACTION_DRAG_TYPE } from './actionBindings';
 import {
   BAG_SIZE,
   bagRoom,
@@ -43,6 +44,7 @@ function button(className: string, label: string, click: () => void): HTMLButton
 
 export class BagPanel {
   readonly element = block('bag game-panel armory');
+  onShortcut?: (item: ItemId) => void;
   onUse?: (item: ItemId, index: number) => void;
   onEquip?: (item: ItemId, index: number) => void;
   onUnequip?: (slot: EquipSlot, item: ItemId) => void;
@@ -402,7 +404,9 @@ export class BagPanel {
       this.draggingFrom = index;
       cell.classList.add('drag-source');
       if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = 'move';
+        ev.dataTransfer.effectAllowed = 'copyMove';
+        const item = this.bag.slots[index]!.item;
+        if (ITEMS[item].heal) ev.dataTransfer.setData(ACTION_DRAG_TYPE, JSON.stringify({ kind: 'item', id: item }));
         ev.dataTransfer.setData('text/plain', String(index));
       }
     });
@@ -469,6 +473,7 @@ export class BagPanel {
         case 'detail': this.selectItem(item, index); break;
         case 'equip': this.onEquip?.(item, index); break;
         case 'use': this.onUse?.(item, index); break;
+        case 'shortcut': this.onShortcut?.(item); break;
         case 'sell': this.onSell?.(item, index); break;
         case 'move': this.beginMove(index); break;
         case 'discard': this.openDiscard(index); break;
@@ -677,6 +682,7 @@ export class BagPanel {
       remove.disabled = !this.alive || !room;
       actions.append(remove);
     }
+    if (choice && def.heal) actions.append(button('armory-action', '放入快捷栏', () => this.onShortcut?.(id)));
     if (choice) {
       const discard = button('armory-action discard-item-action', '丢弃…', () => this.openDiscard(choice.index));
       discard.disabled = !this.alive || this.busy;

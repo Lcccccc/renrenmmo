@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { SKILLS, SKILL_IDS } from '@mmo/shared';
+import { SKILLS } from '@mmo/shared';
 import type { ActiveEffect, SkillId, WeaponKind } from '@mmo/shared';
 import { SkillEffects } from '../src/skillEffects';
 import { SkillParticles, SKILL_TEXTURES } from '../src/skillParticles';
@@ -17,7 +17,7 @@ function actor(scene: THREE.Scene, x = 0) {
     skillAnchor(out: THREE.Vector3) { out.copy(root.position); out.y += 1.1; } };
 }
 function effects(now = 0): ActiveEffect[] {
-  return SKILL_IDS.map(id => ({ id, until: now + SKILLS[id].durationMs }));
+  return (['chargedStrike', 'guard', 'battleFury'] as const).map(id => ({ id, until: now + SKILLS[id].durationMs }));
 }
 function setup(initial: ActiveEffect[] = []) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
@@ -202,7 +202,7 @@ describe('技能贴图容错', () => {
 describe('真实消息与攻击接触时机', () => {
   it.each([false, true])('消耗通知先到仍只在 %s 手枪/近战接触帧触发；失败不播放', pistol => {
     const s = setup(), target = actor(s.scene, 2), sparks = new HitSparks(s.scene);
-    const selfView = Object.assign(s.view, { attack: vi.fn(() => true), shoot: vi.fn(),
+    const selfView = Object.assign(s.view, { cancelFirstAidPose: vi.fn(), setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
       muzzlePosition: (out: THREE.Vector3) => { s.view.skillAnchor(out); return true; } });
     const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn(), detailed: true });
     const game = Object.create(Game.prototype) as Game;

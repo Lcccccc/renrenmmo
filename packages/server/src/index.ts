@@ -454,7 +454,7 @@ async function main(): Promise<void> {
           if (client.player) world.forge(client.player.playerId, msg.id, msg.recipe, msg.index, msg.item, now);
           break;
         case 'skill':
-          if (client.player) world.useSkill(client.player.playerId, msg.skill, now);
+          if (client.player) world.useSkill(client.player.playerId, msg.skill, now, msg.direction);
           break;
         case 'storyClaim':
           if (client.player) world.claimStory(client.player.playerId, msg.chapter);

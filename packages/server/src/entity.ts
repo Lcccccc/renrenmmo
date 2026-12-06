@@ -1,7 +1,7 @@
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
-  DiscardReceipt,
+  DiscardReceipt, CombatMotion,
 } from '@mmo/shared';
 import type { MonsterHabitat } from './monsterSpawns';
 
@@ -16,6 +16,8 @@ export interface Connection {
 }
 
 interface EntityBase extends Mover {
+  motion?: CombatMotion;
+  brokenArmorUntil?: number;
   readonly id: number;
   readonly name: string;
   maxHp: number;
@@ -59,6 +61,10 @@ export interface Player extends EntityBase {
   quests: QuestState;
   skillCooldowns: Partial<Record<SkillId, number>>;
   chargedStrikeUntil: number;
+  armorBreakUntil?: number;
+  firstAidUntil?: number;
+  repelUntil?: number;
+  dodgeUntil?: number;
   guardUntil: number;
   battleFuryUntil: number;
   /** 背包事务改变了补给委托进度，等所有事务确认后再给客户端发一次最新任务状态。 */
@@ -150,8 +156,14 @@ export type Character = Player | Monster;
 
 export type Entity = Character | Drop;
 
-export function activeEffects(p: Player, now: number): ActiveEffect[] {
+export function activeEffects(p: Character, now: number): ActiveEffect[] {
   const effects: ActiveEffect[] = [];
+  if ((p.brokenArmorUntil ?? 0) > now) effects.push({ id: 'armorBroken', until: p.brokenArmorUntil! });
+  if (p.motion?.skill === 'dodge' && p.motion.until > now) effects.push({ id: p.motion.skill, until: p.motion.until });
+  if (p.kind !== 'player') return effects;
+  if ((p.repelUntil ?? 0) > now) effects.push({ id: 'repel', until: p.repelUntil! });
+  if ((p.armorBreakUntil ?? 0) > now) effects.push({ id: 'armorBreak', until: p.armorBreakUntil! });
+  if ((p.firstAidUntil ?? 0) > now) effects.push({ id: 'firstAid', until: p.firstAidUntil! });
   if (p.chargedStrikeUntil > now) effects.push({ id: 'chargedStrike', until: p.chargedStrikeUntil });
   if (p.guardUntil > now) effects.push({ id: 'guard', until: p.guardUntil });
   if (p.battleFuryUntil > now) effects.push({ id: 'battleFury', until: p.battleFuryUntil });

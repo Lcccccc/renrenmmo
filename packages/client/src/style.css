@@ -2706,3 +2706,41 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   #overlay:not(.creating) .login-shell, #auth-form[aria-busy='true'] #primary-button::before { animation: none; }
   #overlay:not(.creating) :is(#auth-modes button, .auth-actions button, .auth-reveal, #auth-reload) { transition: none; }
 }
+
+/* 快捷格始终保持可编辑，冷却和缺少物品只阻止使用，不阻止拖动。 */
+.action-slots { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); width: 467px; min-width: 0; flex: 0 1 auto; gap: 3px; pointer-events: auto; }
+.action-slots .action-slot { height: 48px; min-height: 48px; }
+.action-slot .hud-action-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 9px; line-height: 12px; }
+.action-slot.unavailable > :is(.ui-icon, .item-icon) { opacity: .4; }
+.action-slot.drop-target { border-color: #ffe3a1; box-shadow: inset 0 0 9px #e7bf6380, 0 0 3px #e7bf63; }
+.action-slot.cooling::before { content: ''; position: absolute; inset: 0; background: conic-gradient(#050708bf var(--cooldown), transparent 0); }
+.action-slot .hud-potion-count:empty { display: none; }
+.hud-actions.action-utilities { grid-template-columns: repeat(2, 40px); width: auto; flex: 0 0 auto; gap: 3px; }
+.action-utilities .hud-button { height: 24px; min-height: 24px; display: flex; gap: 2px; padding: 1px; }
+.action-utilities .hud-button .ui-icon { width: 15px; height: 15px; }
+.action-utilities .hud-action-label { font-size: 9px; line-height: 11px; }
+.action-utilities .hud-key { display: none; }
+.action-editor { position: fixed; inset: 0; width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 14px; overflow: auto; pointer-events: auto; color: var(--cream); background: var(--metal); border: 2px solid #a58a52; }
+.action-editor:not([open]) { display: none; }
+.action-editor::backdrop { background: #060b08aa; }
+.action-editor-body { display: grid; gap: 12px; }
+.action-editor-header { position: sticky; top: -14px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -14px -14px 0; padding: 10px 14px; background: var(--metal); border-bottom: 1px solid #8f784d; }
+.action-editor-header button { flex: none; min-width: 60px; }
+.action-editor-help { color: var(--muted); font-size: 13px; }
+.action-binding-description { padding: 8px; border: 1px solid #a58a523d; background: #bba3650a; font-size: 13px; line-height: 1.65; }
+.action-choice-level { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
+.action-editor-slots, .action-editor-choices { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.action-editor button { min-height: 38px; padding: 4px; color: var(--cream); background: #202b22; border: 1px solid #8f784d; border-radius: 3px; }
+.action-editor button[aria-pressed="true"] { background: #605432; border-color: #e5c77e; }
+@media (max-width: 690px), (pointer: coarse) {
+  .action-slots { grid-template-columns: repeat(5, minmax(0, 1fr)); width: 232px; gap: 3px; }
+  .action-slots .action-slot { height: 44px; min-height: 44px; }
+  .hud-actions.action-utilities { grid-template-columns: repeat(2, 38px); }
+  .action-utilities .hud-button { min-height: 44px; height: 44px; flex-direction: column; }
+  .action-editor-slots, .action-editor-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .action-editor button { min-height: 44px; }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .action-editor { width: min(760px, calc(100vw - 24px)); }
+  .action-editor-slots, .action-editor-choices { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}

@@ -1,7 +1,7 @@
 import { bagRoom, bagTotals, ITEMS, prepareEquipFromBag, sellProblem } from '@mmo/shared';
 import type { Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
 
-export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard';
+export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard' | 'shortcut';
 export interface BagAction {
   id: BagActionId;
   label: string;
@@ -34,6 +34,7 @@ export function itemContextActions(options: {
   } else if (def.usable) {
     actions.push(action('use', '使用', alive && canUse, !alive ? '倒地时不能使用' : canUseReason ?? '当前无法使用'));
   }
+  if (def.heal) actions.push(action('shortcut', '放入快捷栏'));
   if (trading && def.sellPrice !== undefined) {
     const problem = sellProblem(bagTotals(bag), item, 1);
     const reason = !alive ? '倒地时不能出售' : problem === 'full' ? '金币已满' : problem ? '当前不能出售' : undefined;

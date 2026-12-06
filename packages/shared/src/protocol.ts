@@ -11,7 +11,7 @@ import type { Faction } from './villages';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
 import type { Equipment, EquipSlot, ItemId } from './items';
 import { isSkillId } from './progression';
-import type { ActiveEffect, SkillId, SkillState } from './progression';
+import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
 import { MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
 import type { QuestSnapshot } from './quests';
@@ -37,12 +37,15 @@ export type EntityState = typeof STATE_IDLE | typeof STATE_MOVING | typeof STATE
 /** 本次伤害结算时的战技标记；只供视觉使用，不能据此维护增益或血量。 */
 export interface SkillHitFx {
   chargedStrike?: true;
+  armorBreak?: true;
+  repel?: true;
   battleFury?: true;
   guarded?: true;
 }
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
 export interface CharacterInfo {
+  motion?: CombatMotion;
   /** 进场时恢复装填进度，避免从头播放。 */
   reloadUntil?: number;
   /** 服务端确认的营火朝向点；仅用于休息姿态，不参与移动。 */
@@ -168,7 +171,7 @@ export type ClientMsg =
   | ChatSend
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
-  | { t: 'skill'; skill: SkillId }
+  | { t: 'skill'; skill: SkillId; direction?: Point }
   | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'moveTo'; x: number; z: number }
@@ -202,7 +205,8 @@ export type ServerMsg =
   | { t: 'quests'; state: QuestSnapshot }
   | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
   | ({ t: 'skillState' } & SkillState)
-  | { t: 'skillError'; skill: SkillId; reason: 'locked' | 'cooldown' | 'missingItem' | 'dead' }
+  | { t: 'skillError'; skill: SkillId; reason: SkillErrorReason }
+  | { t: 'combatMotion'; id: number; motion: CombatMotion }
   | { t: 'level'; id: number; level: number; maxHp: number }
   | { t: 'effects'; id: number; effects: ActiveEffect[] }
   | { t: 'bossStatus'; status: BossStatus }
@@ -219,7 +223,7 @@ export type ServerMsg =
       skillFx?: SkillHitFx;
       shot?: { origin: Point; target: Point; interval: number } }
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
-  | { t: 'heal'; id: number; amount: number }
+  | { t: 'heal'; id: number; amount: number; source?: 'firstAid' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
   | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true; discarded?: DiscardReceipt }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
@@ -293,8 +297,14 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) && typeof m.recipe === 'string' &&
         FORGE_RECIPES.some(r => r.id === m.recipe) && isBagIndex(m.index) && isItemId(m.item)
         ? { t: 'forge', id: m.id, recipe: m.recipe, index: m.index, item: m.item } : null;
-    case 'skill':
-      return isSkillId(m.skill) ? { t: 'skill', skill: m.skill } : null;
+    case 'skill': {
+      if (!isSkillId(m.skill)) return null;
+      if (m.skill !== 'dodge') return m.direction === undefined ? { t: 'skill', skill: m.skill } : null;
+      const d = m.direction as Record<string, unknown> | undefined;
+      if (!d || typeof d.x !== 'number' || typeof d.z !== 'number' || !Number.isFinite(d.x + d.z) ||
+        Math.abs(d.x) > 1 || Math.abs(d.z) > 1 || Math.hypot(d.x, d.z) < .5) return null;
+      return { t: 'skill', skill: m.skill, direction: { x: d.x, z: d.z } };
+    }
     case 'storyClaim':
     case 'storyAccept':
     case 'storyInspect': {

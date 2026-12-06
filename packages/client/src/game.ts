@@ -18,13 +18,14 @@ import {
   PLAYER_RESPAWN_MS,
   POTION_COOLDOWN_MS,
   sameAppearance,
+  SKILLS,
   STATE_DEAD,
   STATE_MOVING,
   villageAt,
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, Bag, BossStatus, Equipment, CharacterKind, FirearmState,
+  ActiveEffect, Appearance, Bag, BossStatus, CombatMotion, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -284,7 +285,7 @@ export class Game {
     this.hud.setMap(map);
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
-    this.hud.onSkill = (skill) => { if (!this.selfDead) this.net.send({ t: 'skill', skill }); };
+    this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onReload = () => this.reload();
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
@@ -389,7 +390,7 @@ export class Game {
       case 'snap':
         for (const [id, x, z, state, hp] of msg.entities) {
           if (id === this.selfId) {
-            this.onSelfState(x, z, state, hp);
+            this.onSelfState(x, z, state, hp, undefined, msg.time);
             continue;
           }
           const remote = this.remotes.get(id);
@@ -432,7 +433,7 @@ export class Game {
         break;
       }
       case 'heal':
-        this.onHeal(msg.id, msg.amount);
+        this.onHeal(msg.id, msg.amount, msg.source);
         break;
       case 'inv': {
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
@@ -455,10 +456,14 @@ export class Game {
       case 'storyError':
         this.quest?.dialog.error(msg.chapter, msg.reason);
         break;
+      case 'combatMotion':
+        this.applyCombatMotion(msg.id, msg.motion);
+        break;
       case 'skillState': {
         const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
           [skill, performance.now() + Math.max(0, until - this.net.serverNow())]));
         this.hud.setSkillState({ cooldowns, effects: msg.effects });
+        this.applySkillPose(this.selfId, msg.effects);
         this.skillEffects.set(this.selfId, msg.effects, this.net.serverNow());
         break;
       }
@@ -482,6 +487,7 @@ export class Game {
         break;
       }
       case 'effects':
+        this.applySkillPose(msg.id, msg.effects);
         this.skillEffects.set(msg.id, msg.effects, this.net.serverNow());
         break;
       case 'bossCast':
@@ -608,6 +614,8 @@ export class Game {
       this.hud.show();
       this.onSelfState(info.x, info.z, info.state, info.hp, info.respawnAt);
       this.skillEffects.track(info.id, this.selfView, info.effects ?? [], this.net.serverNow());
+      this.applySkillPose(info.id, info.effects ?? []);
+      if (info.motion) this.applyCombatMotion(info.id, info.motion);
       return;
     }
 
@@ -645,7 +653,9 @@ export class Game {
     if (info.cast) this.telegraphs.set(info.id, info.cast);
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
     this.setRemoteDead(remote, info.state === STATE_DEAD, true);
-    if (info.kind === 'player') this.skillEffects.track(info.id, remote.view, info.effects ?? [], this.net.serverNow());
+    this.skillEffects.track(info.id, remote.view, info.effects ?? [], this.net.serverNow());
+    this.applySkillPose(info.id, info.effects ?? []);
+    if (info.motion) this.applyCombatMotion(info.id, info.motion);
     // 先放一个初始状态，之后的快照会接着它插值。
     remote.buffer.push(this.net.serverNow(), info.x, info.z, info.state === STATE_MOVING);
   }
@@ -712,7 +722,7 @@ export class Game {
   }
 
   /** 服务器发来的自己的权威状态。 */
-  private onSelfState(x: number, z: number, state: EntityState, hp: number, respawnAt?: number): void {
+  private onSelfState(x: number, z: number, state: EntityState, hp: number, respawnAt?: number, sampleTime?: number): void {
     if (hp < this.selfHp || state === STATE_DEAD) this.quest?.interrupt();
     this.selfHp = hp;
     this.selfView?.setHp(hp);
@@ -739,7 +749,7 @@ export class Game {
         this.sound.play('respawn');
       }
     }
-    if (!dead) this.local.onServerState(x, z, state === STATE_MOVING);
+    if (!dead) this.local.onServerState(x, z, state === STATE_MOVING, sampleTime === undefined ? Infinity : performance.now() + sampleTime - this.net.serverNow());
   }
 
   /** 返回死活有没有变。 */
@@ -768,10 +778,10 @@ export class Game {
     if (to !== this.selfId && from !== this.selfId && to !== this.selectedId && from !== this.selectedId &&
         !target.detailed && !attacker?.detailed) return;
     const { x, z } = target.root.position;
-    const swing = shot ? false : attacker?.attack(x, z, skillFx) ?? false;
+    const swing = shot || skillFx?.repel ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
       target: target.root, attacker: attacker?.root, height: target.height,
-      from: attacker?.root.position, kind: shot ? 'pistol' : attacker?.weaponKind, swing,
+      from: attacker?.root.position, kind: shot ? 'pistol' : skillFx?.repel ? undefined : attacker?.weaponKind, swing,
       onImpact: () => {
         if (skillFx) this.skillEffects.impact(from, to, attacker ?? undefined, target, skillFx, this.net.serverNow());
         target.flash();
@@ -788,7 +798,7 @@ export class Game {
     if (to === this.selfId) cue = 'hurt';
     else if (!playerAttack) cue = 'claw';
     else if (shot) return;
-    else cue = attacker?.armed ? 'slash' : 'punch';
+    else cue = !skillFx?.repel && attacker?.armed ? 'slash' : 'punch';
     this.playAt(cue, x, z, from === this.selfId || to === this.selfId);
   }
 
@@ -804,19 +814,20 @@ export class Game {
     this.sound.play(id, volume, THREE.MathUtils.clamp(onScreen.x, -1, 1) * PAN_WIDTH);
   }
 
-  private onHeal(id: number, amount: number): void {
+  private onHeal(id: number, amount: number, source?: 'firstAid'): void {
     const view = this.viewOf(id);
     if (!view) return;
-    view.drink();
+    if (!source) view.drink();
     const { x, z } = view.root.position;
     this.floating.spawn(x, view.height + 0.3, z, `+${amount}`, 'heal-text');
     // 自己喝药水的声音跟着背包的变化走（见 onInventory），那个不会丢。
-    if (id !== this.selfId) this.playAt('drink', x, z, false);
+    if (!source && id !== this.selfId) this.playAt('drink', x, z, false);
   }
 
-  private showSkillError(reason: 'locked' | 'cooldown' | 'missingItem' | 'dead'): void {
+  private showSkillError(reason: SkillErrorReason): void {
     if (!this.selfView) return;
     const text = {
+      busy: '请先站定或结束当前动作', target: '需要近处可攻击的目标', weapon: '此技能需要近战武器或空手', fullHealth: '生命已满', blocked: '前方无法翻滚',
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const { x, z } = this.selfView.root.position;
@@ -887,7 +898,7 @@ export class Game {
       if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
       return;
     }
-    if (this.hud.menuOpen || ev.isComposing || ev.keyCode === 229) return;
+    if (this.hud.editingActions || this.hud.menuOpen || ev.isComposing || ev.keyCode === 229) return;
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const target = ev.target;
@@ -898,10 +909,9 @@ export class Game {
         this.hud.chat.focusFromGame()) {
       ev.preventDefault();
       this.input.cancelRotation();
-    } else if (ev.key === '1' && !this.selfDead) this.net.send({ t: 'skill', skill: 'chargedStrike' });
-    else if (ev.key === '2' && !this.selfDead) this.net.send({ t: 'skill', skill: 'guard' });
-    else if (ev.key === '3' && !this.selfDead) this.net.send({ t: 'skill', skill: 'battleFury' });
-    else if (ev.key === '4') this.usePotion();
+    } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
+      ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
+    }
     else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
       ev.preventDefault();
       this.reload();
@@ -926,6 +936,42 @@ export class Game {
   }
 
   // ---- 输入 ----
+
+  private firstAidUntil = 0;
+
+  private useSkill(skill: SkillId): void {
+    if (this.selfDead || !this.selfView || this.local.inCombatMotion) return;
+    if (skill === 'firstAid' || skill === 'dodge') {
+      this.clearTarget(true, true); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+    }
+    const yaw = this.selfView.root.rotation.y;
+    this.net.send({ t: 'skill', skill, ...(skill === 'dodge' ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
+  }
+
+  private applySkillPose(id: number, effects: readonly ActiveEffect[]): void {
+    const aid = effects.find(e => e.id === 'firstAid');
+    if (id === this.selfId) {
+      this.firstAidUntil = aid?.until ?? 0;
+      if (aid) this.clearTarget(false);
+    }
+    const view = this.viewOf(id);
+    if (aid) view?.setCombatPose('firstAid', performance.now() + aid.until - this.net.serverNow(), SKILLS.firstAid.durationMs);
+    else view?.cancelFirstAidPose();
+    const repel = effects.find(e => e.id === 'repel');
+    if (repel) view?.setCombatPose('repel', performance.now() + repel.until - this.net.serverNow(), SKILLS.repel.durationMs);
+  }
+
+  private applyCombatMotion(id: number, motion: CombatMotion): void {
+    const offset = performance.now() - this.net.serverNow();
+    if (id === this.selfId) {
+      // 服务器保留选敌；迟到的位移通知也不能清掉玩家刚选的新目标。
+      this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+      this.local.setCombatMotion({ ...motion, start: motion.start + offset, until: motion.until + offset });
+    }
+    const view = this.viewOf(id);
+    if (motion.skill === 'dodge') view?.turnTo(motion.to.x, motion.to.z);
+    if (motion.skill === 'dodge') view?.setCombatPose('dodge', motion.until + offset, motion.until - motion.start);
+  }
 
   private onMoveInput(x: number, z: number): void {
     this.interactions.close();
@@ -1123,7 +1169,7 @@ export class Game {
   private acquireAutoTarget(now: number): void {
     const id = this.autoAttack.acquire({
       now, self: this.local,
-      busy: this.local.hasMovement || this.headingToShop !== null || this.selfRestAt !== null ||
+      busy: this.firstAidUntil > this.net.serverNow() || this.local.hasMovement || this.headingToShop !== null || this.selfRestAt !== null ||
         this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
@@ -1143,7 +1189,7 @@ export class Game {
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
    */
   private chaseTarget(now: number): void {
-    if (!this.selectedId) return;
+    if (this.local.inCombatMotion || this.firstAidUntil > this.net.serverNow() || !this.selectedId) return;
     const remote = this.remotes.get(this.selectedId);
     if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
       // 目标死了、离开视野，或者双方中有人进入了安全区。

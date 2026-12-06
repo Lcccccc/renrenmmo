@@ -1,3 +1,5 @@
+import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
+import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
@@ -219,6 +221,7 @@ export class World {
     sold: 0,
     pistolShots: 0, reloadsStarted: 0, reloadsCompleted: 0,
   };
+  private readonly skillHistory = new Map<number, Partial<Record<SkillId, number>>>();
   private readonly pathfinder: Pathfinder;
   /** 怪物用的寻路器：安全区里的格子在它眼里也是障碍。 */
   private readonly monsterPathfinder: Pathfinder;
@@ -431,7 +434,7 @@ export class World {
       xp,
       level,
       quests,
-      skillCooldowns: {},
+      skillCooldowns: { ...this.skillHistory.get(characterId) },
       chargedStrikeUntil: 0,
       guardUntil: 0,
       battleFuryUntil: 0,
@@ -480,13 +483,14 @@ export class World {
     this.cancelReload(p);
     this.interactions.cancel(p);
     p.conn = DISCONNECTED;
+    this.cancelFirstAid(p);
     p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
     this.stopPlayer(p);
   }
 
   canLeave(id: number, now: number): boolean {
     const p = this.players.get(id);
-    return !p || (p.disconnectedUntil !== null && now >= p.disconnectedUntil && p.lootWrites === 0);
+    return !p || (p.disconnectedUntil !== null && now >= p.disconnectedUntil && p.lootWrites === 0 && !p.motion);
   }
 
   reconnect(id: number, conn: Connection, now: number): void {
@@ -514,13 +518,13 @@ export class World {
     conn.send({ t: 'enter', entities });
   }
 
-  private stopPlayer(p: Player): void {
+  private stopPlayer(p: Player, keepTarget = false): void {
     p.moveSeq++;
     p.pendingTarget = null;
     p.pathJobSeq = null;
     p.path = null;
     p.moving = false;
-    p.targetId = 0;
+    if (!keepTarget) p.targetId = 0;
   }
 
   requestKeyframe(id: number): void {
@@ -552,6 +556,10 @@ export class World {
     if (!player) return;
     this.interactions.cancel(player);
     this.removeFromView(player, false);
+    for (const [key, cooldowns] of this.skillHistory) {
+      if (Object.values(cooldowns).every(until => until <= this.clock)) this.skillHistory.delete(key);
+    }
+    this.skillHistory.set(player.characterId, { ...player.skillCooldowns });
     this.players.delete(id);
     this.chat.remove(player);
     this.entities.delete(id);
@@ -563,7 +571,8 @@ export class World {
    */
   moveTo(id: number, x: number, z: number, now = this.clock): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead) return false;
+    if (!p || p.dead || p.motion) return false;
+    this.cancelFirstAid(p);
     if (!isValidMoveTarget(this.map, p.x, p.z, x, z)) {
       this.stats.rejectedMoves++;
       return false;
@@ -588,6 +597,7 @@ export class World {
   setTarget(id: number, targetId: number, seq?: number): boolean {
     const p = this.players.get(id);
     if (!p || p.dead) return false;
+    if (targetId) this.cancelFirstAid(p);
     p.targetSeq = seq;
     if (targetId === 0) {
       p.targetId = 0;
@@ -611,6 +621,8 @@ export class World {
 
   interact(id: number, objectId: string, now: number): boolean {
     const p = this.players.get(id);
+    if (p?.motion) return false;
+    if (p) this.cancelFirstAid(p);
     const started = !!p && this.interactions.start(p, objectId, now);
     if (p && started) this.cancelReload(p);
     return started;
@@ -636,7 +648,7 @@ export class World {
 
   private canHandleFirearm(p: Player, now: number): boolean {
     return !p.dead && p.disconnectedUntil === null && isPistol(p.publishedEquipment)
-      && !p.path && !p.moving && !p.pendingTarget && !p.queued && p.pathJobSeq === null && !p.restAt
+      && !p.motion && !p.firstAidUntil && !p.path && !p.moving && !p.pendingTarget && !p.queued && p.pathJobSeq === null && !p.restAt
       && !this.interactions.busy(p.id) && now >= p.firearmBlockedUntil;
   }
 
@@ -769,35 +781,101 @@ export class World {
     return true;
   }
 
-  useSkill(id: number, skill: SkillId, now: number): boolean {
+  useSkill(id: number, skill: SkillId, now: number, direction?: Point): boolean {
     const p = this.players.get(id);
-    if (p) this.interactions.cancel(p);
     const definition = SKILLS[skill];
-    if (!p || p.dead) {
-      p?.conn.send({ t: 'skillError', skill, reason: 'dead' });
-      return false;
+    const reject = (reason: SkillErrorReason) => { p?.conn.send({ t: 'skillError', skill, reason }); return false; };
+    if (!p || p.dead || p.disconnectedUntil !== null) return reject('dead');
+    if (!definition || p.level < definition.level) return reject('locked');
+    if (p.lootWrites || p.motion) return reject('busy');
+    if ((p.skillCooldowns[skill] ?? 0) > now) return reject('cooldown');
+    if ((skill === 'armorBreak' || skill === 'repel') && isPistol(p.publishedEquipment)) return reject('weapon');
+    let target: Character | undefined;
+    let destination: Point | undefined;
+    if (skill === 'dodge') {
+      if (!direction || !Number.isFinite(direction.x + direction.z) || Math.abs(direction.x) > 1 ||
+        Math.abs(direction.z) > 1 || Math.hypot(direction.x, direction.z) < .5) return reject('blocked');
+      destination = this.skillDestination(p, direction, DODGE_DISTANCE, false);
+      if (Math.hypot(destination.x - p.x, destination.z - p.z) < .3) return reject('blocked');
     }
-    if (p.lootWrites) return false;
-    if (p.level < definition.level) {
-      p.conn.send({ t: 'skillError', skill, reason: 'locked' });
-      return false;
+    if (skill === 'firstAid') {
+      if (p.hp >= p.maxHp) return reject('fullHealth');
+      if (p.path || p.moving || p.pendingTarget || p.pathJobSeq !== null) return reject('busy');
     }
-    if ((p.skillCooldowns[skill] ?? 0) > now) {
-      p.conn.send({ t: 'skillError', skill, reason: 'cooldown' });
-      return false;
+    if (skill === 'repel') {
+      target = this.attackTarget(p, p.targetId);
+      if (!target || this.inSafeZone(p.x, p.z) || target.motion ||
+        (target.kind === 'monster' && target.ai === 'return') || p.path || p.pendingTarget || p.pathJobSeq !== null ||
+        Math.hypot(target.x - p.x, target.z - p.z) > REPEL_RANGE + (target.kind === 'monster' ? target.combatRadius : 0) ||
+        !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
     }
-    if (!takeFromBag(p.bag, 'battle_sigil', definition.cost)) {
-      p.conn.send({ t: 'skillError', skill, reason: 'missingItem' });
-      return false;
-    }
+    if (definition.cost && !takeFromBag(p.bag, 'battle_sigil', definition.cost)) return reject('missingItem');
+    this.cancelFirstAid(p);
+    this.interactions.cancel(p);
+    this.cancelReload(p);
     p.skillCooldowns[skill] = now + definition.cooldownMs;
     if (skill === 'chargedStrike') p.chargedStrikeUntil = now + definition.durationMs;
     else if (skill === 'guard') p.guardUntil = now + definition.durationMs;
-    else p.battleFuryUntil = now + definition.durationMs;
+    else if (skill === 'battleFury') p.battleFuryUntil = now + definition.durationMs;
+    else if (skill === 'armorBreak') p.armorBreakUntil = now + definition.durationMs;
+    else if (skill === 'firstAid') {
+      this.stopPlayer(p);
+      p.firstAidUntil = now + definition.durationMs;
+    } else if (skill === 'dodge') {
+      p.dodgeUntil = now + DODGE_IMMUNITY_MS;
+      this.startCombatMotion(p, destination!, 'dodge', now);
+    } else if (target) {
+      p.repelUntil = now + SKILLS.repel.durationMs;
+      this.dealDamage(p, target, Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * REPEL_DAMAGE_MULTIPLIER)), now, undefined, { repel: true });
+      if (!target.dead && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') && !((target.kind === 'player' ? target.dodgeUntil ?? 0 : 0) > now)) {
+        const point = this.skillDestination(target, { x: target.x - p.x, z: target.z - p.z }, REPEL_DISTANCE, true);
+        this.startCombatMotion(target, point, 'repel', now);
+      }
+      p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
+    }
     this.sendSkillState(p, now);
     this.broadcastEffects(p, now);
-    this.commitInventory(p);
+    if (definition.cost) this.commitInventory(p);
     return true;
+  }
+
+  private cancelFirstAid(p: Player): void {
+    if (!p.firstAidUntil) return;
+    p.firstAidUntil = undefined;
+    this.sendSkillState(p, this.clock);
+    this.broadcastEffects(p, this.clock);
+  }
+
+  private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
+    const length = Math.hypot(direction.x, direction.z);
+    let point = { x: e.x, z: e.z };
+    if (length < .001) return point;
+    const finder = e.kind === 'monster' ? this.monsterPathfinder : this.pathfinder;
+    // 分段检查整条路线，不能跨墙、越河或把目标推进安全区。
+    for (let step = .15; step <= distance + .001; step += .15) {
+      const next = { x: e.x + direction.x / length * step, z: e.z + direction.z / length * step };
+      if (!finder.lineOfSight(e.x, e.z, next.x, next.z) || (repel && this.inSafeZone(next.x, next.z))) break;
+      point = next;
+    }
+    return point;
+  }
+
+  private startCombatMotion(e: Character, to: Point, skill: CombatMotion['skill'], now: number): void {
+    if (e.kind === 'player') {
+      // 位移只暂停追击与攻击，保留选敌意图，避免与在途的选敌请求相互覆盖。
+      this.stopPlayer(e, true); this.cancelFirstAid(e); this.cancelReload(e); this.interactions.cancel(e);
+    } else { e.path = null; e.nextPathAt = now; }
+    e.motion = { skill, from: { x: e.x, z: e.z }, to, start: now, until: now + SKILLS[skill].durationMs };
+    e.moving = true;
+    this.broadcastNear(e.id, { t: 'combatMotion', id: e.id, motion: e.motion });
+  }
+
+  private updateCombatMotion(e: Character, now: number): void {
+    if (!e.motion) return;
+    Object.assign(e, sampleCombatMotion(e.motion, now));
+    e.moving = now < e.motion.until;
+    if (!e.moving) e.motion = undefined;
+    this.afterMove(e);
   }
 
   private nearQuestPoint(p: Player, point: Point): boolean {
@@ -840,7 +918,7 @@ export class World {
     p.conn.send({ t: 'skillState', cooldowns, effects: activeEffects(p, now) });
   }
 
-  private broadcastEffects(p: Player, now: number): void {
+  private broadcastEffects(p: Character, now: number): void {
     this.broadcastNear(p.id, { t: 'effects', id: p.id, effects: activeEffects(p, now) });
   }
 
@@ -850,7 +928,7 @@ export class World {
 
   useItem(id: number, item: ItemId, now: number, index?: number): boolean {
     const p = this.players.get(id);
-    if (p) this.interactions.cancel(p);
+    if (p) { this.cancelFirstAid(p); this.interactions.cancel(p); }
     const heal = ITEMS[item].heal;
     if (!p || p.dead || p.lootWrites || !heal || now < p.nextPotionAt || p.hp >= p.maxHp) return false;
     if (item === 'bandage' && (p.path || p.pendingTarget || p.moving || now - p.lastCombatAt < REGEN_DELAY_MS)) return false;
@@ -868,6 +946,7 @@ export class World {
   equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, item, index)) return false;
+    this.cancelFirstAid(p);
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -876,6 +955,7 @@ export class World {
   unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, slot, expected)) return false;
+    this.cancelFirstAid(p);
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1122,6 +1202,11 @@ export class World {
   tick(now: number): void {
     this.clock = now;
     this.tickCount++;
+    for (const m of this.monsters) {
+      if (!m.dead) this.updateCombatMotion(m, now);
+      if (m.brokenArmorUntil && m.brokenArmorUntil <= now) { m.brokenArmorUntil = undefined; this.broadcastEffects(m, now); }
+    }
+    for (const p of this.players.values()) if (!p.dead) this.updateCombatMotion(p, now);
     this.processPathQueue(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
@@ -1133,7 +1218,7 @@ export class World {
         if (now >= p.respawnAt && p.lootWrites === 0) this.respawn(p, now);
         continue;
       }
-      if (p.disconnectedUntil !== null) continue;
+      if (p.disconnectedUntil !== null || p.motion) continue;
       if (p.path) {
         p.moving = stepMover(p, MOVE_SPEED * DT);
         this.afterMove(p);
@@ -1156,6 +1241,18 @@ export class World {
 
   private expireEffects(p: Player, now: number): void {
     let changed = false;
+    if (p.repelUntil && p.repelUntil <= now) { p.repelUntil = undefined; changed = true; }
+    if (p.brokenArmorUntil && p.brokenArmorUntil <= now) { p.brokenArmorUntil = undefined; changed = true; }
+    if (p.armorBreakUntil && p.armorBreakUntil <= now) { p.armorBreakUntil = undefined; changed = true; }
+    if (p.firstAidUntil && p.firstAidUntil <= now) {
+      p.firstAidUntil = undefined; changed = true;
+      if (!p.dead && p.disconnectedUntil === null && !p.motion && !p.path && !p.pendingTarget) {
+        const amount = Math.min(p.maxHp - p.hp, Math.round(p.maxHp * FIRST_AID_RATIO));
+        p.hp += amount;
+        this.broadcastNear(p.id, { t: 'heal', id: p.id, amount, source: 'firstAid' });
+        this.checkpoint(p);
+      }
+    }
     if (p.chargedStrikeUntil && p.chargedStrikeUntil <= now) { p.chargedStrikeUntil = 0; changed = true; }
     if (p.guardUntil && p.guardUntil <= now) { p.guardUntil = 0; changed = true; }
     if (p.battleFuryUntil && p.battleFuryUntil <= now) { p.battleFuryUntil = 0; changed = true; }
@@ -1344,7 +1441,7 @@ export class World {
       this.rejectTarget(p, p.targetId);
       return;
     }
-    if (p.path || now < p.nextAttackAt) return;
+    if (p.motion || p.firstAidUntil || p.path || p.pendingTarget || p.pathJobSeq !== null || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null || this.inSafeZone(p.x, p.z))) return;
@@ -1369,6 +1466,12 @@ export class World {
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
     }
+    if ((p.armorBreakUntil ?? 0) > now && !pistol && !(target.kind === 'player' && (target.dodgeUntil ?? 0) > now)) {
+      p.armorBreakUntil = undefined;
+      target.brokenArmorUntil = now + ARMOR_BREAK_MS;
+      skillFx.armorBreak = true;
+      this.sendSkillState(p, now); this.broadcastEffects(p, now); this.broadcastEffects(target, now);
+    }
     if (pistol) {
       p.firearm.rounds--;
       this.stats.pistolShots++;
@@ -1392,13 +1495,19 @@ export class World {
     shot?: Extract<ServerMsg, { t: 'hit' }>['shot'],
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {}): void {
     if (target.dead) return;
+    if (target.kind === 'player' && (target.dodgeUntil ?? 0) > now) {
+      if (attacker.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
+      return;
+    }
+    if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now) amount = Math.round(amount * ARMOR_BREAK_MONSTER_MULTIPLIER);
     if (target.kind === 'player') {
+      this.cancelFirstAid(target);
       this.interactions.cancel(target);
       if (target.guardUntil > now) {
         amount = Math.max(1, Math.round(amount * GUARD_DAMAGE_MULTIPLIER));
         skillFx.guarded = true;
       }
-      amount = armoredDamage(amount, target.stats.armor);
+      amount = armoredDamage(amount, target.stats.armor * ((target.brokenArmorUntil ?? 0) > now ? ARMOR_BREAK_MULTIPLIER : 1));
     }
     amount = Math.min(target.hp, amount);
     target.hp = Math.max(0, target.hp - amount);
@@ -1432,11 +1541,13 @@ export class World {
   }
 
   private kill(e: Character, attacker: Character, now: number): void {
+    e.motion = undefined; e.brokenArmorUntil = undefined;
     e.dead = true;
     e.path = null;
     e.moving = false;
     e.targetId = 0;
     if (e.kind === 'player') {
+      this.cancelFirstAid(e); e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
       e.firearm.rounds = 0;
       this.cancelReload(e);
       this.sendFirearmState(e);
@@ -2076,6 +2187,9 @@ function info(e: Entity): EntityInfo {
     maxHp: e.maxHp,
     level: e.level,
   };
+  if (e.motion) out.motion = e.motion;
+  const effects = activeEffects(e, 0);
+  if (effects.length) out.effects = effects;
   if (e.kind === 'player') {
     if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;
     if (e.restAt) out.restAt = { ...e.restAt };
@@ -2083,8 +2197,6 @@ function info(e: Entity): EntityInfo {
     if (e.faction) out.faction = e.faction;
     if (e.appearance) out.appearance = e.appearance;
     if (e.dead) out.respawnAt = e.respawnAt;
-    const effects = activeEffects(e, 0);
-    if (effects.length) out.effects = effects;
   } else {
     out.monsterKind = e.monsterKind;
     if (e.bossCast) out.cast = e.bossCast;

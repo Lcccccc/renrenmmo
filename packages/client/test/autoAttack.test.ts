@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, emptyMap, isWalkable, Pathfinder } from '@mmo/shared';
+import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, emptyMap, isWalkable, Pathfinder, SKILLS } from '@mmo/shared';
 import type { ClientMsg, Equipment } from '@mmo/shared';
 import { AutoAttack } from '../src/autoAttack';
 import type { AutoAttackContext, AutoAttackTarget } from '../src/autoAttack';
@@ -102,7 +102,8 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   const game: Game = Object.create(Game.prototype);
   Object.assign(game, {
     autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
-    selfView: { setReload: vi.fn() }, selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
+    selfId: 1, selfView: { setReload: vi.fn(), turnTo: vi.fn(), setCombatPose: vi.fn() },
+    selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
     headingToShop: null, interactions: { busy: false, close: vi.fn() }, quest: { busy: false, interrupt: vi.fn() },
     remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
@@ -115,6 +116,35 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('主动攻击接入游戏操作', () => {
+  describe.each(['dodge', 'repel'] as const)('%s 期间的手动选敌', skill => {
+    it.each(['before', 'during'] as const)('在位移通知 %s 点选，结束后仍追击该目标', timing => {
+      const s = gameSetup({});
+      if (timing === 'before') s.call('selectTarget', 7, s.remote, false);
+      s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill, from: self,
+        to: { x: self.x + 3, z: self.z }, start: 0, until: SKILLS[skill].durationMs } });
+      if (timing === 'during') s.call('selectTarget', 7, s.remote, false);
+      expect(s.local.inCombatMotion).toBe(true);
+      s.call('chaseTarget', performance.now());
+      expect(s.messages).toEqual([{ t: 'target', id: 7, seq: 1 }]);
+      expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+      const now = performance.now() + SKILLS[skill].durationMs + 1;
+      s.local.update(.05, now); s.call('chaseTarget', now);
+      expect(s.local.inCombatMotion).toBe(false);
+      expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: s.remote.x, z: s.remote.z });
+      expect(s.messages.filter(m => m.t === 'target')).toHaveLength(1);
+    });
+    it('位移中取消后，不会在结束时重新追击', () => {
+      const s = gameSetup({});
+      s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill, from: self,
+        to: { x: self.x + 3, z: self.z }, start: 0, until: SKILLS[skill].durationMs } });
+      s.call('selectTarget', 7, s.remote, false); s.call('clearTarget', true, true);
+      const now = performance.now() + SKILLS[skill].durationMs + 1;
+      s.local.update(.05, now); s.call('chaseTarget', now);
+      expect(s.messages).toEqual([{ t: 'target', id: 7, seq: 1 }, { t: 'target', id: 0, seq: 2 }]);
+      expect(Reflect.get(s.game, 'selectedId')).toBe(0);
+    });
+  });
+
   it('无受击通知即发送普通 target，手枪边缘 9.9 米不自动移动，出射程后取消', () => {
     const s = gameSetup(); s.call('acquireAutoTarget', 10000);
     expect(s.messages).toEqual([{ t: 'target', id: 7, seq: 1 }]);

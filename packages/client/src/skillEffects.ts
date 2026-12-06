@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { SKILLS, SKILL_IDS } from '@mmo/shared';
-import type { ActiveEffect, SkillHitFx, SkillId, WeaponKind } from '@mmo/shared';
+import { SKILLS, SKILL_IDS, ARMOR_BREAK_MS } from '@mmo/shared';
+import type { ActiveEffect, SkillHitFx, SkillEffectId, WeaponKind } from '@mmo/shared';
 import { SkillParticles } from './skillParticles';
 import type { EffectTextureLoader, SkillTexture } from './skillParticles';
 
@@ -14,12 +14,12 @@ export interface SkillActor {
 
 interface ActorState {
   actor: SkillActor;
-  effects: Map<SkillId, number>;
+  effects: Map<SkillEffectId, number>;
 }
 interface Burst {
   owner: number;
   actor: SkillActor;
-  skill: SkillId;
+  skill: SkillEffectId;
   hit: boolean;
   at: number;
   duration: number;
@@ -40,7 +40,7 @@ interface Particle {
   color: number;
 }
 
-const COLORS: Record<SkillId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928 };
+const COLORS: Record<SkillEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, dodge: 0x92dcff, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, firstAid: 0x81e6a0, repel: 0xe9d7ab };
 const MAX_BURSTS = 32;
 const MAX_PARTICLES = 256;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -79,9 +79,9 @@ export class SkillEffects {
     const entry = this.actors.get(id);
     if (!entry || this.disposed) return;
     const previous = entry.effects;
-    const next = new Map<SkillId, number>();
+    const next = new Map<SkillEffectId, number>();
     for (const effect of effects) {
-      if (!SKILL_IDS.includes(effect.id) || effect.until <= now || !entry.actor.alive) continue;
+      if (!(effect.id === 'armorBroken' || SKILL_IDS.some(id => id === effect.id)) || effect.until <= now || !entry.actor.alive) continue;
       next.set(effect.id, effect.until);
       if (!restore && previous.get(effect.id) !== effect.until)
         this.burst(id, entry.actor, effect.id, false, now);
@@ -108,6 +108,8 @@ export class SkillEffects {
     const owner = this.actors.has(from) ? from : to;
     if (fx.chargedStrike) this.burst(owner, target, 'chargedStrike', true, now, this.direction,
       attacker?.weaponKind === 'blade' || attacker?.weaponKind === 'axe');
+    if (fx.armorBreak) this.burst(owner, target, 'armorBreak', true, now, this.direction);
+    if (fx.repel) this.burst(owner, target, 'repel', true, now, this.direction);
     if (fx.battleFury) this.burst(owner, target, 'battleFury', true, now, this.direction);
     if (fx.guarded) this.burst(to, target, 'guard', true, now, this.direction);
   }
@@ -126,7 +128,7 @@ export class SkillEffects {
     return this.priority(b) - this.priority(a) || this.distance(a) - this.distance(b) || a - b;
   }
 
-  private burst(owner: number, actor: SkillActor, skill: SkillId, hit: boolean, now: number, direction = UP, slash = false): void {
+  private burst(owner: number, actor: SkillActor, skill: SkillEffectId, hit: boolean, now: number, direction = UP, slash = false): void {
     const limit = this.low ? 12 : MAX_BURSTS;
     if (this.bursts.length >= limit) {
       let worst = 0;
@@ -206,18 +208,18 @@ export class SkillEffects {
     this.batch.quad(texture, at, width, height, color, opacity, rotation);
   }
 
-  private aura(actor: SkillActor, skill: SkillId, until: number, now: number, full: boolean): void {
+  private aura(actor: SkillActor, skill: SkillEffectId, until: number, now: number, full: boolean): void {
     const time = now / 1000;
-    const fade = Math.min(1, (until - now) / 250, Math.max(0, (now - until + SKILLS[skill].durationMs) / 150));
+    const fade = Math.min(1, (until - now) / 250, Math.max(0, (now - until + (skill === 'armorBroken' ? ARMOR_BREAK_MS : SKILLS[skill].durationMs)) / 150));
     const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' ? 7 : 4));
     const color = COLORS[skill];
-    const layer = SKILL_IDS.indexOf(skill);
+    const layer = (skill === 'armorBroken' ? SKILL_IDS.length : SKILL_IDS.indexOf(skill));
     this.point.copy(actor.root.position); this.point.y += .055 + layer * .018;
     const size = (skill === 'guard' ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
     this.batch.quad(skill === 'guard' && full ? 'magic_02' : 'circle_03', this.point, size, size, color,
       fade * (full ? .55 : .28), time * (skill === 'guard' ? -.35 : .4), true);
     if (!full) return;
-    if (skill === 'chargedStrike') {
+    if (skill === 'chargedStrike' || skill === 'armorBreak') {
       actor.skillAnchor(this.anchor);
       this.batch.quad('light_01', this.anchor, .72, .72, color, fade * pulse * .85, -time);
       for (let i = 0; i < (this.low ? 2 : 5); i++) {
@@ -239,7 +241,7 @@ export class SkillEffects {
         this.batch.quad('slash_02', this.point, actor.height * .95, actor.height * 1.15, color,
           fade * (.4 + pulse * .2), i ? Math.PI : 0, false, this.direction);
       }
-    } else {
+    } else if (skill === 'battleFury') {
       actor.skillAnchor(this.anchor);
       this.batch.quad('light_01', this.anchor, .55, .7, color, fade * pulse * .6);
       for (let i = 0; i < (this.low ? 2 : 5); i++) {
@@ -251,6 +253,21 @@ export class SkillEffects {
         this.particle('flame_05', this.point, .5 * (1 - phase) + .4, .9 + phase * .45, color,
           fade * Math.sin(phase * Math.PI) * .9, Math.sin(angle) * .2);
       }
+    } else if (skill === 'firstAid') {
+      for (let i = 0; i < (this.low ? 3 : 6); i++) {
+        const phase = (time * .6 + i / 6) % 1, angle = i * 2.4 + time;
+        this.point.copy(actor.root.position);
+        this.point.x += Math.sin(angle) * .35; this.point.z += Math.cos(angle) * .35;
+        this.point.y += .2 + phase * actor.height * .7;
+        this.particle('light_01', this.point, .16, .16, color, fade * Math.sin(phase * Math.PI) * .9);
+      }
+    } else if (skill === 'armorBroken') {
+      this.point.copy(actor.root.position); this.point.y += actor.height * .6;
+      this.batch.quad('slash_02', this.point, .65, .85, color, fade * pulse * .55, -.6);
+      this.batch.quad('slash_02', this.point, .65, .85, color, fade * pulse * .55, .6);
+    } else {
+      this.point.copy(actor.root.position); this.point.y += .2;
+      this.batch.quad('circle_03', this.point, size * 1.25, size * 1.25, color, fade * .5, time, true);
     }
   }
 

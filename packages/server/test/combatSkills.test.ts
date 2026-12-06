@@ -1,0 +1,208 @@
+import { describe, it, expect } from 'vitest';
+import { emptyMap, generateMap, MAX_TOTAL_XP, SKILLS, defaultAppearance, FIRST_AID_RATIO, decodeClientMsg } from '@mmo/shared';
+import type { ServerMsg } from '@mmo/shared';
+import { World } from '../src/world';
+import type { Player, Character } from '../src/entity';
+
+function setup(map = emptyMap(256)) {
+  const world = new World(map, () => .99), messages: ServerMsg[] = [];
+  const id = world.join('技能试炼', { send: m => messages.push(m) }, 0, { x: 50, z: 50 }, 50,
+    { battle_sigil: 50, potion: 3, blade_2: 1 }, 'blade_3',
+    { characterId: 999, faction: 'stonewatch', appearance: defaultAppearance('male'), xp: MAX_TOTAL_XP });
+  const internals = world as unknown as { players: Map<number, Player>; dealDamage(a: Character, t: Character, n: number, now: number): void };
+  const p = internals.players.get(id)!;
+  const other = world.join('敌方试炼', { send: () => {} }, 0, { x: 52, z: 50 }, undefined, { battle_sigil: 50 }, 'blade_1',
+    { characterId: 998, faction: 'tidebound', appearance: defaultAppearance('female'), xp: MAX_TOTAL_XP, equipment: { chest: 'plate_chest_2' } });
+  const enemy = internals.players.get(other)!;
+  const advance = (end: number, start = 50) => { for (let now = start; now <= end; now += 50) world.tick(now); };
+  return { world, p, id, enemy, other, messages, advance, damage: (now: number) => internals.dealDamage(enemy, p, 10, now) };
+}
+
+function startMotion(s: ReturnType<typeof setup>, skill: 'dodge' | 'repel'): void {
+  if (skill === 'dodge') expect(s.world.useSkill(s.id, skill, 0, { x: 1, z: 0 })).toBe(true);
+  else {
+    s.world.setTarget(s.other, s.id);
+    expect(s.world.useSkill(s.other, skill, 0)).toBe(true);
+    s.world.setTarget(s.other, 0);
+  }
+  // 把靶子放到位移终点附近，验证无需再次选敌就会结算攻击。
+  s.enemy.x = s.p.motion!.to.x + 1;
+}
+
+describe('新战技的权威规则', () => {
+  describe.each(['dodge', 'repel'] as const)('%s 期间的选敌', skill => {
+    it('允许选敌，位移结束前不能移动或攻击，落地后继续攻击', () => {
+      const s = setup(); startMotion(s, skill);
+      const hp = s.enemy.hp, until = s.p.motion!.until;
+      expect(s.world.setTarget(s.id, s.other, 1)).toBe(true);
+      expect(s.world.moveTo(s.id, 60, 50, 10)).toBe(false);
+      s.advance(until - 50);
+      expect(s.enemy.hp).toBe(hp);
+      expect(s.p.targetId).toBe(s.other);
+      s.world.tick(until);
+      expect(s.p.motion).toBeUndefined();
+      expect(s.enemy.hp).toBeLessThan(hp);
+      expect(s.messages).toContainEqual(expect.objectContaining({ t: 'hit', from: s.id, to: s.other }));
+    });
+    it('位移开始不会清除已经接受的目标', () => {
+      const s = setup();
+      s.world.setTarget(s.id, s.other, 1); startMotion(s, skill);
+      expect(s.p.targetId).toBe(s.other);
+      expect(s.p.targetSeq).toBe(1);
+      const hp = s.enemy.hp;
+      s.advance(s.p.motion!.until);
+      expect(s.enemy.hp).toBeLessThan(hp);
+    });
+    it('允许取消目标，结束位移后不会恢复旧目标', () => {
+      const s = setup(); startMotion(s, skill);
+      const hp = s.enemy.hp;
+      expect(s.world.setTarget(s.id, s.other, 1)).toBe(true);
+      expect(s.world.setTarget(s.id, 0, 2)).toBe(true);
+      s.advance(s.p.motion!.until + 1000);
+      expect(s.p.targetId).toBe(0);
+      expect(s.p.targetSeq).toBe(2);
+      expect(s.enemy.hp).toBe(hp);
+    });
+    it('切换目标后只攻击最新选中的敌人', () => {
+      const s = setup(); startMotion(s, skill);
+      const nextId = s.world.join('第二个目标', { send: () => {} }, 0,
+        { x: s.p.motion!.to.x - 1, z: s.p.z }, undefined, {}, null,
+        { characterId: 997, faction: 'tidebound', appearance: defaultAppearance('male'), xp: MAX_TOTAL_XP });
+      const previousHp = s.enemy.hp, nextHp = s.world.getVitals(nextId)!.hp;
+      expect(s.world.setTarget(s.id, s.other, 1)).toBe(true);
+      expect(s.world.setTarget(s.id, nextId, 2)).toBe(true);
+      s.advance(s.p.motion!.until);
+      expect(s.p.targetId).toBe(nextId);
+      expect(s.p.targetSeq).toBe(2);
+      expect(s.enemy.hp).toBe(previousHp);
+      expect(s.world.getVitals(nextId)!.hp).toBeLessThan(nextHp);
+    });
+    it('无效目标仍按请求序号回传取消，不会保留旧攻击目标', () => {
+      const s = setup(); startMotion(s, skill);
+      const hp = s.enemy.hp;
+      s.world.setTarget(s.id, s.other, 1);
+      expect(s.world.setTarget(s.id, 999999, 2)).toBe(false);
+      expect(s.messages).toContainEqual({ t: 'targetCleared', id: 999999, seq: 2 });
+      s.advance(s.p.motion!.until);
+      expect(s.p.targetId).toBe(0);
+      expect(s.enemy.hp).toBe(hp);
+    });
+  });
+
+  it('翻滚方向严格校验，非法方向和其他技能携带方向被拒绝', () => {
+    expect(decodeClientMsg(JSON.stringify({ t: 'skill', skill: 'dodge', direction: { x: 1, z: 0 } }))).toMatchObject({ skill: 'dodge' });
+    for (const direction of [null, {}, { x: 0, z: 0 }, { x: 5, z: 0 }, { x: '1', z: 0 }])
+      expect(decodeClientMsg(JSON.stringify({ t: 'skill', skill: 'dodge', direction }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'skill', skill: 'guard', direction: { x: 1, z: 0 } }))).toBeNull();
+  });
+  it('翻滚只在前250毫秒免伤，位移固定且不能追加普通移动', () => {
+    const s = setup();
+    expect(s.world.useSkill(s.id, 'dodge', 0, { x: 1, z: 0 })).toBe(true);
+    expect(s.world.moveTo(s.id, 70, 50)).toBe(false);
+    s.damage(200); expect(s.p.hp).toBe(50);
+    s.advance(200); expect(s.p.x).toBeCloseTo(50 + 3 * 200 / 450);
+    s.damage(300); expect(s.p.hp).toBeLessThan(50);
+    s.advance(450, 250); expect(s.p.x).toBeCloseTo(53); expect(s.p.motion).toBeUndefined();
+    expect(s.world.useSkill(s.id, 'dodge', 500, { x: 1, z: 0 })).toBe(false);
+    expect(s.messages.some(m => m.t === 'combatMotion')).toBe(true);
+  });
+  it('翻滚被墙截停，贴墙时不消耗冷却', () => {
+    const map = emptyMap(256); map.blocked[50 * 256 + 52] = 1;
+    const s = setup(map);
+    expect(s.world.useSkill(s.id, 'dodge', 0, { x: 1, z: 0 })).toBe(true);
+    s.advance(450); expect(s.p.x).toBeLessThan(52);
+    s.p.x = 51.95;
+    expect(s.world.useSkill(s.id, 'dodge', 9000, { x: 1, z: 0 })).toBe(false);
+    expect(s.p.skillCooldowns.dodge).toBe(SKILLS.dodge.cooldownMs);
+  });
+  it('急救完成才恢复生命，不消耗物品，满血不能释放', () => {
+    const s = setup();
+    expect(s.world.useSkill(s.id, 'firstAid', 0)).toBe(true);
+    s.advance(2450); expect(s.p.hp).toBe(50);
+    s.world.tick(2500); expect(s.p.hp).toBe(50 + Math.round(s.p.maxHp * FIRST_AID_RATIO));
+    expect(s.messages).toContainEqual(expect.objectContaining({ t: 'heal', source: 'firstAid' }));
+    expect(s.world.getPlayer(s.id)!.items.battle_sigil).toBe(50);
+    s.p.hp = s.p.maxHp;
+    expect(s.world.useSkill(s.id, 'firstAid', 31000)).toBe(false);
+  });
+  it.each(['move', 'damage', 'target', 'equip', 'disconnect'] as const)('急救被%s中断，冷却仍然保留', action => {
+    const s = setup(); s.world.useSkill(s.id, 'firstAid', 0);
+    if (action === 'move') s.world.moveTo(s.id, 48, 50, 100);
+    if (action === 'damage') s.damage(100);
+    if (action === 'target') s.world.setTarget(s.id, s.other);
+    if (action === 'equip') s.world.equip(s.id, 'blade_2');
+    if (action === 'disconnect') s.world.disconnect(s.id);
+    expect(s.p.firstAidUntil).toBeUndefined();
+    expect(s.p.skillCooldowns.firstAid).toBe(SKILLS.firstAid.cooldownMs);
+    expect(s.messages.some(m => m.t === 'heal' && m.source === 'firstAid')).toBe(false);
+  });
+  it('破甲在近战命中后施加给目标，同阵营不能命中，手枪不能激活', () => {
+    const s = setup(); s.p.x = 51;
+    expect(s.world.useSkill(s.id, 'armorBreak', 0)).toBe(true);
+    s.world.setTarget(s.id, s.other); s.world.tick(50);
+    expect(s.enemy.brokenArmorUntil).toBe(6050); expect(s.p.armorBreakUntil).toBeUndefined();
+    expect(s.messages).toContainEqual(expect.objectContaining({ t: 'hit', skillFx: { armorBreak: true } }));
+    const friend = s.world.join('友方', { send: () => {} }, 50, { x: 51, z: 51 }, undefined, {}, null,
+      { characterId: 997, faction: 'stonewatch', appearance: defaultAppearance('male') });
+    expect(s.world.setTarget(s.id, friend)).toBe(false);
+    s.p.publishedEquipment = { mainHand: 'pistol_1' };
+    expect(s.world.useSkill(s.id, 'armorBreak', 13000)).toBe(false);
+  });
+  it('震退伤害和位移由服务器结算，不能隔墙或在安全区施放', () => {
+    const s = setup(); const hp = s.enemy.hp;
+    s.world.setTarget(s.id, s.other);
+    expect(s.world.useSkill(s.id, 'repel', 0)).toBe(true);
+    expect(s.enemy.hp).toBeLessThan(hp); expect(s.enemy.motion?.to.x).toBeCloseTo(55);
+    s.advance(300); expect(s.enemy.x).toBeCloseTo(55);
+    s.p.x = 128; s.p.z = 128;
+    expect(s.world.useSkill(s.id, 'repel', 19000)).toBe(false);
+  });
+  it('隔墙震退不扣徽记、不开始冷却，击退路线不进入安全区', () => {
+    const map = emptyMap(256); map.blocked[50 * 256 + 51] = 1;
+    const blocked = setup(map); blocked.world.setTarget(blocked.id, blocked.other);
+    expect(blocked.world.useSkill(blocked.id, 'repel', 0)).toBe(false);
+    expect(blocked.p.skillCooldowns.repel).toBeUndefined();
+    expect(blocked.world.getPlayer(blocked.id)!.items.battle_sigil).toBe(50);
+    const s = setup(); s.p.x = 111.5; s.p.z = 128; s.enemy.x = 113.3; s.enemy.z = 128;
+    expect(s.world.inSafeZone(s.enemy.x, s.enemy.z)).toBe(false);
+    s.world.setTarget(s.id, s.other); expect(s.world.useSkill(s.id, 'repel', 0)).toBe(true);
+    for (let now = 50; now <= 300; now += 50) {
+      s.world.tick(now); expect(s.world.inSafeZone(s.enemy.x, s.enemy.z)).toBe(false);
+    }
+    expect(s.enemy.x).toBeGreaterThan(113.3); expect(s.enemy.x).toBeLessThan(114);
+  });
+  it('破甲实际降低玩家减伤，过期后恢复原防护', () => {
+    const normal = setup(), broken = setup(); normal.p.x = broken.p.x = 51;
+    normal.world.setTarget(normal.id, normal.other); normal.world.tick(50);
+    broken.world.useSkill(broken.id, 'armorBreak', 0); broken.world.setTarget(broken.id, broken.other); broken.world.tick(50);
+    expect(broken.enemy.hp).toBeLessThan(normal.enemy.hp);
+    broken.world.setTarget(broken.id, 0); broken.world.tick(6100);
+    expect(broken.enemy.brokenArmorUntil).toBeUndefined();
+    expect(broken.messages.some(m => m.t === 'effects' && m.id === broken.other && m.effects.length === 0)).toBe(true);
+  });
+  it('急救中倒地不会在读条结束时恢复生命，低等级不能提前解锁', () => {
+    const s = setup(); s.p.hp = 1; s.world.useSkill(s.id, 'firstAid', 0); s.damage(100);
+    s.advance(2500); expect(s.p.hp).toBe(0); expect(s.p.firstAidUntil).toBeUndefined();
+    expect(s.messages.some(m => m.t === 'heal' && m.source === 'firstAid')).toBe(false);
+    const locked = setup(); locked.p.level = 1;
+    for (const skill of ['dodge', 'firstAid', 'armorBreak', 'repel'] as const)
+      expect(locked.world.useSkill(locked.id, skill, 0, skill === 'dodge' ? { x: 1, z: 0 } : undefined)).toBe(false);
+    expect(locked.p.skillCooldowns).toEqual({});
+  });
+  it('巨龙免疫震退位移，但仍受到伤害', () => {
+    const s = setup(generateMap(20261127)); const bossId = s.world.spawnWorldBoss()!, boss = s.world.getMonster(bossId)!;
+    s.p.x = boss.x - 2; s.p.z = boss.z;
+    s.world.setTarget(s.id, bossId);
+    expect(s.world.useSkill(s.id, 'repel', 0)).toBe(true);
+    expect(s.world.getMonster(bossId)!.hp).toBeLessThan(boss.maxHp);
+    expect(s.messages.some(m => m.t === 'combatMotion' && m.id === bossId)).toBe(false);
+  });
+  it('重新进入世界保留冷却，断线翻滚结束之前不能移除实体', () => {
+    const s = setup(); s.world.useSkill(s.id, 'dodge', 0, { x: 1, z: 0 }); s.world.disconnect(s.id);
+    expect(s.world.canLeave(s.id, 10)).toBe(false);
+    s.advance(450); s.world.leave(s.id);
+    const next = s.world.join('技能试炼', { send: () => {} }, 500, { x: 50, z: 50 }, undefined, {}, null,
+      { characterId: 999, faction: 'stonewatch', appearance: defaultAppearance('male'), xp: MAX_TOTAL_XP });
+    expect(s.world.useSkill(next, 'dodge', 500, { x: 1, z: 0 })).toBe(false);
+  });
+});

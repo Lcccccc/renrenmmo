@@ -85,7 +85,7 @@ export class MonsterAi {
     let budget = Math.min(AMBIENT_PATH_BUDGET, this.pathBudget);
     for (let offset = 0; offset < monsters.length; offset++) {
       const i = (this.cursor + offset) % monsters.length, m = monsters[i];
-      if (m.dead || !m.inWorld || m.monsterKind === 'ancientDragon' || m.ai !== 'idle') continue;
+      if (m.motion || m.dead || !m.inWorld || m.monsterKind === 'ancientDragon' || m.ai !== 'idle') continue;
       const observed = this.host.playersNear(m).length > 0;
       // 无人时要走到精确驻点再休眠；停在闲逛终点或驻点附近都可能永久挡住重生候选格。
       if (!observed && m.x === m.homeX && m.z === m.homeZ) continue;
@@ -130,7 +130,7 @@ export class MonsterAi {
         this.updateDead(m, now);
         continue;
       }
-      if (m.monsterKind === 'ancientDragon') continue;
+      if (m.motion || m.monsterKind === 'ancientDragon') continue;
       if (now >= m.nextThinkAt) {
         // 第一次决策之后按 id 错开，不让所有怪物挤在同一个 tick 做决策。
         const stagger = m.nextThinkAt < 0 ? (m.id % THINK_TICKS) * TICK_MS : 0;

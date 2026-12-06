@@ -314,6 +314,8 @@ export class EntityView {
   private punches: THREE.AnimationAction[] = [];
   /** 挥剑只有一个动作，这里放的是它的两份，轮流播放，这样连续挥剑时前一下能渐变到后一下。 */
   private swings: THREE.AnimationAction[] = [];
+  private combatPose?: { skill: 'dodge' | 'firstAid' | 'repel'; until: number; duration: number };
+  private combatActions = new Map<string, THREE.AnimationAction>();
   private guard: THREE.AnimationAction | null = null;
   private pistolIdle: THREE.AnimationAction | null = null;
   private pistolShots: THREE.AnimationAction[] = [];
@@ -620,6 +622,11 @@ export class EntityView {
       this.restLoop = clip('GroundSit_Idle_Loop');
       this.restExit = clip('GroundSit_Exit');
       this.interactAction = clip('Interact');
+      this.combatActions.clear();
+      for (const [skill, name] of [['dodge', 'Roll'], ['firstAid', 'Fixing_Kneeling'], ['repel', 'Kick']] as const) {
+        const action = clip(name);
+        if (action) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; this.combatActions.set(skill, action); }
+      }
       for (const action of [this.restEnter, this.restExit, this.interactAction]) {
         action?.setLoop(THREE.LoopOnce, 1);
         if (action) action.clampWhenFinished = true;
@@ -1066,6 +1073,18 @@ export class EntityView {
     else this.refreshAction();
   }
 
+  setCombatPose(skill: 'dodge' | 'firstAid' | 'repel', until: number, duration: number): void {
+    if (this.dead || until <= performance.now()) return;
+    if (this.combatPose?.skill === skill && Math.abs(this.combatPose.until - until) < 50) return;
+    this.combatPose = { skill, until, duration };
+    this.transient = null; this.punching = false;
+    this.refreshAction();
+  }
+
+  cancelFirstAidPose(): void {
+    if (this.combatPose?.skill === 'firstAid') { this.combatPose = undefined; this.refreshAction(); }
+  }
+
   interact(): void {
     if (this.dead || this.moving || this.punching || !this.interactAction) return;
     this.playTransient(this.interactAction);
@@ -1083,6 +1102,7 @@ export class EntityView {
   }
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
+    if (this.combatPose && (this.dead || this.combatPose.until <= performance.now())) { this.combatPose = undefined; this.refreshAction(); }
     if (this.monsterKind && this.monsterKind !== 'ancientDragon' && dt > 0) {
       const ratio = Math.min(1.5, this.motionDistance / dt / MONSTERS[this.monsterKind].speed);
       this.motionDistance = 0;
@@ -1189,6 +1209,7 @@ export class EntityView {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
     }
+    this.combatActions.clear();
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
     this.pistolIdle = this.pistolReload = null;
@@ -1216,7 +1237,8 @@ export class EntityView {
     const standing = pistol ? (this.guardLeft > 0 ? this.pistolAims[this.pistolAim] : null) ?? this.pistolIdle ?? this.idle
       : this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
     const reloading = pistol && !this.moving && this.reloadDeadline !== null && this.pistolReload;
-    const next = this.dead ? this.death : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
+    const pose = this.combatPose && this.combatActions.get(this.combatPose.skill);
+    const next = this.dead ? this.death : pose ? pose : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
@@ -1228,7 +1250,13 @@ export class EntityView {
       this.updateAnimation(0);
     }
     this.current = next;
-    if (reloading && next) {
+    if (pose && this.combatPose) {
+      // 模型晚加载或远景恢复时，从权威动作的当前进度接上。
+      const { until, duration } = this.combatPose;
+      pose.setEffectiveTimeScale(pose.getClip().duration / (duration / 1000));
+      pose.time = Math.min(1, Math.max(0, 1 - (until - performance.now()) / duration)) * pose.getClip().duration;
+      this.updateAnimation(0);
+    } else if (reloading && next) {
       const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / PISTOL_RELOAD_MS));
       next.time = progress * next.getClip().duration;
       this.updateAnimation(0);
