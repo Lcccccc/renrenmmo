@@ -76,6 +76,7 @@ function applySettings(next: GameSettings): void {
   hud.setSettings(settings);
   game?.setQuality(settings.quality);
   game?.setAutoAttack(settings.autoAttack);
+  game?.setCombatFeedback(settings.combatFeedback);
 }
 
 window.addEventListener('storage', (event) => {
@@ -218,6 +219,7 @@ function enterWorld(): void {
         game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, assets.nature,
           msg.selfId, msg.seed, settings.quality);
         game.setAutoAttack(settings.autoAttack);
+        game.setCombatFeedback(settings.combatFeedback);
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;
         net.send({ t: 'syncReady' });

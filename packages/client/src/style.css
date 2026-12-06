@@ -2744,3 +2744,5 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .action-editor { width: min(760px, calc(100vw - 24px)); }
   .action-editor-slots, .action-editor-choices { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
+
+.combat-screen-flash { position: fixed; inset: 0; z-index: 5; pointer-events: none; background: #ffe9ad; opacity: 0; }

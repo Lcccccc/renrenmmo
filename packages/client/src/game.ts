@@ -1,3 +1,4 @@
+import { CombatFeedback } from './combatFeedback';
 import { InteractionView } from './interactionView';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -149,6 +150,7 @@ export class Game {
   private readonly floating: FloatingTexts;
   private readonly sparks: HitSparks;
   private readonly firearmEffects: FirearmEffects;
+  private readonly combatFeedback = new CombatFeedback();
   private readonly skillEffects: SkillEffects;
   private firearm: FirearmState = { rounds: 0, reloadUntil: null };
   private readonly muzzle = new THREE.Vector3();
@@ -568,6 +570,7 @@ export class Game {
     this.sparks.dispose();
     this.firearmEffects.dispose();
     this.skillEffects.dispose();
+    this.combatFeedback?.dispose();
     this.hud.onReload = null;
     this.telegraphs.dispose();
     this.world.dispose();
@@ -784,6 +787,7 @@ export class Game {
       from: attacker?.root.position, kind: shot ? 'pistol' : skillFx?.repel ? undefined : attacker?.weaponKind, swing,
       onImpact: () => {
         if (skillFx) this.skillEffects.impact(from, to, attacker ?? undefined, target, skillFx, this.net.serverNow());
+        if (from === this.selfId && (skillFx?.armorBreak || skillFx?.repel)) this.combatFeedback?.trigger(performance.now());
         target.flash();
         target.reactToHit();
         const at = target.root.position;
@@ -817,6 +821,7 @@ export class Game {
   private onHeal(id: number, amount: number, source?: 'firstAid'): void {
     const view = this.viewOf(id);
     if (!view) return;
+    if (source === 'firstAid') this.skillEffects?.completeAid(id, this.net.serverNow());
     if (!source) view.drink();
     const { x, z } = view.root.position;
     this.floating.spawn(x, view.height + 0.3, z, `+${amount}`, 'heal-text');
@@ -968,6 +973,7 @@ export class Game {
       this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
       this.local.setCombatMotion({ ...motion, start: motion.start + offset, until: motion.until + offset });
     }
+    this.skillEffects?.motion(id, motion, this.net.serverNow());
     const view = this.viewOf(id);
     if (motion.skill === 'dodge') view?.turnTo(motion.to.x, motion.to.z);
     if (motion.skill === 'dodge') view?.setCombatPose('dodge', motion.until + offset, motion.until - motion.start);
@@ -1226,6 +1232,8 @@ export class Game {
     this.sound.play('step');
   }
 
+  setCombatFeedback(enabled: boolean): void { this.combatFeedback.setEnabled(enabled); }
+
   setQuality(mode: QualityMode): void {
     if (this.quality.setMode(mode)) this.applyQuality();
   }
@@ -1314,6 +1322,7 @@ export class Game {
     this.telegraphs.update(this.net.serverNow());
     this.updateBossStatus();
     this.rig.update(this.local.x, this.local.z, dt);
+    this.combatFeedback?.update(this.rig.camera, now, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
     this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,
       now < this.attackerUntil ? this.attackerId : 0, this.quality.lowDetail);
     this.world.followSun(this.local.x, this.local.z);

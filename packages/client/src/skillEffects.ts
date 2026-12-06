@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SKILLS, SKILL_IDS, ARMOR_BREAK_MS } from '@mmo/shared';
-import type { ActiveEffect, SkillHitFx, SkillEffectId, WeaponKind } from '@mmo/shared';
+import type { ActiveEffect, CombatMotion, SkillHitFx, SkillEffectId, WeaponKind } from '@mmo/shared';
 import { SkillParticles } from './skillParticles';
 import type { EffectTextureLoader, SkillTexture } from './skillParticles';
 
@@ -47,6 +47,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 /** 状态光效使用服务器时钟；短促命中只消费 hit 中的标记，不反推任何战斗状态。 */
 export class SkillEffects {
+  private readonly trails = new Map<number, { motion: CombatMotion; next: number; points: { at: number; point: THREE.Vector3 }[] }>();
   private readonly actors = new Map<number, ActorState>();
   private readonly bursts: Burst[] = [];
   private readonly particles: Particle[] = [];
@@ -86,10 +87,27 @@ export class SkillEffects {
       if (!restore && previous.get(effect.id) !== effect.until)
         this.burst(id, entry.actor, effect.id, false, now);
     }
+    if (previous.has('firstAid') && !next.has('firstAid')) {
+      for (const burst of this.bursts) if (burst.owner === id && burst.skill === 'firstAid' && !burst.hit)
+        burst.duration = Math.min(burst.duration, Math.max(0, now - burst.at) + 120);
+    }
     entry.effects = next;
   }
 
+  motion(id: number, motion: CombatMotion, now: number): void {
+    if (this.disposed || motion.until <= now || !this.actors.has(id)) return;
+    const previous = this.trails.get(id);
+    if (previous?.motion.start === motion.start && previous.motion.skill === motion.skill) return;
+    this.trails.set(id, { motion, next: now, points: [] });
+  }
+
+  completeAid(id: number, now: number): void {
+    const actor = this.actors.get(id)?.actor;
+    if (actor?.alive && !this.disposed) this.burst(id, actor, 'firstAid', true, now);
+  }
+
   remove(id: number): void {
+    this.trails.delete(id);
     const actor = this.actors.get(id)?.actor;
     this.actors.delete(id);
     this.enhanced.delete(id);
@@ -151,7 +169,7 @@ export class SkillEffects {
     for (const [id, entry] of this.actors) {
       if (!entry.actor.alive || !entry.actor.root.parent) entry.effects.clear();
       for (const [skill, until] of entry.effects) if (until <= now) entry.effects.delete(skill);
-      if (entry.effects.size || this.bursts.some(b => b.owner === id) || this.particles.some(p => p.owner === id))
+      if (this.trails.has(id) || entry.effects.size || this.bursts.some(b => b.owner === id) || this.particles.some(p => p.owner === id))
         candidates.push(id);
     }
     candidates.sort((a, b) => this.compare(a, b));
@@ -163,8 +181,31 @@ export class SkillEffects {
     this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
     while (this.particles.length > (low ? 96 : MAX_PARTICLES)) this.freeParticles.push(this.particles.pop()!);
 
+    for (const [id, trail] of this.trails) {
+      const entry = this.actors.get(id);
+      if (!entry?.actor.alive || !entry.actor.root.parent || now >= trail.motion.until + 250) { this.trails.delete(id); continue; }
+      if (!this.enhanced.has(id) && !this.priority(id)) continue;
+      if (now < trail.motion.until && now >= trail.next) {
+        trail.points.push({ at: now, point: entry.actor.root.position.clone() });
+        trail.next = now + (low ? 70 : 35);
+      }
+      trail.points = trail.points.filter(p => now - p.at < 250).slice(-12);
+    }
     this.batch.begin(camera);
     this.drawnParticles = 0;
+    for (const [id, trail] of this.trails) {
+      if (!this.enhanced.has(id) && !this.priority(id)) continue;
+      for (const p of trail.points) {
+        const fade = Math.max(0, 1 - (now - p.at) / 250);
+        this.point.copy(p.point); this.point.y += .3;
+        this.particle('slash_02', this.point, 1.6 * fade, .9 * fade, COLORS[trail.motion.skill], fade * .8, -.6);
+      }
+      const t = (now - trail.motion.until) / 250;
+      if (t >= 0 && t < 1) {
+        this.point.set(trail.motion.to.x, .1, trail.motion.to.z);
+        this.batch.quad('circle_03', this.point, 1 + t * 2, 1 + t * 2, COLORS[trail.motion.skill], (1 - t) * .7, 0, true);
+      }
+    }
     for (const [id, entry] of this.actors) for (const [skill, until] of entry.effects)
       this.aura(entry.actor, skill, until, now, this.enhanced.has(id));
     for (let i = this.bursts.length - 1; i >= 0; i--) {
@@ -254,17 +295,20 @@ export class SkillEffects {
           fade * Math.sin(phase * Math.PI) * .9, Math.sin(angle) * .2);
       }
     } else if (skill === 'firstAid') {
+      const progress = Math.max(0, Math.min(1, 1 - (until - now) / SKILLS.firstAid.durationMs));
       for (let i = 0; i < (this.low ? 3 : 6); i++) {
         const phase = (time * .6 + i / 6) % 1, angle = i * 2.4 + time;
         this.point.copy(actor.root.position);
         this.point.x += Math.sin(angle) * .35; this.point.z += Math.cos(angle) * .35;
         this.point.y += .2 + phase * actor.height * .7;
-        this.particle('light_01', this.point, .16, .16, color, fade * Math.sin(phase * Math.PI) * .9);
+        this.particle('light_01', this.point, .28, .4, color, fade * Math.sin(phase * Math.PI) * (.45 + progress * .55));
       }
+      this.point.copy(actor.root.position); this.point.y += .12;
+      this.batch.quad('magic_02', this.point, 2 + progress * .5, 2 + progress * .5, color, fade * (.35 + progress * .4), -time * .7, true);
     } else if (skill === 'armorBroken') {
       this.point.copy(actor.root.position); this.point.y += actor.height * .6;
-      this.batch.quad('slash_02', this.point, .65, .85, color, fade * pulse * .55, -.6);
-      this.batch.quad('slash_02', this.point, .65, .85, color, fade * pulse * .55, .6);
+      this.batch.quad('slash_02', this.point, 1.1, 1.3, color, fade * pulse * .55, -.6);
+      this.batch.quad('slash_02', this.point, 1.1, 1.3, color, fade * pulse * .55, .6);
     } else {
       this.point.copy(actor.root.position); this.point.y += .2;
       this.batch.quad('circle_03', this.point, size * 1.25, size * 1.25, color, fade * .5, time, true);
@@ -277,10 +321,22 @@ export class SkillEffects {
     const fade = 1 - t * t;
     const expand = 1 - (1 - t) ** 3;
     this.point.copy(actor.root.position);
-    if (hit) {
+    if (hit && skill === 'firstAid') {
+      this.point.y += .12;
+      this.batch.quad('magic_02', this.point, 1 + expand * 3, 1 + expand * 3, color, fade * .8, t, true);
+      this.point.y += actor.height * .45;
+      this.batch.quad('light_01', this.point, 1.2 + expand, 1.8 + expand, color, fade * .6);
+    } else if (hit) {
       this.point.y += actor.height * .58;
       this.point.addScaledVector(direction, .25);
-      if (skill === 'guard') {
+      if (skill === 'armorBreak' || skill === 'repel') {
+        const size = skill === 'repel' ? 3.2 : 2.5;
+        for (let i = 0; i < (this.low ? 1 : 2); i++) this.batch.quad('slash_02', this.point,
+          size * (.5 + expand), size * (.5 + expand), color, fade * .9, (i ? .65 : -.65), false, direction);
+        this.batch.quad('light_01', this.point, 1.2 + expand, 1.2 + expand, 0xffedc5, fade * .7);
+        this.point.y = .15;
+        this.batch.quad('circle_03', this.point, 1 + expand * 3.5, 1 + expand * 3.5, color, fade * .8, 0, true);
+      } else if (skill === 'guard') {
         this.batch.quad('magic_02', this.point, .65 + expand * .7, .65 + expand * .7, color, fade * .9, t);
         this.batch.quad('circle_03', this.point, .4 + expand, .4 + expand, color, fade * .7);
       } else {
@@ -331,7 +387,7 @@ export class SkillEffects {
   dispose(): void {
     this.disposed = true;
     this.drawnParticles = 0;
-    this.actors.clear(); this.enhanced.clear(); this.bursts.length = this.particles.length = 0;
+    this.trails.clear(); this.actors.clear(); this.enhanced.clear(); this.bursts.length = this.particles.length = 0;
     this.freeBursts.length = this.freeParticles.length = 0;
     this.batch.dispose();
   }

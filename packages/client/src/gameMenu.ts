@@ -21,6 +21,7 @@ export class GameMenu {
   private readonly volume: HTMLInputElement;
   private readonly percent: HTMLOutputElement;
   private readonly showStats: HTMLInputElement;
+  private readonly combatFeedback: HTMLInputElement;
   private readonly autoAttack: HTMLInputElement;
   private readonly quality: NodeListOf<HTMLInputElement>;
   private readonly scales: NodeListOf<HTMLInputElement>;
@@ -79,6 +80,8 @@ export class GameMenu {
     this.volume = element.querySelector('input[name="volume"]')!;
     this.percent = element.querySelector('output')!;
     this.showStats = element.querySelector('input[name="showStats"]')!;
+    this.combatFeedback = element.querySelector('input[name="combatFeedback"]')!;
+    this.combatFeedback.onchange = () => this.onChange?.({ combatFeedback: this.combatFeedback.checked });
     this.autoAttack = element.querySelector('input[name="autoAttack"]')!;
     this.quality = element.querySelectorAll('input[name="quality"]');
     this.scales = element.querySelectorAll('input[name="hudScale"]');
@@ -126,6 +129,7 @@ export class GameMenu {
     this.percent.value = settings.volume + '%';
     this.volume.setAttribute('aria-valuetext', this.percent.value);
     this.showStats.checked = settings.showStats;
+    this.combatFeedback.checked = settings.combatFeedback;
     this.autoAttack.checked = settings.autoAttack;
     for (const radio of this.quality) radio.checked = radio.value === settings.quality;
     for (const radio of this.scales) radio.checked = Number(radio.value) === settings.hudScale;

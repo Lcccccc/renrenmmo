@@ -15,7 +15,7 @@ describe('本机游戏设置', () => {
     local.setItem('mmo25d.muted', '1');
     local.setItem('mmo25d.session', '登录状态');
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, muted: true });
-    const settings = { muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false } as const;
+    const settings = { combatFeedback: false, muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false } as const;
     saveSettings(settings, local);
     expect(loadSettings(local)).toEqual(settings);
     saveSettings(DEFAULT_SETTINGS, local);

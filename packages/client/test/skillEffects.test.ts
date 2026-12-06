@@ -273,3 +273,31 @@ describe('真实消息与攻击接触时机', () => {
     sparks.dispose(); s.fx.dispose();
   });
 });
+
+describe('增强战技反馈', () => {
+  it.each([false, true])('轨迹去重、限额并在结束后回收（低画质：%s）', low => {
+    const s = setup();
+    const motion = { skill: 'dodge' as const, from: { x: 0, z: 0 }, to: { x: 3, z: 0 }, start: 0, until: 450 };
+    s.fx.motion(1, motion, 0);
+    for (let now = 0; now < 450; now += 16) {
+      s.view.root.position.x = now / 150;
+      s.fx.motion(1, motion, now);
+      s.update(now, low);
+      expect(s.fx.stats.particles).toBeGreaterThan(0);
+      expect(s.fx.stats.particles).toBeLessThanOrEqual(low ? 96 : 256);
+      expect(s.fx.stats.drawCalls).toBeLessThanOrEqual(6);
+    }
+    s.update(500, low); expect(s.fx.stats.quads).toBeGreaterThan(0);
+    s.update(701, low); expect(s.fx.stats.quads).toBe(0);
+    s.fx.motion(1, motion, 800); s.update(800, low); expect(s.fx.stats.quads).toBe(0);
+    s.fx.dispose();
+  });
+  it('急救只有确认回血才播放完成爆发，离场取消轨迹', () => {
+    const s = setup([{ id: 'firstAid', until: 2500 }]);
+    s.fx.set(1, [], 100); s.update(100); expect(s.fx.stats.bursts).toBe(0);
+    s.fx.completeAid(1, 2500); s.update(2510); expect(s.fx.stats.bursts).toBe(1);
+    s.fx.motion(1, { skill: 'repel', from: { x: 0, z: 0 }, to: { x: 3, z: 0 }, start: 2500, until: 2800 }, 2510);
+    s.fx.remove(1); s.update(2550); expect(s.fx.stats.quads).toBe(0);
+    s.fx.dispose();
+  });
+});

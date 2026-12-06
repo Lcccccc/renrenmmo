@@ -8,10 +8,11 @@ export interface GameSettings {
   hudScale: HudScale;
   showStats: boolean;
   autoAttack: boolean;
+  combatFeedback: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
-  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: false, autoAttack: true,
+  muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, combatFeedback: true,
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
 const settingNames = Object.keys(DEFAULT_SETTINGS) as (keyof GameSettings)[];
@@ -33,6 +34,7 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
       const value = parseValue(source.getItem(SETTINGS_KEY + '.' + key));
       if (value !== undefined) saved[key] = value;
     }
+    if (typeof saved.combatFeedback === 'boolean') settings.combatFeedback = saved.combatFeedback;
     if (typeof saved.muted === 'boolean') settings.muted = saved.muted;
     if (typeof saved.volume === 'number' && Number.isFinite(saved.volume)) {
       settings.volume = Math.min(100, Math.max(0, Math.round(saved.volume)));
