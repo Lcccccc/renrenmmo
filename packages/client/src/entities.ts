@@ -12,7 +12,7 @@ import type {
 } from '@mmo/shared';
 import { createHeldWeapon, loadItemModel } from './drops';
 import type { ItemAssets } from './drops';
-import { BASE_BODY_LAYERS, wornModelRef } from './equipmentModels';
+import { BASE_BODY_LAYERS, npcOutfitRef, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
@@ -51,7 +51,7 @@ interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
   id: number;
-  /** npc 是不会动、不能打的角色（商人）。它不是服务器下发的实体，只在客户端有。 */
+  /** npc 是不会动、不能打的角色（商人、导师）。它不是服务器下发的实体，只在客户端有。 */
   kind: CharacterKind | 'npc';
   name: string;
   hp: number;
@@ -135,7 +135,7 @@ const MONSTER_LOOK: Look = {
   runRate: MONSTER_RUN_RATE,
 };
 
-/** 商人沿用紫色长衣和花白头发，比玩家高一点。 */
+/** NPC 保留花白头发与身高；农夫服未就绪时沿用完整的紫色基础衣物。 */
 const MERCHANT_LOOK: Look = {
   model: 'male',
   size: 1.08,
@@ -183,6 +183,7 @@ export class CharacterAssets {
   private readonly loader = new GLTFLoader();
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
+
   cached(appearance: Appearance, bald = false): Outfit | null {
     const { body, hair, anchor } = this.files(appearance);
     const model = this.ready.get(body);
@@ -209,6 +210,16 @@ export class CharacterAssets {
     const ref = wornModelRef(item, model);
     if (!ref) return null;
     const source = await this.loadFile(ref.file);
+    return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
+  }
+
+  cachedNpcOutfit(model: AvatarModel): WornSource | null {
+    const ref = npcOutfitRef(model), source = this.ready.get(ref.file);
+    return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
+  }
+
+  async loadNpcOutfit(model: AvatarModel): Promise<WornSource | null> {
+    const ref = npcOutfitRef(model), source = await this.loadFile(ref.file);
     return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
   }
 
@@ -280,6 +291,7 @@ export class EntityView {
   private disposed = false;
   private appearance: Appearance;
   private readonly player: boolean;
+  private readonly npc: boolean;
   private readonly faction?: Faction;
   private readonly monsterKind?: MonsterKind;
   private readonly creatureMaterials = new CreatureMaterials();
@@ -324,6 +336,7 @@ export class EntityView {
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
   private bindPose: THREE.Object3D | null = null;
   private readonly worn = new Map<EquipSlot, WornLayer>();
+  private npcOutfit: WornLayer | null = null;
   private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
   private weaponObject: THREE.Object3D | null = null;
   private trail: WeaponTrail | null = null;
@@ -364,6 +377,7 @@ export class EntityView {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
     this.player = info.kind === 'player';
+    this.npc = isNpc;
     const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance);
     this.look = look;
     this.animationSeed = info.id;
@@ -587,6 +601,7 @@ export class EntityView {
       this.shieldPose = ShieldGripPose.fromModel(model);
       this.bindPose = source.scene;
       this.refreshBaseLayers();
+      if (this.npc) this.attachNpcOutfit();
       for (const slot of EQUIP_SLOTS) if (this.equipment[slot]) this.attachItem(slot);
 
       const mixer = new THREE.AnimationMixer(model);
@@ -861,7 +876,20 @@ export class EntityView {
     this.refreshBaseLayers();
   }
 
-  private createSkinnedLayer(source: WornSource, item: ItemId): WornLayer | null {
+  private attachNpcOutfit(): void {
+    const revision = this.loadRevision;
+    const install = (source: WornSource | null) => {
+      if (!source || this.disposed || this.compact || !this.model || this.npcOutfit || revision !== this.loadRevision) return;
+      // 整套衣物都能绑定后才遮盖身体，不能因裤装或袖子缺失而留下空洞。
+      this.npcOutfit = this.createSkinnedLayer(source);
+      this.refreshBaseLayers();
+    };
+    const cached = this.assets.cachedNpcOutfit(this.appearance.model);
+    if (cached) install(cached);
+    else void this.assets.loadNpcOutfit(this.appearance.model).then(install);
+  }
+
+  private createSkinnedLayer(source: WornSource, item?: ItemId): WornLayer | null {
     const target = this.model;
     if (!target) return null;
     const bindings = equipmentBindings(target, source.model.scene, source.parts);
@@ -869,7 +897,7 @@ export class EntityView {
     source.model.scene.updateMatrixWorld(true);
     target.updateMatrixWorld(true);
     const group = new THREE.Group();
-    group.name = `item_${item}`;
+    group.name = item ? `item_${item}` : 'npc_outfit';
     for (const { original, bones } of bindings) {
       const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
       const materials = sourceMaterials.map(entry => {
@@ -877,7 +905,7 @@ export class EntityView {
         tintOutfitMaterial(material, item, this.look.colors.Skin ?? 0xffffff);
         this.reflections?.light(material);
         material.userData.entityOutfit = true;
-        material.userData.entityEquipment = true;
+        material.userData.entityEquipment = !!item;
         this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
         return material;
       });
@@ -924,6 +952,7 @@ export class EntityView {
 
   private refreshBaseLayers(): void {
     const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
+    for (const cover of this.npcOutfit?.covers ?? []) hidden.add(cover);
     for (const { material } of this.ownedMaterials) {
       if (!material.userData.entityOutfit && (BASE_BODY_LAYERS as readonly string[]).includes(material.name)) {
         material.visible = !hidden.has(material.name as BodyLayer);
@@ -1149,6 +1178,7 @@ export class EntityView {
     this.trail?.dispose();
     this.trail = null;
     this.worn.clear();
+    this.npcOutfit = null;
     this.bindPose = null;
     if (this.model) disposeSkeletons(this.model);
     this.model?.removeFromParent();

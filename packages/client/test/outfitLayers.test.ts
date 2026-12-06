@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { defaultAppearance, SKIN_TONES } from '@mmo/shared';
 import type { Equipment, ItemId } from '@mmo/shared';
 import { CharacterAssets, EntityView } from '../src/entities';
-import { BASE_BODY_LAYERS, wornModelRef } from '../src/equipmentModels';
+import { BASE_BODY_LAYERS, npcOutfitRef, wornModelRef } from '../src/equipmentModels';
 
 class ElementStub {
   style = {}; classList = { toggle() {}, add() {}, remove() {} }; parentNode = null;
@@ -39,6 +39,8 @@ function fixture() {
   vi.spyOn(assets, 'cached').mockImplementation(() => ({ model: body, hair: null, anchor: 'male' }));
   vi.spyOn(assets, 'cachedEquipment').mockReturnValue(null);
   const load = vi.spyOn(assets, 'loadEquipment').mockResolvedValue(null);
+  vi.spyOn(assets, 'cachedNpcOutfit').mockReturnValue(null);
+  const loadNpc = vi.spyOn(assets, 'loadNpcOutfit').mockResolvedValue(null);
   function gear(id: ItemId, missingBone = false) {
     const source = model(), ref = wornModelRef(id, 'male')!;
     const resources = ref.parts.map(name => part(source.scene, name, missingBone));
@@ -48,7 +50,17 @@ function fixture() {
     return new EntityView({ id: 1, kind, name: '换装验证', hp: 100, maxHp: 100,
       appearance: { ...defaultAppearance('male'), skinTone: 'skin-3' } }, true, assets, {});
   }
-  return { body, skinMap, assets, load, gear, create };
+  function npcOutfit(missingBone = false) {
+    const source = model(), ref = npcOutfitRef('male');
+    const resources = ref.parts.map(name => part(source.scene, name, missingBone));
+    for (const { material } of resources) {
+      material.name = 'MI_Peasant_Cloth';
+      material.color.setHex(0x8d6a45);
+      material.roughness = .81;
+    }
+    return { source: { model: source, parts: ref.parts, covers: ref.covers }, resources };
+  }
+  return { body, skinMap, assets, load, loadNpc, gear, npcOutfit, create };
 }
 
 function bodyMaterial(view: EntityView, layer: string) {
@@ -60,6 +72,67 @@ function bodyVisible(view: EntityView, layer: string) {
 async function settled() { await Promise.resolve(); await Promise.resolve(); }
 
 describe('基础身体与服务器装备的显示分层', () => {
+  it('只有 NPC 加载农夫服，保留原材质且不占装备格，多个 NPC 独立绑定', async () => {
+    const f = fixture(), outfit = f.npcOutfit(), player = f.create();
+    expect(f.loadNpc).not.toHaveBeenCalled();
+    f.loadNpc.mockResolvedValue(outfit.source);
+    const npc = f.create('npc');
+    for (const layer of BASE_BODY_LAYERS) expect(bodyVisible(npc, layer)).toBe(true);
+    await settled();
+    const group = npc.root.getObjectByName('npc_outfit')!;
+    expect(group.children).toHaveLength(4);
+    expect(npc.equipmentCount).toBe(0);
+    expect(player.root.getObjectByName('npc_outfit')).toBeUndefined();
+    for (const layer of BASE_BODY_LAYERS) {
+      expect(bodyVisible(npc, layer)).toBe(false);
+      expect(bodyVisible(player, layer)).toBe(true);
+    }
+    expect(bodyVisible(npc, 'Skin')).toBe(true);
+    const mesh = group.children[0] as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    const source = outfit.resources[0]!;
+    expect(mesh.material).not.toBe(source.material);
+    expect(mesh.material.color.equals(source.material.color)).toBe(true);
+    expect(mesh.material.roughness).toBe(.81);
+    expect(mesh.material.userData.entityEquipment).toBe(false);
+    vi.mocked(f.assets.cachedNpcOutfit).mockReturnValue(outfit.source);
+    const other = f.create('npc');
+    const otherMesh = other.root.getObjectByName('npc_outfit')!.children[0] as THREE.SkinnedMesh;
+    expect(otherMesh.skeleton).not.toBe(mesh.skeleton);
+    expect(otherMesh.material).not.toBe(mesh.material);
+    expect(f.loadNpc).toHaveBeenCalledTimes(1);
+    const dispose = vi.spyOn(source.material, 'dispose');
+    npc.dispose();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(bodyVisible(other, 'Shirt')).toBe(false);
+    player.dispose(); other.dispose();
+  });
+
+  it.each(['加载失败', '缺少裤装', '缺少骨骼'])('NPC 农夫服%s时保留完整基础身体', async failure => {
+    const f = fixture(), outfit = f.npcOutfit(failure === '缺少骨骼');
+    if (failure === '缺少裤装') outfit.source.model.scene.getObjectByName('Outfit_legs')!.removeFromParent();
+    f.loadNpc.mockResolvedValue(failure === '加载失败' ? null : outfit.source);
+    const npc = f.create('npc'); await settled();
+    expect(npc.root.getObjectByName('npc_outfit')).toBeUndefined();
+    for (const layer of BASE_BODY_LAYERS) expect(bodyVisible(npc, layer)).toBe(true);
+    npc.dispose();
+  });
+
+  it('NPC 切换体型、简模或销毁后，迟到的农夫服不能挂到旧身体上', async () => {
+    const f = fixture(), outfit = f.npcOutfit();
+    const pending: Array<(source: typeof outfit.source) => void> = [];
+    f.loadNpc.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+    const npc = f.create('npc');
+    npc.setAppearance(defaultAppearance('male', 'teen'));
+    pending[0]!(outfit.source); await settled();
+    expect(npc.root.getObjectByName('npc_outfit')).toBeUndefined();
+    pending[1]!(outfit.source); await settled();
+    expect(npc.root.getObjectByName('npc_outfit')).toBeDefined();
+    npc.setCompact(true); npc.setCompact(false);
+    for (const layer of BASE_BODY_LAYERS) expect(bodyVisible(npc, layer)).toBe(true);
+    npc.dispose(); pending[2]!(outfit.source); await settled();
+    expect(npc.root.getObjectByName('npc_outfit')).toBeUndefined();
+  });
+
   it('新角色直接显示原皮肤；胸甲只遮躯干，卸装恢复完整基础身体', async () => {
     const f = fixture(), view = f.create();
     expect(view.equipmentCount).toBe(0);

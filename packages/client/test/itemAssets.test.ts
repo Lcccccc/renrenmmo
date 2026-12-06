@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { AVATAR_MODELS, ITEMS, ITEM_IDS } from '@mmo/shared';
-import { itemModelRef, outfitTargetBoneName, wornModelRef } from '../src/equipmentModels';
+import { BASE_BODY_LAYERS, itemModelRef, npcOutfitRef, outfitTargetBoneName, wornModelRef } from '../src/equipmentModels';
 import catalog from '../src/outfitCatalog.json';
 
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
@@ -120,11 +120,13 @@ describe('道具发布素材', () => {
     }
   });
 
-  it('农夫资源、旧服装和图标仍保留，兼容已打开的旧客户端', () => {
+  it('NPC 农夫服的四个部件齐全，旧服装和图标仍兼容已打开的旧客户端', () => {
     for (const model of AVATAR_MODELS) {
-      const file = path.join(publicDir, 'models', catalog.directory, `${model}_peasant.glb`);
-      for (const slot of ['chest', 'hands', 'legs', 'feet']) {
-        expect(glbJson(file).nodes!.some(node => node.name === `Outfit_${slot}`)).toBe(true);
+      const ref = npcOutfitRef(model), file = path.join(publicDir, 'models', ref.file);
+      expect(ref.parts).toHaveLength(4);
+      expect(ref.covers).toEqual(BASE_BODY_LAYERS);
+      for (const part of ref.parts) {
+        expect(glbJson(file).nodes!.some(node => node.name === part)).toBe(true);
       }
     }
     for (const model of AVATAR_MODELS) for (const style of ['peasant', 'ranger']) {

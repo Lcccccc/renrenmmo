@@ -22,6 +22,15 @@ export interface WornModelRef extends ItemModelRef {
   readonly covers: readonly BodyLayer[];
 }
 
+/** NPC 的农夫服仅用于外观，不对应玩家的物品或装备格。 */
+export function npcOutfitRef(model: AvatarModel): WornModelRef {
+  return {
+    file: `${catalog.directory}/${model}_peasant.glb`,
+    parts: ['chest', 'hands', 'legs', 'feet'].map(slot => `Outfit_${slot}`),
+    covers: BASE_BODY_LAYERS,
+  };
+}
+
 export function itemModelRef(id: ItemId): ItemModelRef {
   const def = ITEMS[id];
   // 青铜剑来自 Fantasy Props，手枪来自 Ultimate Gun Pack，其余武器与盾来自 Medieval Weapons。

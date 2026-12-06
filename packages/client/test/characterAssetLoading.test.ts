@@ -36,7 +36,7 @@ describe('人物与装备资源加载', () => {
     expect(loader.mock.calls.filter(([file]) => file.includes('characters-v2'))).toHaveLength(1);
   });
 
-  it('出生、预览和 NPC 复用同一身体缓存，未装备时不请求服装包', async () => {
+  it('出生、预览和 NPC 复用同一身体缓存，加载身体本身不请求服装包', async () => {
     const { CharacterAssets } = await import('../src/entities');
     const loader = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async () => gltf());
     const assets = new CharacterAssets(), appearance = defaultAppearance('male');
@@ -47,6 +47,27 @@ describe('人物与装备资源加载', () => {
     expect(loader.mock.calls.filter(([file]) => file.includes('characters-v2'))).toHaveLength(1);
     expect(loader.mock.calls.filter(([file]) => file.includes('/hair/'))).toHaveLength(1);
     expect(loader.mock.calls.some(([file]) => file.includes('outfits'))).toBe(false);
+  });
+
+  it('NPC 农夫服按造型独立缓存，并发共用请求，失败后可重试', async () => {
+    const { CharacterAssets } = await import('../src/entities');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let unavailable = true;
+    const loader = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async file => {
+      if (file.endsWith('/male_peasant.glb') && unavailable) throw new Error('测试离线');
+      return gltf();
+    });
+    const assets = new CharacterAssets();
+    expect(await assets.loadNpcOutfit('male')).toBeNull();
+    expect(assets.cachedNpcOutfit('male')).toBeNull();
+    unavailable = false;
+    const [a, b] = await Promise.all([assets.loadNpcOutfit('male'), assets.loadNpcOutfit('male')]);
+    expect(a?.model).toBe(b?.model);
+    expect(a?.parts).toEqual(['Outfit_chest', 'Outfit_hands', 'Outfit_legs', 'Outfit_feet']);
+    expect(assets.cachedNpcOutfit('male')).toEqual(a);
+    expect(assets.cachedNpcOutfit('female')).toBeNull();
+    expect((await assets.loadNpcOutfit('female'))?.model).not.toBe(a?.model);
+    expect(loader.mock.calls).toHaveLength(3);
   });
 
   it('穿戴和掉落同时请求同一套装时共用解析结果，其他模型仍由原有缓存管理', async () => {
