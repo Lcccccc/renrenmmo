@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { ANCIENT_DRAGON } from '@mmo/shared';
 import type { BossCast } from '@mmo/shared';
 
 const FLOAT_SECONDS = 0.8;
@@ -83,6 +84,7 @@ export class FloatingTexts {
 interface Telegraph {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   resolvesAt: number;
+  warningMs: number;
 }
 
 /** 世界首领技能的地面预警。它只解释服务端下发的范围，不参与伤害判定。 */
@@ -106,13 +108,13 @@ export class BossTelegraphs {
     mesh.position.set(cast.x, .065, cast.z);
     mesh.rotation.y = cast.yaw;
     this.scene.add(mesh);
-    this.active.set(id, { mesh, resolvesAt: cast.resolvesAt });
+    this.active.set(id, { mesh, resolvesAt: cast.resolvesAt, warningMs: ANCIENT_DRAGON[cast.skill].warningMs });
   }
 
   update(serverNow: number): void {
-    for (const { mesh, resolvesAt } of this.active.values()) {
+    for (const { mesh, resolvesAt, warningMs } of this.active.values()) {
       const left = Math.max(0, resolvesAt - serverNow);
-      mesh.material.opacity = .25 + .28 * (1 - Math.min(1, left / 1500));
+      mesh.material.opacity = .25 + .28 * (1 - Math.min(1, left / warningMs));
       mesh.visible = Math.floor(left / 110) % 2 === 0 || left > 650;
     }
   }
@@ -132,7 +134,7 @@ export class BossTelegraphs {
 }
 
 function slamGeometry(): THREE.RingGeometry {
-  const geometry = new THREE.RingGeometry(.15, 4, 64);
+  const geometry = new THREE.RingGeometry(0, ANCIENT_DRAGON.slam.radius, 64);
   geometry.rotateX(-Math.PI / 2);
   return geometry;
 }
@@ -140,9 +142,10 @@ function slamGeometry(): THREE.RingGeometry {
 function breathGeometry(): THREE.BufferGeometry {
   const vertices: number[] = [0, 0, 0];
   const segments = 24;
+  const { range, halfAngle } = ANCIENT_DRAGON.breath;
   for (let i = 0; i <= segments; i++) {
-    const angle = -Math.PI / 6 + (i / segments) * Math.PI / 3;
-    vertices.push(Math.sin(angle) * 8, 0, Math.cos(angle) * 8);
+    const angle = -halfAngle + (i / segments) * halfAngle * 2;
+    vertices.push(Math.sin(angle) * range, 0, Math.cos(angle) * range);
   }
   const indices: number[] = [];
   for (let i = 1; i <= segments; i++) indices.push(0, i, i + 1);

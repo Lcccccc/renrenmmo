@@ -1,11 +1,13 @@
 import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
+import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
+import type { DragonBattle, DragonCycle, DragonReward } from './dragonChallenge';
 import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
 import type { MonsterHabitat } from './monsterSpawns';
 import {
-  ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
+  ANCIENT_DRAGON, dragonStats, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
   CHARGED_STRIKE_DAMAGE_MULTIPLIER, GUARD_DAMAGE_MULTIPLIER,
   CHESTS,
@@ -169,6 +171,7 @@ interface PlayerProfile extends CharacterProfile {
 
 export interface WorldPersistence {
   save(characterId: number, state: CharacterState): void;
+  settleDragon?(battle: DragonBattle, confirm: (readyAt: number) => void): void;
   appearance?(characterId: number, appearance: Appearance): void;
   transfer(
     characterId: number,
@@ -208,6 +211,8 @@ const DISCONNECTED: Connection = { send() {} };
  * 客户端只能提交移动、战斗、使用、换装、整理和买卖意图，最终状态都由服务器计算。
  */
 export class World {
+  private readonly dragon: DragonChallenge;
+  private boss?: Monster;
   readonly interactions: WorldInteractions;
   readonly chat: WorldChat;
   readonly map: GameMap;
@@ -236,6 +241,7 @@ export class World {
   /** 所有实体，包括玩家、怪物和地上的物品。AOI 里的 id 都能在这里找到。 */
   private readonly entities = new Map<number, Entity>();
   private readonly players = new Map<number, Player>();
+  private readonly characters = new Map<number, Player>();
   private readonly monsters: Monster[] = [];
   private readonly monstersById = new Map<number, Monster>();
   /** 普通战利品按出现时间排列。PvP 战利品可能较晚从数据库确认，单独检查它们的时限。 */
@@ -263,6 +269,7 @@ export class World {
   constructor(map: GameMap, lootRandom: () => number = Math.random, private readonly persistence?: WorldPersistence,
     private readonly compute?: WorldCompute, interactionRandom: () => number = Math.random) {
     this.map = map;
+    this.dragon = new DragonChallenge(dragonWorldKey(map.seed));
     this.lootRandom = lootRandom;
     this.villages = villagePositions(map.size);
     this.merchants = this.villages.map(({ faction }) => merchantPosition(map.size, faction));
@@ -289,8 +296,15 @@ export class World {
       show: (m) => {
         this.monsterHomes.move(m.id, m.homeX, m.homeZ);
         m.inWorld = true;
+        if (m === this.boss) {
+          this.dragon.awaken();
+          m.level = this.dragon.status.level;
+          const stats = dragonStats(m.level);
+          m.hp = m.maxHp = stats.maxHp;
+          m.attackDamage = stats.damage;
+        }
         this.addToView(m);
-        if (m.monsterKind === 'ancientDragon') this.broadcastAll({ t: 'bossStatus', status: { alive: true } });
+        if (m === this.boss) this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
       },
     };
     this.ai = new MonsterAi(host, map.seed);
@@ -434,13 +448,15 @@ export class World {
       moveSeq: 0, requestedAt: now, publishedEquipment: { ...equipment },
       xp,
       level,
+      publishedLevel: level,
       quests,
       skillCooldowns: { ...this.skillHistory.get(characterId) },
       chargedStrikeUntil: 0,
       guardUntil: 0,
       battleFuryUntil: 0,
-      supplyProgressDirty: false,
+      questUpdatePending: false,
       lootWrites: 0,
+      dragonClaims: new Set(),
       nextDiscardAt: now,
       diedInPvp: false,
       x: pos.x,
@@ -470,10 +486,12 @@ export class World {
       nextPotionAt: now + POTION_COOLDOWN_MS,
     };
     this.players.set(id, player);
+    this.characters.set(characterId, player);
     this.chat.add(player);
     this.entities.set(id, player);
     this.sendWelcome(player, now);
     this.addToView(player);
+    this.grantPendingDragonRewards(player, now);
     if (repairedBoard) this.checkpoint(player);
     return id;
   }
@@ -508,15 +526,17 @@ export class World {
     p.targetSeq = undefined;
     this.sendWelcome(p, now);
     const cell = this.aoi.cellOf(id);
-    if (cell === undefined) return;
-    const entities: EntityInfo[] = [];
-    for (const near of this.aoi.neighbors(cell)) {
-      for (const otherId of this.aoi.idsIn(near)) {
-        const entity = this.entities.get(otherId);
-        if (entity && this.canSee(p, entity) && (entity.kind !== 'player' || entity === p || p.visiblePlayers.has(otherId))) entities.push(info(entity));
+    if (cell !== undefined) {
+      const entities: EntityInfo[] = [];
+      for (const near of this.aoi.neighbors(cell)) {
+        for (const otherId of this.aoi.idsIn(near)) {
+          const entity = this.entities.get(otherId);
+          if (entity && this.canSee(p, entity) && (entity.kind !== 'player' || entity === p || p.visiblePlayers.has(otherId))) entities.push(info(entity));
+        }
       }
+      conn.send({ t: 'enter', entities });
     }
-    conn.send({ t: 'enter', entities });
+    this.grantPendingDragonRewards(p, now);
   }
 
   private stopPlayer(p: Player, keepTarget = false): void {
@@ -548,13 +568,14 @@ export class World {
     this.sendQuests(p);
     this.sendSkillState(p, now);
     this.interactions.welcome(p);
-    const boss = this.monsters.find((m) => m.monsterKind === 'ancientDragon');
-    if (boss) p.conn.send({ t: 'bossStatus', status: boss.dead ? { alive: false, respawnAt: boss.respawnAt } : { alive: true } });
+    if (this.boss) p.conn.send({ t: 'bossStatus', status: this.dragon.status });
   }
 
   leave(id: number): void {
     const player = this.players.get(id);
     if (!player) return;
+    this.dragon.leave(player.characterId, onDragonChapter(player));
+    this.characters.delete(player.characterId);
     this.interactions.cancel(player);
     this.removeFromView(player, false);
     for (const [key, cooldowns] of this.skillHistory) {
@@ -910,10 +931,16 @@ export class World {
   }
 
   private sendProgression(p: Player): void {
+    if (p.dragonClaims.size) return;
     p.conn.send({ t: 'progression', level: p.level, xp: p.xp });
   }
 
   private sendQuests(p: Player): void {
+    if (p.lootWrites) {
+      p.questUpdatePending = true;
+      return;
+    }
+    p.questUpdatePending = false;
     this.refreshSupplyProgress(p);
     p.conn.send({ t: 'quests', state: questSnapshot(p.quests, p.characterId) });
   }
@@ -1183,31 +1210,41 @@ export class World {
   }
 
   /** 远古巨龙固定守在中桥，不参与普通怪物配额。 */
-  spawnWorldBoss(): number | undefined {
+  spawnWorldBoss(cycle: DragonCycle = { defeats: 0, readyAt: 0 }, now = this.clock): number | undefined {
+    if (this.boss) return this.boss.id;
     const bridge = this.map.bridges[1];
     if (!bridge) return undefined;
+    this.dragon.restore(cycle, now);
+    const { level, phase } = this.dragon.status;
+    const stats = dragonStats(level);
+    const sleeping = phase === 'cooldown';
     const id = this.nextId++;
     const x = bridge.x + bridge.w / 2;
     const z = bridge.z + bridge.d / 2;
     const monster: Monster = {
-      kind: 'monster', id, name: ANCIENT_DRAGON.name, monsterKind: 'ancientDragon', level: ANCIENT_DRAGON.level,
+      kind: 'monster', id, name: ANCIENT_DRAGON.name, monsterKind: 'ancientDragon', level,
       x, z, homeX: x, homeZ: z, path: null, pathIndex: 0,
-      maxHp: ANCIENT_DRAGON.maxHp, hp: ANCIENT_DRAGON.maxHp,
-      attackDamage: ANCIENT_DRAGON.damage, attackIntervalMs: ANCIENT_DRAGON.attackIntervalMs,
+      maxHp: stats.maxHp, hp: sleeping ? 0 : stats.maxHp,
+      attackDamage: stats.damage, attackIntervalMs: ANCIENT_DRAGON.attackIntervalMs,
       moveSpeed: 0, aggroRadius: ANCIENT_DRAGON.aggroRadius, stopDistance: ATTACK_RANGE + ANCIENT_DRAGON.combatRadius,
       combatRadius: ANCIENT_DRAGON.combatRadius, separationRadius: 1.4, habitat: null,
       contributions: new Map(), bossCast: null,
-      nextBossSkillAt: this.clock + ANCIENT_DRAGON.skillIntervalMs, nextBossSkill: 'breath',
-      moving: false, dead: false, targetId: 0, nextAttackAt: 0, respawnAt: 0,
-      ai: 'idle', inWorld: true, nextThinkAt: Infinity, nextPathAt: Infinity,
+      nextBossSkillAt: now + ANCIENT_DRAGON.skillIntervalMs, nextBossSkill: 'breath',
+      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, respawnAt: sleeping ? cycle.readyAt : 0,
+      ai: 'idle', inWorld: !sleeping, nextThinkAt: Infinity, nextPathAt: Infinity,
       chaseX: x, chaseZ: z, hideAt: 0,
     };
+    this.boss = monster;
     this.monsters.push(monster);
     this.monstersById.set(id, monster);
     this.entities.set(id, monster);
     this.monsterHomes.add(id, x, z);
-    this.addToView(monster);
+    if (!sleeping) this.addToView(monster);
     return id;
+  }
+
+  restoreDragonRewards(rewards: readonly DragonReward[]): void {
+    this.dragon.remember(rewards);
   }
 
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
@@ -1413,7 +1450,7 @@ export class World {
   // ---- 战斗 ----
 
   private updateBosses(now: number): void {
-    const boss = this.monsters.find((m) => m.monsterKind === 'ancientDragon');
+    const boss = this.boss;
     if (!boss || boss.dead || !boss.inWorld) return;
     if (boss.bossCast && now >= boss.bossCast.resolvesAt) {
       this.resolveBossCast(boss, boss.bossCast, now);
@@ -1459,13 +1496,14 @@ export class World {
   }
 
   private resolveBossCast(boss: Monster, cast: NonNullable<Monster['bossCast']>, now: number): void {
+    const damage = dragonStats(boss.level)[cast.skill];
     for (const p of this.playersNear(boss)) {
       if (p.dead || this.inSafeZone(p.x, p.z)) continue;
       const dx = p.x - cast.x, dz = p.z - cast.z;
       const distance = Math.hypot(dx, dz);
       if (cast.skill === 'slam') {
         if (distance <= ANCIENT_DRAGON.slam.radius) {
-          this.dealDamage(boss, p, ANCIENT_DRAGON.slam.damage, now);
+          this.dealDamage(boss, p, damage, now);
         }
         continue;
       }
@@ -1474,7 +1512,7 @@ export class World {
       const delta = Math.atan2(Math.sin(angle - cast.yaw), Math.cos(angle - cast.yaw));
       if (Math.abs(delta) <= ANCIENT_DRAGON.breath.halfAngle &&
         this.pathfinder.lineOfSight(cast.x, cast.z, p.x, p.z)) {
-        this.dealDamage(boss, p, ANCIENT_DRAGON.breath.damage, now);
+        this.dealDamage(boss, p, damage, now);
       }
     }
   }
@@ -1587,10 +1625,14 @@ export class World {
     }
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
-      const previous = target.contributions.get(attacker.id);
-      target.contributions.set(attacker.id, { damage: (previous?.damage ?? 0) + amount, lastAt: now });
-      if (target.monsterKind === 'ancientDragon') target.targetId ||= attacker.id;
-      else this.ai.onDamaged(target, attacker);
+      if (target === this.boss) {
+        this.dragon.hit(attacker.characterId, amount, now, onDragonChapter(attacker));
+        target.targetId ||= attacker.id;
+      } else {
+        const previous = target.contributions.get(attacker.id);
+        target.contributions.set(attacker.id, { damage: (previous?.damage ?? 0) + amount, lastAt: now });
+        this.ai.onDamaged(target, attacker);
+      }
     }
     if (target.hp === 0) this.kill(target, attacker, now);
   }
@@ -1621,8 +1663,7 @@ export class World {
       if (e.bossCast) this.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
       if (e.monsterKind === 'ancientDragon') {
-        this.rewardBoss(e, now);
-        this.broadcastAll({ t: 'bossStatus', status: { alive: false, respawnAt: e.respawnAt } });
+        this.settleDragon(e, now);
       } else {
         this.rewardRegularMonster(e, now);
         this.dropLoot(e, now);
@@ -1663,42 +1704,65 @@ export class World {
     monster.contributions.clear();
   }
 
-  private rewardBoss(boss: Monster, now: number): void {
-    for (const [id, contribution] of boss.contributions) {
-      if (now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS ||
-        contribution.damage < boss.maxHp * ANCIENT_DRAGON.reward.contributionRatio) continue;
-      const p = this.players.get(id);
-      if (!p) continue;
-      this.awardXp(p, ANCIENT_DRAGON.reward.xp);
-      p.bag.gold += ANCIENT_DRAGON.reward.goldMin +
-        Math.floor(this.lootRandom() * (ANCIENT_DRAGON.reward.goldMax - ANCIENT_DRAGON.reward.goldMin + 1));
-      const overflow: LootStack[] = [];
-      const sigils = putInBag(p.bag, 'battle_sigil', ANCIENT_DRAGON.reward.sigils);
-      if (sigils < ANCIENT_DRAGON.reward.sigils) overflow.push({
-        ownerId: p.characterId, item: 'battle_sigil', count: ANCIENT_DRAGON.reward.sigils - sigils, x: p.x, z: p.z,
-        exclusiveMs: ANCIENT_DRAGON.reward.privateDropMs,
-        lifetimeMs: ANCIENT_DRAGON.reward.privateDropMs,
-      });
-      if (this.lootRandom() < ANCIENT_DRAGON.reward.treasureChance) {
-        const item = TREASURE_LOOT[Math.floor(this.lootRandom() * TREASURE_LOOT.length)]!;
-        if (!putInBag(p.bag, item, 1)) overflow.push({
-          ownerId: p.characterId, item, count: 1, x: p.x + .5, z: p.z,
-          exclusiveMs: ANCIENT_DRAGON.reward.privateDropMs,
-          lifetimeMs: ANCIENT_DRAGON.reward.privateDropMs,
-        });
-      }
-      this.creditMonsterQuest(p, 'ancientDragon');
-      if (overflow.length) {
-        this.transferLoot(p, { kind: 'death', stacks: overflow }, now, (transferId, settledAt) => {
-          for (const stack of overflow) this.restoreLoot({
-            ...stack, key: lootKey(transferId, stack.item), settledAt,
-            publicAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
-            expiresAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
-          });
-        });
-      } else this.commitInventory(p);
+  private settleDragon(boss: Monster, now: number): void {
+    const battle = this.dragon.finish(now, this.lootRandom, characterId => {
+      const p = this.characters.get(characterId);
+      return p && onDragonChapter(p);
+    });
+    this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
+    this.dragon.remember(battle.rewards);
+    const confirm = (readyAt: number): void => {
+      boss.respawnAt = readyAt;
+      this.dragon.confirm(battle.encounter, readyAt);
+      this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
+    };
+    if (this.persistence) {
+      if (!this.persistence.settleDragon) throw new Error('存档缺少巨龙结算接口');
+      this.persistence.settleDragon(battle, confirm);
+    } else confirm(now + ANCIENT_DRAGON.respawnMs);
+
+    // 整场记录已在队首。随后的 PvP 死亡从更新后的背包扣除，发送与存档都遵循同一顺序。
+    for (const reward of battle.rewards) {
+      const p = this.characters.get(reward.characterId);
+      if (p) this.grantDragonReward(p, reward, now);
     }
-    boss.contributions.clear();
+  }
+
+  private grantPendingDragonRewards(p: Player, now: number): void {
+    for (const reward of this.dragon.pending(p.characterId)) this.grantDragonReward(p, reward, now);
+  }
+
+  private grantDragonReward(p: Player, reward: DragonReward, now: number): void {
+    // 断线滞留期间保留领奖凭据，原角色重连时可能仍在等上一次领取的回执。
+    if (p.disconnectedUntil !== null || p.dragonClaims.has(reward)) return;
+    p.dragonClaims.add(reward);
+    const overflow: LootStack[] = [];
+    const give = (item: ItemId, count: number): void => {
+      if (count <= 0) return;
+      const remaining = count - putInBag(p.bag, item, count);
+      if (remaining > 0) overflow.push({ ownerId: p.characterId, item, count: remaining, x: p.x, z: p.z,
+        exclusiveMs: ANCIENT_DRAGON.reward.privateDropMs, lifetimeMs: ANCIENT_DRAGON.reward.privateDropMs });
+    };
+    this.addXp(p, reward.xp);
+    give('gold', reward.gold);
+    give('battle_sigil', reward.sigils);
+    give('dragon_ember', reward.embers);
+    if (reward.story && onDragonChapter(p)) p.quests.storyCount++;
+    if (reward.equipment) give(reward.equipment, 1);
+    this.transferLoot(p, { kind: 'dragon', worldKey: reward.worldKey, encounter: reward.encounter, stacks: overflow },
+      now, (id, settledAt) => {
+        for (const stack of overflow) this.restoreLoot({
+          ...stack, key: lootKey(id, stack.item), settledAt, publicAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
+          expiresAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
+        });
+        this.dragon.claimed(reward);
+        p.dragonClaims.delete(reward);
+        if (!p.dragonClaims.size) {
+          this.publishLevel(p);
+          this.sendProgression(p);
+          this.sendQuests(p);
+        }
+      });
   }
 
   private creditMonsterQuest(p: Player, kind: RegularMonsterKind | 'ancientDragon', level = 0): void {
@@ -1722,8 +1786,8 @@ export class World {
     }
   }
 
-  private awardXp(p: Player, amount: number): void {
-    if (amount <= 0 || p.xp >= MAX_TOTAL_XP) return;
+  private addXp(p: Player, amount: number): boolean {
+    if (amount <= 0 || p.xp >= MAX_TOTAL_XP) return false;
     const oldLevel = p.level;
     p.xp = Math.min(MAX_TOTAL_XP, p.xp + Math.round(amount));
     p.level = levelForXp(p.xp);
@@ -1743,7 +1807,20 @@ export class World {
         );
       }
       refreshContractBoard(p.quests, p.characterId, refreshed);
-      this.broadcastNear(p.id, { t: 'level', id: p.id, level: p.level, maxHp: p.maxHp });
+    }
+    return true;
+  }
+
+  private publishLevel(p: Player): void {
+    if (p.level === p.publishedLevel || p.dragonClaims.size) return;
+    p.publishedLevel = p.level;
+    this.broadcastNear(p.id, { t: 'level', id: p.id, level: p.level, maxHp: p.maxHp });
+  }
+
+  private awardXp(p: Player, amount: number): void {
+    if (!this.addXp(p, amount)) return;
+    if (p.level !== p.publishedLevel) {
+      this.publishLevel(p);
       this.sendQuests(p);
     }
     this.sendProgression(p);
@@ -1839,17 +1916,14 @@ export class World {
   ): void {
     // 补给进度只由服务器背包推导。先刷新再截取事务快照，确保物品与任务进度同一次落库；
     // 多笔事务并行确认时把通知合并到最后一笔，客户端不会先看到过时的完成状态。
-    if (this.refreshSupplyProgress(p)) p.supplyProgressDirty = true;
+    if (this.refreshSupplyProgress(p)) p.questUpdatePending = true;
     p.lootWrites++;
     const confirm = (id: string, settledAt: number): void => {
       onCommit(id, settledAt);
       p.lootWrites--;
       if (p.lootWrites > 0) return;
       this.sendInventory(p);
-      if (p.supplyProgressDirty) {
-        p.supplyProgressDirty = false;
-        this.sendQuests(p);
-      }
+      if (p.questUpdatePending) this.sendQuests(p);
       if (EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot])) {
         p.publishedEquipment = { ...p.equipment };
         p.stats = combatStats(p.equipment);
@@ -2239,12 +2313,22 @@ function withSafeZonesBlocked(map: GameMap, villages: readonly Village[]): GameM
   return { ...map, blocked };
 }
 
+function onDragonChapter(p: Player): boolean {
+  const story = STORY_CHAPTERS[p.quests.storyChapter];
+  return story?.target === 'ancientDragon' && p.quests.storyCount < story.count;
+}
+
 function stateOf(e: Character): EntityState {
   return e.dead ? STATE_DEAD : e.moving ? STATE_MOVING : STATE_IDLE;
 }
 
+function publishedHp(e: Character): number {
+  if (e.kind !== 'player' || e.level === e.publishedLevel || e.dead) return e.hp;
+  return Math.max(1, e.hp - (e.maxHp - playerMaxHp(e.publishedLevel)));
+}
+
 function snapshot(e: Character): SnapEntity {
-  return [e.id, round2(e.x), round2(e.z), stateOf(e), e.hp];
+  return [e.id, round2(e.x), round2(e.z), stateOf(e), publishedHp(e)];
 }
 
 function info(e: Entity): EntityInfo {
@@ -2260,9 +2344,9 @@ function info(e: Entity): EntityInfo {
     x: round2(e.x),
     z: round2(e.z),
     state: stateOf(e),
-    hp: e.hp,
-    maxHp: e.maxHp,
-    level: e.level,
+    hp: publishedHp(e),
+    maxHp: e.kind === 'player' && e.level !== e.publishedLevel ? playerMaxHp(e.publishedLevel) : e.maxHp,
+    level: e.kind === 'player' ? e.publishedLevel : e.level,
   };
   if (e.motion) out.motion = e.motion;
   const effects = activeEffects(e, 0);

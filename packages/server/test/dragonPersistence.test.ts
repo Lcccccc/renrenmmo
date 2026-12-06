@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
+import { expect, it } from 'vitest';
+import { ANCIENT_DRAGON, readQuestState } from '@mmo/shared';
+import { CharacterStore } from '../src/characters';
+import type { DragonBattle } from '../src/dragonChallenge';
+import { DragonConflictError, loadDragonCycle, loadDragonRewards, writeDragonBattle } from '../src/dragonStore';
+import { loadLootStacks, writeLootTransfer } from '../src/pvpLoot';
+import type { LootTransfer } from '../src/pvpLoot';
+
+it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自丢失回执时，重连恢复同一份奖励和冷却', async () => {
+  const url = process.env.MMO_TEST_DATABASE_URL!;
+  if (new URL(url).searchParams.get('options') !== '-c search_path=dev') throw Error('此测试只允许开发 schema');
+  const writer = new Client({ connectionString: url }), reader = new Client({ connectionString: url });
+  const key = '巨龙验收' + randomUUID();
+  let account: number | undefined, character: number | undefined;
+  await Promise.all([writer.connect(), reader.connect()]);
+  try {
+    const { rows: [c] } = await writer.query(`WITH a AS (
+      INSERT INTO accounts(username,password_hash) VALUES ($1,$2) RETURNING id
+    ) INSERT INTO characters(account_id,name,x,z) SELECT id,$1,85,90 FROM a RETURNING id,account_id`, [key, randomUUID()]);
+    account = c.account_id;
+    character = c.id;
+    expect(await loadDragonCycle(reader, key)).toEqual({ defeats: 0, readyAt: 0 });
+    const reward = { worldKey: key, encounter: 1, characterId: c.id as number, xp: 1200, gold: 130,
+      sigils: 6, embers: 1, story: true, equipment: 'pistol_5' as const };
+    const battle: DragonBattle = { worldKey: key, encounter: 1, rewards: [reward] };
+    const state = { x: 85, z: 90, hp: 100, weapon: null, items: { gold: 130, battle_sigil: 6, dragon_ember: 1 },
+      xp: 1200, quests: { ...readQuestState(undefined, 1), storyChapter: 7, storyCount: 1 } };
+    const lifetime = ANCIENT_DRAGON.reward.privateDropMs;
+    const claim: LootTransfer = { kind: 'dragon', worldKey: key, encounter: 1,
+      stacks: [{ ownerId: reward.characterId, item: 'pistol_5', count: 1, x: 85, z: 90, exclusiveMs: lifetime, lifetimeMs: lifetime }] };
+    const acknowledgements: number[] = [], lose = new Set(['battle', 'claim']);
+    const store = new CharacterStore({ async query(sql, values) {
+      const result = await writer.query(sql, values);
+      if (sql.startsWith('WITH advanced') && lose.delete('battle') ||
+        sql.startsWith('WITH reserved') && lose.delete('claim')) throw Error('模拟确认丢失');
+      return result;
+    } });
+    const durable = new CharacterStore(reader);
+    const pending = async () => (await loadDragonRewards(reader)).filter(row => row.worldKey === key);
+    const before = Date.now();
+    store.queueDragonBattle(battle, at => acknowledgements.push(at));
+    store.queueLoot(c.id, state, claim, (_id, at) => acknowledgements.push(at));
+    await expect(store.flush()).rejects.toThrow('模拟确认丢失');
+    const cycle = await loadDragonCycle(reader, key);
+    expect(cycle.defeats).toBe(1);
+    expect(cycle.readyAt).toBeGreaterThanOrEqual(before + ANCIENT_DRAGON.respawnMs);
+    expect(cycle.readyAt).toBeLessThanOrEqual(Date.now() + ANCIENT_DRAGON.respawnMs + 1);
+    expect(await pending()).toEqual([reward]);
+    expect(await durable.load(c.id)).toMatchObject({ xp: 0, items: {} });
+    await expect(store.flush()).rejects.toThrow('模拟确认丢失');
+    expect(acknowledgements).toEqual([cycle.readyAt]);
+    expect(await pending()).toEqual([]);
+    expect(await durable.load(c.id)).toMatchObject({ xp: 1200, items: state.items, quests: { storyCount: 1 } });
+    await store.flush();
+    expect(store.pendingCount).toBe(0);
+    expect(await loadDragonCycle(reader, key)).toEqual(cycle);
+    const drops = (await loadLootStacks(reader, Date.now())).filter(row => row.ownerId === c.id);
+    expect(drops).toMatchObject([{ item: 'pistol_5', count: 1, settledAt: acknowledgements[1] }]);
+    expect(drops[0]!.expiresAt! - drops[0]!.settledAt).toBeCloseTo(lifetime);
+    expect(drops[0]!.publicAt).toBe(drops[0]!.expiresAt);
+    await expect(writeDragonBattle(reader, randomUUID(), battle)).rejects.toBeInstanceOf(DragonConflictError);
+    await expect(writeLootTransfer(reader, randomUUID(), c.id, { ...state, xp: 5000 }, claim)).rejects.toBeInstanceOf(DragonConflictError);
+    expect(await durable.load(c.id)).toMatchObject({ xp: 1200 });
+
+    const second = { ...battle, encounter: 2, rewards: [{ ...reward, encounter: 2 }] };
+    const battleId = randomUUID(), claimId = randomUUID();
+    await retryBeforeCommit(writer, reader, db => writeDragonBattle(db, battleId, second));
+    await retryBeforeCommit(writer, reader, db => writeLootTransfer(db, claimId, c.id, state, { ...claim, encounter: 2 }));
+    const laterDrops = (await loadLootStacks(reader, Date.now())).filter(row => row.key.startsWith(claimId));
+    expect(laterDrops).toHaveLength(1);
+    // 常规交易记录到期后仍可核对原领取凭据，快照中的新经验不能覆盖已存值。
+    await writer.query('DELETE FROM pvp_loot_transfers WHERE id=$1', [claimId]);
+    const replay = await writeLootTransfer(reader, claimId, c.id, { ...state, xp: 5000 }, { ...claim, encounter: 2 });
+    expect(replay.settledAt).toBe(laterDrops[0]!.settledAt);
+    expect(await durable.load(c.id)).toMatchObject({ xp: 1200 });
+  } finally {
+    try {
+      if (character !== undefined) await writer.query('DELETE FROM pvp_drops WHERE owner_id=$1', [character]);
+      if (account !== undefined) await writer.query('DELETE FROM accounts WHERE id=$1 AND username=$2', [account, key]);
+      await writer.query('DELETE FROM world_dragons WHERE world_key=$1', [key]);
+    } finally {
+      await Promise.all([writer.end(), reader.end()]);
+    }
+  }
+});
+
+/** 第二连接已经在等第一连接的行锁时才提交，覆盖同一句 SQL 的旧快照看不到第一次写入的情况。 */
+async function retryBeforeCommit<T>(writer: Client, reader: Client, write: (db: Client) => Promise<T>): Promise<void> {
+  const { rows: [{ pid }] } = await reader.query('SELECT pg_backend_pid() AS pid');
+  await writer.query('BEGIN');
+  let retry: Promise<T> | undefined;
+  let open = true;
+  try {
+    const first = await write(writer);
+    retry = write(reader);
+    await expect.poll(async () => (await writer.query('SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS waiting', [pid])).rows[0].waiting)
+      .toBe(true);
+    await writer.query('COMMIT');
+    open = false;
+    expect(await retry).toEqual(first);
+  } finally {
+    if (open) await writer.query('ROLLBACK');
+    await retry?.catch(() => {});
+  }
+}

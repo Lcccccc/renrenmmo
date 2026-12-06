@@ -138,6 +138,7 @@ export class Hud {
   private readonly soundLabel = uiText('hud-action-label', '');
   private readonly bannerText = uiText('banner-text', '');
   private readonly boss = document.createElement('section');
+  private readonly bossName = uiText('boss-status-name', '');
   private readonly bossText = uiText('boss-status-text', '');
   private frames = 0;
   private lastUpdate = 0;
@@ -179,7 +180,7 @@ export class Hud {
     frames.append(this.player.element, this.target.element);
     this.boss.className = 'boss-status';
     this.boss.hidden = true;
-    this.boss.append(uiText('boss-status-name', '世界首领 · 远古巨龙'), this.bossText);
+    this.boss.append(this.bossName, this.bossText);
 
     const dock = document.createElement('div');
     dock.className = 'hud-dock';
@@ -620,8 +621,9 @@ export class Hud {
     this.itemTooltip.hide(owner);
   }
 
-  setBossStatus(text: string | null, alive = false): void {
-    this.bossText.textContent = text ?? '';
+  setBossStatus(text: string | null, title = '', alive = false): void {
+    if (this.bossName.textContent !== title) this.bossName.textContent = title;
+    if (this.bossText.textContent !== (text ?? '')) this.bossText.textContent = text ?? '';
     this.boss.hidden = !text;
     this.boss.classList.toggle('alive', alive);
   }

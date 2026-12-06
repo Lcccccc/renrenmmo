@@ -252,25 +252,27 @@ describe('生态、贡献和世界首领', () => {
       {}, null, profile(32));
     ownerConn.messages.length = observerConn.messages.length = 0;
 
-    const mutable = (world as unknown as { monstersById: Map<number, {
-      hp: number; contributions: Map<number, { damage: number; lastAt: number }>;
-    }> }).monstersById.get(bossId)!;
-    mutable.hp = PLAYER_ATTACK_DAMAGE;
-    mutable.contributions.set(owner, { damage: ANCIENT_DRAGON.maxHp * .01, lastAt: 0 });
+    const mutable = world['monstersById'].get(bossId)!;
+    mutable.hp = ANCIENT_DRAGON.maxHp * .01;
+    world['dealDamage'](world['players'].get(owner)!, mutable, mutable.hp - PLAYER_ATTACK_DAMAGE, 0);
     world.setTarget(owner, bossId);
     const sim = new Sim(world);
     sim.tick();
 
     expect(world.getMonster(bossId)!.dead).toBe(true);
     expect(world.getPlayer(owner)).toMatchObject({ xp: 1_200, items: { gold: 130 } });
-    expect(world.dropCount).toBe(1);
-    const ownerDrop = ownerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
-      .find((entity) => entity.kind === 'drop');
-    expect(ownerDrop).toMatchObject({ kind: 'drop', item: 'battle_sigil', count: 6, ownerOnly: true });
+    expect(world.dropCount).toBe(3);
+    const ownerDrops = ownerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
+      .filter((entity) => entity.kind === 'drop');
+    expect(ownerDrops).toMatchObject([
+      { item: 'battle_sigil', count: 6, ownerOnly: true },
+      { item: 'dragon_ember', count: 1, ownerOnly: true },
+      { item: 'hammer_5', count: 1, ownerOnly: true },
+    ]);
     expect(observerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
       .filter((entity) => entity.kind === 'drop')).toEqual([]);
     expect(ownerConn.messages).toContainEqual({
-      t: 'bossStatus', status: { alive: false, respawnAt: 600_050 },
+      t: 'bossStatus', status: { phase: 'cooldown', round: 1, level: 21, respawnAt: 600_050 },
     });
 
     sim.runMs(120_000);

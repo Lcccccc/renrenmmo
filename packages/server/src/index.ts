@@ -33,6 +33,8 @@ import { Durations } from './metrics';
 import { loadConfig } from './config';
 import { createConnection } from './connection';
 import { createPool, migrate } from './db';
+import { dragonWorldKey } from './dragonChallenge';
+import { DragonConflictError, loadDragonCycle, loadDragonRewards } from './dragonStore';
 import { errorText } from './errors';
 import { createHttpHandler } from './http';
 import { loadChestStates, loadLootStacks } from './pvpLoot';
@@ -126,6 +128,10 @@ async function main(): Promise<void> {
       });
       scheduleSave(0);
     },
+    settleDragon(battle, confirm) {
+      characters.queueDragonBattle(battle, readyAt => confirm(readyAt - performance.timeOrigin));
+      scheduleSave(0);
+    },
   }, compute);
   const chestStates = await loadChestStates(pool, chestWorldKey(map.seed),
     (map.sites?.objects ?? []).filter(o => o.kind === 'chest').map(o => o.id));
@@ -133,7 +139,9 @@ async function main(): Promise<void> {
   const expectedMonsters = Math.min(MONSTER_COUNT, monsterPopulation(villagePositions(map.size).length));
   const monsters = world.spawnMonsters(expectedMonsters);
   if (monsters < expectedMonsters) console.warn(`[server] 怪物生成缺额：计划 ${expectedMonsters}，实际 ${monsters}，请检查地图可用位置。`);
-  const boss = world.spawnWorldBoss();
+  const cycle = await loadDragonCycle(pool, dragonWorldKey(map.seed));
+  world.restoreDragonRewards(await loadDragonRewards(pool));
+  const boss = world.spawnWorldBoss({ defeats: cycle.defeats, readyAt: cycle.readyAt - performance.timeOrigin }, performance.now());
   for (const stack of await loadLootStacks(pool, Date.now())) {
     const point = relocateLoot(map, stack.x, stack.z);
     if (point.x !== stack.x || point.z !== stack.z) {
@@ -182,7 +190,12 @@ async function main(): Promise<void> {
 
   function flushCharacters(): Promise<void> {
     return characters.flush().catch((err: unknown) => {
-      console.error(`[db] 保存角色失败，${characters.pendingCount} 个角色留到下次再写：${errorText(err)}`);
+      if (err instanceof DragonConflictError) {
+        // 其他写入者已经提交不同的结果，继续保存本进程的背包会覆盖真实奖励。
+        console.error(`[db] ${errorText(err)}，停止写入并由服务重启恢复`);
+        process.exit(1);
+      }
+      console.error(`[db] 写入失败，${characters.pendingCount} 项存档等待重试：${errorText(err)}`);
     });
   }
 
@@ -631,7 +644,7 @@ async function main(): Promise<void> {
         }),
       ]);
     } catch (err) {
-      console.error(`[db] 关服时保存角色失败，${characters.pendingCount} 个角色的位置、血量和背包没有写进库：${errorText(err)}`);
+      console.error(`[db] 关服写入失败，${characters.pendingCount} 项存档待确认：${errorText(err)}`);
     }
     clearTimeout(timeout);
     await Promise.allSettled([pool.end(), redis.close()]);

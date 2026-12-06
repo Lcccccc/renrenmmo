@@ -181,6 +181,7 @@ export class Game {
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
   private bossStatus: BossStatus | null = null;
+  private bossCountdownSeconds = -1;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
   /** 服务器最近一次发来的背包。还没收到过时为 null。 */
@@ -509,6 +510,7 @@ export class Game {
         break;
       case 'bossStatus':
         this.bossStatus = msg.status;
+        this.bossCountdownSeconds = -1;
         this.updateBossStatus();
         break;
       case 'equipment': {
@@ -566,6 +568,7 @@ export class Game {
     this.appearanceEditor.dispose();
     this.hud.closePanels();
     this.hud.setBanner(null);
+    this.bossStatus = null;
     this.hud.setBossStatus(null);
     this.hud.hideTarget();
     this.hud.hide();
@@ -853,12 +856,20 @@ export class Game {
   private updateBossStatus(): void {
     const status = this.bossStatus;
     if (!status) return;
-    if (status.alive) {
-      this.hud.setBossStatus('中桥已苏醒 · 个人贡献达到 1% 可获奖励', true);
+    const title = `远古巨龙 · 第 ${status.round} 轮`;
+    if (status.phase === 'alive') {
+      this.hud.setBossStatus(`中桥 · ${status.level} 级 · 贡献 1% 有奖`, title, true);
       return;
     }
-    const seconds = Math.max(0, Math.ceil(((status.respawnAt ?? this.net.serverNow()) - this.net.serverNow()) / 1000));
-    this.hud.setBossStatus(seconds > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后重生` : '正在重生…');
+    if (status.phase === 'settling') {
+      this.hud.setBossStatus(`${status.level} 级已击败 · 战利品结算中`, title);
+      return;
+    }
+    const seconds = Math.max(0, Math.ceil((status.respawnAt - this.net.serverNow()) / 1000));
+    if (seconds === this.bossCountdownSeconds) return;
+    this.bossCountdownSeconds = seconds;
+    const remaining = seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后重生` : '即将重生';
+    this.hud.setBossStatus(`下次 ${status.level} 级 · ${remaining}`, title);
   }
 
   /**
@@ -1331,7 +1342,7 @@ export class Game {
     this.firearmEffects.update(dt);
     this.hud.setFirearm(this.firearm, this.net.serverNow(), this.local.moving);
     this.telegraphs.update(this.net.serverNow());
-    this.updateBossStatus();
+    if (this.bossStatus?.phase === 'cooldown') this.updateBossStatus();
     this.rig.update(this.local.x, this.local.z, dt);
     this.combatFeedback?.update(this.rig.camera, now, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
     this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,

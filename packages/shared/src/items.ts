@@ -219,7 +219,7 @@ function defineItems(): Record<ItemId, ItemDef> {
   add('rift_crystal', '裂隙结晶', { quality: 'fine', stackSize: 20, sellPrice: 16,
     description: '裂隙恶魔和高阶精锐掉落的锻造材料。' });
   add('dragon_ember', '龙心余烬', { quality: 'rare', stackSize: 20, sellPrice: 20,
-    description: '25 级以上讨伐委托的奖励，可以代替部分高阶锻造材料。' });
+    description: '完成 25 级以上讨伐委托或在巨龙挑战中贡献达标可获得，可代替部分高阶锻造材料。' });
 
   // 野外杂物与珍藏品可堆叠，不占用稀缺的装备格。它们不带战斗属性，
   // 但让怪物掉落不再只是装备；卖价是它们的主要用途。

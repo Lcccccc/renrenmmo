@@ -1,6 +1,7 @@
 import { isItemId, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
 import type { ChestState, ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
+import { DragonConflictError } from './dragonStore';
 
 export interface LootStack {
   ownerId: number;
@@ -21,6 +22,7 @@ export interface SavedLootStack extends LootStack {
 }
 
 export type LootTransfer =
+  | { kind: 'dragon'; worldKey: string; encounter: number; stacks: readonly LootStack[] }
   | { kind: 'chest'; worldKey: string; objectId: string; generation: number; cooldownMs: number; stacks: readonly LootStack[] }
   | { kind: 'inventory' }
   | { kind: 'discard'; stacks: readonly LootStack[] }
@@ -46,7 +48,8 @@ export async function writeLootTransfer(
 ): Promise<TransferResult> {
   const pickup = transfer.kind === 'pickup' ? transfer : null;
   const chest = transfer.kind === 'chest' ? transfer : null;
-  const stacks = transfer.kind === 'death' || transfer.kind === 'chest' || transfer.kind === 'discard'
+  const dragon = transfer.kind === 'dragon' ? transfer : null;
+  const stacks = 'stacks' in transfer
     ? transfer.stacks.map((stack) => ({
         ...stack, id: lootKey(id, stack.item), owner_id: stack.ownerId,
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
@@ -59,10 +62,14 @@ export async function writeLootTransfer(
        SELECT world_key, object_id FROM world_chests
        WHERE world_key = $17::text AND object_id = $18::text AND generation = $19::int
          AND ready_at <= now() FOR UPDATE
+     ), dragon_reserved AS MATERIALIZED (
+       SELECT character_id FROM dragon_rewards WHERE world_key = $21::text AND encounter = $22::int
+         AND character_id = $2 AND claimed_by IS NULL FOR UPDATE
      ), applied AS (
        INSERT INTO pvp_loot_transfers (id, character_id)
        SELECT $1::uuid, $2::int WHERE ($8 IS NULL OR EXISTS (SELECT 1 FROM reserved))
          AND ($17 IS NULL OR EXISTS (SELECT 1 FROM chest_reserved))
+         AND ($21 IS NULL OR EXISTS (SELECT 1 FROM dragon_reserved))
        ON CONFLICT (id) DO NOTHING RETURNING settled_at
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
@@ -81,6 +88,9 @@ export async function writeLootTransfer(
        UPDATE world_chests SET generation = generation + 1,
          ready_at = applied.settled_at + make_interval(secs => $20::double precision / 1000.0), last_transfer_id = $1::uuid
        FROM applied WHERE world_key = $17 AND object_id = $18 AND EXISTS (SELECT 1 FROM saved)
+     ), dragon_saved AS (
+       UPDATE dragon_rewards SET claimed_by = $1, claimed_at = applied.settled_at FROM applied
+       WHERE world_key = $21 AND encounter = $22 AND character_id = $2 AND EXISTS (SELECT 1 FROM saved)
      ), picked AS (
        UPDATE pvp_drops SET count = $10::int WHERE id IN (SELECT id FROM reserved) AND EXISTS (SELECT 1 FROM saved)
      )
@@ -94,11 +104,20 @@ export async function writeLootTransfer(
       JSON.stringify(state.slots ?? readBag(state.items).slots), JSON.stringify(readEquipment(state.equipment, state.weapon)),
       sanitizeXp(state.xp), JSON.stringify(state.quests ?? {}),
       chest?.worldKey ?? null, chest?.objectId ?? null, chest?.generation ?? null, chest?.cooldownMs ?? 0,
+      dragon?.worldKey ?? null, dragon?.encounter ?? null,
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
   if (typeof settledAt !== 'number') {
     if (chest) throw new ChestConflictError();
+    if (dragon) {
+      // 重叠重试可能在本语句等待行锁时完成，领取记录也比普通交易幂等标识保留得更久。
+      const { rows: [prior] } = await db.query(`SELECT extract(epoch FROM claimed_at)::float8 * 1000 AS settled_at
+        FROM dragon_rewards WHERE world_key = $1 AND encounter = $2 AND character_id = $3 AND claimed_by = $4`,
+        [dragon.worldKey, dragon.encounter, characterId, id]);
+      if (typeof prior?.settled_at === 'number') return { id, settledAt: prior.settled_at };
+      throw new DragonConflictError();
+    }
     throw new Error('战利品交易尚未确认');
   }
   return { id, settledAt };

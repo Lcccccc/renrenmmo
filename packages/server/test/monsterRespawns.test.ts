@@ -131,12 +131,15 @@ describe('普通怪物重生调度', () => {
     expect(m.respawnAt).toBe(other.respawnAt);
   });
 
-  it('巨龙仍在原地等待十分钟，不应用玩家避让或普通怪候选预算', () => {
+  it('巨龙在整场结算确认后按截止时间原地重生，不占普通怪候选预算', () => {
     const m: Monster = { ...monster(), monsterKind: 'ancientDragon', habitat: null };
     const h = host(), ai = new MonsterAi(h);
     h.canRespawn = vi.fn(() => false);
     ai.onDeath(m, 1000);
-    expect(m.respawnAt).toBe(1000 + ANCIENT_DRAGON.respawnMs);
+    expect(m.respawnAt).toBe(Infinity);
+    ai.update([m], 700_000);
+    expect(m.dead).toBe(true);
+    m.respawnAt = 700_000 + ANCIENT_DRAGON.respawnMs;
     ai.update([m], m.respawnAt - 1);
     expect(m.dead).toBe(true);
     ai.update([m], m.respawnAt);

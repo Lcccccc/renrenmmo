@@ -48,13 +48,13 @@ export const STARTER_DISTANCE_BAND = 8;
 export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
 export const MONSTER_QUEST_CREDIT_RATIO = 0.2;
 export const ANCIENT_DRAGON = {
-  name: '远古巨龙', level: 20, maxHp: 18_000, damage: 32, attackIntervalMs: 1_600,
+  name: '远古巨龙', level: 20, lastLevel: 30, maxHp: 18_000, damage: 32, attackIntervalMs: 1_600,
   combatRadius: 1.8, aggroRadius: 18, respawnMs: 600_000, skillIntervalMs: 10_000,
-  breath: { warningMs: 1_200, range: 8, halfAngle: Math.PI / 6, damage: 28 },
+  breath: { warningMs: 1_200, range: 12, halfAngle: Math.PI / 6, damage: 28 },
   slam: { warningMs: 1_500, radius: 4, damage: 36 },
   reward: {
     contributionRatio: 0.01, xp: 1_200, goldMin: 100, goldMax: 160, sigils: 6,
-    treasureChance: 0.35, privateDropMs: 120_000,
+    embers: 1, privateDropMs: 120_000,
   },
 } as const;
 
@@ -83,9 +83,29 @@ export interface BossCast {
   resolvesAt: number;
 }
 
-export interface BossStatus {
-  alive: boolean;
-  respawnAt?: number;
+export type BossStatus = { round: number; level: number } & (
+  | { phase: 'alive' }
+  | { phase: 'settling' }
+  | { phase: 'cooldown'; respawnAt: number }
+);
+
+/** 冷却中使用已确认的击败次数，直接推算下一只龙，停机不会跳过等级。 */
+export function dragonStage(defeats: number): { round: number; level: number } {
+  const length = ANCIENT_DRAGON.lastLevel - ANCIENT_DRAGON.level + 1;
+  return { round: 1 + Math.floor(defeats / length), level: ANCIENT_DRAGON.level + defeats % length };
+}
+
+export function dragonStats(level: number) {
+  const step = level - ANCIENT_DRAGON.level;
+  return {
+    maxHp: ANCIENT_DRAGON.maxHp + step * 2400,
+    damage: ANCIENT_DRAGON.damage + step * 2,
+    breath: ANCIENT_DRAGON.breath.damage + step * 2,
+    slam: ANCIENT_DRAGON.slam.damage + step * 2,
+    xp: ANCIENT_DRAGON.reward.xp + step * 100,
+    goldMin: ANCIENT_DRAGON.reward.goldMin + step * 10,
+    goldMax: ANCIENT_DRAGON.reward.goldMax + step * 10,
+  };
 }
 
 /** 日常活动使用独立配置，追击速度和战斗规则保持独立。 */

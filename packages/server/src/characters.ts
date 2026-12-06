@@ -3,6 +3,8 @@ import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readBa
 import type { Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState } from '@mmo/shared';
 import { ChestConflictError, writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
+import type { DragonBattle } from './dragonChallenge';
+import { writeDragonBattle } from './dragonStore';
 
 /** 角色要存档的状态：位置、血量、背包和手里的武器。hp 为 0 表示下线时是死亡状态。 */
 export interface CharacterState {
@@ -68,6 +70,12 @@ interface QueuedLoot {
   confirm: (id: string, settledAt: number) => void;
 }
 
+interface QueuedBattle {
+  id: string;
+  battle: DragonBattle;
+  confirm: (readyAt: number) => void;
+}
+
 function copyState(state: CharacterState): CharacterState {
   const copy = { ...state, items: { ...state.items } };
   if (state.slots) copy.slots = cloneSlots(state.slots);
@@ -93,7 +101,7 @@ export class CharacterStore {
   private flushPromise: Promise<void> | null = null;
   /** 成功完成的写入批次数，load 用它判断读到的数据是否可能过时。 */
   private flushCount = 0;
-  private readonly lootQueue: QueuedLoot[] = [];
+  private readonly lootQueue: (QueuedLoot | QueuedBattle)[] = [];
   private readonly latestLootSave = new Map<number, QueuedLoot>();
   private vitals = new Map<number, Vitals>();
   private flushingVitals?: Map<number, Vitals>;
@@ -113,14 +121,14 @@ export class CharacterStore {
     return typeof id === 'number' ? id : undefined;
   }
 
-  /** 还没写进库的角色数。 */
+  /** 待保存的角色和整场首领结算。 */
   get pendingCount(): number {
     const ids = new Set<number>();
     for (const states of [this.dirty, this.flushing, this.latestLootSave, this.vitals, this.flushingVitals,
       this.appearances, this.flushingAppearances]) {
       if (states) for (const id of states.keys()) ids.add(id);
     }
-    return ids.size;
+    return ids.size + (this.lootQueue.some(action => 'battle' in action) ? 1 : 0);
   }
 
   get pendingLootCount(): number {
@@ -150,10 +158,15 @@ export class CharacterStore {
     this.latestLootSave.set(characterId, action);
   }
 
+  queueDragonBattle(battle: DragonBattle, confirm: QueuedBattle['confirm']): void {
+    this.lootQueue.push({ id: randomUUID(), battle, confirm });
+  }
+
   /** 已过期的掉落可以清理，仍在等待数据库确认的拾取和交易凭据必须留给重试。 */
   async pruneExpiredLoot(now: number): Promise<void> {
     const pendingIds = this.lootQueue.map(({ id }) => id);
-    const pendingDrops = this.lootQueue.flatMap(({ transfer }) => transfer.kind === 'pickup' ? [transfer.key] : []);
+    const pendingDrops = this.lootQueue.flatMap(action =>
+      'transfer' in action && action.transfer.kind === 'pickup' ? [action.transfer.key] : []);
     await this.db.query(
       `WITH expired AS (
          DELETE FROM pvp_drops
@@ -237,6 +250,12 @@ export class CharacterStore {
   private async writePending(): Promise<void> {
     // 后到的普通快照可能已经包含交易结果，所以必须先落实这些交易再写快照。
     for (let action = this.lootQueue[0]; action; action = this.lootQueue[0]) {
+      if ('battle' in action) {
+        const readyAt = await writeDragonBattle(this.db, action.id, action.battle);
+        this.lootQueue.shift();
+        action.confirm(readyAt);
+        continue;
+      }
       const { id, characterId, state, transfer, confirm } = action;
       let result;
       try {
@@ -244,7 +263,10 @@ export class CharacterStore {
       } catch (error) {
         if (!(error instanceof ChestConflictError) || transfer.kind !== 'chest') throw error;
         // 这些快照依赖尚未提交的钥匙消耗，不能把失败的操作经普通保存写回。
-        for (let i = this.lootQueue.length - 1; i >= 0; i--) if (this.lootQueue[i].characterId === characterId) this.lootQueue.splice(i, 1);
+        for (let i = this.lootQueue.length - 1; i >= 0; i--) {
+          const queued = this.lootQueue[i];
+          if ('characterId' in queued && queued.characterId === characterId) this.lootQueue.splice(i, 1);
+        }
         this.latestLootSave.delete(characterId); this.dirty.delete(characterId); this.vitals.delete(characterId);
         this.flushCount++;
         this.onChestConflict?.(characterId, transfer.worldKey, transfer.objectId);
@@ -256,6 +278,8 @@ export class CharacterStore {
       confirm(result.id, result.settledAt);
     }
     if (this.dirty.size > 0) await this.writeBatch();
+    // 写整批存档期间可能又有角色交易入队，后来的生命值也要排在它们之后。
+    if (this.lootQueue.length) return;
     if (this.vitals.size > 0) await this.writeVitals();
     if (this.appearances.size > 0) await this.writeAppearances();
   }

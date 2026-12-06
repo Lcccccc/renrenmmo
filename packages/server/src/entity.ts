@@ -3,6 +3,7 @@ import type {
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
   DiscardReceipt, CombatMotion,
 } from '@mmo/shared';
+import type { DragonReward } from './dragonChallenge';
 import type { MonsterHabitat } from './monsterSpawns';
 
 /** 世界向某个玩家发消息的出口。世界本身不关心底层是 WebSocket 还是别的。 */
@@ -67,9 +68,12 @@ export interface Player extends EntityBase {
   dodgeUntil?: number;
   guardUntil: number;
   battleFuryUntil: number;
-  /** 背包事务改变了补给委托进度，等所有事务确认后再给客户端发一次最新任务状态。 */
-  supplyProgressDirty: boolean;
+  /** 背包写入期间的任务通知合并到最后一笔确认，重连也走同一顺序。 */
+  questUpdatePending: boolean;
   lootWrites: number;
+  /** 已进入当前角色背包快照、正在等待存档确认的巨龙奖励。 */
+  readonly dragonClaims: Set<DragonReward>;
+  publishedLevel: number;
   nextDiscardAt: number;
   /** 只随已确认的完整背包发布一次；其他排队事务结束前保留。 */
   discarded?: DiscardReceipt;
@@ -114,15 +118,15 @@ export interface Monster extends EntityBase {
   homeZ: number;
   readonly habitat: MonsterHabitat | null;
   readonly monsterKind: MonsterKind;
-  readonly level: number;
-  readonly attackDamage: number;
+  level: number;
+  attackDamage: number;
   readonly attackIntervalMs: number;
   readonly moveSpeed: number;
   readonly aggroRadius: number;
   readonly stopDistance: number;
   readonly combatRadius: number;
   readonly separationRadius: number;
-  /** 最近 60 秒对它造成的伤害，首领按此判断个人奖励。 */
+  /** 普通怪按场内实体累计伤害。巨龙另按永久角色编号结算。 */
   readonly contributions: Map<number, { damage: number; lastAt: number }>;
   bossCast: BossCast | null;
   nextBossSkillAt: number;

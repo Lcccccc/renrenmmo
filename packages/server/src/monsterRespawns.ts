@@ -1,5 +1,5 @@
 import {
-  ANCIENT_DRAGON, MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_RESPAWN_CANDIDATES,
+  MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_RESPAWN_CANDIDATES,
   MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS, MONSTER_RESPAWN_RETRY_MS, mulberry32,
 } from '@mmo/shared';
 import type { Point } from '@mmo/shared';
@@ -23,7 +23,8 @@ export class MonsterRespawns {
 
   onDeath(m: Monster, now: number): void {
     if (m.monsterKind === 'ancientDragon') {
-      m.respawnAt = now + ANCIENT_DRAGON.respawnMs;
+      // 世界首领的复活截止时间由整场结算的数据库回执指定。
+      m.respawnAt = Infinity;
       return;
     }
     let state = this.states.get(m);
