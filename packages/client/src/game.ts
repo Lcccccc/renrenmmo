@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
   ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems, attackProfile, isPistol,
-  CLIENT_SHOP_RANGE,
+  CLIENT_SHOP_RANGE, dragonLegendaryPercent,
   generateMap,
   INTERP_DELAY_MS,
   isWalkable,
@@ -495,7 +495,11 @@ export class Game {
           if (remote) {
             remote.maxHp = msg.maxHp;
             view?.setMaxHp(msg.maxHp, remote.hp);
-            if (msg.id === this.selectedId) this.hud.setTargetHp(remote.hp, msg.maxHp);
+            if (msg.id === this.selectedId) {
+              this.hud.setTargetHp(remote.hp, msg.maxHp);
+              if (remote.monsterKind) this.portraits.queue.bind('target', monsterPortraitRequest(remote.monsterKind, msg.level),
+                image => this.hud.setTargetPortrait(image));
+            }
           }
         }
         break;
@@ -612,6 +616,7 @@ export class Game {
       this.clearTarget(false);
       if (!this.selfView) {
         this.selfView = new EntityView(info, true, this.assets, this.itemAssets, this.world.reflections);
+        this.selfView.setReducedDetail(this.quality.lowDetail);
         this.world.scene.add(this.selfView.root);
         this.hud.setPlayer(info.name, this.selfView.portrait);
         if (info.faction && info.appearance) {
@@ -859,7 +864,9 @@ export class Game {
     if (!status) return;
     const title = `远古巨龙 · 第 ${status.round} 轮`;
     if (status.phase === 'alive') {
-      this.hud.setBossStatus(`中桥 · ${status.level} 级 · 贡献 1% 有奖`, title, true);
+      const percent = dragonLegendaryPercent(status.level);
+      const reward = percent === 100 ? '必出传奇' : percent ? `传奇 ${percent}%` : '贡献 1% 有奖';
+      this.hud.setBossStatus(`中桥 · ${status.level} 级 · ${reward}`, title, true);
       return;
     }
     if (status.phase === 'settling') {
@@ -1120,7 +1127,7 @@ export class Game {
       kind: 'player', faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
     if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
-      ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind),
+      ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
       image => this.hud.setTargetPortrait(image));
   }
 
@@ -1266,6 +1273,7 @@ export class Game {
     const dpr = window.devicePixelRatio;
     this.renderer.setPixelRatio(reduced ? Math.min(dpr, 1.25) * 0.76 : Math.min(dpr, 2));
     this.world.setReducedDetail(reduced);
+    this.selfView?.setReducedDetail(reduced);
     for (const remote of this.remotes.values()) remote.view.setReducedDetail(reduced);
   }
 

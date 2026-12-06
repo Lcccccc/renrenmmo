@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CreatureMaterials } from '../../packages/client/src/creatureMaterials';
+import { creatureLook } from '../../packages/client/src/creatureLooks';
 import { WorldReflections } from '../../packages/client/src/daylight';
-import { IDLE_TIME, PORTRAIT_SETTINGS, RENDER_SIZE } from './portrait-settings.mjs';
+import { IDLE_TIME, MUSHROOM_KING_FRAME, PORTRAIT_SETTINGS, RENDER_SIZE } from './portrait-settings.mjs';
 
 const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(RENDER_SIZE, RENDER_SIZE);
@@ -19,12 +20,14 @@ scene.add(key, rim, new THREE.HemisphereLight(0xe1ebf8, 0x685141, 1.3));
 document.body.append(renderer.domElement);
 
 /** 从蒙皮后的头颈顶点取景，避免把巨龙的翅膀、动物的躯干算进头像尺寸。 */
-async function renderMonsterPortrait(kind: keyof typeof PORTRAIT_SETTINGS) {
-  const settings = PORTRAIT_SETTINGS[kind];
+async function renderMonsterPortrait(kind: keyof typeof PORTRAIT_SETTINGS, level: number) {
+  const look = creatureLook(kind, level);
+  const settings = look.model === 'mushroomKing' ? MUSHROOM_KING_FRAME : PORTRAIT_SETTINGS[kind];
   if (!settings) throw new Error('未知怪物头像种类');
   // 生成素材时必须严格读取本物种；不能使用运行时加载器的软泥降级。
-  const gltf = await new GLTFLoader().loadAsync(`/packages/client/public/models/monster_${kind}.glb`);
+  const gltf = await new GLTFLoader().loadAsync(`/packages/client/public/models/monster_${look.model ?? kind}.glb`);
   const model = gltf.scene;
+  model.scale.multiplyScalar(look.scale);
   const materials = new CreatureMaterials();
   const originals = new Set<THREE.Material>();
   const copies = new Set<THREE.Material>();
@@ -46,7 +49,7 @@ async function renderMonsterPortrait(kind: keyof typeof PORTRAIT_SETTINGS) {
       const cloned = source.map(material => {
         originals.add(material);
         for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
-        const copy = materials.clone(material as THREE.MeshStandardMaterial, reflections);
+        const copy = materials.clone(material as THREE.MeshStandardMaterial, reflections, look);
         copies.add(copy);
         return copy;
       });

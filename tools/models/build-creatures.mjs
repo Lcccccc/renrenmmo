@@ -1,6 +1,6 @@
 // 从 Quaternius 原生 glTF 精选怪物与委托台，不创建任何新几何体。
 //
-// 用法：node build-creatures.mjs <素材总目录> [输出目录]
+// 用法：node build-creatures.mjs <素材总目录> [输出目录] [--variants-only]
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -14,7 +14,8 @@ import { bakeCreatureSkin } from './creature-skins/bake.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceRoot = process.argv[2];
-const outDir = process.argv[3] ?? path.join(here, '../../packages/client/public/models');
+const variantsOnly = process.argv.includes('--variants-only');
+const outDir = process.argv.slice(3).find(arg => !arg.startsWith('--')) ?? path.join(here, '../../packages/client/public/models');
 if (!sourceRoot) {
   console.error('用法：node build-creatures.mjs <素材总目录> [输出目录]');
   process.exit(1);
@@ -42,6 +43,15 @@ const specs = [
   { id: 'ancientDragon', file: path.join(monsters, 'Flying/glTF/Dragon_Evolved.gltf'), height: 3.8, hover: 0.12,
     clips: { Idle: 'Flying_Idle', Move: 'Fast_Flying', Attack: 'Headbutt', Cast: 'Punch', Hit: 'HitReact', Death: 'Death' } },
 ];
+// 新形态直接沿用同一素材家族的动作命名，体型独立按游戏中的单位换算。
+const variants = [
+  ['slimeRose', 'Blob/glTF/PinkBlob.gltf', 'slime', .91],
+  ['slimeThorn', 'Blob/glTF/GreenSpikyBlob.gltf', 'slime', .98],
+  ['mushroomBloom', 'Blob/glTF/Mushnub_Evolved.gltf', 'mushroom', 1.18],
+  ['mushroomKing', 'Big/glTF/MushroomKing.gltf', 'demon', 1.36],
+  ['demonAzure', 'Big/glTF/BlueDemon.gltf', 'demon', 1.92],
+  ['dragonYoung', 'Flying/glTF/Dragon.gltf', 'ancientDragon', 3.38],
+].map(([id, file, base, height]) => ({ ...specs.find(spec => spec.id === base), id, file: path.join(monsters, file), height }));
 
 function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -139,10 +149,17 @@ async function buildContractStand() {
 }
 
 fs.mkdirSync(outDir, { recursive: true });
-const manifest = [];
-for (const spec of specs) manifest.push(await buildCreature(spec));
+const manifestFile = path.join(outDir, 'creatures-manifest.json');
+const previous = variantsOnly ? JSON.parse(fs.readFileSync(manifestFile, 'utf8')).assets : [];
+function existingAsset(id) {
+  const asset = previous.find(entry => entry.id === id);
+  if (!asset || fs.statSync(path.join(outDir, asset.output)).size !== asset.bytes) throw new Error(`缺少已发布的基础资源 ${id}，请先完整构建`);
+  return asset;
+}
+const manifest = variantsOnly ? specs.map(spec => existingAsset(spec.id)) : [];
+for (const spec of variantsOnly ? variants : [...specs, ...variants]) manifest.push(await buildCreature(spec));
 const creatureBytes = manifest.reduce((sum, entry) => sum + entry.bytes, 0);
 if (creatureBytes > 8 * 1024 * 1024) throw new Error(`怪物模型合计 ${(creatureBytes / 1048576).toFixed(2)} MiB，超过 8 MiB 上限`);
-manifest.push(await buildContractStand());
-fs.writeFileSync(path.join(outDir, 'creatures-manifest.json'), JSON.stringify({ generatedBy: 'tools/models/build-creatures.mjs', assets: manifest }, null, 2) + '\n');
+manifest.push(variantsOnly ? existingAsset('contractStand') : await buildContractStand());
+fs.writeFileSync(manifestFile, JSON.stringify({ generatedBy: 'tools/models/build-creatures.mjs', assets: manifest }, null, 2) + '\n');
 console.log(`怪物合计 ${(creatureBytes / 1048576).toFixed(2)} MiB`);

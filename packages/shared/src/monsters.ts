@@ -95,6 +95,12 @@ export function dragonStage(defeats: number): { round: number; level: number } {
   return { round: 1 + Math.floor(defeats / length), level: ANCIENT_DRAGON.level + defeats % length };
 }
 
+/** 每场只抽一件装备。这里的百分比是品质概率，独立于个人的贡献抽奖权重。 */
+export function dragonLegendaryPercent(level: number): number {
+  if (level >= ANCIENT_DRAGON.lastLevel) return 100;
+  return level >= 25 ? 10 + (level - 25) * 5 : 0;
+}
+
 export function dragonStats(level: number) {
   const step = level - ANCIENT_DRAGON.level;
   return {

@@ -1,5 +1,7 @@
 import { ITEMS, ITEM_IDS } from '@mmo/shared';
 import type { Faction, ItemId } from '@mmo/shared';
+import { equipmentArt } from './equipmentModels';
+import { weaponEnchantment } from './enchantments';
 import stonewatch from './assets/stonewatch.svg';
 import tidebound from './assets/tidebound.svg';
 
@@ -44,7 +46,7 @@ const QUATERNIUS_WEAPON_ITEMS: readonly ItemId[] = [
   'shield_1', 'shield_2', 'shield_3',
   'blade_6', 'axe_6', 'hammer_6', 'blade_7', 'axe_7', 'hammer_7', 'shield_4', 'shield_5',
 ];
-const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material && !ITEMS[id].craftLevel);
+const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material && !ITEMS[id].craftLevel && ITEMS[id].quality !== 'legendary');
 const ADVANCED_OUTFIT_ICON: Partial<Record<ItemId, ItemId>> = {
   cloth_hands_3: 'cloth_hands_2', leather_feet_3: 'leather_feet_2', plate_head_3: 'plate_head_2',
   cloth_chest_4: 'cloth_chest_2', leather_chest_4: 'leather_chest_2', plate_chest_4: 'plate_chest_2',
@@ -56,10 +58,12 @@ const ADVANCED_ITEM_ICONS: readonly ItemId[] = [
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
-  if (item.startsWith('pistol_')) {
+  const source = equipmentArt(item);
+  if (ITEMS[item].quality === 'legendary') icon.classList.add('legendary-art');
+  if (source.startsWith('pistol_')) {
     const art = document.createElement('img');
     art.className = 'quaternius-pistol-art';
-    art.src = `${import.meta.env.BASE_URL}ui/${item}.webp`;
+    art.src = `${import.meta.env.BASE_URL}ui/${source}.webp`;
     art.alt = '';
     icon.append(art);
     return icon;
@@ -72,7 +76,7 @@ export function itemIcon(item: ItemId): HTMLElement {
     icon.append(art);
     return icon;
   }
-  const weapon = QUATERNIUS_WEAPON_ITEMS.indexOf(item);
+  const weapon = QUATERNIUS_WEAPON_ITEMS.indexOf(source);
   if (weapon >= 0) {
     const art = document.createElement('span');
     art.className = 'quaternius-weapon-art';
@@ -80,7 +84,7 @@ export function itemIcon(item: ItemId): HTMLElement {
     icon.append(art);
     return icon;
   }
-  const outfit = QUATERNIUS_OUTFIT_ITEMS.indexOf(ADVANCED_OUTFIT_ICON[item] ?? item);
+  const outfit = QUATERNIUS_OUTFIT_ITEMS.indexOf(ADVANCED_OUTFIT_ICON[source] ?? source);
   if (outfit >= 0) {
     const art = document.createElement('span');
     art.className = 'quaternius-outfit-art';
@@ -104,8 +108,10 @@ export function itemIcon(item: ItemId): HTMLElement {
 
 export function itemNote(item: ItemId): string {
   const def = ITEMS[item];
+  const enchantment = weaponEnchantment(item);
   return [
     def.weapon && `攻击力 +${def.weapon.damage}`,
+    enchantment && `附魔 · ${enchantment.name}`,
     def.weapon?.range && `射程 ${def.weapon.range} 米`,
     def.weapon?.magazineSize && `弹匣 ${def.weapon.magazineSize} 发`,
     def.weapon?.reloadMs && `换弹 ${def.weapon.reloadMs / 1000} 秒`,

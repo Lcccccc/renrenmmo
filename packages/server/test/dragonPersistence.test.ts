@@ -23,13 +23,13 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     character = c.id;
     expect(await loadDragonCycle(reader, key)).toEqual({ defeats: 0, readyAt: 0 });
     const reward = { worldKey: key, encounter: 1, characterId: c.id as number, xp: 1200, gold: 130,
-      sigils: 6, embers: 1, story: true, equipment: 'pistol_5' as const };
+      sigils: 6, embers: 1, story: true, equipment: 'dragon_pistol' as const };
     const battle: DragonBattle = { worldKey: key, encounter: 1, rewards: [reward] };
     const state = { x: 85, z: 90, hp: 100, weapon: null, items: { gold: 130, battle_sigil: 6, dragon_ember: 1 },
       xp: 1200, quests: { ...readQuestState(undefined, 1), storyChapter: 7, storyCount: 1 } };
     const lifetime = ANCIENT_DRAGON.reward.privateDropMs;
     const claim: LootTransfer = { kind: 'dragon', worldKey: key, encounter: 1,
-      stacks: [{ ownerId: reward.characterId, item: 'pistol_5', count: 1, x: 85, z: 90, exclusiveMs: lifetime, lifetimeMs: lifetime }] };
+      stacks: [{ ownerId: reward.characterId, item: 'dragon_pistol', count: 1, x: 85, z: 90, exclusiveMs: lifetime, lifetimeMs: lifetime }] };
     const acknowledgements: number[] = [], lose = new Set(['battle', 'claim']);
     const store = new CharacterStore({ async query(sql, values) {
       const result = await writer.query(sql, values);
@@ -57,7 +57,7 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     expect(store.pendingCount).toBe(0);
     expect(await loadDragonCycle(reader, key)).toEqual(cycle);
     const drops = (await loadLootStacks(reader, Date.now())).filter(row => row.ownerId === c.id);
-    expect(drops).toMatchObject([{ item: 'pistol_5', count: 1, settledAt: acknowledgements[1] }]);
+    expect(drops).toMatchObject([{ item: 'dragon_pistol', count: 1, settledAt: acknowledgements[1] }]);
     expect(drops[0]!.expiresAt! - drops[0]!.settledAt).toBeCloseTo(lifetime);
     expect(drops[0]!.publicAt).toBe(drops[0]!.expiresAt);
     await expect(writeDragonBattle(reader, randomUUID(), battle)).rejects.toBeInstanceOf(DragonConflictError);

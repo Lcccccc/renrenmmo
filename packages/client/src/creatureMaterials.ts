@@ -1,5 +1,7 @@
+import { Color } from 'three';
 import type { MeshStandardMaterial, Texture } from 'three';
 import type { WorldReflections } from './daylight';
+import type { CreatureLook } from './creatureLooks';
 
 // 小于几十像素时毛纹凹凸已难以分辨；两个阈值避免镜头缩放时反复编译切换。
 const DETAIL_ON_PIXELS = 64;
@@ -23,22 +25,42 @@ export class CreatureMaterials {
   private distant = false;
   private readonly surfaces = new Map<MeshStandardMaterial, Surface>();
 
-  clone(source: MeshStandardMaterial, reflections?: WorldReflections): MeshStandardMaterial {
+  clone(source: MeshStandardMaterial, reflections?: WorldReflections, look?: CreatureLook): MeshStandardMaterial {
     const material = source.clone();
+    let packed = false;
     if (source.userData.creatureSkin === 1) {
       // 所有动物表面的金属度恒为零，不必重复采样同一张粗糙度图的金属通道。
       material.metalnessMap = null;
       const surface = { normal: source.normalMap, roughness: source.roughnessMap, packed: source.userData.creaturePackedSurface === 2 && source.map !== null };
       this.surfaces.set(material, surface);
-      if (surface.packed) {
-        material.onBeforeCompile = shader => {
-          shader.fragmentShader = packedCreatureShader(shader.fragmentShader);
-        };
-        material.customProgramCacheKey = () => 'creature-packed-color-1';
-      }
+      packed = surface.packed;
       this.apply(material, surface);
     } else {
       material.roughness = Math.min(material.roughness, .68);
+    }
+    // 在采样原图之后重新着色，深浅纹理、眼睛和高光仍然清晰；同一套程序共用等级色参数。
+    const tone = look?.tone ? new Color(look.tone) : null;
+    const accent = look?.accent ? new Color(look.accent) : tone;
+    if (packed || tone) {
+      material.onBeforeCompile = shader => {
+        if (packed) shader.fragmentShader = packedCreatureShader(shader.fragmentShader);
+        if (!tone) return;
+        shader.uniforms.creatureTone = { value: tone };
+        shader.uniforms.creatureAccent = { value: accent };
+        shader.uniforms.creatureGlow = { value: look?.glow ?? 0 };
+        shader.fragmentShader = 'uniform vec3 creatureTone, creatureAccent;\nuniform float creatureGlow;\n' + shader.fragmentShader
+          .replace('#include <map_fragment>', `#include <map_fragment>
+            vec3 coat = diffuseColor.rgb;
+            float lightness = dot(coat, vec3(0.2126,0.7152,0.0722));
+            float peak = max(max(coat.r, coat.g), coat.b) + 0.02;
+            float chroma = (peak - min(min(coat.r, coat.g), coat.b)) / peak;
+            vec3 rankTone = mix(creatureTone, creatureAccent, smoothstep(0.02, 0.35, (coat.b - coat.g) / peak));
+            diffuseColor.rgb = mix(coat, rankTone * (1.6 * lightness), ${packed ? '0.84' : '0.34 + 0.55 * chroma'});`)
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            float rim = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+            totalEmissiveRadiance += rankTone * creatureGlow * (0.12 + rim * rim);`);
+      };
+      material.customProgramCacheKey = () => `creature-surface-${+packed}-${+!!tone}`;
     }
     reflections?.light(material);
     return material;

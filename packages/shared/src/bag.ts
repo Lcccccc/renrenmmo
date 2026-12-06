@@ -127,7 +127,7 @@ export function unequipToBag(bag: Bag, gear: Equipment, slot: EquipSlot, expecte
   delete gear[slot];
   return true;
 }
-const qualityOrder = { rare: 0, fine: 1, common: 2 };
+const qualityOrder = { legendary: 0, rare: 1, fine: 2, common: 3 };
 function slotOrder(item: ItemId): number {
   const slot = ITEMS[item].slot;
   return slot ? EQUIP_SLOTS.indexOf(slot) : EQUIP_SLOTS.length;

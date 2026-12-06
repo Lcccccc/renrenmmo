@@ -1,11 +1,22 @@
-import { ANCIENT_DRAGON, dragonStage, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS } from '@mmo/shared';
+import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStage, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS } from '@mmo/shared';
 import type { BossStatus, ItemId } from '@mmo/shared';
 
-const EQUIPMENT = [
+const RARE_EQUIPMENT = [
   ['blade_5', 'axe_5', 'hammer_5', 'pistol_5'],
   ['blade_6', 'axe_6', 'hammer_6', 'pistol_6'],
-  ['blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'],
 ] as const satisfies readonly (readonly ItemId[])[];
+
+/** 一次随机数决定品质和该品质中的装备，领奖、断线补领都沿用本次结果。 */
+function rollEquipment(level: number, roll: number): ItemId {
+  const legendaryChance = dragonLegendaryPercent(level) / 100;
+  const rareChance = 1 - legendaryChance;
+  if (roll < rareChance) {
+    const pool = RARE_EQUIPMENT[level < 25 ? 0 : 1];
+    return pool[Math.floor(roll / rareChance * pool.length)]!;
+  }
+  const pick = Math.floor((roll - rareChance) / legendaryChance * DRAGON_LEGENDARIES.length);
+  return DRAGON_LEGENDARIES[Math.min(pick, DRAGON_LEGENDARIES.length - 1)]!;
+}
 
 export interface DragonCycle {
   defeats: number;
@@ -89,8 +100,7 @@ export class DragonChallenge {
       }
       roll -= entry.damage;
     }
-    const pool = EQUIPMENT[level < 25 ? 0 : level < 30 ? 1 : 2];
-    const equipment = pool[Math.floor(random() * pool.length)]!;
+    const equipment = rollEquipment(level, random());
     const encounter = this.defeats + 1;
     const rewards = (eligible.length ? eligible : [winner]).map(entry => ({
       worldKey: this.worldKey, encounter, characterId: entry.characterId,

@@ -5,6 +5,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { ITEMS } from '@mmo/shared';
 import type { DropInfo, ItemId } from '@mmo/shared';
 import { equipmentTint, isOutfitSkinMaterial, itemModelRef } from './equipmentModels';
+import { weaponEnchantment } from './enchantments';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
 import type { WeaponEdge } from './meleeEffects';
@@ -86,7 +87,7 @@ function itemLook(id: ItemId): ItemLook {
     def.weapon?.kind === 'axe' ? { grip: 0, scale: 1 } :
       def.weapon?.kind === 'hammer' || def.weapon?.kind === 'pistol' ? { grip: 0, scale: 1 } : undefined;
   return { scale: def.weapon ? 1.2 : def.slot === 'chest' || def.slot === 'offHand' ? 1.6 : 2.8,
-    tint: equipmentTint(id), color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW }[def.quality],
+    tint: equipmentTint(id), color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW, legendary: 0xffaf42 }[def.quality],
     tilt: def.weapon ? 0.94 : 0.16, held };
 }
 
@@ -149,6 +150,7 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
   const loading = itemSource(id).then((source) => {
     const look = itemLook(id);
     const def = ITEMS[id];
+    const enchantment = weaponEnchantment(id);
     const materials = new Map<THREE.Material, THREE.Material>();
     source.traverse(child => {
       const mesh = child as THREE.Mesh;
@@ -164,6 +166,11 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
             tintOutfitMaterial(standard, id);
           } else if (standard.color && !isOutfitSkinMaterial(standard.name)) {
             standard.color.multiply(new THREE.Color().setRGB(...look.tint));
+            // 只照亮刃口和金属分区，木柄、皮带保留素材原貌。
+            if (enchantment && standard.metalness > .35) {
+              standard.emissive.setHex(enchantment.color);
+              standard.emissiveIntensity = def.quality === 'legendary' ? .45 : .22;
+            }
           }
           materials.set(original, copy);
         }
@@ -220,7 +227,7 @@ let heldFallbackGeometry: THREE.BoxGeometry | undefined;
 export function createHeldWeapon(item: ItemId, assets: ItemAssets): THREE.Object3D {
   const held = assets[item]?.held;
   if (held) return held.object.clone();
-  if (ITEMS[item].weapon?.kind === 'pistol') return new THREE.Group();
+  if (ITEMS[item].weapon?.kind === 'pistol' || ITEMS[item].quality === 'legendary') return new THREE.Group();
   heldFallbackGeometry ??= new THREE.BoxGeometry(0.07, 0.95, 0.025).translate(0, 0.38, 0);
   const mesh = new THREE.Mesh(heldFallbackGeometry, fallbackMaterial(item));
   mesh.castShadow = true;
@@ -330,7 +337,7 @@ export class DropView {
       this.height = model.height + HOVER_HEIGHT;
     } else {
       // 新枪械加载前保留拾取标签与光晕，不能用程序化网格冒充原素材。
-      if (!info.item.startsWith('pistol_')) {
+      if (ITEMS[info.item].weapon?.kind !== 'pistol' && ITEMS[info.item].quality !== 'legendary') {
         fallbackGeometry ??= new THREE.OctahedronGeometry(FALLBACK_SIZE / 2);
         const mesh = new THREE.Mesh(fallbackGeometry, fallbackMaterial(info.item));
         mesh.position.y = FALLBACK_SIZE / 2;
@@ -356,6 +363,7 @@ export class DropView {
 
     const element = document.createElement('div');
     element.className = `drop-label ${info.item}`;
+    element.dataset.quality = ITEMS[info.item].quality;
     element.textContent = this.text;
     this.label = new CSS2DObject(element);
     this.label.position.set(0, this.height + LABEL_GAP, 0);

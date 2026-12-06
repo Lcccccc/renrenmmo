@@ -32,7 +32,7 @@ export class CharacterPortraits {
     rim.position.set(-3, 2, -2);
     this.scene.add(key, rim, new THREE.HemisphereLight(0xe1ebf8, 0x685141, 1.1));
     this.queue = new PortraitQueue(request => request.kind === 'monster'
-      ? loadMonsterPortrait(request.monsterKind) : this.render(request));
+      ? loadMonsterPortrait(request.monsterKind, request.level) : this.render(request));
   }
 
   dispose(): void {

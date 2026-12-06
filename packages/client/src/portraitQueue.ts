@@ -1,16 +1,17 @@
 import { appearanceSeed, isMonsterKind, skinToneFor } from '@mmo/shared';
 import type { Appearance, MonsterKind } from '@mmo/shared';
+import { creaturePortraitId } from './creatureLooks';
 
 export interface PlayerPortraitRequest { kind: 'player'; name: string; appearance: Appearance }
-export type PortraitRequest = PlayerPortraitRequest | { kind: 'monster'; monsterKind: MonsterKind };
-export function monsterPortraitRequest(kind: unknown): PortraitRequest | null {
-  return isMonsterKind(kind) ? { kind: 'monster', monsterKind: kind } : null;
+export type PortraitRequest = PlayerPortraitRequest | { kind: 'monster'; monsterKind: MonsterKind; level?: number };
+export function monsterPortraitRequest(kind: unknown, level?: number): PortraitRequest | null {
+  return isMonsterKind(kind) ? { kind: 'monster', monsterKind: kind, level } : null;
 }
 type Slot = 'self' | 'target';
 interface Binding { key: string; request: PortraitRequest; show: (image: string | null) => void }
 
 export function portraitKey(request: PortraitRequest): string {
-  if (request.kind === 'monster') return `monster:${request.monsterKind}`;
+  if (request.kind === 'monster') return `monster:${creaturePortraitId(request.monsterKind, request.level)}`;
   const { name, appearance } = request;
   return ['player', appearanceSeed(name), appearance.model, appearance.body, appearance.hair, skinToneFor(name, appearance)].join(':');
 }

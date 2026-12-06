@@ -19,9 +19,12 @@ export type ArmorSlot = (typeof ARMOR_SLOTS)[number];
 export type ArmorMaterial = 'cloth' | 'leather' | 'plate';
 export type MeleeWeaponKind = 'blade' | 'axe' | 'hammer';
 export type WeaponKind = MeleeWeaponKind | 'pistol';
-export type Quality = 'common' | 'fine' | 'rare';
-export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有' } as const;
+export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
+export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
+export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate'] as const;
+export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
 export type ItemId =
+  | DragonLegendary
   | 'gold'
   | 'potion'
   | 'battle_sigil'
@@ -263,6 +266,14 @@ function defineItems(): Record<ItemId, ItemDef> {
 
   trade('sealed_scroll', '封印卷轴', 'rare', 5, 22, '蜡封仍然完整，没人知道里面记载了什么。');
   trade('royal_vase', '王庭彩釉瓶', 'rare', 5, 28, '保存完好的王庭陈设，十分罕见。');
+  const dragon = { quality: 'legendary', tier: 8, sellPrice: 185, description: '中桥远古巨龙专属战利品。' } as const;
+  add('dragon_blade', '烬冠誓刃', { ...dragon, slot: 'mainHand', weapon: { kind: 'blade', damage: 45 - PLAYER_ATTACK_DAMAGE, interval: 700 } });
+  add('dragon_axe', '断翼龙斧', { ...dragon, slot: 'mainHand', weapon: { kind: 'axe', damage: 58 - PLAYER_ATTACK_DAMAGE, interval: 900, brokenMonsterBonus: .1 } });
+  add('dragon_hammer', '封印雷锤', { ...dragon, slot: 'mainHand', weapon: { kind: 'hammer', damage: 71 - PLAYER_ATTACK_DAMAGE, interval: 1100 } });
+  add('dragon_pistol', '龙息手铳', { ...dragon, slot: 'mainHand', weapon: { kind: 'pistol', damage: 35, interval: 820,
+    range: PISTOL_RANGE, magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: 1500 } });
+  add('dragon_shield', '中桥守护之盾', { ...dragon, slot: 'offHand', armor: 38 });
+  add('dragon_plate', '余烬龙鳞胸铠', { ...dragon, slot: 'chest', material: 'plate', armor: 68 });
   return table;
 }
 
@@ -275,7 +286,7 @@ export const FIELD_LOOT = ITEM_IDS.filter(
 );
 export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' &&
   !ITEMS[id].craftLevel && !['concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
-    'guard_bone', 'rift_crystal', 'dragon_ember'].includes(id) && ITEMS[id].quality !== 'common');
+    'guard_bone', 'rift_crystal', 'dragon_ember'].includes(id) && (ITEMS[id].quality === 'fine' || ITEMS[id].quality === 'rare'));
 export function isItemId(value: unknown): value is ItemId {
   return typeof value === 'string' && Object.hasOwn(ITEMS, value);
 }

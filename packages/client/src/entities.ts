@@ -23,6 +23,9 @@ import { SpeechBubble } from './speechBubble';
 import { crowdFigure } from './crowd';
 import { updateSkinTint } from './skinTint';
 import { CreatureMaterials } from './creatureMaterials';
+import { creatureLook } from './creatureLooks';
+import { weaponEnchantment } from './enchantments';
+import { WeaponEnchantEffect } from './weaponEnchantEffect';
 import { createShieldMount, ShieldGripPose } from './shieldGrip';
 import type { WorldReflections } from './daylight';
 
@@ -47,6 +50,15 @@ interface WornSource {
 }
 
 interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }
+
+type CreatureListener = (model: CharacterModel | null) => void;
+interface CreatureFileRequest {
+  listeners: Set<CreatureListener>;
+  retryMs: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+const CREATURE_RETRY_INITIAL_MS = 1000;
+const CREATURE_RETRY_MAX_MS = 30_000;
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
@@ -183,6 +195,7 @@ export class CharacterAssets {
   private readonly loader = new GLTFLoader();
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
+  private readonly creatureRequests = new Map<string, CreatureFileRequest>();
 
   cached(appearance: Appearance, bald = false): Outfit | null {
     const { body, hair, anchor } = this.files(appearance);
@@ -223,17 +236,60 @@ export class CharacterAssets {
     return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
   }
 
-  cachedCreature(kind: MonsterKind): CharacterModel | null {
-    // 这里只能返回同种生态的缓存。否则软泥先加载完成时，随后进入视野的新生态会被永久装成软泥，
-    // 也不会再触发自身模型的异步加载；真正加载失败后的降级由 loadCreature 统一处理。
-    return this.ready.get(`monster_${kind}.glb`) ?? null;
+  cachedCreature(kind: MonsterKind, level?: number): CharacterModel | null {
+    // 只接受所需形态的缓存；同物种的低阶模型已入场时，高阶模型仍要独立加载。
+    return this.ready.get(`monster_${creatureLook(kind, level).model ?? kind}.glb`) ?? null;
   }
 
-  async loadCreature(kind: MonsterKind): Promise<CharacterModel | null> {
-    const model = await this.loadFile(`monster_${kind}.glb`);
-    if (model || kind === 'slime') return model;
-    console.warn(`载入 ${kind} 怪物素材失败，改用软泥模型`);
-    return this.loadFile('monster_slime.glb');
+  watchCreature(kind: MonsterKind, level: number, show: (model: CharacterModel) => void): () => void {
+    const asset = creatureLook(kind, level).model ?? kind;
+    let stopBase: (() => void) | undefined;
+    const stopExact = this.watchCreatureFile(asset, model => {
+      if (model) {
+        stopBase?.();
+        show(model);
+      } else if (asset !== kind) {
+        // 只在等级模型失败后借用同物种的基础模型；正确模型一到就撤销基础模型的订阅。
+        stopBase = this.watchCreatureFile(kind, base => { if (base) show(base); });
+      }
+    });
+    return () => { stopExact?.(); stopBase?.(); };
+  }
+
+  private watchCreatureFile(asset: string, notify: CreatureListener): (() => void) | undefined {
+    const file = `monster_${asset}.glb`, cached = this.ready.get(file);
+    if (cached) { notify(cached); return; }
+    let request = this.creatureRequests.get(file);
+    if (!request) {
+      request = { listeners: new Set(), retryMs: CREATURE_RETRY_INITIAL_MS };
+      this.creatureRequests.set(file, request);
+      void this.fetchCreatureFile(file, request);
+    }
+    request.listeners.add(notify);
+    if (request.timer !== undefined) notify(null);
+    return () => {
+      if (this.creatureRequests.get(file) !== request) return;
+      request.listeners.delete(notify);
+      if (request.listeners.size) return;
+      clearTimeout(request.timer);
+      this.creatureRequests.delete(file);
+    };
+  }
+
+  private async fetchCreatureFile(file: string, request: CreatureFileRequest): Promise<void> {
+    const model = await this.loadFile(file);
+    if (this.creatureRequests.get(file) !== request) return;
+    if (model) {
+      this.creatureRequests.delete(file);
+      for (const notify of request.listeners) notify(model);
+      request.listeners.clear();
+      return;
+    }
+    // 每个文件共用一次退避；首次失败时才通知临时显示，重试期间新入场的实体也能收到。
+    const firstFailure = request.timer === undefined;
+    request.timer = setTimeout(() => void this.fetchCreatureFile(file, request), request.retryMs);
+    request.retryMs = Math.min(request.retryMs * 2, CREATURE_RETRY_MAX_MS);
+    if (firstFailure) for (const notify of request.listeners) notify(null);
   }
 
   private files(appearance: Appearance): { body: string; hair: string; anchor: string } {
@@ -342,6 +398,8 @@ export class EntityView {
   private npcOutfit: WornLayer | null = null;
   private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
   private weaponObject: THREE.Object3D | null = null;
+  private enchantEffect?: WeaponEnchantEffect;
+  private reducedDetail = false;
   private trail: WeaponTrail | null = null;
   private death: THREE.AnimationAction | null = null;
   private current: THREE.AnimationAction | null = null;
@@ -364,6 +422,7 @@ export class EntityView {
   private idleElapsed = 0;
   private idleCount = 0;
   private loadRevision = 0;
+  private stopCreatureLoad?: () => void;
   private readonly animationSeed: number;
   private yaw = 0;
   private targetYaw = 0;
@@ -430,6 +489,8 @@ export class EntityView {
   get characterAppearance(): Appearance { return { ...this.appearance }; }
 
   setReducedDetail(reduced: boolean): void {
+    this.reducedDetail = reduced;
+    this.enchantEffect?.setReduced(reduced);
     this.creatureMaterials.setReducedDetail(reduced);
   }
 
@@ -460,10 +521,11 @@ export class EntityView {
     if (this.monsterKind) {
       this.compact = false;
       this.label.visible = true;
-      const cached = this.assets.cachedCreature(this.monsterKind);
+      this.stopCreatureLoad?.();
+      const cached = this.assets.cachedCreature(this.monsterKind, this.level);
       this.installCreature(cached);
-      if (!cached) void this.assets.loadCreature(this.monsterKind).then((model) => {
-        if (model && revision === this.loadRevision && !this.disposed && !this.model) this.installCreature(model);
+      this.stopCreatureLoad = cached ? undefined : this.assets.watchCreature(this.monsterKind, this.level, model => {
+        if (revision === this.loadRevision && !this.disposed) this.installCreature(model);
       });
       return;
     }
@@ -494,7 +556,9 @@ export class EntityView {
       return;
     }
     const model = cloneSkinned(source.scene);
-    this.height = source.height;
+    const look = creatureLook(this.monsterKind!, this.level);
+    model.scale.multiplyScalar(look.scale);
+    this.height = source.height * look.scale;
     model.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
@@ -504,7 +568,7 @@ export class EntityView {
       if (this.monsterKind === 'ancientDragon') mesh.frustumCulled = false;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const copies = materials.map((material) => {
-        const copy = this.creatureMaterials.clone(material as THREE.MeshStandardMaterial, this.reflections);
+        const copy = this.creatureMaterials.clone(material as THREE.MeshStandardMaterial, this.reflections, look);
         this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
         return copy;
       });
@@ -755,10 +819,13 @@ export class EntityView {
     this.setHp(hp);
   }
 
+  get characterLevel(): number { return this.level; }
+
   setLevel(level: number): void {
     if (level === this.level) return;
     this.level = level;
     this.labelName.data = this.displayName();
+    if (this.monsterKind) this.showDetail();
   }
 
   private displayName(): string {
@@ -812,6 +879,8 @@ export class EntityView {
     const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
     const bodyScale = bodyScales[`${this.appearance.model}-${this.appearance.body}`] ?? 1;
     if (slot === 'mainHand') {
+      this.enchantEffect?.dispose();
+      this.enchantEffect = undefined;
       this.weaponObject?.removeFromParent();
       const socket = this.weaponKind === 'pistol' ? this.pistolSocket : this.weaponSocket;
       this.weaponObject = item && socket ? createHeldWeapon(item, this.itemAssets) : null;
@@ -819,6 +888,11 @@ export class EntityView {
         this.weaponObject.name = 'item_' + item;
         this.weaponObject.scale.multiplyScalar(Math.max(0.88, bodyScale));
         this.reflections?.lightItem(this.weaponObject);
+        const enchantment = weaponEnchantment(item), edge = this.itemAssets[item]?.held?.edge;
+        if (enchantment && edge && this.weaponKind) {
+          this.enchantEffect = new WeaponEnchantEffect(this.weaponObject, edge, this.weaponKind, enchantment, ITEMS[item].quality === 'legendary');
+          this.enchantEffect.setReduced(this.reducedDetail);
+        }
         socket?.add(this.weaponObject);
       }
     }
@@ -986,12 +1060,13 @@ export class EntityView {
     if (this.current === this.punch) this.punch.reset().play();
     else this.refreshAction();
     if (armed) {
+      this.enchantEffect?.strike();
       this.punch.time = SWING_START;
       this.guardLeft = GUARD_SECONDS;
       const kind = this.weaponKind;
       if (this.weaponSocket && (kind === 'blade' || kind === 'axe')) {
         this.trail ??= new WeaponTrail();
-        this.trail.start(this.root, kind, skillFx);
+        this.trail.start(this.root, kind, skillFx, this.weapon ? weaponEnchantment(this.weapon) : undefined);
       }
     }
     return armed;
@@ -1011,6 +1086,7 @@ export class EntityView {
 
   shoot(x: number, z: number, height: number, interval: number): void {
     if (this.dead || this.weaponKind !== 'pistol') return;
+    this.enchantEffect?.strike();
     this.turnTo(x, z);
     const distance = Math.max(1, Math.hypot(x - this.root.position.x, z - this.root.position.z));
     const slope = (height - this.height * .7) / distance;
@@ -1104,6 +1180,7 @@ export class EntityView {
   }
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
+    this.enchantEffect?.update(dt);
     if (this.combatPose && (this.dead || this.combatPose.until <= performance.now())) { this.combatPose = undefined; this.refreshAction(); }
     if (this.monsterKind && this.monsterKind !== 'ancientDragon' && dt > 0) {
       const ratio = Math.min(1.5, this.motionDistance / dt / MONSTERS[this.monsterKind].speed);
@@ -1187,6 +1264,8 @@ export class EntityView {
 
   dispose(): void {
     this.disposed = true;
+    this.stopCreatureLoad?.();
+    this.stopCreatureLoad = undefined;
     this.clearSpeech();
     this.root.removeFromParent();
     this.label.element.remove();
@@ -1194,6 +1273,8 @@ export class EntityView {
   }
 
   private clearOutfit(): void {
+    this.enchantEffect?.dispose();
+    this.enchantEffect = undefined;
     this.shieldPose?.restore();
     this.shieldPose = null;
     this.shieldSocket = null;

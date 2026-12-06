@@ -21,6 +21,7 @@ const inputs = [
   'tools/models/package.json',
   'tools/models/build-portraits.mjs', 'tools/models/portrait-settings.mjs', 'tools/models/portrait-scene.ts',
   'packages/client/src/creatureMaterials.ts', 'packages/client/src/daylight.ts',
+  'packages/client/src/creatureLooks.ts', 'packages/client/src/creatureLooks.json',
 ];
 const sourceFiles = await Promise.all(inputs.map(async file => ({ file, sha256: sha256(await fs.readFile(path.join(repo, file))) })));
 const server = await createServer({
@@ -51,26 +52,28 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__portraits`);
   await page.waitForFunction(() => typeof window.renderMonsterPortrait === 'function');
   const assets = [], images = new Map();
-  for (const kind of Object.keys(PORTRAIT_SETTINGS)) {
-    const source = `packages/client/public/models/monster_${kind}.glb`;
-    const result = await page.evaluate(kind => window.renderMonsterPortrait(kind), kind);
+  const looks = JSON.parse(await fs.readFile(path.join(client, 'src/creatureLooks.json'), 'utf8'));
+  for (const kind of Object.keys(PORTRAIT_SETTINGS)) for (const look of looks[kind]) {
+    const id = look === looks[kind][0] ? kind : `${kind}-${look.level}`;
+    const source = `packages/client/public/models/monster_${look.model ?? kind}.glb`;
+    const result = await page.evaluate(([kind, level]) => window.renderMonsterPortrait(kind, level), [kind, look.level]);
     const image = await sharp(Buffer.from(result.image.split(',')[1], 'base64')).resize(PORTRAIT_SIZE, PORTRAIT_SIZE)
       .webp({ quality: WEBP_QUALITY, alphaQuality: 100, effort: 6 }).toBuffer();
     if (errors.length) throw new Error(errors.join('\n'));
-    const file = `${kind}.webp`;
+    const file = `${id}.webp`;
     images.set(file, image);
-    assets.push({ kind, file, source, sourceSha256: sha256(await fs.readFile(path.join(repo, source))),
+    assets.push({ kind, level: look.level, file, source, sourceSha256: sha256(await fs.readFile(path.join(repo, source))),
       sha256: sha256(image), bytes: image.length, width: PORTRAIT_SIZE, height: PORTRAIT_SIZE, frame: result.frame });
-    console.log(`${kind}: ${(image.length / 1024).toFixed(1)} KiB`);
+    console.log(`${id}: ${(image.length / 1024).toFixed(1)} KiB`);
   }
   const total = assets.reduce((sum, asset) => sum + asset.bytes, 0);
-  if (total > 256 * 1024) throw new Error('头像资源超过 256 KiB 预算');
+  if (assets.some(asset => asset.bytes > 32 * 1024) || total > 512 * 1024) throw new Error('头像资源超过每张 32 KiB 或合计 512 KiB 预算');
   // 全部拍摄成功才写出，缺少模型时不留下半套新头像。
   await fs.mkdir(output, { recursive: true });
   for (const [file, image] of images) await fs.writeFile(path.join(output, file), image);
   await fs.writeFile(path.join(output, 'manifest.json'), JSON.stringify({ license: 'CC0-1.0',
     renderSize: RENDER_SIZE, idleTime: IDLE_TIME, quality: WEBP_QUALITY, sourceFiles, assets }, null, 2) + '\n');
-  console.log(`八种怪物头像合计 ${(total / 1024).toFixed(1)} KiB，输出到 ${output}`);
+  console.log(`${assets.length} 种怪物外观的头像合计 ${(total / 1024).toFixed(1)} KiB，输出到 ${output}`);
 } finally {
   await browser?.close();
   await server.close();

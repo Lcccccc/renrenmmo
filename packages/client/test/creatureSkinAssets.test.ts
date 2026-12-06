@@ -102,14 +102,16 @@ describe('狼与蛮牛的正式皮肤素材', () => {
     });
   }
 
-  it('全部八种怪物仍在下载预算内，其余怪物保持原素材路径', () => {
+  it('八个物种和六个新增形态共用 8 MiB 下载预算，所有形态均保留原骨骼动作', () => {
     const creatures = manifest.assets.filter((entry: { id: string }) => entry.id !== 'contractStand');
-    expect(creatures).toHaveLength(8);
+    expect(creatures).toHaveLength(14);
     let total = 0;
     for (const asset of creatures) {
       const { bytes, json } = read(asset.id);
       total += bytes.length;
       expect(asset.bytes).toBe(bytes.length);
+      expect(json.skins.length).toBeGreaterThan(0);
+      expect(json.animations.map((a: { name: string }) => a.name)).toEqual(expect.arrayContaining(['Idle', 'Move', 'Attack', 'Hit', 'Death']));
       if (asset.id !== 'wolf' && asset.id !== 'bull') {
         expect(asset.skin).toBeUndefined();
         expect(json.materials.every((m: { extras?: { creatureSkin?: number } }) => !m.extras?.creatureSkin)).toBe(true);

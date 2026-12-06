@@ -304,6 +304,105 @@
       "bytes": 404584
     },
     {
+      "id": "slimeRose",
+      "output": "monster_slimeRose.glb",
+      "source": "Ultimate Monsters/Blob/glTF/PinkBlob.gltf",
+      "sourceSha256": "0cc6c64f3e2bad775a7ff82b3ccc11e26359266967a765740655cdaccc5c7ff4",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 1030,
+      "bytes": 50416
+    },
+    {
+      "id": "slimeThorn",
+      "output": "monster_slimeThorn.glb",
+      "source": "Ultimate Monsters/Blob/glTF/GreenSpikyBlob.gltf",
+      "sourceSha256": "ff55e6424f20576cac02578d012b3527af642ef15e7bab4abd2fd8d1f51b3e7e",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 4888,
+      "bytes": 146456
+    },
+    {
+      "id": "mushroomBloom",
+      "output": "monster_mushroomBloom.glb",
+      "source": "Ultimate Monsters/Blob/glTF/Mushnub_Evolved.gltf",
+      "sourceSha256": "ea6c90e8522eeeba7c6c4cece3a031706de55e9b7e660b362f261a4e5bfaff95",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 3072,
+      "bytes": 111800
+    },
+    {
+      "id": "mushroomKing",
+      "output": "monster_mushroomKing.glb",
+      "source": "Ultimate Monsters/Big/glTF/MushroomKing.gltf",
+      "sourceSha256": "ccf27e126b881d80a2046c3ab96ddd94eb996837480e783142009ecd6629a3a4",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Walk",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 6044,
+      "bytes": 436672
+    },
+    {
+      "id": "demonAzure",
+      "output": "monster_demonAzure.glb",
+      "source": "Ultimate Monsters/Big/glTF/BlueDemon.gltf",
+      "sourceSha256": "9eb899fc619dff9a973669e0962452990c8ec44d4501dd41fe4f4fe5afd631f4",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Walk",
+        "Attack",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 5800,
+      "bytes": 424376
+    },
+    {
+      "id": "dragonYoung",
+      "output": "monster_dragonYoung.glb",
+      "source": "Ultimate Monsters/Flying/glTF/Dragon.gltf",
+      "sourceSha256": "d219a29b5e928da26c24218a64284bbf999b88484a508ac6c01e0edad9f1f56c",
+      "license": "CC0-1.0",
+      "clips": [
+        "Idle",
+        "Move",
+        "Attack",
+        "Cast",
+        "Hit",
+        "Death"
+      ],
+      "triangles": 4562,
+      "bytes": 195956
+    },
+    {
       "id": "contractStand",
       "output": "quest_contract_stand.glb",
       "source": "Fantasy Props MegaKit[Standard]/Exports/glTF/BookStand.gltf",

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { SkillHitFx, WeaponKind } from '@mmo/shared';
+import type { Enchantment } from './enchantments';
 
 const TRAIL_SAMPLES = 14;
 const TRAIL_LIFETIME = 0.16;
@@ -12,6 +13,15 @@ const bladeColors = [0x4897af, 0x99d9ed, 0xfff6d8].map(color => new THREE.Color(
 const axeColors = [0xa86736, 0xffba72, 0xffedbc].map(color => new THREE.Color(color));
 const chargedColors = [0xe08924, 0xffcf50, 0xfff4bb].map(color => new THREE.Color(color));
 const furyColors = [0xd63215, 0xff7e24, 0xffe3a1].map(color => new THREE.Color(color));
+const enchantColors = new Map<Enchantment, THREE.Color[]>();
+function enchantPalette(enchantment: Enchantment): THREE.Color[] {
+  let colors = enchantColors.get(enchantment);
+  if (!colors) {
+    colors = [new THREE.Color(enchantment.color).multiplyScalar(.55), new THREE.Color(enchantment.color), new THREE.Color(enchantment.core)];
+    enchantColors.set(enchantment, colors);
+  }
+  return colors;
+}
 
 export interface WeaponEdge { inner: THREE.Vector3; tip: THREE.Vector3 }
 
@@ -49,14 +59,15 @@ export class WeaponTrail {
     this.mesh.visible = false;
   }
 
-  start(owner: THREE.Object3D, kind: 'blade' | 'axe', skillFx?: SkillHitFx): void {
+  start(owner: THREE.Object3D, kind: 'blade' | 'axe', skillFx?: SkillHitFx, enchantment?: Enchantment): void {
     this.clear();
     if (!owner.parent) return;
     owner.parent.add(this.mesh);
     this.mesh.position.copy(owner.position);
     this.mesh.updateWorldMatrix(true, false);
     this.toLocal.copy(this.mesh.matrixWorld).invert();
-    this.palette = skillFx?.chargedStrike ? chargedColors : skillFx?.battleFury ? furyColors : kind === 'axe' ? axeColors : bladeColors;
+    this.palette = skillFx?.chargedStrike ? chargedColors : skillFx?.battleFury ? furyColors :
+      enchantment ? enchantPalette(enchantment) : kind === 'axe' ? axeColors : bladeColors;
     this.lifetime = skillFx?.chargedStrike ? .24 : skillFx?.battleFury ? .2 : TRAIL_LIFETIME;
     this.time = 0;
   }

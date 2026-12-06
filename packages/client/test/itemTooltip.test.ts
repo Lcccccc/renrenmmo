@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { buildItemTooltip, equipmentSlotTooltipRequest } from '../src/itemTooltip';
 
 describe('物品属性提示数据', () => {
+  it('稀有与传奇武器明示附魔，传奇护甲只标品质和真实来源', () => {
+    const blade = buildItemTooltip({ item: 'dragon_blade' });
+    expect(blade).toMatchObject({ quality: 'legendary', meta: '传奇 · 8 阶 · 主手', description: '中桥远古巨龙专属战利品。' });
+    expect(blade.stats).toContainEqual({ label: '附魔', value: '烬冠流金' });
+    expect(buildItemTooltip({ item: 'pistol_5' }).stats).toContainEqual({ label: '附魔', value: '星纹' });
+    for (const item of ['dragon_plate', 'pistol_3'] as const) {
+      expect(buildItemTooltip({ item }).stats.some(stat => stat.label === '附魔')).toBe(false);
+    }
+  });
   it('手枪显示弹匣和射程，试穿比较会计入卸盾造成的护甲损失', () => {
     const tooltip = buildItemTooltip({ item: 'pistol_1' }, { mainHand: 'sword', offHand: 'shield_1' });
     expect(tooltip.stats).toContainEqual({ label: '射程', value: '10 米' });

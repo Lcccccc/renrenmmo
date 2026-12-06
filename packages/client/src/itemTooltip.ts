@@ -8,6 +8,7 @@ import {
 } from '@mmo/shared';
 import type { Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
 import { itemIcon, uiText } from './ui';
+import { weaponEnchantment } from './enchantments';
 
 const HOVER_DELAY_MS = 120;
 const POINTER_OFFSET = 16;
@@ -101,6 +102,8 @@ export function buildItemTooltip(
   const { item } = request;
   const def = ITEMS[item];
   const stats: ItemTooltipStat[] = [];
+  const enchantment = weaponEnchantment(item);
+  if (enchantment) stats.push({ label: '附魔', value: enchantment.name });
   if (def.weapon) {
     stats.push({ label: '攻击力', value: `+${def.weapon.damage}` });
     stats.push({ label: '攻击间隔', value: `${number(def.weapon.interval / 1000)} 秒` });

@@ -3,6 +3,9 @@ export const PORTRAIT_SIZE = 256;
 export const RENDER_SIZE = 512;
 export const IDLE_TIME = 0.2;
 export const WEBP_QUALITY = 92;
+// 菇王的手臂和武器比伞盖更宽，取头颈与肩部，手机头像能同时辨认伞盖和成年体型。
+export const MUSHROOM_KING_FRAME = { focus: ['Head', 'Neck', 'ShoulderL', 'ShoulderR'],
+  direction: [.40, .14, 1], padding: 1.08, lower: .035 };
 export const PORTRAIT_SETTINGS = {
   wolf: { focus: ['Head', 'Neck3'], direction: [.65, .18, 1], padding: 1.12 },
   slime: { focus: [], direction: [.3, .22, 1], padding: 1.10 },

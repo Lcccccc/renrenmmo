@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ANCIENT_DRAGON, defaultAppearance, dragonStage, dragonStats, emptyMap, ITEMS, MAX_TOTAL_XP,
+  ANCIENT_DRAGON, defaultAppearance, DRAGON_LEGENDARIES, dragonStage, dragonStats, emptyMap, ITEMS, MAX_TOTAL_XP,
   questSnapshot, readQuestState, totalXpForLevel,
 } from '@mmo/shared';
 import type { ItemId, ServerMsg } from '@mmo/shared';
@@ -73,18 +73,23 @@ describe('中桥巨龙挑战', () => {
 
   it('逐级检查完整装备池及每个等宽抽奖区间', () => {
     for (let level = 20; level <= 30; level++) {
-      const tier = level < 25 ? 5 : level < 30 ? 6 : 7;
-      const pool = ['blade', 'axe', 'hammer', 'pistol'].map(type => type + '_' + tier);
-      if (level === 30) pool.push('shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4');
-      pool.forEach((item, i) => {
+      const chance = [0, 0, 0, 0, 0, .10, .15, .20, .25, .30, 1][level - 20]!;
+      const rare = ['blade', 'axe', 'hammer', 'pistol'].map(type => type + (level < 25 ? '_5' : '_6'));
+      const check = (roll: number, item: string, quality: string) => {
         const dragon = new DragonChallenge('test');
         dragon.restore({ defeats: level - 20, readyAt: 0 }, now);
         dragon.hit(1, dragonStats(level).maxHp, now, false);
-        const rolls = [0, (i + .5) / pool.length, .99];
+        const rolls = [0, roll, .99];
         const battle = dragon.finish(now, () => rolls.shift()!, () => false);
         expect(battle.rewards).toMatchObject([{ equipment: item }]);
-        expect(ITEMS[item as ItemId].quality).toBe('rare');
-      });
+        expect(ITEMS[item as ItemId].quality).toBe(quality);
+      };
+      if (chance < 1) rare.forEach((item, i) => check((1 - chance) * (i + .5) / rare.length, item, 'rare'));
+      if (chance > 0) {
+        check(1 - chance, DRAGON_LEGENDARIES[0], 'legendary');
+        if (chance < 1) check(1 - chance - 1e-8, rare[rare.length - 1]!, 'rare');
+        DRAGON_LEGENDARIES.forEach((item, i) => check(1 - chance + chance * (i + .5) / DRAGON_LEGENDARIES.length, item, 'legendary'));
+      }
     }
   });
 
@@ -114,7 +119,7 @@ describe('中桥巨龙挑战', () => {
     world['dealDamage'](world['players'].get(foeId)!, player, 1000, now + 1);
     expect(order).toEqual(['battle', 'dragon', 'death']);
     const death = writes[1][2];
-    expect(death.kind === 'death' && death.stacks.map(s => s.item)).toEqual(expect.arrayContaining(['blade_7', 'dragon_ember', 'gold', 'battle_sigil']));
+    expect(death.kind === 'death' && death.stacks.map(s => s.item)).toEqual(expect.arrayContaining(['dragon_blade', 'dragon_ember', 'gold', 'battle_sigil']));
     expect(writes[0][1]).toMatchObject({ xp: 2200, quests: { storyCount: 1 } });
     expect(conn.messages.some(m => m.t === 'inv' || m.t === 'progression' || m.t === 'quests')).toBe(false);
     expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { round: 1, level: 30, phase: 'settling' } });

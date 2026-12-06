@@ -1598,6 +1598,12 @@ button.bag-cell { cursor: pointer; }
 }
 [data-quality="fine"] { --rim: #72a777; --item-name: #acdf9c; }
 [data-quality="rare"] { --rim: #65a7c4; --item-name: #a1d8f5; }
+[data-quality="legendary"] { --rim: #df993e; --item-name: #ffd387; }
+.drop-label[data-quality="legendary"] { color: #ffcf78; }
+.item-icon.legendary-art {
+  background: radial-gradient(ellipse at 50% 74%, #f1a63845, transparent 68%);
+  filter: drop-shadow(0 0 2px #ffc16999);
+}
 .gear-socket[data-quality="empty"] { --rim: #7c7157; }
 .gear-socket:hover, .pack-cell:not(.empty):hover { filter: brightness(1.25); }
 .gear-socket[aria-pressed="true"], .pack-cell[aria-pressed="true"] { outline: 2px solid #f5cf82; outline-offset: 1px; }

@@ -1,5 +1,5 @@
 import { ITEMS } from '@mmo/shared';
-import type { ArmorSlot, AvatarModel, EquipSlot, ItemId } from '@mmo/shared';
+import type { ArmorSlot, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
 import catalog from './outfitCatalog.json';
 
 export type OutfitStyle = 'peasant' | 'ranger' | 'wizard' | 'knight';
@@ -22,6 +22,14 @@ export interface WornModelRef extends ItemModelRef {
   readonly covers: readonly BodyLayer[];
 }
 
+const DRAGON_ART: Partial<Record<ItemId, ItemId>> = {
+  dragon_blade: 'blade_5', dragon_axe: 'axe_7', dragon_hammer: 'hammer_7', dragon_pistol: 'pistol_7',
+  dragon_shield: 'shield_3', dragon_plate: 'plate_chest_4',
+} satisfies Record<DragonLegendary, ItemId>;
+
+/** 同一件战利品的背包照片、握点、衣甲分区与地面造型都来自同一套真实素材。 */
+export function equipmentArt(id: ItemId): ItemId { return DRAGON_ART[id] ?? id; }
+
 /** NPC 的农夫服仅用于外观，不对应玩家的物品或装备格。 */
 export function npcOutfitRef(model: AvatarModel): WornModelRef {
   return {
@@ -34,7 +42,7 @@ export function npcOutfitRef(model: AvatarModel): WornModelRef {
 export function itemModelRef(id: ItemId): ItemModelRef {
   const def = ITEMS[id];
   // 青铜剑来自 Fantasy Props，手枪来自 Ultimate Gun Pack，其余武器与盾来自 Medieval Weapons。
-  if (def.weapon || def.slot === 'offHand') return { file: `item_${id}.glb` };
+  if (def.weapon || def.slot === 'offHand') return { file: `item_${equipmentArt(id)}.glb` };
   if (def.material && def.slot) {
     return wornModelRef(id, 'male')!;
   }
@@ -65,6 +73,7 @@ const WEAPON_TINT: readonly [number, number, number][] = [
 /** 只改变 Quaternius 原材质的色调，不改变或生成网格。 */
 export function equipmentTint(id: ItemId): [number, number, number] {
   const def = ITEMS[id];
+  if (def.quality === 'legendary') return [1.28, .93, .55];
   if (def.material) {
     const tint = catalog.armor[def.material].tints[def.tier >= 2 ? 1 : 0]!;
     return [tint[0]!, tint[1]!, tint[2]!];
