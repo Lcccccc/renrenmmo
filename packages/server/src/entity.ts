@@ -168,7 +168,7 @@ export type Entity = Character | Drop;
 export function activeEffects(p: Character, now: number): ActiveEffect[] {
   const effects: ActiveEffect[] = [];
   if ((p.brokenArmorUntil ?? 0) > now) effects.push({ id: 'armorBroken', until: p.brokenArmorUntil! });
-  if (p.motion?.skill === 'dodge' && p.motion.until > now) effects.push({ id: p.motion.skill, until: p.motion.until });
+  if ((p.motion?.skill === 'dodge' || p.motion?.skill === 'jump') && p.motion.until > now) effects.push({ id: p.motion.skill, until: p.motion.until });
   if (p.kind !== 'player') return effects;
   if ((p.repelUntil ?? 0) > now) effects.push({ id: 'repel', until: p.repelUntil! });
   if ((p.armorBreakUntil ?? 0) > now) effects.push({ id: 'armorBreak', until: p.armorBreakUntil! });

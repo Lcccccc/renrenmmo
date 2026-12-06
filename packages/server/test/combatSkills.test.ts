@@ -206,3 +206,36 @@ describe('新战技的权威规则', () => {
     expect(s.world.useSkill(next, 'dodge', 500, { x: 1, z: 0 })).toBe(false);
   });
 });
+
+
+it('跳跃腾空只躲避近战与震地，冷却由服务端控制', () => {
+  const s = setup();
+  const internals = s.world as unknown as { dealDamage(a: Character, t: Character, n: number, now: number, shot?: unknown, fx?: unknown, kind?: string): void };
+  expect(s.world.useSkill(s.id, 'jump', 0, { x: 1, z: 0 })).toBe(true);
+  expect(s.p.motion?.skill).toBe('jump');
+  expect(s.world.useSkill(s.id, 'jump', 1, { x: 1, z: 0 })).toBe(false);
+  internals.dealDamage(s.enemy, s.p, 10, 200);
+  internals.dealDamage(s.enemy, s.p, 10, 200, undefined, {}, 'ground');
+  expect(s.p.hp).toBe(50);
+  internals.dealDamage(s.enemy, s.p, 10, 200, undefined, {}, 'ranged');
+  internals.dealDamage(s.enemy, s.p, 10, 200, undefined, {}, 'breath');
+  expect(s.p.hp).toBe(30);
+  s.advance(850);
+  expect(s.world.useSkill(s.id, 'jump', 1000, { x: 1, z: 0 })).toBe(false);
+  expect(s.world.useSkill(s.id, 'jump', 5000, { x: 1, z: 0 })).toBe(true);
+});
+
+it('腾空躲开的近战不会消耗破甲，仍记录双方交战时间', () => {
+  const s = setup();
+  s.enemy.x = 51;
+  expect(s.world.useSkill(s.other, 'jump', 0, { x: -1, z: 0 })).toBe(true);
+  expect(s.world.useSkill(s.id, 'armorBreak', 0)).toBe(true);
+  s.world.setTarget(s.id, s.other);
+  const hp = s.enemy.hp;
+  s.world.tick(200);
+  expect(s.enemy.hp).toBe(hp);
+  expect(s.enemy.brokenArmorUntil).toBeUndefined();
+  expect(s.p.armorBreakUntil).toBeGreaterThan(200);
+  expect(s.p.lastPvpAt).toBe(200);
+  expect(s.enemy.lastPvpAt).toBe(200);
+});

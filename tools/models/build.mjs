@@ -43,7 +43,7 @@ const CLIPS = [
   'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
   'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
   'Drink', 'Death01', 'Death02',
-  'Roll', 'Fixing_Kneeling', 'Kick',
+  'Roll', 'Fixing_Kneeling', 'Kick', 'Jump_Start', 'Jump_Loop', 'Jump_Land',
   'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact',
   'Pistol_Idle_Loop', 'Pistol_Aim_Down', 'Pistol_Aim_Neutral', 'Pistol_Aim_Up', 'Pistol_Shoot', 'Pistol_Reload',
 ];

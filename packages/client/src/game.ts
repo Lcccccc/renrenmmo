@@ -281,6 +281,7 @@ export class Game {
       (yaw, pitch) => this.rig.rotateBy(yaw, pitch),
       () => this.rig.smoothResetAngles(),
       (point) => this.onHover(point),
+      () => this.useSkill('jump'),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -947,6 +948,9 @@ export class Game {
     } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
     }
+    else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
+      ev.preventDefault(); this.useSkill('jump');
+    }
     else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
       ev.preventDefault();
       this.reload();
@@ -973,14 +977,17 @@ export class Game {
   // ---- 输入 ----
 
   private firstAidUntil = 0;
+  private moveGoal: { x: number; z: number } | null = null;
+  private resumeJump = false;
 
   private useSkill(skill: SkillId): void {
     if (this.selfDead || !this.selfView || this.local.inCombatMotion) return;
     if (skill === 'firstAid' || skill === 'dodge') {
       this.clearTarget(true, true); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
-    const yaw = this.selfView.root.rotation.y;
-    this.net.send({ t: 'skill', skill, ...(skill === 'dodge' ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
+    const next = skill === 'jump' ? this.local.path?.[this.local.pathIndex] : undefined;
+    const yaw = next ? Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
+    this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
   }
 
   private applySkillPose(id: number, effects: readonly ActiveEffect[]): void {
@@ -1001,12 +1008,13 @@ export class Game {
     if (id === this.selfId) {
       // 服务器保留选敌；迟到的位移通知也不能清掉玩家刚选的新目标。
       this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+      this.resumeJump = motion.skill === 'jump' && this.moveGoal !== null && this.local.hasMovement && !this.targeting.targetId;
       this.local.setCombatMotion({ ...motion, start: motion.start + offset, until: motion.until + offset });
     }
     this.skillEffects?.motion(id, motion, this.net.serverNow());
     const view = this.viewOf(id);
-    if (motion.skill === 'dodge') view?.turnTo(motion.to.x, motion.to.z);
-    if (motion.skill === 'dodge') view?.setCombatPose('dodge', motion.until + offset, motion.until - motion.start);
+    if (motion.skill === 'dodge' || motion.skill === 'jump') view?.turnTo(motion.to.x, motion.to.z);
+    if (motion.skill === 'dodge' || motion.skill === 'jump') view?.setCombatPose(motion.skill, motion.until + offset, motion.until - motion.start);
   }
 
   private onMoveInput(x: number, z: number): void {
@@ -1023,6 +1031,7 @@ export class Game {
     this.headingToShop = null;
     // 先在本地验证并开始走，再告诉服务器。服务器会用同样的规则重新算一遍。
     if (!this.local.requestMove(x, z)) return false;
+    this.moveGoal = { x, z };
     this.selfView.setReload(null, this.net.serverNow());
     this.net.send({ t: 'moveTo', x, z });
     this.marker.show(x, z);
@@ -1303,6 +1312,11 @@ export class Game {
     } else {
       this.chaseTarget(now);
       this.local.update(dt, now);
+      if (this.resumeJump && !this.local.inCombatMotion) {
+        this.resumeJump = false;
+        if (this.moveGoal && this.local.requestMove(this.moveGoal.x, this.moveGoal.z))
+          this.net.send({ t: 'moveTo', ...this.moveGoal });
+      }
       this.acquireAutoTarget(now);
       this.updateSteps(dt);
     }

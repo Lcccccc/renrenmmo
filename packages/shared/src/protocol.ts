@@ -306,7 +306,7 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         ? { t: 'forge', id: m.id, recipe: m.recipe, index: m.index, item: m.item } : null;
     case 'skill': {
       if (!isSkillId(m.skill)) return null;
-      if (m.skill !== 'dodge') return m.direction === undefined ? { t: 'skill', skill: m.skill } : null;
+      if (m.skill !== 'dodge' && m.skill !== 'jump') return m.direction === undefined ? { t: 'skill', skill: m.skill } : null;
       const d = m.direction as Record<string, unknown> | undefined;
       if (!d || typeof d.x !== 'number' || typeof d.z !== 'number' || !Number.isFinite(d.x + d.z) ||
         Math.abs(d.x) > 1 || Math.abs(d.z) > 1 || Math.hypot(d.x, d.z) < .5) return null;

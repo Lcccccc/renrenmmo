@@ -9,6 +9,7 @@ function setup() {
     onPress: (x, y) => log.push(`press ${x},${y}`),
     onDrag: (x, y) => log.push(`drag ${x},${y}`),
     onRelease: () => log.push('release'),
+    onDoubleTap: () => log.push('jump'),
     onZoom: (factor) => {
       zooms.push(factor);
       log.push('zoom');
@@ -175,4 +176,12 @@ describe('PointerGestures：双指缩放', () => {
     expect(zooms).toEqual([0.5]);
     expect(log).toEqual(['zoom']);
   });
+});
+
+
+it('双击画布轻点触发跳跃，第二下不会再次移动', () => {
+  const { gestures, log } = setup();
+  gestures.down(1, true, 10, 20, performance.now()); gestures.up(1);
+  gestures.down(2, true, 12, 22, performance.now()); gestures.up(2);
+  expect(log).toEqual(['press 10,20', 'release', 'jump']);
 });

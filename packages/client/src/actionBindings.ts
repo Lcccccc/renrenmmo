@@ -8,7 +8,7 @@ export function defaultBindings(): (ActionBinding | null)[] {
   return [
     { kind: 'skill', id: 'chargedStrike' }, { kind: 'skill', id: 'guard' }, { kind: 'skill', id: 'battleFury' },
     { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' }, { kind: 'skill', id: 'armorBreak' },
-    { kind: 'skill', id: 'firstAid' }, { kind: 'skill', id: 'repel' }, null, null,
+    { kind: 'skill', id: 'firstAid' }, { kind: 'skill', id: 'repel' }, { kind: 'skill', id: 'jump' }, null,
   ];
 }
 export function readBinding(value: unknown): ActionBinding | null {
@@ -20,7 +20,11 @@ export function readBinding(value: unknown): ActionBinding | null {
 }
 export function readBindings(value: unknown): (ActionBinding | null)[] {
   if (!Array.isArray(value) || value.length !== ACTION_SLOT_COUNT) return defaultBindings();
-  return value.map(readBinding);
+  const bindings = value.map(readBinding);
+  const previousDefaults = ['chargedStrike', 'guard', 'battleFury', 'potion', 'dodge', 'armorBreak', 'firstAid', 'repel'];
+  if (previousDefaults.every((id, index) => bindings[index]?.id === id) &&
+    bindings[8] === null && bindings[9] === null) bindings[8] = { kind: 'skill', id: 'jump' };
+  return bindings;
 }
 export function swapBindings(slots: (ActionBinding | null)[], from: number, to: number): void {
   if (![from, to].every(i => Number.isInteger(i) && i >= 0 && i < ACTION_SLOT_COUNT)) return;

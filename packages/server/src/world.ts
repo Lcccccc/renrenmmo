@@ -1,4 +1,4 @@
-import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
+import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
@@ -826,10 +826,10 @@ export class World {
     if ((skill === 'armorBreak' || skill === 'repel') && isPistol(p.publishedEquipment)) return reject('weapon');
     let target: Character | undefined;
     let destination: Point | undefined;
-    if (skill === 'dodge') {
+    if (skill === 'dodge' || skill === 'jump') {
       if (!direction || !Number.isFinite(direction.x + direction.z) || Math.abs(direction.x) > 1 ||
         Math.abs(direction.z) > 1 || Math.hypot(direction.x, direction.z) < .5) return reject('blocked');
-      destination = this.skillDestination(p, direction, DODGE_DISTANCE, false);
+      destination = this.skillDestination(p, direction, skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE, false);
       if (Math.hypot(destination.x - p.x, destination.z - p.z) < .3) return reject('blocked');
     }
     if (skill === 'firstAid') {
@@ -855,6 +855,8 @@ export class World {
     else if (skill === 'firstAid') {
       this.stopPlayer(p);
       p.firstAidUntil = now + definition.durationMs;
+    } else if (skill === 'jump') {
+      this.startCombatMotion(p, destination!, 'jump', now);
     } else if (skill === 'dodge') {
       p.dodgeUntil = now + DODGE_IMMUNITY_MS;
       this.startCombatMotion(p, destination!, 'dodge', now);
@@ -1507,7 +1509,7 @@ export class World {
       const distance = Math.hypot(dx, dz);
       if (cast.skill === 'slam') {
         if (distance <= ANCIENT_DRAGON.slam.radius) {
-          this.dealDamage(boss, p, damage, now);
+          this.dealDamage(boss, p, damage, now, undefined, {}, 'ground');
         }
         continue;
       }
@@ -1516,7 +1518,7 @@ export class World {
       const delta = Math.atan2(Math.sin(angle - cast.yaw), Math.cos(angle - cast.yaw));
       if (Math.abs(delta) <= ANCIENT_DRAGON.breath.halfAngle &&
         this.pathfinder.lineOfSight(cast.x, cast.z, p.x, p.z)) {
-        this.dealDamage(boss, p, damage, now);
+        this.dealDamage(boss, p, damage, now, undefined, {}, 'breath');
       }
     }
   }
@@ -1556,7 +1558,8 @@ export class World {
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
     }
-    if ((p.armorBreakUntil ?? 0) > now && !pistol && !(target.kind === 'player' && (target.dodgeUntil ?? 0) > now)) {
+    if ((p.armorBreakUntil ?? 0) > now && !pistol && !(target.kind === 'player' && (target.dodgeUntil ?? 0) > now) &&
+      !this.jumpAvoids(target, now, 'melee')) {
       p.armorBreakUntil = undefined;
       target.brokenArmorUntil = now + ARMOR_BREAK_MS;
       skillFx.armorBreak = true;
@@ -1573,7 +1576,7 @@ export class World {
     }
     this.dealDamage(p, target, damage, now, pistol ? {
       origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
-    } : undefined, skillFx);
+    } : undefined, skillFx, pistol ? 'ranged' : 'melee');
   }
 
   private attackTarget(p: Player, targetId: number): Character | undefined {
@@ -1587,8 +1590,13 @@ export class World {
 
   private dealDamage(attacker: Character, target: Character, amount: number, now: number,
     shot?: Extract<ServerMsg, { t: 'hit' }>['shot'],
-    skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {}): void {
+    skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
+    damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): void {
     if (target.dead) return;
+    if (this.jumpAvoids(target, now, damageKind)) {
+      if (attacker.kind === 'player' && target.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
+      return;
+    }
     if (target.kind === 'player' && (target.dodgeUntil ?? 0) > now) {
       if (attacker.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
       return;
@@ -1639,6 +1647,12 @@ export class World {
       }
     }
     if (target.hp === 0) this.kill(target, attacker, now);
+  }
+
+  private jumpAvoids(target: Character, now: number, damageKind: 'melee' | 'ranged' | 'ground' | 'breath'): boolean {
+    return target.kind === 'player' && target.motion?.skill === 'jump' &&
+      now >= target.motion.start + JUMP_AIRBORNE_FROM_MS && now < target.motion.start + JUMP_AIRBORNE_UNTIL_MS &&
+      (damageKind === 'melee' || damageKind === 'ground');
   }
 
   private kill(e: Character, attacker: Character, now: number): void {

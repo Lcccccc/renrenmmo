@@ -4,6 +4,13 @@ import { LocalPlayer } from '../src/localPlayer';
 import { emptyMap } from '@mmo/shared';
 
 describe('快捷栏绑定与短距离战技预测', () => {
+  it('旧默认快捷栏获得跳跃，玩家自定义的空格保持原样', () => {
+    const oldDefaults = defaultBindings();
+    oldDefaults[8] = null;
+    expect(readBindings(oldDefaults)[8]).toEqual({ kind: 'skill', id: 'jump' });
+    oldDefaults[0] = { kind: 'item', id: 'bandage' };
+    expect(readBindings(oldDefaults)[8]).toBeNull();
+  });
   it('兼容原来的1至4键，仅允许技能和恢复用品', () => {
     const defaults = defaultBindings();
     expect(defaults).toHaveLength(10);

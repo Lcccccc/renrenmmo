@@ -356,8 +356,9 @@ export class EntityView {
   private punches: THREE.AnimationAction[] = [];
   /** 挥剑只有一个动作，这里放的是它的两份，轮流播放，这样连续挥剑时前一下能渐变到后一下。 */
   private swings: THREE.AnimationAction[] = [];
-  private combatPose?: { skill: 'dodge' | 'firstAid' | 'repel'; until: number; duration: number };
+  private combatPose?: { skill: 'dodge' | 'firstAid' | 'repel' | 'jump'; until: number; duration: number };
   private combatActions = new Map<string, THREE.AnimationAction>();
+  private jumpActions: THREE.AnimationAction[] = [];
   private guard: THREE.AnimationAction | null = null;
   private pistolIdle: THREE.AnimationAction | null = null;
   private pistolShots: THREE.AnimationAction[] = [];
@@ -722,6 +723,8 @@ export class EntityView {
       this.restExit = clip('GroundSit_Exit');
       this.interactAction = clip('Interact');
       this.combatActions.clear();
+      this.jumpActions = ['Jump_Start', 'Jump_Loop', 'Jump_Land'].map(clip).filter((action) => action !== null);
+      for (const action of this.jumpActions) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
       for (const [skill, name] of [['dodge', 'Roll'], ['firstAid', 'Fixing_Kneeling'], ['repel', 'Kick']] as const) {
         const action = clip(name);
         if (action) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; this.combatActions.set(skill, action); }
@@ -1209,7 +1212,7 @@ export class EntityView {
     else this.refreshAction();
   }
 
-  setCombatPose(skill: 'dodge' | 'firstAid' | 'repel', until: number, duration: number): void {
+  setCombatPose(skill: 'dodge' | 'firstAid' | 'repel' | 'jump', until: number, duration: number): void {
     if (this.dead || until <= performance.now()) return;
     if (this.combatPose?.skill === skill && Math.abs(this.combatPose.until - until) < 50) return;
     this.combatPose = { skill, until, duration };
@@ -1240,6 +1243,7 @@ export class EntityView {
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
     this.enchantEffect?.update(dt);
     if (this.combatPose && (this.dead || this.combatPose.until <= performance.now())) { this.combatPose = undefined; this.refreshAction(); }
+    else if (this.combatPose?.skill === 'jump') this.refreshAction();
     if (this.monsterKind && this.monsterKind !== 'ancientDragon' && dt > 0) {
       const ratio = Math.min(1.5, this.motionDistance / dt / MONSTERS[this.monsterKind].speed);
       this.motionDistance = 0;
@@ -1384,7 +1388,11 @@ export class EntityView {
     const standing = pistol ? (this.guardLeft > 0 ? this.pistolAims[this.pistolAim] : null) ?? this.pistolIdle ?? this.idle
       : this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
     const reloading = pistol && !this.moving && this.reloadDeadline !== null && this.pistolReload;
-    const pose = this.combatPose && this.combatActions.get(this.combatPose.skill);
+    const jumpProgress = this.combatPose?.skill === 'jump'
+      ? 1 - (this.combatPose.until - performance.now()) / this.combatPose.duration : 0;
+    const jumpStage = jumpProgress < .225 ? 0 : jumpProgress < .775 ? 1 : 2;
+    const pose = this.combatPose?.skill === 'jump'
+      ? this.jumpActions[jumpStage] : this.combatPose && this.combatActions.get(this.combatPose.skill);
     const next = this.dead ? this.death : pose ? pose : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
@@ -1400,8 +1408,14 @@ export class EntityView {
     if (pose && this.combatPose) {
       // 模型加载完成时，从权威动作的当前进度接上。
       const { until, duration } = this.combatPose;
-      pose.setEffectiveTimeScale(pose.getClip().duration / (duration / 1000));
-      pose.time = Math.min(1, Math.max(0, 1 - (until - performance.now()) / duration)) * pose.getClip().duration;
+      const stageDuration = this.combatPose.skill === 'jump'
+        ? duration * (jumpStage === 1 ? .55 : .225) : duration;
+      const stageProgress = this.combatPose.skill === 'jump'
+        ? (jumpProgress - (jumpStage === 0 ? 0 : jumpStage === 1 ? .225 : .775)) /
+          (jumpStage === 1 ? .55 : .225)
+        : 1 - (until - performance.now()) / duration;
+      pose.setEffectiveTimeScale(pose.getClip().duration / (stageDuration / 1000));
+      pose.time = Math.min(1, Math.max(0, stageProgress)) * pose.getClip().duration;
       this.updateAnimation(0);
     } else if (reloading && next) {
       const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / this.reloadMs));
