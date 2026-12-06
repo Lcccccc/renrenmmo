@@ -15,7 +15,7 @@ export function readBinding(value: unknown): ActionBinding | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   if (v.kind === 'skill' && isSkillId(v.id)) return { kind: 'skill', id: v.id };
-  if (v.kind === 'item' && isItemId(v.id) && ITEMS[v.id].heal) return { kind: 'item', id: v.id };
+  if (v.kind === 'item' && isItemId(v.id) && ITEMS[v.id].usable) return { kind: 'item', id: v.id };
   return null;
 }
 export function readBindings(value: unknown): (ActionBinding | null)[] {

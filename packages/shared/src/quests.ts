@@ -59,6 +59,8 @@ export interface ContractOffer {
   gold: number;
   sigils: number;
   target?: RegularMonsterKind;
+  /** 高阶讨伐需要达到此等级，旧委托缺省时保留原有计数。 */
+  minLevel?: number;
   sites?: PatrolSiteId[];
   item?: ItemId;
 }
@@ -166,6 +168,11 @@ export function contractOffer(characterId: number, slot: number, revision: numbe
     gold: values.gold,
     sigils: values.sigils,
   };
+  if (kind === 'hunt' && offerLevel >= 21) {
+    const choices: readonly RegularMonsterKind[] = offerLevel < 26
+      ? ['ghost', 'skullGhost'] : ['skullGhost', 'demon'];
+    return { ...base, target: choices[((seed >>> 8) + variant) % choices.length]!, minLevel: offerLevel < 26 ? 21 : 26 };
+  }
   if (kind === 'hunt') return { ...base, target: nearestMonster(offerLevel, (seed >>> 8) + variant) };
   if (kind === 'supply') return { ...base, item: SUPPLY_ITEMS[(seed >>> 8) % SUPPLY_ITEMS.length] };
   const sites = [...PATROL_SITE_IDS].sort((a, b) => mix(seed ^ a.length ^ a.charCodeAt(0)) - mix(seed ^ b.length ^ b.charCodeAt(0)));
@@ -174,7 +181,7 @@ export function contractOffer(characterId: number, slot: number, revision: numbe
 
 /** 同目标的讨伐不因难度或奖励不同变成另一份任务；巡查顺序不影响完成条件。 */
 export function contractObjective(offer: ContractOffer): string {
-  if (offer.kind === 'hunt') return `hunt:${offer.target}`;
+  if (offer.kind === 'hunt') return `hunt:${offer.target}:${offer.minLevel ?? 0}`;
   if (offer.kind === 'supply') return `supply:${offer.item}`;
   return `patrol:${[...offer.sites!].sort().join(',')}`;
 }

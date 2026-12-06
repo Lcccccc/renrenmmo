@@ -4,6 +4,7 @@ import {
   BAG_SIZE,
   EQUIP_SLOTS,
   FIELD_LOOT,
+  FORGE_RECIPES,
   ITEM_IDS,
   ITEMS,
   SHOP_GOODS,
@@ -28,9 +29,12 @@ import {
 import type { Equipment, ItemId } from '../src';
 
 describe('装备目录和战斗属性', () => {
-  it('80 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
-    expect(ITEM_IDS).toHaveLength(80);
-    expect(new Set(['gold', 'battle_sigil', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT])).toEqual(new Set(ITEM_IDS));
+  it('108 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
+    expect(ITEM_IDS).toHaveLength(108);
+    const specialLoot: ItemId[] = ['pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7',
+      'treasure_scroll', 'concentrated_potion', 'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember'];
+    expect(new Set(['gold', 'battle_sigil', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT,
+      ...FORGE_RECIPES.map(r => r.output), ...specialLoot])).toEqual(new Set(ITEM_IDS));
     expect(new Set(ITEM_IDS.flatMap((id) => ITEMS[id].slot ?? []))).toEqual(new Set(EQUIP_SLOTS));
     for (const material of ['cloth', 'leather', 'plate'] as const)
       for (const slot of ARMOR_SLOTS) {

@@ -1,12 +1,12 @@
 import { bagTotals, FORGE_RECIPES, ITEMS, prepareForge } from '@mmo/shared';
 import type { Bag, Equipment, ForgeRecipe, ItemId } from '@mmo/shared';
 
-export const FORGE_FILTERS = { all: '全部', blade: '剑', axe: '斧', hammer: '锤', shield: '盾' } as const;
+export const FORGE_FILTERS = { all: '全部', blade: '剑', axe: '斧', hammer: '锤', pistol: '手枪', shield: '盾', armor: '护甲' } as const;
 export type ForgeFilter = keyof typeof FORGE_FILTERS;
 
 export function recipeCategory(recipe: ForgeRecipe): ForgeFilter {
   const kind = ITEMS[recipe.output].weapon?.kind;
-  return kind === 'pistol' ? 'all' : kind ?? 'shield';
+  return kind ?? (ITEMS[recipe.output].slot === 'offHand' ? 'shield' : 'armor');
 }
 
 /** 库存计数只用于提示；能否提交仍复用服务器使用的整笔配方校验。 */

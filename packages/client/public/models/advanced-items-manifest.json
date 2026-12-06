@@ -1,0 +1,90 @@
+{
+  "generatedBy": "tools/models/build-advanced-items.mjs",
+  "builderSha256": "bb5007de0b17ceadaa381bd4bf3173c0b6d50208987d16cde7ca8a96797dc8d8",
+  "sourcePack": "Ultimate RPG Items Pack",
+  "sourcePage": "https://quaternius.com/packs/ultimaterpg.html",
+  "license": "CC0-1.0",
+  "licenseSha256": "83d8959f9fc56353ed571fbe2dc52e4bcd64508e2399501cd45ac2ce3df0bf8c",
+  "assets": [
+    {
+      "id": "rations",
+      "output": "item_rations.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/ChickenLeg.obj",
+      "objSha256": "61e179f15e48833dcfbc71c5b1e46fffc3d9b72a6e53984186ddc37314239d62",
+      "mtlSha256": "2f9143f1b730fbb54fafd0952fdd3d49581aa477054a884ff94f9cbd18e07260",
+      "license": "CC0-1.0",
+      "triangles": 288,
+      "bytes": 23448
+    },
+    {
+      "id": "concentrated_potion",
+      "output": "item_concentrated_potion.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Potion4_Filled.obj",
+      "objSha256": "a1689073d04fed43383fb62b41a551c8ccb2e04b7bd47cbfee5cb72695beb7e8",
+      "mtlSha256": "c52cdb3be08a4352590ca3c26ca4cd1c18ea9e350c18f07f180a9b86a8e1ae11",
+      "license": "CC0-1.0",
+      "triangles": 1854,
+      "bytes": 120784
+    },
+    {
+      "id": "treasure_scroll",
+      "output": "item_treasure_scroll.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Scroll.obj",
+      "objSha256": "fde3956939d7c04fd6ef29a7c4c75f7f5bd882593058959a57e66bd45e48fb53",
+      "mtlSha256": "8f94e8c024dd213ef730f764165245dec83d8fb96c579e45b51dc1f9d310fcd2",
+      "license": "CC0-1.0",
+      "triangles": 956,
+      "bytes": 61828
+    },
+    {
+      "id": "fire_resist_potion",
+      "output": "item_fire_resist_potion.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Potion9_Filled.obj",
+      "objSha256": "3b41384a7531924b1e7797a8871b6b41ca424e2d81267be02884ea064b2be23a",
+      "mtlSha256": "d21e8d1cdd155269ddabea14f404e6bb929750c3a344e976975cf63229dd9bec",
+      "license": "CC0-1.0",
+      "triangles": 1678,
+      "bytes": 115116
+    },
+    {
+      "id": "refined_iron",
+      "output": "item_refined_iron.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Mineral.obj",
+      "objSha256": "f5b08f65ab087628b2acb92c173158a5f31f5e89d4797e200f79d9b543d406d6",
+      "mtlSha256": "3e713b30aae08fd0ceb7ac8cf4810e00d150daa4a7ce50baa121a89cd074aa31",
+      "license": "CC0-1.0",
+      "triangles": 896,
+      "bytes": 64632
+    },
+    {
+      "id": "guard_bone",
+      "output": "item_guard_bone.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Bone.obj",
+      "objSha256": "7cfe6e3cc661e3bcd991943e4b75589c383862d7d064a5332db704b29c129964",
+      "mtlSha256": "53e835b6f610f4a0df435a3a2258d7cd61fb96005f7b42c36713c5c5547cc384",
+      "license": "CC0-1.0",
+      "triangles": 304,
+      "bytes": 17548
+    },
+    {
+      "id": "rift_crystal",
+      "output": "item_rift_crystal.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Crystal3.obj",
+      "objSha256": "f7b0f73a3a37918c309bc4cddbc146b0f5802b53c86e9dd7d8e8151baf974f87",
+      "mtlSha256": "fb44e09e35381ba1587595b96402cac92fee16ba1a93296cb9ae9223440e4de1",
+      "license": "CC0-1.0",
+      "triangles": 12,
+      "bytes": 1752
+    },
+    {
+      "id": "dragon_ember",
+      "output": "item_dragon_ember.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Crystal5.obj",
+      "objSha256": "66189569d604774871106d7af7759b891324736a98aef2ce7ae613890a223e54",
+      "mtlSha256": "236bbcbe9c859ebe0ca4826b93e5e63eb5ba147aa812a66f70758b576ecacc0d",
+      "license": "CC0-1.0",
+      "triangles": 22,
+      "bytes": 2312
+    }
+  ]
+}

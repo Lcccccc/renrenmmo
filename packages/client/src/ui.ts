@@ -42,16 +42,33 @@ const QUATERNIUS_WEAPON_ITEMS: readonly ItemId[] = [
   'axe_1', 'axe_2', 'axe_3', 'axe_4', 'axe_5',
   'hammer_1', 'hammer_2', 'hammer_3', 'hammer_4', 'hammer_5',
   'shield_1', 'shield_2', 'shield_3',
+  'blade_6', 'axe_6', 'hammer_6', 'blade_7', 'axe_7', 'hammer_7', 'shield_4', 'shield_5',
 ];
-const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material);
+const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material && !ITEMS[id].craftLevel);
+const ADVANCED_OUTFIT_ICON: Partial<Record<ItemId, ItemId>> = {
+  cloth_hands_3: 'cloth_hands_2', leather_feet_3: 'leather_feet_2', plate_head_3: 'plate_head_2',
+  cloth_chest_4: 'cloth_chest_2', leather_chest_4: 'leather_chest_2', plate_chest_4: 'plate_chest_2',
+};
+const ADVANCED_ITEM_ICONS: readonly ItemId[] = [
+  'rations', 'concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
+  'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember',
+];
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
-  if (item === 'pistol_1') {
+  if (item.startsWith('pistol_')) {
     const art = document.createElement('img');
     art.className = 'quaternius-pistol-art';
-    art.src = `${import.meta.env.BASE_URL}ui/pistol_1.webp`;
+    art.src = `${import.meta.env.BASE_URL}ui/${item}.webp`;
     art.alt = '';
+    icon.append(art);
+    return icon;
+  }
+  const advanced = ADVANCED_ITEM_ICONS.indexOf(item);
+  if (advanced >= 0) {
+    const art = document.createElement('span');
+    art.className = 'advanced-item-art';
+    art.style.backgroundPosition = `${advanced * 100 / 7}% 0`;
     icon.append(art);
     return icon;
   }
@@ -59,11 +76,11 @@ export function itemIcon(item: ItemId): HTMLElement {
   if (weapon >= 0) {
     const art = document.createElement('span');
     art.className = 'quaternius-weapon-art';
-    art.style.backgroundPosition = `${(weapon % 6) * 20}% ${Math.floor(weapon / 6) * 50}%`;
+    art.style.backgroundPosition = `${(weapon % 6) * 20}% ${Math.floor(weapon / 6) * 25}%`;
     icon.append(art);
     return icon;
   }
-  const outfit = QUATERNIUS_OUTFIT_ITEMS.indexOf(item);
+  const outfit = QUATERNIUS_OUTFIT_ITEMS.indexOf(ADVANCED_OUTFIT_ICON[item] ?? item);
   if (outfit >= 0) {
     const art = document.createElement('span');
     art.className = 'quaternius-outfit-art';

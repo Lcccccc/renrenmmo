@@ -152,7 +152,8 @@ describe('重生与世界状态', () => {
     world.spawnMonsters(MONSTER_COUNT);
     world.spawnWorldBoss();
     const monsters = world['monsters'].filter(m => m.monsterKind !== 'ancientDragon');
-    const candidates = monsters.filter(m => m.habitat!.starterVillage || m.monsterKind === 'ghost');
+    const candidates = monsters.filter(m => m.habitat!.starterVillage ||
+      (m.monsterKind === 'ghost' && !m.habitat!.id.startsWith('elite:')));
     const random = mulberry32(seed ^ 31);
     let now = 0;
     const advance = (ms: number) => {

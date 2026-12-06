@@ -29,13 +29,14 @@ export const MONSTERS: Readonly<Record<RegularMonsterKind, MonsterDefinition>> =
 
 export const REGULAR_MONSTER_KINDS = Object.keys(MONSTERS) as RegularMonsterKind[];
 export const WILD_MONSTER_COUNT = REGULAR_MONSTER_KINDS.reduce((sum, kind) => sum + MONSTERS[kind].count, 0);
+export const ELITE_MONSTER_COUNT = 20;
 export const STARTER_MONSTERS = [
   { kind: 'wolf', perVillage: 18, minRadius: 22, preferredRadius: 48, maxRadius: 56 },
   { kind: 'slime', perVillage: 12, minRadius: 42, preferredRadius: 68, maxRadius: 76 },
 ] as const;
 export const STARTER_MONSTERS_PER_VILLAGE = STARTER_MONSTERS.reduce((sum, entry) => sum + entry.perVillage, 0);
 export function monsterPopulation(villages: number): number {
-  return WILD_MONSTER_COUNT + STARTER_MONSTERS_PER_VILLAGE * villages;
+  return WILD_MONSTER_COUNT + STARTER_MONSTERS_PER_VILLAGE * villages + (villages === 2 ? ELITE_MONSTER_COUNT : 0);
 }
 export const MONSTER_SPAWN_SPACING = 8;
 export const MONSTER_SPAWN_SAFE_MARGIN = 6;

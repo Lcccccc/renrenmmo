@@ -1,5 +1,5 @@
 import {
-  isWalkable, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
+  ELITE_MONSTER_COUNT, isWalkable, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
   mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND, STARTER_HIGH_LEVEL_MARGIN,
   STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions,
 } from '@mmo/shared';
@@ -11,6 +11,7 @@ export interface MonsterSpawn extends Point {
   /** 仅用于生成规划和验收，不进入实体协议或存档。 */
   starterVillage?: Faction;
   habitatId?: string;
+  elite?: true;
 }
 
 /** 固定候选区域不随驻点移动，避免连续重生后逐渐漂出生态区。 */
@@ -224,7 +225,39 @@ export class MonsterHabitatPlanner {
         }
       }
     }
-    return { spawns: [...wild, ...starters], habitats };
+    const elites: MonsterSpawn[] = [];
+    const eliteLimit = Math.min(ELITE_MONSTER_COUNT, count - wild.length - starters.length);
+    const bridge = this.map.bridges[1];
+    if (this.villages.length === 2 && bridge && eliteLimit > 0) {
+      const groups = [
+        { side: 'west', band: 25, anchor: { x: Math.round(this.map.size * .64), z: Math.round(this.map.size * .2) } },
+        { side: 'east', band: 25, anchor: { x: Math.round(this.map.size * .78), z: Math.round(this.map.size * .2) } },
+        { side: 'west', band: 30, anchor: { x: Math.round(this.map.size * .64), z: Math.round(this.map.size * .8) } },
+        { side: 'east', band: 30, anchor: { x: Math.round(this.map.size * .78), z: Math.round(this.map.size * .8) } },
+      ] as const;
+      for (const group of groups) {
+        const candidates = shuffled(this.points.filter(point =>
+          distance(point, group.anchor) <= 28 &&
+          this.villages.every(v => distance(point, v) >= 84) &&
+          (group.side === 'west' ? point.x < bridge.x - 3 : point.x > bridge.x + bridge.w + 3)), random);
+        let level = group.band - 4;
+        for (const point of candidates) {
+          if (elites.length >= eliteLimit || level > group.band) break;
+          if (placed.some(other => distance(other, point) < MONSTER_SPAWN_SPACING)) continue;
+          const component = this.component(point);
+          const kind: RegularMonsterKind = group.band === 25
+            ? (level % 2 ? 'ghost' : 'skullGhost')
+            : (level % 2 ? 'skullGhost' : 'demon');
+          const habitatId = `elite:${group.side}:${group.band}:${component}`;
+          if (!habitats.has(habitatId)) habitats.set(habitatId, { id: habitatId,
+            points: candidates.filter(candidate => this.component(candidate) === component) });
+          placed.push(point);
+          elites.push({ ...point, kind, level, habitatId, elite: true });
+          level++;
+        }
+      }
+    }
+    return { spawns: [...wild, ...starters, ...elites], habitats };
   }
 }
 

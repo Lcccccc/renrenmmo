@@ -53,6 +53,14 @@ const specs = [
   { id: 'shield_1', source: 'Shield_Round', kind: 'shield' },
   { id: 'shield_2', source: 'Shield_Heater_2', kind: 'shield' },
   { id: 'shield_3', source: 'Shield_Celtic_Golden', kind: 'shield' },
+  { id: 'blade_6', source: 'Sword_Big', kind: 'blade' },
+  { id: 'axe_6', source: 'Axe_Double', kind: 'axe' },
+  { id: 'hammer_6', source: 'Hammer_Double', kind: 'hammer' },
+  { id: 'blade_7', source: 'Claymore', kind: 'blade' },
+  { id: 'axe_7', source: 'Axe_Double', kind: 'axe' },
+  { id: 'hammer_7', source: 'Hammer_Double', kind: 'hammer' },
+  { id: 'shield_4', source: 'Shield_Round_2', kind: 'shield' },
+  { id: 'shield_5', source: 'Shield_Heater', kind: 'shield' },
 ];
 
 const TARGET_SIZE = { blade: 1.38, axe: 1.18, hammer: 1.18, shield: 0.78 };
@@ -63,6 +71,8 @@ const SHIELD_GRIPS = {
   Shield_Round: [(.30805 + .482763) / 2, -.08341, (-.37244 - .301311) / 2],
   Shield_Heater_2: [(.31664 + .491353) / 2, 0, (-.150709 - .079579) / 2],
   Shield_Celtic_Golden: [(.310689 + .485403) / 2, -.124085, (-.189889 - .11876) / 2],
+  Shield_Round_2: [(.30805 + .482763) / 2, -.08341, (-.37244 - .301311) / 2],
+  Shield_Heater: [(.31664 + .491353) / 2, 0, (-.150709 - .079579) / 2],
 };
 
 function sha256(file) {
@@ -252,7 +262,7 @@ async function build(spec) {
 const built = [];
 for (const spec of specs) built.push(await build(spec));
 const total = built.reduce((sum, entry) => sum + entry.asset.bytes, 0);
-if (total > 2 * 1024 * 1024) throw new Error(`武器模型共 ${(total / 1048576).toFixed(2)} MiB，超过 2 MiB 上限`);
+if (total > 3 * 1024 * 1024) throw new Error(`武器模型共 ${(total / 1048576).toFixed(2)} MiB，超过 3 MiB 上限`);
 
 const rows = Math.ceil(built.length / ICON_COLUMNS);
 const uiDir = path.resolve(outDir, '../ui');

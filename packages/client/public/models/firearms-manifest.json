@@ -1,5 +1,6 @@
 {
   "generatedBy": "tools/models/build-firearms.mjs",
+  "builderSha256": "4be1ae77f61f4af5c7b94a1065992d1a1ebb5afb9040006b02f044eb56b16b81",
   "sourcePack": "Ultimate Gun Pack",
   "license": "CC0-1.0",
   "sourcePage": "https://quaternius.com/packs/ultimategun.html",
@@ -13,8 +14,80 @@
       "objSha256": "ab5d4150082cca3085a07010525c77fafa3d12fd123b52878aa73e0fb9583e49",
       "mtlSha256": "9ffd9bb32ca0e44b758b13df29fb5a0d3305da15cab5a16d421cbf6b5b0912c6",
       "triangles": 1200,
-      "bytes": 67960,
+      "bytes": 68004,
       "grip": "木质握把中心",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    },
+    {
+      "id": "pistol_2",
+      "output": "item_pistol_2.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_1.obj",
+      "objSha256": "2e22bcc00873de5dda983e38ccaced8681a4af36c677e7ffce8838f8022185f8",
+      "mtlSha256": "ad9563d1719544e1eb47286e609c803ee46feb6def24a33ed92ba57c3eaa65c2",
+      "triangles": 1040,
+      "bytes": 60004,
+      "grip": "木质握把中心",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    },
+    {
+      "id": "pistol_3",
+      "output": "item_pistol_3.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_3.obj",
+      "objSha256": "f31f890bb6e52f6a57c4f3bf049ae0b9eecfd40720cf3ac8ee8b7b638597fc6f",
+      "mtlSha256": "235b8ff7f9da8f63231e89613aa33ac79dafa155f1e4cb921e2f854a364c9825",
+      "triangles": 1442,
+      "bytes": 81092,
+      "grip": "木质握把中心",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    },
+    {
+      "id": "pistol_4",
+      "output": "item_pistol_4.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_3.obj",
+      "objSha256": "f31f890bb6e52f6a57c4f3bf049ae0b9eecfd40720cf3ac8ee8b7b638597fc6f",
+      "mtlSha256": "235b8ff7f9da8f63231e89613aa33ac79dafa155f1e4cb921e2f854a364c9825",
+      "triangles": 1442,
+      "bytes": 81108,
+      "grip": "木质握把中心",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    },
+    {
+      "id": "pistol_5",
+      "output": "item_pistol_5.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_4.obj",
+      "objSha256": "d3da98ad51a63a8b6f8b698e4091fd7341f844d2cbdf70ce02578af5ef50440b",
+      "mtlSha256": "31d361d9203b2e1985bd4168dac25ab1866b3d252d98dbc6146567c12b16357c",
+      "triangles": 1320,
+      "bytes": 73840,
+      "grip": "同系握柄标定",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    },
+    {
+      "id": "pistol_6",
+      "output": "item_pistol_6.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_5.obj",
+      "objSha256": "ad6d2f852807f7f39a36bd73a09e51ba7dc7e0dd2a5f90c04200fd199a5da07f",
+      "mtlSha256": "3f8cf685578a2b87699884673a609992a74fdc93fa25987204439c6ecd7ce7b9",
+      "triangles": 968,
+      "bytes": 54828,
+      "grip": "同系握柄标定",
+      "forward": "+Z",
+      "muzzle": "Muzzle"
+    },
+    {
+      "id": "pistol_7",
+      "output": "item_pistol_7.glb",
+      "source": "Ultimate Gun Pack/OBJ/Pistol_6.obj",
+      "objSha256": "a1b2dd35e07ac8c040c0e533322ce0c8504479e57a508f0d072921ee9a0a4aa0",
+      "mtlSha256": "a7ca6f5d472a1f36aee949d804275be5e0172a58d12a91ab2741ffec0f8cb790",
+      "triangles": 1878,
+      "bytes": 143536,
+      "grip": "同系握柄标定",
       "forward": "+Z",
       "muzzle": "Muzzle"
     }

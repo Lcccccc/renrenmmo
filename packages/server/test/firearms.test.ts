@@ -46,6 +46,18 @@ const armor: Equipment = {
 };
 
 describe('权威手枪战斗', () => {
+  it('六阶和七阶手枪分别使用自身换弹时间', () => {
+    for (const [item, duration] of [['pistol_6', 1400], ['pistol_7', 1650]] as const) {
+      const world = new World(emptyMap(), () => .9);
+      const gunner = player(world, { mainHand: item });
+      world.tick(0);
+      expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: duration });
+      world.tick(duration - 1);
+      expect(ammunition(gunner.messages).rounds).toBe(0);
+      world.tick(duration);
+      expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    }
+  });
   it('空弹匣登录，完整装填后在近战范围外命中，子弹通过私有可靠消息同步', () => {
     const world = new World(emptyMap(), () => .9);
     const gunner = player(world), target = player(world, {}, { x: 90.5, z: 80.5 }, 'tidebound');

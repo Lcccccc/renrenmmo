@@ -81,6 +81,7 @@ export class BagPanel {
   private choice?: Choice;
   private alive = true;
   private canHeal = false;
+  private canUseOther = false;
   private canHealReason = '当前无法使用';
   private trading = false;
   private moveMode = false;
@@ -236,10 +237,11 @@ export class BagPanel {
     if (this.choice && this.bag.slots[this.choice.index]?.item !== this.choice.item) this.choice = undefined;
     if (this.open) this.render();
   }
-  setUsability(alive: boolean, canHeal: boolean, reason = '当前无法使用'): void {
-    if (alive === this.alive && canHeal === this.canHeal && reason === this.canHealReason) return;
+  setUsability(alive: boolean, canHeal: boolean, reason = '当前无法使用', canUseOther = canHeal): void {
+    if (alive === this.alive && canHeal === this.canHeal && reason === this.canHealReason && canUseOther === this.canUseOther) return;
     this.alive = alive;
     this.canHeal = canHeal;
+    this.canUseOther = canUseOther;
     this.canHealReason = reason;
     if (!alive) {
       this.discardDialog.close();
@@ -406,7 +408,7 @@ export class BagPanel {
       if (ev.dataTransfer) {
         ev.dataTransfer.effectAllowed = 'copyMove';
         const item = this.bag.slots[index]!.item;
-        if (ITEMS[item].heal) ev.dataTransfer.setData(ACTION_DRAG_TYPE, JSON.stringify({ kind: 'item', id: item }));
+        if (ITEMS[item].usable) ev.dataTransfer.setData(ACTION_DRAG_TYPE, JSON.stringify({ kind: 'item', id: item }));
         ev.dataTransfer.setData('text/plain', String(index));
       }
     });
@@ -463,8 +465,8 @@ export class BagPanel {
       gear: this.gear,
       item,
       alive: this.alive,
-      canUse: this.canHeal,
-      canUseReason: this.canHealReason,
+      canUse: ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHeal : this.canUseOther,
+      canUseReason: ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHealReason : '补给仍在冷却',
       trading: this.trading,
       moveMode: this.moveMode,
     });
@@ -662,7 +664,7 @@ export class BagPanel {
         },
       );
       const canEquip = !!prepareEquipFromBag(this.bag, this.gear, id, choice.index);
-      action.disabled = !this.alive || (def.slot ? !trying || !canEquip : !this.canHeal);
+      action.disabled = !this.alive || (def.slot ? !trying || !canEquip : def.heal || def.useEffect === 'rations' ? !this.canHeal : !this.canUseOther);
       if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';
       actions.append(
         action,
@@ -682,7 +684,7 @@ export class BagPanel {
       remove.disabled = !this.alive || !room;
       actions.append(remove);
     }
-    if (choice && def.heal) actions.append(button('armory-action', '放入快捷栏', () => this.onShortcut?.(id)));
+    if (choice && def.usable) actions.append(button('armory-action', '放入快捷栏', () => this.onShortcut?.(id)));
     if (choice) {
       const discard = button('armory-action discard-item-action', '丢弃…', () => this.openDiscard(choice.index));
       discard.disabled = !this.alive || this.busy;

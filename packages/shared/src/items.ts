@@ -53,26 +53,34 @@ export type ItemId =
   | 'mug'
   | 'cutlery'
   | 'adventurer_bag'
-  | `${MeleeWeaponKind}_${1 | 2 | 3 | 4 | 5}`
-  | 'pistol_1'
-  | `shield_${1 | 2 | 3}`
-  | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`;
+  | `${MeleeWeaponKind}_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
+  | `pistol_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
+  | `shield_${1 | 2 | 3 | 4 | 5}`
+  | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`
+  | 'cloth_hands_3' | 'leather_feet_3' | 'plate_head_3'
+  | 'cloth_chest_4' | 'leather_chest_4' | 'plate_chest_4'
+  | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
+  | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
 
 export interface ItemDef {
   readonly id: ItemId;
   readonly name: string;
   readonly quality: Quality;
   readonly tier: number;
+  /** 只限制铁匠打造，拾取与穿戴不检查此等级。 */
+  readonly craftLevel?: number;
   readonly stackSize: number;
   readonly maxCount: number;
   readonly usable: boolean;
   readonly slot?: EquipSlot;
   readonly material?: ArmorMaterial;
   readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number;
-    readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number };
+    readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number;
+    readonly brokenMonsterBonus?: number };
   readonly armor?: number;
   readonly regen?: number;
   readonly heal?: number;
+  readonly useEffect?: 'rations' | 'treasure' | 'fireResist';
   readonly description?: string;
   readonly buyPrice?: number;
   readonly sellPrice?: number;
@@ -81,7 +89,7 @@ export interface ItemDef {
 function defineItems(): Record<ItemId, ItemDef> {
   const table = {} as Record<ItemId, ItemDef>;
   const add = (id: ItemId, name: string, extra: Partial<ItemDef>) => {
-    const stackSize = extra.stackSize ?? (extra.heal ? 20 : 1);
+    const stackSize = extra.stackSize ?? (extra.heal || extra.useEffect ? 20 : 1);
     table[id] = {
       id,
       name,
@@ -89,7 +97,7 @@ function defineItems(): Record<ItemId, ItemDef> {
       quality: 'common',
       stackSize,
       maxCount: BAG_SIZE * stackSize,
-      usable: !!extra.heal,
+      usable: !!(extra.heal || extra.useEffect),
       ...extra,
     };
   };
@@ -114,6 +122,20 @@ function defineItems(): Record<ItemId, ItemDef> {
     buyPrice: 120, sellPrice: 30,
     description: '双手持握的工坊火器。无限备弹，弹匣打空后站定换弹；不能同时装备盾牌。',
   });
+  const pistols = [
+    { name: '巡路手枪', level: 5, damage: 12, interval: 800, reloadMs: 1900, quality: 'common' },
+    { name: '护卫手枪', level: 10, damage: 15, interval: 800, reloadMs: 1850, quality: 'fine' },
+    { name: '哨卫短铳', level: 15, damage: 19, interval: 800, reloadMs: 1800, quality: 'fine' },
+    { name: '守誓手铳', level: 20, damage: 23, interval: 800, reloadMs: 1750, quality: 'rare' },
+    { name: '斥候快铳', level: 25, damage: 22, interval: 750, reloadMs: 1400, quality: 'rare' },
+    { name: '裂隙重铳', level: 30, damage: 31, interval: 850, reloadMs: 1650, quality: 'rare' },
+  ] as const;
+  pistols.forEach((spec, i) => add(`pistol_${(i + 2) as 2 | 3 | 4 | 5 | 6 | 7}`, spec.name, {
+    tier: i + 2, craftLevel: spec.level, quality: spec.quality, slot: 'mainHand', sellPrice: 40 + i * 22,
+    weapon: { kind: 'pistol', damage: spec.damage, interval: spec.interval, range: PISTOL_RANGE,
+      magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: spec.reloadMs },
+    description: '双手持握的工坊火器。无限备弹，站定换弹；不能同时装备盾牌。',
+  }));
   const weapons = {
     blade: ['巡路短剑', '细钢佩剑', '碧纹长剑', '赤焰军刀', '霜星之刃'],
     axe: ['林卫手斧', '镶铁战斧', '荒牙月斧', '烬锋裂斧', '苍狼之牙'],
@@ -130,6 +152,16 @@ function defineItems(): Record<ItemId, ItemDef> {
         weapon: { kind, damage, interval },
         buyPrice: tier === 1 ? 80 : undefined,
         sellPrice: 16 * tier,
+      });
+    }
+    for (const [tier, level, dps, name] of [
+      [6, 25, 52, { blade: '守桥长剑', axe: '裂痕战斧', hammer: '哨站重锤' }[kind]],
+      [7, 30, 58, { blade: '裂隙誓刃', axe: '余烬战斧', hammer: '裂隙战锤' }[kind]],
+    ] as const) {
+      add(`${kind}_${tier}`, name, {
+        tier, craftLevel: level, slot: 'mainHand', quality: 'rare', sellPrice: 20 * tier,
+        weapon: { kind, damage: Math.round(dps * interval / 1000) - PLAYER_ATTACK_DAMAGE, interval,
+          ...(kind === 'axe' ? { brokenMonsterBonus: 0.1 } : {}) },
       });
     }
   }
@@ -158,8 +190,36 @@ function defineItems(): Record<ItemId, ItemDef> {
   add('shield_1', '橡木圆盾', { slot: 'offHand', armor: 6, buyPrice: 45, sellPrice: 12 });
   add('shield_2', '铁箍鸢盾', { tier: 2, quality: 'fine', slot: 'offHand', armor: 12, sellPrice: 26 });
   add('shield_3', '黎明塔盾', { tier: 3, quality: 'rare', slot: 'offHand', armor: 20, sellPrice: 45 });
+  add('shield_4', '守桥鸢盾', { tier: 4, craftLevel: 25, quality: 'fine', slot: 'offHand', armor: 25, sellPrice: 60 });
+  add('shield_5', '遗迹塔盾', { tier: 5, craftLevel: 30, quality: 'rare', slot: 'offHand', armor: 32, sellPrice: 75 });
+  const advancedArmor = [
+    ['cloth_hands_3', '灰烬法护腕', 'cloth', 'hands', 25, 'fine', 4, 3],
+    ['leather_feet_3', '裂纹猎靴', 'leather', 'feet', 25, 'fine', 11, 1.5],
+    ['plate_head_3', '守桥战盔', 'plate', 'head', 25, 'fine', 26, 0],
+    ['cloth_chest_4', '余烬法袍', 'cloth', 'chest', 30, 'rare', 13, 5],
+    ['leather_chest_4', '影痕皮甲', 'leather', 'chest', 30, 'rare', 28, 2],
+    ['plate_chest_4', '裂隙胸铠', 'plate', 'chest', 30, 'rare', 58, 0],
+  ] as const;
+  for (const [id, name, material, slot, craftLevel, quality, armor, regen] of advancedArmor) {
+    add(id, name, { tier: craftLevel === 25 ? 3 : 4, craftLevel, quality,
+      slot, material, armor, regen, sellPrice: craftLevel * 2 });
+  }
   add('bandage', '亚麻绷带', { heal: 20, buyPrice: 6, sellPrice: 2 });
   add('greater_potion', '强效治疗药水', { tier: 2, quality: 'fine', heal: 65, sellPrice: 14 });
+  add('rations', '行军口粮', { useEffect: 'rations', buyPrice: 18, sellPrice: 5,
+    description: '脱战后食用，移动中持续恢复生命，受击后中断。' });
+  add('concentrated_potion', '浓缩治疗药', { quality: 'fine', heal: 90, sellPrice: 22 });
+  add('treasure_scroll', '寻宝卷轴', { quality: 'fine', useEffect: 'treasure', sellPrice: 20,
+    description: '标记最近一处可开启的已刷新宝箱。没有目标时不会消耗。' });
+  add('fire_resist_potion', '抗灼药剂', { quality: 'fine', useEffect: 'fireResist', buyPrice: 90, sellPrice: 22,
+    description: '30 秒内降低高阶裂隙恶魔灼热伤害的 30%。' });
+  add('refined_iron', '精铁矿', { stackSize: 20, sellPrice: 8, description: '铁锁箱中的高级锻造材料。' });
+  add('guard_bone', '守军骨片', { quality: 'fine', stackSize: 20, sellPrice: 12,
+    description: '击败旧哨站骷髅幽魂获得的锻造材料。' });
+  add('rift_crystal', '裂隙结晶', { quality: 'fine', stackSize: 20, sellPrice: 16,
+    description: '裂隙恶魔和高阶精锐掉落的锻造材料。' });
+  add('dragon_ember', '龙心余烬', { quality: 'rare', stackSize: 20, sellPrice: 20,
+    description: '25 级以上讨伐委托的奖励，可以代替部分高阶锻造材料。' });
 
   // 野外杂物与珍藏品可堆叠，不占用稀缺的装备格。它们不带战斗属性，
   // 但让怪物掉落不再只是装备；卖价是它们的主要用途。
@@ -209,9 +269,13 @@ function defineItems(): Record<ItemId, ItemDef> {
 export const ITEMS: Readonly<Record<ItemId, ItemDef>> = defineItems();
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
 export const FIELD_LOOT = ITEM_IDS.filter(
-  (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' && id !== 'pistol_1' && ITEMS[id].quality === 'common',
+  (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' &&
+    !id.startsWith('pistol_') && !ITEMS[id].craftLevel &&
+    !['rations', 'refined_iron'].includes(id) && ITEMS[id].quality === 'common',
 );
-export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' && ITEMS[id].quality !== 'common');
+export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' &&
+  !ITEMS[id].craftLevel && !['concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
+    'guard_bone', 'rift_crystal', 'dragon_ember'].includes(id) && ITEMS[id].quality !== 'common');
 export function isItemId(value: unknown): value is ItemId {
   return typeof value === 'string' && Object.hasOwn(ITEMS, value);
 }

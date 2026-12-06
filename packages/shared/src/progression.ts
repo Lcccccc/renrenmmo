@@ -1,7 +1,7 @@
 import { PLAYER_MAX_HP } from './constants';
 
-export const MAX_LEVEL = 20;
-export const MAX_TOTAL_XP = 43_700;
+export const MAX_LEVEL = 30;
+export const MAX_TOTAL_XP = 95_700;
 export const CHARGED_STRIKE_DAMAGE_MULTIPLIER = 1.6;
 export const GUARD_DAMAGE_MULTIPLIER = 0.65;
 export const BATTLE_FURY_DAMAGE_MULTIPLIER = 1.25;

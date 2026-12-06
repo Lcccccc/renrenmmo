@@ -445,6 +445,17 @@ export class Game {
       case 'discardError':
         this.hud.discardError(msg.requestId, msg.reason);
         break;
+      case 'treasureHint':
+        this.hud.setTreasureHint(msg.x, msg.z, performance.now() + Math.max(0, msg.until - this.net.serverNow()));
+        this.interactions.notify('最近的可开启宝箱已在小地图上标出，60 秒内有效。', 'treasure_scroll');
+        break;
+      case 'useError':
+        this.interactions.notify('附近没有可开启的宝箱，卷轴没有消耗。', msg.item);
+        break;
+      case 'itemEffect':
+        this.interactions.notify(msg.item === 'rations' ? '行军口粮生效：移动中恢复，受击后中断。' :
+          `抗灼药剂生效：剩余 ${Math.ceil((msg.until - this.net.serverNow()) / 1000)} 秒。`, msg.item);
+        break;
       case 'progression':
         this.interactions.progression(msg.level);
         this.selfMaxHp = playerMaxHp(msg.level);
@@ -892,7 +903,7 @@ export class Game {
   private usePotion(item: ItemId = 'potion', index?: number): void {
     const now = performance.now();
     if (!this.selfView || this.selfDead || now < this.potionReadyAt) return;
-    if ((this.inventory?.[item] ?? 0) < 1 || this.selfHp >= this.selfMaxHp) return;
+    if ((this.inventory?.[item] ?? 0) < 1 || ((ITEMS[item].heal || ITEMS[item].useEffect === 'rations') && this.selfHp >= this.selfMaxHp)) return;
     this.potionReadyAt = now + USE_RETRY_MS;
     this.net.send({ t: 'use', item, index });
   }

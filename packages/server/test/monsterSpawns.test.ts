@@ -14,12 +14,17 @@ const excludedTerrain = new Set<number>([Terrain.Road, Terrain.Village, Terrain.
 describe('双村低等级怪物规划', () => {
   it.each([20261127, 20261201, 1, 42, 20261203])('种子 %i 的完整配额、等级梯度、陆路可达性和安全间距', seed => {
     const map = generateMap(seed), { spawns, habitats } = new MonsterHabitatPlanner(map).plan(MONSTER_COUNT);
-    expect(MONSTER_COUNT).toBe(180);
-    expect(spawns).toHaveLength(180);
+    expect(MONSTER_COUNT).toBe(200);
+    expect(spawns).toHaveLength(200);
     const starters = spawns.filter(s => s.starterVillage);
     expect(starters).toHaveLength(60);
+    const elites = spawns.filter(s => s.elite);
+    expect(elites).toHaveLength(20);
+    expect(elites.map(s => s.level).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 10 }, (_, i) => [i + 21, i + 21]).flat(),
+    );
     for (const kind of REGULAR_MONSTER_KINDS) {
-      expect(spawns.filter(s => s.kind === kind && !s.starterVillage)).toHaveLength(MONSTERS[kind].count);
+      expect(spawns.filter(s => s.kind === kind && !s.starterVillage && !s.elite)).toHaveLength(MONSTERS[kind].count);
     }
     expect(spawns.filter(s => s.kind === 'wolf')).toHaveLength(60);
     expect(spawns.filter(s => s.kind === 'slime')).toHaveLength(42);

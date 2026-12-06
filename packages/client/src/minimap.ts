@@ -40,6 +40,7 @@ export class Minimap {
   private terrain: HTMLCanvasElement | null = null;
   private merchants: Point[] = [];
   private questMarkers: readonly QuestMarker[] = [];
+  private treasureHint: (Point & { until: number }) | null = null;
   private lastPaint = -Infinity;
   private lastX = -Infinity;
   private lastZ = -Infinity;
@@ -65,10 +66,16 @@ export class Minimap {
     this.lastX = -Infinity;
   }
 
+  setTreasureHint(point: Point, until: number): void {
+    this.treasureHint = { ...point, until };
+    this.lastX = -Infinity;
+  }
+
   update(now: number, x: number, z: number, yaw: number): void {
     const { ctx, terrain } = this;
     if (!ctx || !terrain || now - this.lastPaint < UPDATE_MS) return;
-    if (x === this.lastX && z === this.lastZ && yaw === this.lastYaw) return;
+    if (x === this.lastX && z === this.lastZ && yaw === this.lastYaw &&
+      !(this.treasureHint && this.treasureHint.until <= now)) return;
     this.lastPaint = now;
     this.lastX = x;
     this.lastZ = z;
@@ -111,6 +118,17 @@ export class Minimap {
       ctx.closePath();
       ctx.stroke();
       ctx.fill();
+    }
+    if (this.treasureHint) {
+      if (this.treasureHint.until <= now) this.treasureHint = null;
+      else {
+        const dx = this.treasureHint.x - x, dz = this.treasureHint.z - z;
+        const scale = half / Math.max(RADIUS, Math.hypot(dx, dz) / .86);
+        const mx = half + dx * scale, mz = half + dz * scale;
+        ctx.fillStyle = '#ffd768'; ctx.strokeStyle = '#34200a'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(mx, mz - 8); ctx.lineTo(mx + 7, mz);
+        ctx.lineTo(mx, mz + 8); ctx.lineTo(mx - 7, mz); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
     }
 
     // 人物模型朝 +Z，正北地图上 +Z 指向下方。

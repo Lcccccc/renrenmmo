@@ -1,4 +1,4 @@
-// 从 Ultimate Gun Pack 的真实 OBJ/MTL 构建首把手枪，不生成替代网格。
+// 从 Ultimate Gun Pack 的真实 OBJ/MTL 构建七档手枪，不生成替代网格。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,9 +16,17 @@ const sourceRoot = process.argv[2];
 if (!sourceRoot) throw new Error('用法：node build-firearms.mjs <素材总目录> [输出目录]');
 const out = process.argv[3] ?? path.join(here, '../../packages/client/public/models');
 const pack = path.join(sourceRoot, 'Ultimate Gun Pack');
-const obj = path.join(pack, 'OBJ/Pistol_2.obj'), mtl = path.join(pack, 'OBJ/Pistol_2.mtl');
 const licenseFile = path.join(pack, 'License.txt');
 if (!fs.readFileSync(licenseFile, 'utf8').includes('CC0 1.0 Universal')) throw new Error('枪械包授权与预期不符');
+const specs = [
+  ['pistol_1', 'Pistol_2'], ['pistol_2', 'Pistol_1'], ['pistol_3', 'Pistol_3'],
+  ['pistol_4', 'Pistol_3'], ['pistol_5', 'Pistol_4'], ['pistol_6', 'Pistol_5'],
+  ['pistol_7', 'Pistol_6'],
+];
+const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const assets = [];
+for (const [id, source] of specs) {
+const obj = path.join(pack, `OBJ/${source}.obj`), mtl = path.join(pack, `OBJ/${source}.mtl`);
 const colors = new Map(); let current = '';
 for (const line of fs.readFileSync(mtl, 'utf8').split(/\r?\n/)) {
   const [key, ...values] = line.trim().split(/\s+/);
@@ -36,10 +44,10 @@ object.traverse(child => {
     for (let i = group.start; i < group.start + group.count; i++) grip.expandByPoint(new THREE.Vector3().fromBufferAttribute(p, i));
   }
 });
-if (grip.isEmpty()) throw new Error('没有找到原模型的木质握把');
-const center = grip.getCenter(new THREE.Vector3());
+// 四至六号枪没有木质材质。这组模型共用坐标系，握柄沿用同包手枪的标定。
+const center = grip.isEmpty() ? new THREE.Vector3(0, -0.1, 0) : grip.getCenter(new THREE.Vector3());
 const scale = .30 / (bounds.max.x - bounds.min.x);
-const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene('工坊手枪');
+const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene(id);
 doc.getRoot().setDefaultScene(scene);
 const materials = new Map(); let triangles = 0;
 object.traverse(child => {
@@ -57,7 +65,9 @@ object.traverse(child => {
     const name = sourceMaterials[group.materialIndex].name;
     if (!materials.has(name)) {
       const metal = /metal/i.test(name), wood = /wood/i.test(name);
-      materials.set(name, doc.createMaterial(name).setBaseColorFactor([...(colors.get(name) ?? [.15,.15,.15]), 1])
+      const tone = id === 'pistol_4' ? [1.2, .94, .72] : id === 'pistol_7' ? [.92, 1.15, 1.2] : [1, 1, 1];
+      materials.set(name, doc.createMaterial(name).setBaseColorFactor([...(colors.get(name) ?? [.15,.15,.15])
+        .map((value, i) => Math.min(1, value * 2.5 * tone[i])), 1])
         .setMetallicFactor(metal ? .85 : 0).setRoughnessFactor(metal ? .28 : wood ? .68 : .48));
     }
     const indices = Uint16Array.from({ length: group.count }, (_, i) => group.start + i);
@@ -90,18 +100,20 @@ for (const mesh of iconDoc.getRoot().listMeshes()) for (const primitive of mesh.
 const png = await weaponIcon(iconDoc, 'pistol');
 await doc.transform(prune({ keepLeaves: true }), dedup(), quantize({ quantizePosition: 14, quantizeNormal: 10 }));
 const bytes = await new NodeIO().registerExtensions([KHRMeshQuantization]).writeBinary(doc);
-if (bytes.byteLength > 256 * 1024) throw new Error('手枪超过 256 KiB 预算');
+if (bytes.byteLength > 256 * 1024) throw new Error(`${id} 超过 256 KiB 预算`);
 fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(path.join(out, '../ui'), { recursive: true });
-fs.writeFileSync(path.join(out, 'item_pistol_1.glb'), bytes);
-await sharp(png).webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(out, '../ui/pistol_1.webp'));
-const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+fs.writeFileSync(path.join(out, `item_${id}.glb`), bytes);
+await sharp(png).webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(out, `../ui/${id}.webp`));
+assets.push({ id, output: `item_${id}.glb`, source: path.relative(sourceRoot, obj),
+  objSha256: hash(obj), mtlSha256: hash(mtl), triangles, bytes: bytes.byteLength,
+  grip: grip.isEmpty() ? '同系握柄标定' : '木质握把中心', forward: '+Z', muzzle: 'Muzzle' });
+console.log(`${id}：${triangles} 个三角形，${(bytes.byteLength / 1024).toFixed(1)} KiB`);
+}
 fs.writeFileSync(path.join(out, 'firearms-manifest.json'), JSON.stringify({
-  generatedBy: 'tools/models/build-firearms.mjs', sourcePack: 'Ultimate Gun Pack', license: 'CC0-1.0',
+  generatedBy: 'tools/models/build-firearms.mjs', builderSha256: hash(fileURLToPath(import.meta.url)),
+  sourcePack: 'Ultimate Gun Pack', license: 'CC0-1.0',
   sourcePage: 'https://quaternius.com/packs/ultimategun.html',
   licenseFile: 'Ultimate Gun Pack/License.txt', licenseSha256: hash(licenseFile),
-  assets: [{ id: 'pistol_1', output: 'item_pistol_1.glb', source: path.relative(sourceRoot, obj),
-    objSha256: hash(obj), mtlSha256: hash(mtl), triangles, bytes: bytes.byteLength,
-    grip: '木质握把中心', forward: '+Z', muzzle: 'Muzzle' }],
+  assets,
 }, null, 2) + '\n');
-console.log(`工坊手枪：${triangles} 个三角形，${(bytes.byteLength / 1024).toFixed(1)} KiB`);

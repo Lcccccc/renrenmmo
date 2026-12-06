@@ -8,6 +8,7 @@ import {
   ANCIENT_DRAGON, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
   CHARGED_STRIKE_DAMAGE_MULTIPLIER, GUARD_DAMAGE_MULTIPLIER,
+  CHESTS,
   decodeSnapshot, encodeSnapshot, MAX_VISIBLE_PLAYERS, SNAPSHOT_KEYFRAME_MS,
   AOI_CELL_SIZE,
   ATTACK_RANGE,
@@ -631,7 +632,11 @@ export class World {
   forge(id: number, objectId: string, recipe: string, index: number, item: ItemId, now: number): boolean {
     const p = this.players.get(id);
     const started = !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
-    if (p && started) { this.cancelReload(p); p.firearmBlockedUntil = now + PISTOL_RELOAD_MS; }
+    if (p && started) {
+      this.cancelReload(p);
+      const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
+      p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
+    }
     return started;
   }
 
@@ -655,9 +660,10 @@ export class World {
   /** 装填只改变本次会话的战斗状态，切枪不能赠送一匣子弹。 */
   reload(id: number, now = this.clock): boolean {
     const p = this.players.get(id);
+    const gun = p?.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
     if (!p || p.lootWrites || !this.canHandleFirearm(p, now) || now < p.nextAttackAt
-      || p.firearm.reloadUntil !== null || p.firearm.rounds >= PISTOL_MAGAZINE_SIZE) return false;
-    p.firearm.reloadUntil = now + PISTOL_RELOAD_MS;
+      || p.firearm.reloadUntil !== null || p.firearm.rounds >= (gun?.magazineSize ?? PISTOL_MAGAZINE_SIZE)) return false;
+    p.firearm.reloadUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
     this.stats.reloadsStarted++;
     this.sendFirearmState(p);
     this.broadcastNear(p.id, { t: 'reloadPose', id: p.id, until: p.firearm.reloadUntil });
@@ -669,7 +675,8 @@ export class World {
     if (p.lootWrites) return;
     if (p.firearm.reloadUntil !== null) {
       if (now < p.firearm.reloadUntil) return;
-      p.firearm = { rounds: PISTOL_MAGAZINE_SIZE, reloadUntil: null };
+      const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
+      p.firearm = { rounds: gun?.magazineSize ?? PISTOL_MAGAZINE_SIZE, reloadUntil: null };
       this.stats.reloadsCompleted++;
       this.sendFirearmState(p);
       this.broadcastNear(p.id, { t: 'reloadPose', id: p.id, until: null, completed: true });
@@ -759,9 +766,11 @@ export class World {
     // 先在副本里完成整笔交付：补给物资可能正好腾出奖励徽记所需的背包格。
     const rewardBag = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots) };
     if (offer.kind === 'supply' && offer.item && !takeFromBag(rewardBag, offer.item, offer.required)) return false;
+    const ember = offer.kind === 'hunt' && offer.minLevel && p.level >= 25 ? 1 : 0;
     if (bagRoom(rewardBag, 'battle_sigil') < offer.sigils) return false;
     rewardBag.gold += offer.gold;
     putInBag(rewardBag, 'battle_sigil', offer.sigils);
+    if (ember && putInBag(rewardBag, 'dragon_ember', ember) !== ember) return false;
     p.bag = rewardBag;
     p.quests.active = p.quests.active.filter((entry) => entry !== active);
     const levelBeforeReward = p.level;
@@ -928,18 +937,46 @@ export class World {
 
   useItem(id: number, item: ItemId, now: number, index?: number): boolean {
     const p = this.players.get(id);
-    if (p) { this.cancelFirstAid(p); this.interactions.cancel(p); }
-    const heal = ITEMS[item].heal;
-    if (!p || p.dead || p.lootWrites || !heal || now < p.nextPotionAt || p.hp >= p.maxHp) return false;
+    const def = ITEMS[item];
+    if (!p || p.dead || p.lootWrites || !def.usable || now < p.nextPotionAt) return false;
+    if ((def.heal || def.useEffect === 'rations') && p.hp >= p.maxHp) return false;
     if (item === 'bandage' && (p.path || p.pendingTarget || p.moving || now - p.lastCombatAt < REGEN_DELAY_MS)) return false;
+    if (def.useEffect === 'rations' && now - p.lastCombatAt < REGEN_DELAY_MS) return false;
+    let treasure: Point | undefined;
+    if (def.useEffect === 'treasure') {
+      treasure = this.map.sites?.objects
+        .filter(o => o.kind === 'chest' && this.interactions.chests.get(o.id)?.phase === 'ready'
+          && (!CHESTS[o.chest!].key || (bagTotals(p.bag)[CHESTS[o.chest!].key!] ?? 0) > 0))
+        .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0]?.at;
+      if (!treasure) { p.conn.send({ t: 'useError', item, reason: 'noTreasure' }); return false; }
+    }
     if (!takeFromBag(p.bag, item, 1, index)) return false;
+    this.cancelFirstAid(p);
+    this.interactions.cancel(p);
     this.cancelReload(p);
-    p.firearmBlockedUntil = now + PISTOL_RELOAD_MS;
-    const amount = Math.min(heal, p.maxHp - p.hp);
-    p.hp += amount;
+    const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
+    p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
+    let healAmount = 0;
+    if (def.heal) {
+      const amount = Math.min(def.heal, p.maxHp - p.hp);
+      p.hp += amount;
+      healAmount = amount;
+    } else if (def.useEffect === 'rations') {
+      p.rationsUntil = now + 10_000;
+      p.nextRationAt = now + 1_000;
+    } else if (def.useEffect === 'fireResist') {
+      p.fireResistUntil = now + 30_000;
+    }
     p.nextPotionAt = now + POTION_COOLDOWN_MS;
-    this.commitInventory(p);
-    this.broadcastNear(id, { t: 'heal', id, amount });
+    if (treasure) this.transferLoot(p, { kind: 'inventory' }, now, () => {
+      p.conn.send({ t: 'treasureHint', x: treasure.x, z: treasure.z, until: now + 60_000 });
+    });
+    else if (def.useEffect === 'rations' || def.useEffect === 'fireResist') {
+      const until = def.useEffect === 'rations' ? p.rationsUntil! : p.fireResistUntil!;
+      this.transferLoot(p, { kind: 'inventory' }, now, () => p.conn.send({ t: 'itemEffect', item, until }));
+    }
+    else this.commitInventory(p);
+    if (healAmount) this.broadcastNear(id, { t: 'heal', id, amount: healAmount });
     return true;
   }
 
@@ -1091,24 +1128,26 @@ export class World {
   }
 
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
-  spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1, habitat?: MonsterHabitat): number {
+  spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
+    habitat?: MonsterHabitat, elite = false): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
-    const safeLevel = Math.max(definition.minLevel, Math.min(definition.maxLevel, Math.floor(level)));
+    const safeLevel = Math.max(definition.minLevel, Math.min(elite ? 30 : definition.maxLevel, Math.floor(level)));
     const maxHp = monsterMaxHp(monsterKind, safeLevel);
     const monster: Monster = {
       kind: 'monster',
       id,
-      name: definition.name,
+      name: elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
       level: safeLevel,
+      ...(elite ? { elite: true } : {}),
       x,
       z,
       path: null,
       pathIndex: 0,
-      maxHp,
-      hp: maxHp,
-      attackDamage: monsterDamage(monsterKind, safeLevel),
+      maxHp: elite ? Math.round(maxHp * 1.35) : maxHp,
+      hp: elite ? Math.round(maxHp * 1.35) : maxHp,
+      attackDamage: Math.round(monsterDamage(monsterKind, safeLevel) * (elite ? 1.2 : 1)),
       attackIntervalMs: MONSTER_ATTACK_INTERVAL_MS,
       moveSpeed: definition.speed,
       aggroRadius: MONSTER_AGGRO_RADIUS,
@@ -1174,7 +1213,8 @@ export class World {
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
     const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
-    for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level, habitats.get(point.habitatId!));
+    for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level,
+      habitats.get(point.habitatId!), point.elite === true);
     return spawns.length;
   }
 
@@ -1219,6 +1259,14 @@ export class World {
         continue;
       }
       if (p.disconnectedUntil !== null || p.motion) continue;
+      if (p.rationsUntil && now >= (p.nextRationAt ?? Infinity)) {
+        if (now <= p.rationsUntil) {
+          const amount = Math.min(3, p.maxHp - p.hp);
+          if (amount > 0) { p.hp += amount; this.broadcastNear(p.id, { t: 'heal', id: p.id, amount }); }
+        }
+        p.nextRationAt = now + 1000;
+        if (now >= p.rationsUntil || p.hp >= p.maxHp) p.rationsUntil = p.nextRationAt = undefined;
+      }
       if (p.path) {
         p.moving = stepMover(p, MOVE_SPEED * DT);
         this.afterMove(p);
@@ -1472,6 +1520,10 @@ export class World {
       skillFx.armorBreak = true;
       this.sendSkillState(p, now); this.broadcastEffects(p, now); this.broadcastEffects(target, now);
     }
+    const weapon = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
+    if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now && weapon?.brokenMonsterBonus) {
+      damage = Math.max(1, Math.round(damage * (1 + weapon.brokenMonsterBonus)));
+    }
     if (pistol) {
       p.firearm.rounds--;
       this.stats.pistolShots++;
@@ -1503,6 +1555,9 @@ export class World {
     if (target.kind === 'player') {
       this.cancelFirstAid(target);
       this.interactions.cancel(target);
+      target.rationsUntil = target.nextRationAt = undefined;
+      if (attacker.kind === 'monster' && attacker.monsterKind === 'demon' && attacker.level >= 26 &&
+          (target.fireResistUntil ?? 0) > now) amount = Math.max(1, Math.round(amount * .7));
       if (target.guardUntil > now) {
         amount = Math.max(1, Math.round(amount * GUARD_DAMAGE_MULTIPLIER));
         skillFx.guarded = true;
@@ -1548,6 +1603,7 @@ export class World {
     e.targetId = 0;
     if (e.kind === 'player') {
       this.cancelFirstAid(e); e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
+      e.rationsUntil = e.nextRationAt = e.fireResistUntil = undefined;
       e.firearm.rounds = 0;
       this.cancelReload(e);
       this.sendFirearmState(e);
@@ -1594,14 +1650,14 @@ export class World {
   }
 
   private rewardRegularMonster(monster: Monster, now: number): void {
-    const reward = monsterXp(monster.level);
+    const reward = Math.round(monsterXp(monster.level) * (monster.elite ? 1.5 : 1));
     for (const [id, contribution] of monster.contributions) {
       if (now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS) continue;
       const p = this.players.get(id);
       if (!p) continue;
       this.awardXp(p, Math.max(1, Math.round(reward * Math.min(1, contribution.damage / monster.maxHp))));
       if (contribution.damage >= monster.maxHp * MONSTER_QUEST_CREDIT_RATIO) {
-        this.creditMonsterQuest(p, monster.monsterKind as RegularMonsterKind);
+        this.creditMonsterQuest(p, monster.monsterKind as RegularMonsterKind, monster.level);
       }
     }
     monster.contributions.clear();
@@ -1645,7 +1701,7 @@ export class World {
     boss.contributions.clear();
   }
 
-  private creditMonsterQuest(p: Player, kind: RegularMonsterKind | 'ancientDragon'): void {
+  private creditMonsterQuest(p: Player, kind: RegularMonsterKind | 'ancientDragon', level = 0): void {
     let changed = false;
     const story = STORY_CHAPTERS[p.quests.storyChapter];
     if (story?.target === kind && p.quests.storyCount < story.count) {
@@ -1655,7 +1711,7 @@ export class World {
     const offers = questSnapshot(p.quests, p.characterId).offers;
     for (const progress of p.quests.active) {
       const offer = offers[progress.slot];
-      if (offer?.kind === 'hunt' && offer.target === kind && progress.count < offer.required) {
+      if (offer?.kind === 'hunt' && offer.target === kind && level >= (offer.minLevel ?? 0) && progress.count < offer.required) {
         progress.count++;
         changed = true;
       }
@@ -1711,6 +1767,27 @@ export class World {
     // 新掉落放在最后，保持原有随机数读取顺序，旧测试和既有掉落概率不变。
     if (this.lootRandom() < BATTLE_SIGIL_DROP_CHANCE) {
       this.scatterDrop('battle_sigil', 1, m, angle + Math.PI / 4, now);
+    }
+    const pistolByMonster: Partial<Record<RegularMonsterKind, ItemId>> = {
+      slime: 'pistol_2', bull: 'pistol_3', ghost: 'pistol_4', demon: 'pistol_5',
+    };
+    const pistol = pistolByMonster[m.monsterKind as RegularMonsterKind];
+    if (m.level <= 20 && pistol && this.lootRandom() < 0.01) {
+      this.scatterDrop(pistol, 1, m, angle + Math.PI / 3, now);
+    }
+    const material: ItemId | null = m.monsterKind === 'skullGhost' ? 'guard_bone'
+      : m.monsterKind === 'demon' || m.level > 20 ? 'rift_crystal' : null;
+    if (material && this.lootRandom() < (m.level > 20 ? 0.15 : 0.12)) {
+      this.scatterDrop(material, 1, m, angle - Math.PI / 3, now);
+    }
+    if (m.level === 25 || m.level === 30) {
+      const tier = m.level === 25 ? 6 : 7;
+      const pool: readonly ItemId[] = tier === 6
+        ? ['blade_6', 'axe_6', 'hammer_6', 'pistol_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3']
+        : ['blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'];
+      if (this.lootRandom() < 0.02) {
+        this.scatterDrop(pool[Math.floor(this.lootRandom() * pool.length)]!, 1, m, angle + Math.PI / 6, now);
+      }
     }
   }
 

@@ -116,6 +116,9 @@ export function buildItemTooltip(
       value: `${item === 'bandage' ? '脱战站定后' : ''}恢复 ${def.heal} 点生命`,
     });
   }
+  if (def.useEffect) stats.push({ label: '使用效果', value: def.description ?? '使用后生效' });
+  if (def.craftLevel) stats.push({ label: '打造等级', value: `${def.craftLevel} 级` });
+  if (def.weapon?.brokenMonsterBonus) stats.push({ label: '破甲伤害', value: `+${Math.round(def.weapon.brokenMonsterBonus * 100)}%` });
 
   let status: string | undefined;
   const comparisons: ItemTooltipComparison[] = [];

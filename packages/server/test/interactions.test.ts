@@ -79,7 +79,7 @@ describe('世界交互', () => {
     expect(w.interact(b.id, 'chest_test', 0)).toBe(false);
     w.tick(CHEST_OPEN_MS);
     expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
-    expect(w.dropCount).toBe(5);
+    expect(w.dropCount).toBe(6);
     expect(w.interactions.chests.get('chest_test')).toMatchObject({ phase: 'cooldown', generation: 1 });
     expect(w.interact(a.id, 'chest_test', 4000)).toBe(false);
   });
@@ -115,7 +115,7 @@ describe('世界交互', () => {
     expect(queue).toHaveLength(2);
     expect(queue[1][2]).toMatchObject({ kind: 'death', stacks: [{ item: 'iron_key', count: 1 }] });
     queue[0][3]('claim', 3000);
-    expect(w.dropCount).toBe(5);
+    expect(w.dropCount).toBe(6);
     expect(w.interactions.chests.get('chest_test')!.until).toBe(303000);
   });
   it('休息必须显式启动，移动后立即停止额外回复', () => {
@@ -202,7 +202,7 @@ describe('世界交互', () => {
     for (const m of [
       { t: 'interact', id: 1 },
       { t: 'interact', id: 'x'.repeat(100) },
-      { t: 'forge', id: 'forge_test', recipe: 'blade_5', index: 0, item: 'blade_1' },
+      { t: 'forge', id: 'forge_test', recipe: 'blade_99', index: 0, item: 'blade_1' },
       { t: 'forge', id: 'forge_test', recipe: 'blade_2', index: 40, item: 'blade_1' },
     ])
       expect(decodeClientMsg(JSON.stringify(m))).toBeNull();

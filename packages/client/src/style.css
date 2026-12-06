@@ -1533,9 +1533,10 @@ button.bag-cell { cursor: pointer; }
 }
 
 /* 人物装备窗口：带包边的绿呢陈列台、铜制装备座和独立滚动的行囊。 */
-.quaternius-weapon-art { display: block; width: 100%; height: 100%; background: url('/ui/quaternius-weapons.webp') no-repeat; background-size: 600% 300%; }
+.quaternius-weapon-art { display: block; width: 100%; height: 100%; background: url('/ui/quaternius-weapons.webp') no-repeat; background-size: 600% 500%; }
 .quaternius-outfit-art { display: block; width: 100%; height: 100%; background: url('/ui/quaternius-outfits-v2.webp') no-repeat; background-size: 600% 500%; }
 .quaternius-item-art { display: block; width: 100%; height: 100%; background: url('/ui/quaternius-items.webp') no-repeat; background-size: 800% 400%; }
+.advanced-item-art { display: block; width: 100%; height: 100%; background: url('/ui/advanced-items.webp') no-repeat; background-size: 800% 100%; }
 #hud:has(.armory:not([hidden])) .hud-panel-layer {
   inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
@@ -2223,6 +2224,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .forge-filters { display: flex; gap: 3px; flex: none; padding-bottom: 9px; }
 .forge-filter { flex: 1; min-width: 0; min-height: var(--control-height); padding: var(--control-padding-block) 4px; border: 1px solid #665b4480; border-radius: 2px; color: #bfb69f; background: #10171385; font-size: var(--control-font-size); }
 .forge-filter[aria-pressed="true"] { border-color: #af8f59; background: linear-gradient(#6b5337,#3c3326); color: #ffe3a5; box-shadow: inset 0 1px #e3c08040; }
+@media (pointer: coarse) {
+  .forge-filters { flex-wrap: wrap; }
+  .forge-filter { flex: 1 0 44px; }
+}
 .forge-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 2px; scrollbar-width: thin; scrollbar-color: #7f6c4a #121713; }
 .forge-recipe { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 65px; margin: 0 0 5px; padding: 7px 8px; border: 1px solid #62573e60; border-radius: 3px; background: linear-gradient(110deg,#32362c75,#171d1880); color: #d4cbb6; text-align: left; }
 .forge-recipe:hover { background-color: #4b503544; border-color: #a48a56; }

@@ -55,6 +55,8 @@ describe('inventorySound', () => {
   it('装备盾甲和试穿后的交换不触发拾取；两种新补给共用治疗反馈', () => {
     expect(inventorySound({ shield_3: 1 }, { offHand: 'shield_1' }, { shield_1: 1 }, { offHand: 'shield_3' })).toBeNull();
     expect(inventorySound({ bandage: 2 }, {}, { bandage: 1 }, {})).toBe('drink');
+    expect(inventorySound({ fire_resist_potion: 1 }, {}, {}, {})).toBe('drink');
+    expect(inventorySound({ treasure_scroll: 1 }, {}, {}, {})).toBeNull();
     expect(inventorySound({ greater_potion: 1 }, {}, { gold: 14 }, {})).toBe('trade');
   });
 

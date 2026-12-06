@@ -108,7 +108,7 @@ export class ActionBar {
       if (binding.id === 'firstAid' && s.hp >= s.maxHp) return '生命已满';
     } else {
       if (!(s.items[binding.id] ?? 0)) return '背包中已用完';
-      if (s.hp >= s.maxHp) return '生命已满';
+      if ((ITEMS[binding.id].heal || ITEMS[binding.id].useEffect === 'rations') && s.hp >= s.maxHp) return '生命已满';
       if (s.potionReadyAt > now) return '恢复用品冷却中';
     }
     return '';
@@ -127,7 +127,7 @@ export class ActionBar {
       const countdown = left ? String(Math.ceil(left / 1000)) : '';
       if (count.textContent !== quantity) count.textContent = quantity;
       if (seconds.textContent !== countdown) seconds.textContent = countdown;
-      const description = binding?.kind === 'skill' ? SKILL_DESCRIPTIONS[binding.id] + ` ${SKILLS[binding.id].level} 级解锁，冷却 ${SKILLS[binding.id].cooldownMs / 1000} 秒。${SKILLS[binding.id].cost ? `消耗 ${SKILLS[binding.id].cost} 战技徽记。` : '不消耗物品。'}` : binding?.id === 'bandage' ? '脱战站定后使用。' : '';
+      const description = binding?.kind === 'skill' ? SKILL_DESCRIPTIONS[binding.id] + ` ${SKILLS[binding.id].level} 级解锁，冷却 ${SKILLS[binding.id].cooldownMs / 1000} 秒。${SKILLS[binding.id].cost ? `消耗 ${SKILLS[binding.id].cost} 战技徽记。` : '不消耗物品。'}` : binding?.kind === 'item' ? ITEMS[binding.id].description ?? (binding.id === 'bandage' ? '脱战站定后使用。' : '') : '';
       const title = binding ? `${keyFor(i)} · ${label(binding)} ${description} ${reason}` : `${keyFor(i)} · 空快捷格，点击设置`;
       if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
       if (button.getAttribute('aria-disabled') !== String(!!reason)) button.setAttribute('aria-disabled', String(!!reason));
@@ -156,7 +156,7 @@ export class ActionBar {
     const choices = document.createElement('div'); choices.className = 'action-editor-choices';
     if (!this.pending) {
       const options: (ActionBinding | null)[] = [...SKILL_IDS.map(id => ({ kind: 'skill' as const, id })),
-        ...ITEM_IDS.filter(id => ITEMS[id].heal).map(id => ({ kind: 'item' as const, id })), null];
+        ...ITEM_IDS.filter(id => ITEMS[id].usable).map(id => ({ kind: 'item' as const, id })), null];
       for (const option of options) {
         const b = document.createElement('button'); b.type = 'button'; b.textContent = option ? label(option) : '清空此格';
         if (option?.kind === 'skill') b.append(uiText('action-choice-level', `${SKILLS[option.id].level} 级 · ${SKILLS[option.id].cooldownMs / 1000} 秒冷却`));
@@ -166,8 +166,8 @@ export class ActionBar {
     }
     const current = this.bindings[this.selected];
     const description = current?.kind === 'skill' ? `${SKILLS[current.id].name}：${SKILL_DESCRIPTIONS[current.id]} ${SKILLS[current.id].cost ? `消耗 ${SKILLS[current.id].cost} 战技徽记。` : '不消耗物品。'}`
-      : current ? `${ITEMS[current.id].name}：恢复 ${ITEMS[current.id].heal} 生命。${current.id === 'bandage' ? '需要脱战并站定。' : ''}用完后保留快捷格，补充物品即可继续使用。` : '空快捷格，选择下方的技能或恢复用品。';
-    body.append(header, uiText('action-editor-help', this.pending ? '只添加使用入口，物品仍在背包中。' : `选中快捷格，再选择技能或恢复用品。当前设置第 ${this.selected + 1} 格。电脑可直接拖动换位。`), slots);
+      : current ? `${ITEMS[current.id].name}：${ITEMS[current.id].heal ? `恢复 ${ITEMS[current.id].heal} 生命。` : ITEMS[current.id].description ?? ''}${current.id === 'bandage' ? '需要脱战并站定。' : ''}用完后保留快捷格，补充物品即可继续使用。` : '空快捷格，选择下方的技能或补给用品。';
+    body.append(header, uiText('action-editor-help', this.pending ? '只添加使用入口，物品仍在背包中。' : `选中快捷格，再选择技能或补给用品。当前设置第 ${this.selected + 1} 格。电脑可直接拖动换位。`), slots);
     if (!this.pending) body.append(uiText('action-binding-description', description));
     body.append(choices);
     this.editor.replaceChildren(body);

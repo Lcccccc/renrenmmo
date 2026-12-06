@@ -41,7 +41,7 @@ function heading(point: Point, x: number, z: number): string {
 }
 
 function offerTitle(offer: ContractOffer): string {
-  if (offer.kind === 'hunt') return `讨伐 ${MONSTERS[offer.target!].name}`;
+  if (offer.kind === 'hunt') return `讨伐 ${offer.minLevel ? `${offer.minLevel} 级以上` : ''}${MONSTERS[offer.target!].name}`;
   if (offer.kind === 'patrol') return `巡查 ${offer.sites!.map((site) => SITE_NAMES[site]).join('、')}`;
   return `筹集 ${ITEMS[offer.item!].name}`;
 }

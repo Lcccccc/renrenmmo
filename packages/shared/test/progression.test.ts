@@ -5,7 +5,7 @@ import {
 } from '../src/index';
 
 describe('等级成长', () => {
-  it('1 到 20 级的累计经验严格等于 43700', () => {
+  it('20 级旧档经验不变，30 级累计经验为 95700', () => {
     expect(xpForNextLevel(1)).toBe(500);
     expect(xpForNextLevel(19)).toBe(4_100);
     expect(xpForNextLevel(MAX_LEVEL)).toBe(0);
@@ -13,16 +13,19 @@ describe('等级成长', () => {
     expect(levelForXp(0)).toBe(1);
     expect(levelForXp(499)).toBe(1);
     expect(levelForXp(500)).toBe(2);
-    expect(levelForXp(MAX_TOTAL_XP - 1)).toBe(19);
+    expect(totalXpForLevel(20)).toBe(43_700);
+    expect(totalXpForLevel(25)).toBe(67_200);
+    expect(levelForXp(MAX_TOTAL_XP - 1)).toBe(29);
     expect(levelForXp(MAX_TOTAL_XP)).toBe(MAX_LEVEL);
   });
 
-  it('生命和伤害按每级 1.8% 成长并在 20 级封顶', () => {
+  it('生命和伤害按每级 1.8% 成长并在 30 级封顶', () => {
     expect(playerMaxHp(1)).toBe(100);
     expect(playerMaxHp(20)).toBe(134);
-    expect(playerMaxHp(999)).toBe(134);
+    expect(playerMaxHp(999)).toBe(152);
     expect(levelDamage(10, 1)).toBe(10);
     expect(levelDamage(10, 20)).toBe(13);
+    expect(levelDamage(10, 30)).toBe(15);
   });
 });
 

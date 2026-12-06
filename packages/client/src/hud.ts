@@ -1,7 +1,7 @@
 import { ActionBar } from './actionBar';
 import {
   attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
-  totalXpForLevel, xpForNextLevel, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
+  totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
   AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
@@ -353,6 +353,10 @@ export class Hud {
     this.minimap.setQuestMarkers(markers);
   }
 
+  setTreasureHint(x: number, z: number, until: number): void {
+    this.minimap.setTreasureHint({ x, z }, until);
+  }
+
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
     this.actionBar.setCharacter(name);
@@ -570,15 +574,18 @@ export class Hud {
     const pistol = this.currentWeapon !== null && ITEMS[this.currentWeapon].weapon?.kind === 'pistol';
     this.firearmPanel.hidden = !pistol;
     if (!pistol) return;
+    const weapon = ITEMS[this.currentWeapon!].weapon!;
+    const magazineSize = weapon.magazineSize!;
+    const reloadMs = weapon.reloadMs!;
     const reloading = state.reloadUntil !== null;
     const left = reloading ? Math.max(0, state.reloadUntil! - now) : 0;
-    const text = `${state.rounds} / ${PISTOL_MAGAZINE_SIZE} · 备用 ∞`;
+    const text = `${state.rounds} / ${magazineSize} · 备用 ∞`;
     if (this.ammo.textContent !== text) this.ammo.textContent = text;
     const hint = this.currentHp <= 0 ? '倒地后需要重新装填' : moving ? '站定后可换弹'
       : reloading ? `换弹中 ${(left / 1000).toFixed(1)} 秒` : state.rounds === 0 ? '等待自动换弹' : '站定射击 · 移动打断换弹';
     if (this.reloadHint.textContent !== hint) this.reloadHint.textContent = hint;
-    this.reloadFill.style.width = reloading ? `${Math.round((1 - left / PISTOL_RELOAD_MS) * 100)}%` : '0%';
-    this.reloadButton.disabled = this.currentHp <= 0 || moving || reloading || state.rounds >= PISTOL_MAGAZINE_SIZE;
+    this.reloadFill.style.width = reloading ? `${Math.round((1 - left / reloadMs) * 100)}%` : '0%';
+    this.reloadButton.disabled = this.currentHp <= 0 || moving || reloading || state.rounds >= magazineSize;
     this.reloadButton.setAttribute('aria-label', `手枪换弹，${text}，${hint}`);
   }
 
@@ -586,7 +593,7 @@ export class Hud {
     const alive = this.currentHp > 0;
     const canHeal = this.currentHp < this.maxHp && now >= this.potionReadyAt;
     const reason = this.currentHp >= this.maxHp ? '生命已满' : now < this.potionReadyAt ? '补给仍在冷却' : '当前无法使用';
-    this.bag.setUsability(alive, canHeal, reason);
+    this.bag.setUsability(alive, canHeal, reason, now >= this.potionReadyAt);
     this.actionBar.update({ hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
       cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt }, now);
   }

@@ -448,7 +448,7 @@ export class InteractionView {
     this.syncForge();
     this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
   }
-  private notify(text: string, item?: import('@mmo/shared').ItemId): void {
+  notify(text: string, item?: import('@mmo/shared').ItemId): void {
     this.notice.replaceChildren();
     if (item) this.notice.append(itemIcon(item));
     this.notice.append(document.createTextNode(text));

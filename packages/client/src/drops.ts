@@ -38,6 +38,14 @@ const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
   potion: { scale: 3, tint: [1.15, 1.15, 1.15], color: 0xff5a5a },
   sword: { scale: 1.2, tint: [1.1, 1.1, 1.1], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
   pistol_1: { scale: 2, tint: [1, 1, 1], color: COMMON_GLOW, tilt: 1.4, held: { grip: 0, scale: 1 } },
+  rations: quaterniusLook(2.2, COMMON_GLOW),
+  concentrated_potion: quaterniusLook(2.8, FINE_GLOW),
+  treasure_scroll: quaterniusLook(2.4, FINE_GLOW),
+  fire_resist_potion: quaterniusLook(2.8, FINE_GLOW),
+  refined_iron: quaterniusLook(2, COMMON_GLOW),
+  guard_bone: quaterniusLook(2, FINE_GLOW),
+  rift_crystal: quaterniusLook(2, FINE_GLOW),
+  dragon_ember: quaterniusLook(2, RARE_GLOW),
   axe_1: { ...quaterniusLook(1.2, COMMON_GLOW, 0.96), held: { grip: 0, scale: 1 } },
   hammer_1: { ...quaterniusLook(1.05, COMMON_GLOW, 0.92), held: { grip: 0, scale: 1 } },
   shield_1: quaterniusLook(1.3, COMMON_GLOW, 0.12),
@@ -76,7 +84,7 @@ function itemLook(id: ItemId): ItemLook {
   const def = ITEMS[id];
   const held = def.weapon?.kind === 'blade' ? { grip: 0, scale: 1 } :
     def.weapon?.kind === 'axe' ? { grip: 0, scale: 1 } :
-      def.weapon?.kind === 'hammer' ? { grip: 0, scale: 1 } : undefined;
+      def.weapon?.kind === 'hammer' || def.weapon?.kind === 'pistol' ? { grip: 0, scale: 1 } : undefined;
   return { scale: def.weapon ? 1.2 : def.slot === 'chest' || def.slot === 'offHand' ? 1.6 : 2.8,
     tint: equipmentTint(id), color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW }[def.quality],
     tilt: def.weapon ? 0.94 : 0.16, held };
@@ -322,7 +330,7 @@ export class DropView {
       this.height = model.height + HOVER_HEIGHT;
     } else {
       // 新枪械加载前保留拾取标签与光晕，不能用程序化网格冒充原素材。
-      if (info.item !== 'pistol_1') {
+      if (!info.item.startsWith('pistol_')) {
         fallbackGeometry ??= new THREE.OctahedronGeometry(FALLBACK_SIZE / 2);
         const mesh = new THREE.Mesh(fallbackGeometry, fallbackMaterial(info.item));
         mesh.position.y = FALLBACK_SIZE / 2;

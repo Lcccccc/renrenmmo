@@ -227,6 +227,9 @@ export type ServerMsg =
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
   | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true; discarded?: DiscardReceipt }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
+  | { t: 'treasureHint'; x: number; z: number; until: number }
+  | { t: 'useError'; item: ItemId; reason: 'noTreasure' }
+  | { t: 'itemEffect'; item: ItemId; until: number }
   /** 已穿戴的完整外观同步给视野内玩家，不随快照丢弃。 */
   | { t: 'equipment'; id: number; equipment: Equipment }
   /** 角色在己方新手村确认的新造型。和装备消息一样必须可靠投递。 */

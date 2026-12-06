@@ -14,7 +14,7 @@ describe('手枪规则与互斥换装', () => {
     expect(ranged.range).toBe(10);
     expect(ITEMS.pistol_1.buyPrice).toBe(120);
     expect(FIELD_LOOT).not.toContain('pistol_1');
-    expect(FORGE_RECIPES.some(r => r.input === 'pistol_1' || r.output === 'pistol_1')).toBe(false);
+    expect(FORGE_RECIPES.find(r => r.id === 'pistol_2')).toMatchObject({ input: 'pistol_1', output: 'pistol_2', level: 5 });
   });
 
   it('刀盾换手枪保留所有物品并与试穿预览一致', () => {

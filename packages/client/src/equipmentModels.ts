@@ -59,6 +59,7 @@ export function wornModelRef(id: ItemId, model: AvatarModel): WornModelRef | nul
 
 const WEAPON_TINT: readonly [number, number, number][] = [
   [1.04, 0.91, 0.72], [1.02, 1.03, 1.07], [0.78, 1.02, 0.90], [1.10, 0.75, 0.62], [0.75, 0.98, 1.15],
+  [1.12, 0.88, 0.68], [0.76, 1.05, 1.15],
 ];
 
 /** 只改变 Quaternius 原材质的色调，不改变或生成网格。 */
@@ -69,7 +70,7 @@ export function equipmentTint(id: ItemId): [number, number, number] {
     return [tint[0]!, tint[1]!, tint[2]!];
   }
   if (def.weapon) return WEAPON_TINT[Math.min(WEAPON_TINT.length, def.tier) - 1]!;
-  if (def.slot === 'offHand') return def.tier >= 3 ? [1.08, 0.96, 0.70] : def.tier === 2 ? [0.91, 1.02, 1.08] : [1, 1, 1];
+  if (def.slot === 'offHand') return def.tier >= 5 ? [0.72, 1.02, 1.16] : def.tier >= 3 ? [1.08, 0.96, 0.70] : def.tier === 2 ? [0.91, 1.02, 1.08] : [1, 1, 1];
   return [1, 1, 1];
 }
 

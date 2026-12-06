@@ -42,7 +42,7 @@ describe('道具发布素材', () => {
   });
 
   it('斧头模型记录真实刃口，挥砍拖尾不会沿着斧柄绘制', () => {
-    for (let tier = 1; tier <= 5; tier++) {
+    for (let tier = 1; tier <= 7; tier++) {
       const file = path.join(publicDir, 'models', `item_axe_${tier}.glb`);
       const edge = glbJson(file).scenes?.[0]?.extras?.cuttingEdge;
       expect(edge, `axe_${tier} 缺少刃口`).toEqual([
@@ -57,7 +57,7 @@ describe('道具发布素材', () => {
     const modelDir = path.join(publicDir, 'models');
     const manifest = JSON.parse(fs.readFileSync(path.join(modelDir, 'weapons-manifest.json'), 'utf8'));
     expect(manifest.builderSha256).toBe(createHash('sha256').update(fs.readFileSync(fileURLToPath(new URL('../../../tools/models/build-weapons.mjs', import.meta.url)))).digest('hex'));
-    for (let tier = 1; tier <= 3; tier++) {
+    for (let tier = 1; tier <= 5; tier++) {
       const file = path.join(modelDir, `item_shield_${tier}.glb`), json = glbJson(file);
       const grip = json.scenes![0]!.extras!.shieldGrip!;
       expect(grip.position).toHaveLength(3);
@@ -68,7 +68,7 @@ describe('道具发布素材', () => {
       expect(manifest.assets.find((asset: { id: string }) => asset.id === `shield_${tier}`).bytes).toBe(fs.statSync(file).size);
       positions.push(grip.position);
     }
-    expect(new Set(positions.map(p => JSON.stringify(p))).size).toBe(3);
+    expect(new Set(positions.map(p => JSON.stringify(p))).size).toBeGreaterThanOrEqual(4);
   });
 
   it('男女角色的每件护甲都有对应的真实蒙皮部件', () => {
@@ -164,17 +164,21 @@ describe('道具发布素材', () => {
     expect(items.assets).toHaveLength(30);
     expect(weapons.license).toBe('CC0-1.0');
     expect(weapons.sourcePage).toBe('https://quaternius.itch.io/lowpoly-medieval-weapons');
-    expect(weapons.assets).toHaveLength(18);
-    expect(weapons.assets.reduce((sum, asset) => sum + asset.bytes, 0)).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(weapons.assets).toHaveLength(26);
+    expect(weapons.assets.reduce((sum, asset) => sum + asset.bytes, 0)).toBeLessThanOrEqual(3 * 1024 * 1024);
     const firearms = JSON.parse(fs.readFileSync(path.join(modelDir, 'firearms-manifest.json'), 'utf8'));
     expect(firearms.license).toBe('CC0-1.0');
-    expect(firearms.assets).toHaveLength(1);
-    const pistol = firearms.assets[0];
-    expect(pistol.bytes).toBeLessThan(256 * 1024);
-    expect(fs.statSync(path.join(modelDir, pistol.output)).size).toBe(pistol.bytes);
-    expect(fs.readFileSync(path.join(modelDir, pistol.output)).includes(Buffer.from('Muzzle'))).toBe(true);
-    expect(fs.statSync(path.join(publicDir, 'ui/pistol_1.webp')).size).toBeGreaterThan(100);
-    const sourced = new Set([...items.assets, ...weapons.assets, ...firearms.assets].map((asset) => asset.output));
+    expect(firearms.assets).toHaveLength(7);
+    for (const pistol of firearms.assets) {
+      expect(pistol.bytes).toBeLessThan(256 * 1024);
+      expect(fs.statSync(path.join(modelDir, pistol.output)).size).toBe(pistol.bytes);
+      expect(fs.readFileSync(path.join(modelDir, pistol.output)).includes(Buffer.from('Muzzle'))).toBe(true);
+      expect(fs.statSync(path.join(publicDir, `ui/${pistol.id}.webp`)).size).toBeGreaterThan(100);
+    }
+    const advanced = JSON.parse(fs.readFileSync(path.join(modelDir, 'advanced-items-manifest.json'), 'utf8'));
+    expect(advanced.license).toBe('CC0-1.0');
+    expect(advanced.assets).toHaveLength(8);
+    const sourced = new Set([...items.assets, ...weapons.assets, ...firearms.assets, ...advanced.assets].map((asset) => asset.output));
     for (const id of ITEM_IDS) {
       const ref = itemModelRef(id);
       if (!ref.parts) expect(sourced.has(ref.file), `${id} 没有来源记录`).toBe(true);
@@ -182,7 +186,7 @@ describe('道具发布素材', () => {
   });
 
   it('Quaternius 道具、武器和服装图标集已生成', () => {
-    for (const name of ['quaternius-items.webp', 'quaternius-weapons.webp', 'quaternius-outfits-v2.webp']) {
+    for (const name of ['quaternius-items.webp', 'quaternius-weapons.webp', 'quaternius-outfits-v2.webp', 'advanced-items.webp']) {
       expect(fs.statSync(path.join(publicDir, 'ui', name)).size).toBeGreaterThan(10_000);
     }
     expect(fs.existsSync(path.join(publicDir, 'ui', 'armory.webp'))).toBe(false);

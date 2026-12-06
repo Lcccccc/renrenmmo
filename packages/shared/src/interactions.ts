@@ -40,17 +40,23 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
       { item: 'potion', count: 2 },
       { item: 'whetstone', count: 2 },
       { item: 'chain', count: 1 },
+      { item: 'refined_iron', count: 1 },
     ];
     if (random() < 0.2) rewards.push({ item: 'gold_key', count: 1 });
+    if (random() < 0.05) rewards.push({ item: 'pistol_2', count: 1 });
+    if (random() < 0.08) rewards.push({ item: 'treasure_scroll', count: 1 });
     return rewards;
   }
   const equipment: readonly ItemId[] = ['blade_2', 'axe_2', 'hammer_2', 'shield_2'];
-  return [
+  const rewards: ChestReward[] = [
     { item: 'gold', count: gold(80, 120) },
     { item: 'greater_potion', count: 2 },
     { item: 'chain', count: 2 },
     { item: equipment[Math.floor(random() * equipment.length)]!, count: 1 },
   ];
+  if (random() < 0.05) rewards.push({ item: 'pistol_3', count: 1 });
+  if (random() < 0.3) rewards.push({ item: 'concentrated_potion', count: 1 });
+  return rewards;
 }
 
 export interface ForgeRecipe {
@@ -61,7 +67,7 @@ export interface ForgeRecipe {
   readonly gold: number;
   readonly materials: readonly ChestReward[];
 }
-export const FORGE_RECIPES: readonly ForgeRecipe[] = [
+const FORGE_BASE_RECIPES: readonly ForgeRecipe[] = [
   ...(['blade', 'axe', 'hammer'] as const).flatMap((kind) => [
     {
       id: `${kind}_2`,
@@ -102,6 +108,55 @@ export const FORGE_RECIPES: readonly ForgeRecipe[] = [
       { item: 'whetstone', count: 2 },
     ],
   },
+  ...(['blade', 'axe', 'hammer'] as const).flatMap((kind) => [
+    { id: `${kind}_4`, input: `${kind}_3` as ItemId, output: `${kind}_4` as ItemId,
+      level: 15, gold: 280, materials: [{ item: 'chain' as const, count: 2 }, { item: 'whetstone' as const, count: 3 }] },
+    { id: `${kind}_5`, input: `${kind}_4` as ItemId, output: `${kind}_5` as ItemId,
+      level: 20, gold: 380, materials: [{ item: 'refined_iron' as const, count: 3 }, { item: 'guard_bone' as const, count: 2 }] },
+    { id: `${kind}_6`, input: `${kind}_5` as ItemId, output: `${kind}_6` as ItemId,
+      level: 25, gold: 500, materials: [{ item: 'refined_iron' as const, count: 4 }, { item: 'rift_crystal' as const, count: 2 }] },
+    { id: `${kind}_7`, input: `${kind}_6` as ItemId, output: `${kind}_7` as ItemId,
+      level: 30, gold: 700, materials: [{ item: 'guard_bone' as const, count: 4 }, { item: 'rift_crystal' as const, count: 6 }] },
+  ]),
+  ...([2, 3, 4, 5, 6, 7] as const).map((tier, i) => ({
+    id: `pistol_${tier}`, input: `pistol_${tier - 1}` as ItemId, output: `pistol_${tier}` as ItemId,
+    level: [5, 10, 15, 20, 25, 30][i]!, gold: [80, 160, 240, 360, 500, 700][i]!,
+    materials: [
+      [{ item: 'chain' as const, count: 1 }],
+      [{ item: 'chain' as const, count: 2 }],
+      [{ item: 'refined_iron' as const, count: 2 }, { item: 'chain' as const, count: 1 }],
+      [{ item: 'refined_iron' as const, count: 3 }, { item: 'guard_bone' as const, count: 2 }],
+      [{ item: 'refined_iron' as const, count: 4 }, { item: 'rift_crystal' as const, count: 2 }],
+      [{ item: 'guard_bone' as const, count: 4 }, { item: 'rift_crystal' as const, count: 6 }],
+    ][i]!,
+  })),
+  { id: 'shield_4', input: 'shield_3', output: 'shield_4', level: 25, gold: 420,
+    materials: [{ item: 'refined_iron', count: 3 }, { item: 'guard_bone', count: 2 }] },
+  { id: 'shield_5', input: 'shield_4', output: 'shield_5', level: 30, gold: 620,
+    materials: [{ item: 'guard_bone', count: 4 }, { item: 'rift_crystal', count: 4 }] },
+  ...([
+    ['cloth_hands_2', 'cloth_hands_3', 25, 220],
+    ['leather_feet_2', 'leather_feet_3', 25, 240],
+    ['plate_head_2', 'plate_head_3', 25, 280],
+    ['cloth_chest_2', 'cloth_chest_4', 30, 360],
+    ['leather_chest_2', 'leather_chest_4', 30, 400],
+    ['plate_chest_2', 'plate_chest_4', 30, 460],
+  ] as const).map(([input, output, level, gold]) => ({
+    id: output, input, output, level, gold,
+    materials: level === 25
+      ? [{ item: 'refined_iron' as const, count: 2 }, { item: 'guard_bone' as const, count: 1 }]
+      : [{ item: 'guard_bone' as const, count: 3 }, { item: 'rift_crystal' as const, count: 3 }],
+  })),
+];
+export const FORGE_RECIPES: readonly ForgeRecipe[] = [
+  ...FORGE_BASE_RECIPES,
+  ...(['blade_6', 'axe_6', 'hammer_6', 'pistol_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3',
+    'blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'] as const)
+    .map((output) => {
+      const base = FORGE_BASE_RECIPES.find((recipe) => recipe.output === output)!;
+      return { id: `${output}_ember`, input: base.input, output, level: base.level, gold: base.gold,
+        materials: [{ item: 'dragon_ember' as const, count: 4 }, { item: 'rift_crystal' as const, count: 1 }] };
+    }),
 ];
 export type ForgeProblem = 'invalid' | 'level' | 'input' | 'gold' | 'materials';
 export type ForgeResult = { bag: Bag; problem?: never } | { problem: ForgeProblem; bag?: never };

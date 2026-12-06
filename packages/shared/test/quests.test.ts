@@ -6,7 +6,7 @@ import type { QuestState } from '../src/index';
 
 function expectDistinct(state: QuestState, characterId: number): void {
   const offers = questSnapshot(state, characterId).offers;
-  expect(offers[0].target).not.toBe(offers[1].target);
+  expect(contractObjective(offers[0])).not.toBe(contractObjective(offers[1]));
   expect([...offers[2].sites!].sort()).not.toEqual([...offers[3].sites!].sort());
   expect(new Set(offers.map(o => o.id)).size).toBe(5);
 }

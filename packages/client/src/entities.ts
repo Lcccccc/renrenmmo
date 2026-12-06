@@ -336,6 +336,7 @@ export class EntityView {
   private hairAnchor: THREE.Object3D | null = null;
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
+  private get reloadMs(): number { return this.weapon ? ITEMS[this.weapon].weapon?.reloadMs ?? PISTOL_RELOAD_MS : PISTOL_RELOAD_MS; }
   private bindPose: THREE.Object3D | null = null;
   private readonly worn = new Map<EquipSlot, WornLayer>();
   private npcOutfit: WornLayer | null = null;
@@ -654,7 +655,7 @@ export class EntityView {
       if (this.pistolReload) {
         this.pistolReload.setLoop(THREE.LoopOnce, 1);
         this.pistolReload.clampWhenFinished = true;
-        this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (PISTOL_RELOAD_MS / 1000));
+        this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (this.reloadMs / 1000));
       }
       const deaths = CLIP_DEATHS.map(clip).filter((action) => action !== null);
       this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
@@ -999,6 +1000,7 @@ export class EntityView {
   /** 换弹只由可靠状态驱动；模型晚到、重新进入视野时从当前进度继续。 */
   setReload(until: number | null, serverNow: number): void {
     this.reloadDeadline = until === null ? null : performance.now() + until - serverNow;
+    if (this.pistolReload) this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (this.reloadMs / 1000));
     if (until !== null) {
       this.punching = false;
       this.transient = null;
@@ -1257,7 +1259,7 @@ export class EntityView {
       pose.time = Math.min(1, Math.max(0, 1 - (until - performance.now()) / duration)) * pose.getClip().duration;
       this.updateAnimation(0);
     } else if (reloading && next) {
-      const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / PISTOL_RELOAD_MS));
+      const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / this.reloadMs));
       next.time = progress * next.getClip().duration;
       this.updateAnimation(0);
     }

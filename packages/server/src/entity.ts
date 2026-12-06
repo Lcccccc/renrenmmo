@@ -91,6 +91,10 @@ export interface Player extends EntityBase {
   stats: ReturnType<typeof combatStats>;
   /** 下一次能喝药水的时间。 */
   nextPotionAt: number;
+  /** 行军口粮和抗灼只在本次在线期间持续，退出后不保留计时。 */
+  rationsUntil?: number;
+  nextRationAt?: number;
+  fireResistUntil?: number;
 }
 
 /**
@@ -104,6 +108,7 @@ export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
+  readonly elite?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
   homeX: number;
   homeZ: number;
