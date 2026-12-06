@@ -49,7 +49,7 @@ export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
 export const MONSTER_QUEST_CREDIT_RATIO = 0.2;
 export const ANCIENT_DRAGON = {
   name: '远古巨龙', level: 20, lastLevel: 30, maxHp: 18_000, damage: 32, attackIntervalMs: 1_600,
-  combatRadius: 1.8, aggroRadius: 18, respawnMs: 600_000, skillIntervalMs: 10_000,
+  combatRadius: 1.8, aggroRadius: 18, respawnMs: 30 * 60_000, skillIntervalMs: 10_000,
   breath: { warningMs: 1_200, range: 12, halfAngle: Math.PI / 6, damage: 28 },
   slam: { warningMs: 1_500, radius: 4, damage: 36 },
   reward: {

@@ -148,6 +148,10 @@ export type ChatMessage = ChatDestination & {
   /** 只有发给发送者的回显带请求号，用于确认相应的草稿。 */
   requestId?: number;
 };
+export interface WorldNotice {
+  t: 'worldNotice'; channel: 'world'; id: number; time: number; text: string;
+}
+export type ChatEntry = ChatMessage | WorldNotice;
 export type ChatError = { t: 'chatError'; requestId: number } & (
   { reason: 'unavailable' } | { reason: 'rateLimited'; retryMs: number }
 );
@@ -209,7 +213,7 @@ export type ServerMsg =
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
   | { t: 'level'; id: number; level: number; maxHp: number }
   | { t: 'effects'; id: number; effects: ActiveEffect[] }
-  | { t: 'bossStatus'; status: BossStatus }
+  | { t: 'bossStatus'; status: BossStatus; notice?: WorldNotice }
   | { t: 'bossCast'; id: number; cast: BossCast | null }
   | { t: 'enter'; entities: EntityInfo[] }
   | { t: 'leave'; ids: number[] }

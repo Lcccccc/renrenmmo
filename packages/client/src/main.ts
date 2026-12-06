@@ -199,6 +199,8 @@ function enterWorld(): void {
       if (accepted?.channel === 'nearby' && !document.hidden) game?.showNearbySpeech(accepted.from, accepted.text);
       return;
     }
+    // 场景加载期间也按网络顺序收下公告，以免后到的聊天先占用更大的消息编号。
+    if (msg.t === 'bossStatus' && msg.notice) hud.chat.receive(msg.notice);
     if (msg.t !== 'welcome') {
       if (game) game.handleMessage(msg);
       else if (loading && msg.t !== 'snap' && msg.t !== 'hit' && msg.t !== 'heal') buffered.push(msg);

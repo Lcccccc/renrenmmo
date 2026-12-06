@@ -304,7 +304,11 @@ export class World {
           m.attackDamage = stats.damage;
         }
         this.addToView(m);
-        if (m === this.boss) this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
+        if (m === this.boss) {
+          const status = this.dragon.status;
+          const notice = this.chat.worldNotice(`${m.name}已在中桥重生（第 ${status.round} 轮 · ${status.level} 级）。`);
+          this.broadcastAll({ t: 'bossStatus', status, notice });
+        }
       },
     };
     this.ai = new MonsterAi(host, map.seed);

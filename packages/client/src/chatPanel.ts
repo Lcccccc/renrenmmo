@@ -1,5 +1,5 @@
 import { CHAT_NEARBY_RADIUS, CHAT_TEXT_LIMIT, FACTION_NAMES, isValidUsername } from '@mmo/shared';
-import type { ChatChannel, ChatError, ChatMessage, ChatSend } from '@mmo/shared';
+import type { ChatChannel, ChatEntry, ChatError, ChatSend } from '@mmo/shared';
 import { ChatLog } from './chatLog';
 import { ChatSession } from './chatSession';
 import { uiIcon } from './ui';
@@ -160,7 +160,7 @@ export class ChatPanel {
     if (!hidden) this.scheduleRender();
   }
 
-  receive(message: ChatMessage | ChatError): ChatMessage | undefined {
+  receive(message: ChatEntry | ChatError): ChatEntry | undefined {
     const accepted = this.session?.receive(message);
     this.scheduleRender();
     return accepted;
@@ -327,15 +327,19 @@ export class ChatPanel {
     if (count !== s.unreadIds.size && !this.address.hidden) this.updateContacts(s);
   }
 
-  private row(m: ChatMessage, s: ChatSession): HTMLLIElement {
+  private row(m: ChatEntry, s: ChatSession): HTMLLIElement {
     const li = document.createElement('li');
     li.dataset.id = String(m.id);
     li.dataset.channel = m.channel;
     li.title = clock.format(m.time);
     const tag = document.createElement('span');
     tag.className = 'chat-tag';
-    tag.textContent = `[${labels[m.channel]}]`;
+    tag.textContent = m.t === 'worldNotice' ? '[世界公告]' : `[${labels[m.channel]}]`;
     li.append(tag);
+    if (m.t === 'worldNotice') {
+      li.append(m.text);
+      return li;
+    }
     if (m.channel === 'world') {
       const faction = document.createElement('span');
       faction.className = 'chat-faction';

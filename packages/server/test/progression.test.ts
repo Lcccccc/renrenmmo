@@ -272,7 +272,7 @@ describe('生态、贡献和世界首领', () => {
     expect(observerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
       .filter((entity) => entity.kind === 'drop')).toEqual([]);
     expect(ownerConn.messages).toContainEqual({
-      t: 'bossStatus', status: { phase: 'cooldown', round: 1, level: 21, respawnAt: 600_050 },
+      t: 'bossStatus', status: { phase: 'cooldown', round: 1, level: 21, respawnAt: TICK_MS + ANCIENT_DRAGON.respawnMs },
     });
 
     sim.runMs(120_000);

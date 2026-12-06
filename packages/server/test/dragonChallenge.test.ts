@@ -88,7 +88,7 @@ describe('中桥巨龙挑战', () => {
     }
   });
 
-  it('30 级龙等整场确认才开始 10 分钟冷却，个人确认后才发布奖励，期间 PvP 全掉落', () => {
+  it('30 级龙等整场确认才开始 30 分钟冷却，个人确认后才发布奖励，期间 PvP 全掉落', () => {
     let settle!: (readyAt: number) => void;
     const order: string[] = [];
     const writes: Parameters<WorldPersistence['transfer']>[] = [];
@@ -131,13 +131,50 @@ describe('中桥巨龙挑战', () => {
     expect(boss.dead).toBe(true);
     world.tick(until);
     expect(boss).toMatchObject({ level: 20, dead: false, hp: 18_000, attackDamage: 32 });
-    expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { round: 2, level: 20, phase: 'alive' } });
+    expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'bossStatus', status: { round: 2, level: 20, phase: 'alive' } }));
+  });
+
+  it('击败后满 30 分钟才在全地图公告一次，进场和重连只同步当前首领状态', () => {
+    const world = new World(map, () => 0);
+    const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
+    const fighter = connection(), west = connection(), east = connection(), offline = connection();
+    const id = world.join('挑战者', fighter, 0, boss, undefined, {}, null, profile(1));
+    const westPos = { x: 8, z: 8 }, eastPos = { x: 248, z: 248 };
+    const westId = world.join('西岸守望者', west, 0, westPos, undefined, {}, null, profile(2));
+    const offlineId = world.join('离线者', offline, 0, westPos, undefined, {}, null, profile(3));
+    world.disconnect(offlineId);
+    world['dealDamage'](world['players'].get(id)!, boss, boss.hp, now);
+    const until = now + 30 * 60_000;
+    const cooldown = { t: 'bossStatus', status: { round: 1, level: 21, phase: 'cooldown', respawnAt: until } };
+    expect(west.messages).toContainEqual(cooldown);
+    world.tick(now + 10 * 60_000);
+    expect(boss.dead).toBe(true);
+    world.join('东岸同盟者', east, until - 2, eastPos, undefined, {}, null, { ...profile(4), faction: 'tidebound' });
+    expect(east.messages).toContainEqual(cooldown);
+    const notices = (conn: ReturnType<typeof connection>) =>
+      conn.messages.flatMap(m => m.t === 'bossStatus' && m.notice ? [m.notice] : []);
+    world.tick(until - 1);
+    for (const conn of [fighter, west, east]) expect(notices(conn)).toEqual([]);
+
+    world.tick(until);
+    world.tick(until + 50);
+    const [notice] = notices(fighter);
+    expect(notice).toMatchObject({ t: 'worldNotice', channel: 'world', text: '远古巨龙已在中桥重生（第 1 轮 · 21 级）。' });
+    for (const conn of [fighter, west, east]) expect(notices(conn)).toEqual([notice]);
+    expect(notices(offline)).toEqual([]);
+    for (const conn of [west, east]) {
+      expect(conn.messages.some(m => m.t === 'enter' && m.entities.some(e => e.id === boss.id))).toBe(false);
+    }
+    const reconnected = connection();
+    world.reconnect(westId, reconnected, until + 100);
+    expect(reconnected.messages).toContainEqual({ t: 'bossStatus', status: { round: 1, level: 21, phase: 'alive' } });
+    expect(notices(reconnected)).toEqual([]);
   });
 
   it('重登换实体仍接续有效伤害，离线达标者重启后领取一次，重伤溢出不算贡献', () => {
     let saved!: DragonBattle;
     const world = new World(map, () => 0, {
-      save() {}, settleDragon(b, confirm) { saved = b; confirm(now + 600_000); },
+      save() {}, settleDragon(b, confirm) { saved = b; confirm(now + ANCIENT_DRAGON.respawnMs); },
       transfer(_id, _state, _change, confirm) { confirm('online', now); },
     });
     const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;

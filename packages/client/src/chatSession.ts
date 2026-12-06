@@ -1,5 +1,5 @@
 import { CHAT_HISTORY_LIMIT, CHAT_TEXT_LIMIT, isValidUsername, normalizeUsername, readChatText } from '@mmo/shared';
-import type { ChatChannel, ChatDestination, ChatError, ChatMessage, ChatSend } from '@mmo/shared';
+import type { ChatChannel, ChatDestination, ChatEntry, ChatError, ChatSend } from '@mmo/shared';
 
 interface Draft {
   text: string;
@@ -17,7 +17,7 @@ const disconnected = '连接已断开，消息未发送。';
 export class ChatSession {
   channel: ChatChannel = 'nearby';
   recipient = '';
-  private readonly history: ChatMessage[] = [];
+  private readonly history: ChatEntry[] = [];
   private readonly counts: Record<ChatChannel, number> = { nearby: 0, world: 0, whisper: 0 };
   private readonly unread = new Set<number>();
   private readonly drafts = new Map<string, Draft>();
@@ -29,7 +29,7 @@ export class ChatSession {
 
   constructor(readonly name: string, private readonly transmit: (message: ChatSend) => boolean) {}
 
-  get messages(): readonly ChatMessage[] { return this.history; }
+  get messages(): readonly ChatEntry[] { return this.history; }
   get unreadIds(): ReadonlySet<number> { return this.unread; }
   get failures(): ReadonlyMap<number, FailedMessage> { return this.failed; }
   get outboxFull(): boolean { return this.pending.size + this.failed.size >= CHAT_HISTORY_LIMIT; }
@@ -128,8 +128,8 @@ export class ChatSession {
     this.failed.delete(id);
   }
 
-  receive(message: ChatMessage | ChatError): ChatMessage | undefined {
-    const request = message.requestId === undefined ? undefined : this.pending.get(message.requestId);
+  receive(message: ChatEntry | ChatError): ChatEntry | undefined {
+    const request = message.t !== 'worldNotice' && message.requestId !== undefined ? this.pending.get(message.requestId) : undefined;
     if (request) {
       this.pending.delete(request.requestId);
       if (message.t === 'chatError') {

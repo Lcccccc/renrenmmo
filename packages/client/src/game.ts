@@ -512,6 +512,7 @@ export class Game {
         this.bossStatus = msg.status;
         this.bossCountdownSeconds = -1;
         this.updateBossStatus();
+        if (msg.notice) this.interactions.notify(`世界公告 · ${msg.notice.text}`);
         break;
       case 'equipment': {
         const view = this.viewOf(msg.id);

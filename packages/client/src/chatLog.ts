@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@mmo/shared';
+import type { ChatEntry } from '@mmo/shared';
 
 /** 只增删发生变化的消息行，保留滚动中的阅读位置和可点击的角色名。 */
 export class ChatLog {
@@ -42,7 +42,7 @@ export class ChatLog {
     return visible >= Math.min(row.offsetHeight, height / 2) - 1;
   }
 
-  render(messages: readonly ChatMessage[], makeRow: (message: ChatMessage) => HTMLLIElement): void {
+  render(messages: readonly ChatEntry[], makeRow: (message: ChatEntry) => HTMLLIElement): void {
     const retained = new Set(messages.map(m => m.id));
     let anchor: HTMLLIElement | undefined;
     let offset = 0;

@@ -1,5 +1,5 @@
 import { CHAT_NEARBY_RADIUS, CHAT_VERSION, CHAT_WINDOW_LIMIT, CHAT_WINDOW_MS } from '@mmo/shared';
-import type { ChatDestination, ChatMessage, ChatSend, Faction } from '@mmo/shared';
+import type { ChatDestination, ChatMessage, ChatSend, Faction, WorldNotice } from '@mmo/shared';
 import type { AoiGrid } from './aoi';
 import type { Player } from './entity';
 import { errorText } from './errors';
@@ -34,6 +34,11 @@ export class WorldChat {
   private nextId = 1;
 
   constructor(private readonly players: ReadonlyMap<number, Player>, private readonly aoi: AoiGrid) {}
+
+  /** 公告与玩家发言共用编号，客户端按到达顺序去重并保留世界频道的历史。 */
+  worldNotice(text: string): WorldNotice {
+    return { t: 'worldNotice', channel: 'world', id: this.nextId++, time: Date.now(), text };
+  }
 
   add(player: Player): void {
     this.characters.set(player.characterId, player);
