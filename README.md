@@ -382,12 +382,14 @@ v0.9.0 于 2026-12-04 完成本机回环短时回归，使用正常服务器入�
 
 线上只需要一个进程：设置了 `STATIC_DIR` 之后，游戏服务器除了 `/ws` 和 `/api`，也提供构建好的客户端页面，不需要另外的静态文件服务器。
 
-在要部署的机器上，用 root 在仓库根目录执行：
+在部署机器上，以 root 身份进入仓库根目录，按需执行其中一条命令。
 
 ```bash
-deploy/deploy.sh          # 部署当前的 HEAD
-deploy/deploy.sh a1b2c3d  # 部署指定的提交
+(umask 022 && deploy/deploy.sh)          # 部署当前的 HEAD
+(umask 022 && deploy/deploy.sh a1b2c3d)  # 部署指定的提交
 ```
+
+括号里的 `umask 022` 只对本次部署生效。systemd 使用临时用户运行游戏，需要能进入发布目录并读取 `node_modules` 和 `packages/client/dist`。如果整个部署继承了 `umask 077`，新服务可能因读不到依赖而触发回退。需要保存私有日志时，可先用 `mktemp` 创建仅 root 可读写的文件，再将部署输出重定向到该文件。
 
 脚本部署已经提交的代码。新版本会一并提供前两个版本带哈希的客户端资源，发版前打开的手机标签页也能继续加载场景。
 
@@ -410,6 +412,7 @@ deploy/deploy.sh a1b2c3d  # 部署指定的提交
 常用的运维命令：
 
 ```bash
+cat /opt/renrenmmo/current/REVISION  # 当前发布的 Git 提交
 systemctl status renrenmmo      # 运行状态
 journalctl -u renrenmmo -f      # 看日志
 systemctl restart renrenmmo     # 重启（改了 /etc/renrenmmo/env 之后）

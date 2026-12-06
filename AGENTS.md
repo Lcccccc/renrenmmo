@@ -22,7 +22,7 @@ pnpm test         # Vitest，不需要数据库和 Redis
 pnpm build        # 构建客户端
 pnpm bots --count 50 --duration 15   # 机器人压测，需要服务器在运行
 pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测试服；档位和验收指标见 README
-deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“线上环境”）
+(umask 022 && deploy/deploy.sh)  # 把已提交的代码部署到本机（需要 root，见“线上环境”）
 ```
 
 启动服务器需要 PostgreSQL、Redis 和 `packages/server/.env`（参考 `.env.example`）。
@@ -183,7 +183,7 @@ deploy/deploy.sh  # 把已提交的代码部署到本机（需要 root，见“�
 
 这台开发机同时也是线上环境，改代码之前要知道：
 
-- 线上版本是 systemd 服务 `renrenmmo`，代码在 `/opt/renrenmmo/current`（某个提交的副本），配置在 `/etc/renrenmmo/env`，监听 `[::1]:5173`，玩家通过预览域名访问。工作区里的改动不会影响它，直到执行 `deploy/deploy.sh`。
+- 线上版本是 systemd 服务 `renrenmmo`，代码在 `/opt/renrenmmo/current`（某个提交的副本），配置在 `/etc/renrenmmo/env`，监听 `[::1]:5173`，玩家通过预览域名访问。工作区里的改动不会影响它，直到执行 `deploy/deploy.sh`。发布命令和文件权限见 [README 的部署说明](README.md#部署)。
 - 旧的 `renrengame` 服务和 `/opt/renrengame`、`/etc/renrengame` 只保留作更名迁移的回退备份，不能同时启动新旧服务。新版部署脚本会迁移旧线上配置并在切换失败时回退；不要从开发 `.env` 覆盖线上配置，也不要手工启动旧发布目录中的旧部署脚本。
 - **只有用户明确要求时才部署或重启线上服务。** 部署会让在线的玩家断线。
 - 线上占用了 5173 端口，`pnpm dev` 的客户端会自动换到下一个端口；游戏服务器的开发端口还是 8080。
