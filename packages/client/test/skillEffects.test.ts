@@ -202,9 +202,9 @@ describe('技能贴图容错', () => {
 describe('真实消息与攻击接触时机', () => {
   it.each([false, true])('消耗通知先到仍只在 %s 手枪/近战接触帧触发；失败不播放', pistol => {
     const s = setup(), target = actor(s.scene, 2), sparks = new HitSparks(s.scene);
-    const selfView = Object.assign(s.view, { cancelFirstAidPose: vi.fn(), setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
+    const selfView = Object.assign(s.view, { inForeground: true, cancelFirstAidPose: vi.fn(), setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
       muzzlePosition: (out: THREE.Vector3) => { s.view.skillAnchor(out); return true; } });
-    const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn(), detailed: true });
+    const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn(), inForeground: true });
     const game = Object.create(Game.prototype) as Game;
     const shot = { origin: { x: 0, z: 0 }, target: { x: 2, z: 0 }, interval: 800 };
     Object.assign(game, {

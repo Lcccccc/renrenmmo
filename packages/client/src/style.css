@@ -2185,7 +2185,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) and (min-width: 690px) {
   .chat-keyboard .chat-panel { width: min(480px, calc(100% - (var(--quest-width) + 8px) / var(--hud-scale))); }
 }
-.name-label.crowd-compact .name-text, .name-label.crowd-compact .hp-bar { display: none; }
+.name-label.crowd-background .name-text, .name-label.crowd-background .hp-bar { display: none; }
 
 /* 营地操作条不遮住左下聊天，铁匠面板接入 HUD 的输入拦截。 */
 .world-interaction { position: absolute; z-index: 5; right: 18px; bottom: 110px; width: min(350px, calc(100vw - 32px)); padding: 14px; pointer-events: auto; color: #ead9b4; background: linear-gradient(135deg,#242920f5,#141a18f5); border: 2px solid #84704b; border-radius: 6px; box-shadow: 0 6px 24px #0009; }

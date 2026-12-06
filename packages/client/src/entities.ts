@@ -10,17 +10,17 @@ import type {
   ActiveEffect, Appearance, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
   ItemId, MonsterKind, SkillHitFx, WeaponKind,
 } from '@mmo/shared';
-import { createHeldWeapon, loadItemModel } from './drops';
-import type { ItemAssets } from './drops';
+import { createHeldWeapon, watchItemModel } from './drops';
+import type { ItemAssets, ItemModel } from './drops';
 import { BASE_BODY_LAYERS, npcOutfitRef, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
+import { ModelSubscriptions } from './modelSubscriptions';
 import { disposeSkeletons, equipmentBindings } from './skinnedEquipment';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { SpeechBubble } from './speechBubble';
-import { crowdFigure } from './crowd';
 import { updateSkinTint } from './skinTint';
 import { CreatureMaterials } from './creatureMaterials';
 import { creatureLook } from './creatureLooks';
@@ -50,15 +50,6 @@ interface WornSource {
 }
 
 interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }
-
-type CreatureListener = (model: CharacterModel | null) => void;
-interface CreatureFileRequest {
-  listeners: Set<CreatureListener>;
-  retryMs: number;
-  timer?: ReturnType<typeof setTimeout>;
-}
-const CREATURE_RETRY_INITIAL_MS = 1000;
-const CREATURE_RETRY_MAX_MS = 30_000;
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
@@ -195,7 +186,7 @@ export class CharacterAssets {
   private readonly loader = new GLTFLoader();
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
-  private readonly creatureRequests = new Map<string, CreatureFileRequest>();
+  private readonly watchedFiles = new ModelSubscriptions<string, CharacterModel>(file => this.loadFile(file));
 
   cached(appearance: Appearance, bald = false): Outfit | null {
     const { body, hair, anchor } = this.files(appearance);
@@ -212,6 +203,20 @@ export class CharacterAssets {
     return model && (bald || style) ? { model, hair: style, anchor } : null;
   }
 
+  watchPlayerOutfit(appearance: Appearance, show: (outfit: Outfit) => void): () => void {
+    const { body, hair, anchor } = this.files(appearance);
+    let model: CharacterModel | null = null, style: CharacterModel | null = null;
+    const stopBody = this.watchFile(body, source => {
+      model = source;
+      if (model) show({ model, hair: style, anchor });
+    });
+    const stopHair = this.watchFile(hair, source => {
+      style = source;
+      if (model && style) show({ model, hair: style, anchor });
+    });
+    return () => { stopBody?.(); stopHair?.(); };
+  }
+
   cachedEquipment(item: ItemId, model: AvatarModel): WornSource | null {
     const ref = wornModelRef(item, model);
     if (!ref) return null;
@@ -224,6 +229,14 @@ export class CharacterAssets {
     if (!ref) return null;
     const source = await this.loadFile(ref.file);
     return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
+  }
+
+  watchEquipment(item: ItemId, model: AvatarModel, show: (source: WornSource) => void): (() => void) | undefined {
+    const ref = wornModelRef(item, model);
+    if (!ref) return;
+    return this.watchFile(ref.file, source => {
+      if (source) show({ model: source, parts: ref.parts, covers: ref.covers });
+    });
   }
 
   cachedNpcOutfit(model: AvatarModel): WornSource | null {
@@ -244,52 +257,22 @@ export class CharacterAssets {
   watchCreature(kind: MonsterKind, level: number, show: (model: CharacterModel) => void): () => void {
     const asset = creatureLook(kind, level).model ?? kind;
     let stopBase: (() => void) | undefined;
-    const stopExact = this.watchCreatureFile(asset, model => {
+    const stopExact = this.watchFile(`monster_${asset}.glb`, model => {
       if (model) {
         stopBase?.();
         show(model);
       } else if (asset !== kind) {
         // 只在等级模型失败后借用同物种的基础模型；正确模型一到就撤销基础模型的订阅。
-        stopBase = this.watchCreatureFile(kind, base => { if (base) show(base); });
+        stopBase = this.watchFile(`monster_${kind}.glb`, base => { if (base) show(base); });
       }
     });
     return () => { stopExact?.(); stopBase?.(); };
   }
 
-  private watchCreatureFile(asset: string, notify: CreatureListener): (() => void) | undefined {
-    const file = `monster_${asset}.glb`, cached = this.ready.get(file);
+  private watchFile(file: string, notify: (model: CharacterModel | null) => void): (() => void) | undefined {
+    const cached = this.ready.get(file);
     if (cached) { notify(cached); return; }
-    let request = this.creatureRequests.get(file);
-    if (!request) {
-      request = { listeners: new Set(), retryMs: CREATURE_RETRY_INITIAL_MS };
-      this.creatureRequests.set(file, request);
-      void this.fetchCreatureFile(file, request);
-    }
-    request.listeners.add(notify);
-    if (request.timer !== undefined) notify(null);
-    return () => {
-      if (this.creatureRequests.get(file) !== request) return;
-      request.listeners.delete(notify);
-      if (request.listeners.size) return;
-      clearTimeout(request.timer);
-      this.creatureRequests.delete(file);
-    };
-  }
-
-  private async fetchCreatureFile(file: string, request: CreatureFileRequest): Promise<void> {
-    const model = await this.loadFile(file);
-    if (this.creatureRequests.get(file) !== request) return;
-    if (model) {
-      this.creatureRequests.delete(file);
-      for (const notify of request.listeners) notify(model);
-      request.listeners.clear();
-      return;
-    }
-    // 每个文件共用一次退避；首次失败时才通知临时显示，重试期间新入场的实体也能收到。
-    const firstFailure = request.timer === undefined;
-    request.timer = setTimeout(() => void this.fetchCreatureFile(file, request), request.retryMs);
-    request.retryMs = Math.min(request.retryMs * 2, CREATURE_RETRY_MAX_MS);
-    if (firstFailure) for (const notify of request.listeners) notify(null);
+    return this.watchedFiles.watch(file, notify);
   }
 
   private files(appearance: Appearance): { body: string; hair: string; anchor: string } {
@@ -316,6 +299,7 @@ export class CharacterAssets {
       return null;
     });
     this.pending.set(file, loading);
+    void loading.then(model => { if (model) this.watchedFiles.ready(file, model); });
     return loading;
   }
 }
@@ -344,15 +328,17 @@ export class EntityView {
   private maxHp: number;
   private readonly look: Look;
   private model: THREE.Object3D | null = null;
+  private mountedAppearance: Appearance | null = null;
   private disposed = false;
   private appearance: Appearance;
   private readonly player: boolean;
+  private readonly remotePlayer: boolean;
   private readonly npc: boolean;
-  private readonly faction?: Faction;
   private readonly monsterKind?: MonsterKind;
   private readonly creatureMaterials = new CreatureMaterials();
-  private compactElapsed = 0;
-  private travelPhase = 0;
+  private foreground = true;
+  private animationElapsed = 0;
+  private pendingOutfit: Outfit | null = null;
   /** 这个角色自己的材质，以及各自平时的自发光颜色（受击闪烁之后要恢复）。 */
   private readonly ownedMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; emissive: THREE.Color }[] = [];
   /** 没有模型时用的胶囊体，倒地时整体放平。 */
@@ -390,6 +376,7 @@ export class EntityView {
   private shieldSocket: THREE.Object3D | null = null;
   private shieldPose: ShieldGripPose | null = null;
   private hairAnchor: THREE.Object3D | null = null;
+  private hair: { source: CharacterModel; object: THREE.Object3D; materials: readonly THREE.MeshStandardMaterial[] } | null = null;
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
   private get reloadMs(): number { return this.weapon ? ITEMS[this.weapon].weapon?.reloadMs ?? PISTOL_RELOAD_MS : PISTOL_RELOAD_MS; }
@@ -397,6 +384,8 @@ export class EntityView {
   private readonly worn = new Map<EquipSlot, WornLayer>();
   private npcOutfit: WornLayer | null = null;
   private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
+  private readonly stopEquipmentLoads: Partial<Record<EquipSlot, (() => void) | undefined>> = {};
+  private readonly pendingEquipment = new Map<EquipSlot, () => void>();
   private weaponObject: THREE.Object3D | null = null;
   private enchantEffect?: WeaponEnchantEffect;
   private reducedDetail = false;
@@ -422,7 +411,7 @@ export class EntityView {
   private idleElapsed = 0;
   private idleCount = 0;
   private loadRevision = 0;
-  private stopCreatureLoad?: () => void;
+  private stopModelLoad?: () => void;
   private readonly animationSeed: number;
   private yaw = 0;
   private targetYaw = 0;
@@ -434,11 +423,11 @@ export class EntityView {
     private readonly itemAssets: ItemAssets,
     private readonly reflections?: WorldReflections,
     hostile = false,
-    private compact = false,
   ) {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
     this.player = info.kind === 'player';
+    this.remotePlayer = this.player && !isSelf;
     this.npc = isNpc;
     const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance);
     this.look = look;
@@ -478,11 +467,11 @@ export class EntityView {
     this.setHp(info.hp);
 
     this.appearance = info.appearance ?? defaultAppearance(look.model);
-    this.faction = info.faction;
-    this.showDetail();
+    if (this.remotePlayer) this.setForeground(false);
+    this.refreshModel();
   }
 
-  get detailed(): boolean { return !this.compact; }
+  get inForeground(): boolean { return this.foreground; }
 
   get alive(): boolean { return !this.dead; }
 
@@ -490,14 +479,16 @@ export class EntityView {
 
   setReducedDetail(reduced: boolean): void {
     this.reducedDetail = reduced;
-    this.enchantEffect?.setReduced(reduced);
+    this.enchantEffect?.setReduced(reduced || !this.foreground);
     this.creatureMaterials.setReducedDetail(reduced);
   }
 
-  setCompact(compact: boolean): void {
-    if (this.compact === compact) return;
-    this.compact = compact;
-    this.showDetail();
+  setForeground(foreground: boolean): void {
+    if (this.foreground === foreground) return;
+    this.foreground = foreground;
+    this.label.element.classList.toggle('crowd-background', !foreground);
+    this.label.visible = foreground || !!this.speech?.active;
+    this.enchantEffect?.setReduced(this.reducedDetail || !foreground);
   }
 
   setAppearance(appearance: Appearance): void {
@@ -511,41 +502,58 @@ export class EntityView {
       this.look.colors.Skin = SKIN_TONES[skinToneFor(this.baseName, appearance)].tint;
       updateSkinTint(this.ownedMaterials, this.look.colors.Skin);
     }
-    if (shapeChanged || this.compact) this.showDetail();
+    if (shapeChanged) this.refreshModel();
   }
 
-  private showDetail(): void {
+  private refreshModel(): void {
     const revision = ++this.loadRevision;
-    this.label.element.classList.toggle('crowd-compact', this.compact);
-    this.label.visible = !this.compact || !!this.speech?.active;
+    this.stopModelLoad?.();
+    this.stopModelLoad = undefined;
     if (this.monsterKind) {
-      this.compact = false;
-      this.label.visible = true;
-      this.stopCreatureLoad?.();
       const cached = this.assets.cachedCreature(this.monsterKind, this.level);
       this.installCreature(cached);
-      this.stopCreatureLoad = cached ? undefined : this.assets.watchCreature(this.monsterKind, this.level, model => {
+      if (!cached) this.stopModelLoad = this.assets.watchCreature(this.monsterKind, this.level, model => {
         if (revision === this.loadRevision && !this.disposed) this.installCreature(model);
       });
       return;
     }
-    if (this.compact) {
-      this.clearOutfit();
-      this.height = FALLBACK_HEIGHT * this.look.size;
-      this.fallback = new THREE.Group();
-      this.fallback.add(crowdFigure(this.faction, this.appearance.model, skinToneFor(this.baseName, this.appearance)));
-      this.fallback.scale.setScalar(this.look.size);
-      if (this.dead) { this.fallback.rotation.x = -Math.PI / 2; this.fallback.position.y = .4 * this.look.size; }
-      this.root.add(this.fallback);
+    const cached = this.assets.cached(this.appearance, this.look.bald);
+    if (this.player) {
+      this.pendingOutfit = null;
+      const ready = (outfit: Outfit) => {
+        if (revision !== this.loadRevision || this.disposed) return;
+        this.pendingOutfit = outfit;
+        if (!this.remotePlayer) this.installPendingOutfit();
+      };
+      if (cached) ready(cached);
+      else {
+        if (!this.remotePlayer && !this.model && !this.fallback) this.installOutfit(null);
+        this.stopModelLoad = this.assets.watchPlayerOutfit(this.appearance, outfit => {
+          // 首次进场先画身体，换造型时则让现有身体和装备留到新发型就绪。
+          if (outfit.hair || !this.model) ready(outfit);
+        });
+      }
       return;
     }
-    const cached = this.assets.cached(this.appearance, this.look.bald);
     this.installOutfit(cached);
     if (!cached) {
       void this.assets.load(this.appearance, this.look.bald).then((outfit) => {
-        if (outfit && revision === this.loadRevision && !this.compact && !this.disposed && !this.model) this.installOutfit(outfit);
+        if (outfit && revision === this.loadRevision && !this.disposed && !this.model) this.installOutfit(outfit);
       });
     }
+  }
+
+  /** 身体就绪即可显示；同一身体只替换已下载的新发型，沿用骨架、装备和动作。 */
+  installPendingOutfit(): boolean {
+    if (!this.pendingOutfit) return false;
+    const outfit = this.pendingOutfit;
+    this.pendingOutfit = null;
+    if (this.bindPose === outfit.model.scene && this.mountedAppearance?.model === this.appearance.model &&
+      this.mountedAppearance.body === this.appearance.body) {
+      return this.installHair(outfit);
+    }
+    this.installOutfit(outfit);
+    return true;
   }
 
   private installCreature(source: CharacterModel | null): void {
@@ -613,6 +621,55 @@ export class EntityView {
     if (this.dead && this.death) this.death.time = this.death.getClip().duration;
   }
 
+  private applyBodyMaterials(object: THREE.Object3D, skinMap: THREE.Texture | null): THREE.MeshStandardMaterial[] {
+    // 每个角色用自己的一份材质，这样换色和受击闪烁互不影响；贴图仍然是共用的。
+    const copies = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+    object.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      mesh.castShadow = true;
+      let copy = copies.get(mesh.material);
+      if (!copy) {
+        copy = (mesh.material as THREE.MeshStandardMaterial).clone();
+        const bareSkin = this.player && (copy.name === 'Skin' || (BASE_BODY_LAYERS as readonly string[]).includes(copy.name));
+        if (bareSkin) {
+          copy.map = skinMap;
+          copy.userData.entitySkin = true;
+        }
+        copy.roughness = BODY_ROUGHNESS[bareSkin ? 'Skin' : copy.name] ?? copy.roughness;
+        copy.metalness = 0;
+        this.reflections?.light(copy);
+        const tint = bareSkin || copy.name === 'Hands' ? 'Skin' : copy.name === 'UpperSleeves' || copy.name === 'LowerSleeves' ? 'Shirt' : copy.name;
+        const color = this.look.colors[tint as TintSlot];
+        if (color !== undefined) copy.color.setHex(color);
+        if (this.look.plainSkin && (copy.name === 'Skin' || copy.name === 'Hands')) copy.map = null;
+        if (this.look.eyeGlow !== undefined && copy.name === 'Eyes') copy.emissive.setHex(this.look.eyeGlow);
+        copies.set(mesh.material, copy);
+        this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
+      }
+      mesh.material = copy;
+    });
+    return [...copies.values()];
+  }
+
+  private installHair(outfit: Outfit): boolean {
+    const source = outfit.hair;
+    if (!source || this.hair?.source === source) return false;
+    const anchor = this.model?.getObjectByName(`Hair_${outfit.anchor}`);
+    if (!anchor) return false;
+    const object = source.scene.clone(true);
+    const materials = this.applyBodyMaterials(object, null);
+    if (this.hair) {
+      this.hair.object.removeFromParent();
+      for (const material of this.hair.materials) this.releaseMaterial(material);
+    }
+    this.hair = { source, object, materials };
+    this.hairAnchor = anchor;
+    anchor.add(object);
+    anchor.visible = !this.worn.has('head');
+    return true;
+  }
+
   private installOutfit(outfit: Outfit | null): void {
     this.clearOutfit();
     const { look } = this;
@@ -621,8 +678,6 @@ export class EntityView {
     if (outfit && source) {
       const model = cloneSkinned(source.scene);
       model.scale.setScalar(look.size);
-      this.hairAnchor = model.getObjectByName(`Hair_${outfit.anchor}`) ?? null;
-      if (outfit.hair) this.hairAnchor?.add(outfit.hair.scene.clone(true));
       // 同一身体的各分区共用原 UV 和完整皮肤贴图，内衣图案也来自这张素材。
       // 只改玩家实例的材质，NPC 和缓存中的源模型继续保留原配色。
       let skinMap: THREE.Texture | null = null;
@@ -633,35 +688,11 @@ export class EntityView {
         const skin = materials.find(material => material.name === 'Skin') as THREE.MeshStandardMaterial | undefined;
         if (skin?.map) skinMap = skin.map;
       });
-      // 每个角色用自己的一份材质，这样换色和受击闪烁互不影响；贴图仍然是共用的。
-      const copies = new Map<THREE.Material, THREE.MeshStandardMaterial>();
-      model.traverse((child) => {
-        const mesh = child as THREE.Mesh;
-        if (!mesh.isMesh || Array.isArray(mesh.material)) return;
-        mesh.castShadow = true;
-        let copy = copies.get(mesh.material);
-        if (!copy) {
-          copy = (mesh.material as THREE.MeshStandardMaterial).clone();
-          const bareSkin = this.player && (copy.name === 'Skin' || (BASE_BODY_LAYERS as readonly string[]).includes(copy.name));
-          if (bareSkin) {
-            copy.map = skinMap;
-            copy.userData.entitySkin = true;
-          }
-          copy.roughness = BODY_ROUGHNESS[bareSkin ? 'Skin' : copy.name] ?? copy.roughness;
-          copy.metalness = 0;
-          this.reflections?.light(copy);
-          const tint = bareSkin || copy.name === 'Hands' ? 'Skin' : copy.name === 'UpperSleeves' || copy.name === 'LowerSleeves' ? 'Shirt' : copy.name;
-          const color = look.colors[tint as TintSlot];
-          if (color !== undefined) copy.color.setHex(color);
-          if (look.plainSkin && (copy.name === 'Skin' || copy.name === 'Hands')) copy.map = null;
-          if (look.eyeGlow !== undefined && copy.name === 'Eyes') copy.emissive.setHex(look.eyeGlow);
-          copies.set(mesh.material, copy);
-          this.ownedMaterials.push({ material: copy, color: copy.color.clone(), emissive: copy.emissive.clone() });
-        }
-        mesh.material = copy;
-      });
+      this.applyBodyMaterials(model, skinMap);
       this.root.add(model);
       this.model = model;
+      this.mountedAppearance = this.appearance;
+      this.installHair(outfit);
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
       this.pistolSocket = model.getObjectByName('Pistol_R') ?? null;
       this.shieldSocket = model.getObjectByName('Shield_L') ?? null;
@@ -677,6 +708,9 @@ export class EntityView {
         const found = THREE.AnimationClip.findByName(source.animations, name);
         return found ? mixer.clipAction(found) : null;
       };
+      // 连击需要独立的播放游标；动作轨道只读，同屏人物可以共用原始关键帧。
+      const alternateAction = (action: THREE.AnimationClip) =>
+        mixer.clipAction(new THREE.AnimationClip(action.name, action.duration, action.tracks, action.blendMode));
       this.idle = clip(CLIP_IDLE);
       this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
       this.run = clip(CLIP_RUN);
@@ -701,8 +735,7 @@ export class EntityView {
       this.punches = CLIP_PUNCHES.map(clip).filter((action) => action !== null);
       const swing = THREE.AnimationClip.findByName(source.animations, CLIP_SWING);
       if (swing) {
-        // 同一个动作在一个角色身上只能有一个播放实例，所以第二份用拷贝。
-        this.swings = [mixer.clipAction(swing), mixer.clipAction(swing.clone())];
+        this.swings = [mixer.clipAction(swing), alternateAction(swing)];
         for (const action of this.swings) action.setEffectiveTimeScale(SWING_RATE);
       }
       this.guard = clip(CLIP_GUARD);
@@ -714,7 +747,7 @@ export class EntityView {
         aim.clampWhenFinished = true;
       }
       const shot = THREE.AnimationClip.findByName(source.animations, 'Pistol_Shoot');
-      if (shot) this.pistolShots = [mixer.clipAction(shot), mixer.clipAction(shot.clone())];
+      if (shot) this.pistolShots = [mixer.clipAction(shot), alternateAction(shot)];
       this.pistolReload = clip('Pistol_Reload');
       if (this.pistolReload) {
         this.pistolReload.setLoop(THREE.LoopOnce, 1);
@@ -825,7 +858,7 @@ export class EntityView {
     if (level === this.level) return;
     this.level = level;
     this.labelName.data = this.displayName();
-    if (this.monsterKind) this.showDetail();
+    if (this.monsterKind) this.refreshModel();
   }
 
   private displayName(): string {
@@ -869,53 +902,73 @@ export class EntityView {
 
   get equipmentCount(): number { return Object.keys(this.equipment).length; }
 
+  /** 资源回调只登记待挂载部位，所有远端角色共用 Game 分配的每帧额度。 */
+  installPendingEquipment(limit: number): number {
+    let mounted = 0;
+    for (const [slot, install] of this.pendingEquipment) {
+      if (mounted >= limit) break;
+      this.pendingEquipment.delete(slot);
+      install();
+      mounted++;
+    }
+    return mounted;
+  }
+
   private attachItem(slot: EquipSlot): void {
+    this.stopEquipmentLoads[slot]?.();
+    delete this.stopEquipmentLoads[slot];
+    this.pendingEquipment.delete(slot);
     const request = this.equipmentRequests[slot] = (this.equipmentRequests[slot] ?? 0) + 1;
-    const revision = this.loadRevision;
     this.removeWorn(slot);
-    const item = this.equipment[slot];
-    const current = () => !this.disposed && !!this.model && revision === this.loadRevision &&
-      this.equipmentRequests[slot] === request && this.equipment[slot] === item;
-    const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
-    const bodyScale = bodyScales[`${this.appearance.model}-${this.appearance.body}`] ?? 1;
     if (slot === 'mainHand') {
       this.enchantEffect?.dispose();
       this.enchantEffect = undefined;
       this.weaponObject?.removeFromParent();
-      const socket = this.weaponKind === 'pistol' ? this.pistolSocket : this.weaponSocket;
-      this.weaponObject = item && socket ? createHeldWeapon(item, this.itemAssets) : null;
-      if (item && this.weaponObject) {
-        this.weaponObject.name = 'item_' + item;
-        this.weaponObject.scale.multiplyScalar(Math.max(0.88, bodyScale));
-        this.reflections?.lightItem(this.weaponObject);
-        const enchantment = weaponEnchantment(item), edge = this.itemAssets[item]?.held?.edge;
-        if (enchantment && edge && this.weaponKind) {
-          this.enchantEffect = new WeaponEnchantEffect(this.weaponObject, edge, this.weaponKind, enchantment, ITEMS[item].quality === 'legendary');
-          this.enchantEffect.setReduced(this.reducedDetail);
-        }
-        socket?.add(this.weaponObject);
-      }
+      this.weaponObject = null;
     }
-    if (!item || !this.model || !this.bindPose) return;
+    const item = this.equipment[slot], body = this.model, appearance = this.mountedAppearance;
+    if (!item || !body || !appearance) return;
+
+    const ready = (install: () => void) => {
+      // 发型变化可以继续用当前身体的请求；换骨架、换回同一件物品或离场则必须作废。
+      if (this.disposed || this.model !== body || this.equipmentRequests[slot] !== request || this.equipment[slot] !== item) return;
+      delete this.stopEquipmentLoads[slot];
+      if (this.remotePlayer) this.pendingEquipment.set(slot, install);
+      else install();
+    };
     if (ITEMS[item].material && slot !== 'mainHand' && slot !== 'offHand') {
-      const avatarModel = this.appearance.model;
-      const cached = this.assets.cachedEquipment(item, avatarModel);
-      if (cached) this.attachSkinnedEquipment(slot, item, cached);
-      else void this.assets.loadEquipment(item, avatarModel).then(source => {
-        // 换体型或从简模恢复时会重建整个人物。旧请求即使晚到，也不能挂到新骨架上。
-        if (source && current()) this.attachSkinnedEquipment(slot, item, source);
-      });
-      this.refreshBaseLayers();
+      this.stopEquipmentLoads[slot] = this.assets.watchEquipment(item, appearance.model, source =>
+        ready(() => this.attachSkinnedEquipment(slot, item, source)));
       return;
     }
-    const asset = this.itemAssets[item];
-    if (!asset) {
-      void loadItemModel(this.itemAssets, item).then(loaded => {
-        if (loaded && current()) this.attachItem(slot);
-      });
+    const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
+    const bodyScale = bodyScales[`${appearance.model}-${appearance.body}`] ?? 1;
+    if (slot === 'mainHand' && !this.remotePlayer && !this.itemAssets[item]) this.mountWeapon(item, bodyScale);
+    this.stopEquipmentLoads[slot] = watchItemModel(this.itemAssets, item, asset =>
+      ready(() => this.mountItem(slot, item, asset, bodyScale)));
+  }
+
+  private mountWeapon(item: ItemId, bodyScale: number): void {
+    const socket = this.weaponKind === 'pistol' ? this.pistolSocket : this.weaponSocket;
+    if (!socket || (this.remotePlayer && !this.itemAssets[item]?.held)) return;
+    this.weaponObject?.removeFromParent();
+    const weapon = this.weaponObject = createHeldWeapon(item, this.itemAssets);
+    weapon.name = 'item_' + item;
+    weapon.scale.multiplyScalar(Math.max(0.88, bodyScale));
+    this.reflections?.lightItem(weapon);
+    const enchantment = weaponEnchantment(item), edge = this.itemAssets[item]?.held?.edge;
+    if (enchantment && edge && this.weaponKind) {
+      this.enchantEffect = new WeaponEnchantEffect(weapon, edge, this.weaponKind, enchantment, ITEMS[item].quality === 'legendary');
+      this.enchantEffect.setReduced(this.reducedDetail || !this.foreground);
+    }
+    socket.add(weapon);
+  }
+
+  private mountItem(slot: EquipSlot, item: ItemId, asset: ItemModel, bodyScale: number): void {
+    if (slot === 'mainHand') {
+      this.mountWeapon(item, bodyScale);
       return;
     }
-    if (slot === 'mainHand') return;
     if (slot === 'offHand') {
       const mount = this.shieldSocket && this.shieldPose && createShieldMount(asset.source, bodyScale);
       if (!mount) return;
@@ -925,6 +978,7 @@ export class EntityView {
       this.worn.set(slot, { parts: [mount], covers: [] });
       return;
     }
+    if (!this.model || !this.bindPose) return;
     const parts: THREE.Object3D[] = [];
     for (const piece of asset.source.children) {
       const name = piece.name;
@@ -939,7 +993,7 @@ export class EntityView {
       this.reflections?.lightItem(mesh);
       mesh.position.set(0, 0, 0);
       mesh.scale.multiplyScalar(bodyScale);
-      if (this.portrait === 'female' && (slot === 'chest' || slot === 'head')) {
+      if (this.mountedAppearance?.model === 'female' && (slot === 'chest' || slot === 'head')) {
         const x = slot === 'head' ? 0.97 : 0.86;
         mesh.scale.multiply(new THREE.Vector3(x, 0.96, 1.01));
       }
@@ -961,7 +1015,7 @@ export class EntityView {
   private attachNpcOutfit(): void {
     const revision = this.loadRevision;
     const install = (source: WornSource | null) => {
-      if (!source || this.disposed || this.compact || !this.model || this.npcOutfit || revision !== this.loadRevision) return;
+      if (!source || this.disposed || !this.model || this.npcOutfit || revision !== this.loadRevision) return;
       // 整套衣物都能绑定后才遮盖身体，不能因裤装或袖子缺失而留下空洞。
       this.npcOutfit = this.createSkinnedLayer(source);
       this.refreshBaseLayers();
@@ -1021,15 +1075,19 @@ export class EntityView {
         for (const material of materials) {
           const owned = material as THREE.MeshStandardMaterial;
           if (!owned.userData.entityEquipment) continue;
-          const index = this.ownedMaterials.findIndex(entry => entry.material === owned);
-          if (index >= 0) this.ownedMaterials.splice(index, 1);
-          owned.dispose();
+          this.releaseMaterial(owned);
         }
       });
       part.removeFromParent();
     }
     this.worn.delete(slot);
     this.refreshBaseLayers();
+  }
+
+  private releaseMaterial(material: THREE.MeshStandardMaterial): void {
+    const index = this.ownedMaterials.findIndex(entry => entry.material === material);
+    if (index >= 0) this.ownedMaterials.splice(index, 1);
+    material.dispose();
   }
 
   private refreshBaseLayers(): void {
@@ -1064,7 +1122,7 @@ export class EntityView {
       this.punch.time = SWING_START;
       this.guardLeft = GUARD_SECONDS;
       const kind = this.weaponKind;
-      if (this.weaponSocket && (kind === 'blade' || kind === 'axe')) {
+      if (this.foreground && this.weaponSocket && (kind === 'blade' || kind === 'axe')) {
         this.trail ??= new WeaponTrail();
         this.trail.start(this.root, kind, skillFx, this.weapon ? weaponEnchantment(this.weapon) : undefined);
       }
@@ -1109,7 +1167,7 @@ export class EntityView {
 
   muzzlePosition(out: THREE.Vector3): boolean {
     const muzzle = this.weaponObject?.getObjectByName('Muzzle');
-    if (!muzzle || this.compact || this.weaponKind !== 'pistol') return false;
+    if (!muzzle || this.weaponKind !== 'pistol') return false;
     this.root.updateMatrixWorld(true);
     muzzle.getWorldPosition(out);
     return true;
@@ -1118,7 +1176,7 @@ export class EntityView {
   /** 每帧读取当前握点；换装或异步模型加载期间仍有身体光效，不缓存旧骨骼。 */
   skillAnchor(out: THREE.Vector3): void {
     if (this.muzzlePosition(out)) return;
-    if (this.weaponSocket && !this.compact) {
+    if (this.weaponSocket) {
       this.weaponSocket.updateWorldMatrix(true, false);
       const edge = this.weapon ? this.itemAssets[this.weapon]?.held?.edge : undefined;
       if (edge) out.copy(edge.inner).lerp(edge.tip, .7).applyMatrix4(this.weaponSocket.matrixWorld);
@@ -1191,17 +1249,7 @@ export class EntityView {
       const action = this.walking && this.walk ? this.walk : this.run;
       action?.setEffectiveTimeScale(Math.max(.4, Math.min(1.4, this.motionRatio / (this.walking && this.walk ? .65 : 1))));
     }
-    if (this.compact) {
-      this.compactElapsed += dt;
-      if (this.compactElapsed < 1 / 12) return;
-      dt = this.compactElapsed;
-      this.compactElapsed = 0;
-      this.label.visible = !!this.speech?.active;
-      if (this.fallback && !this.dead) {
-        this.travelPhase += dt * 16;
-        this.fallback.position.y = this.moving ? .035 * Math.abs(Math.sin(this.travelPhase)) : 0;
-      }
-    }
+    if (!this.foreground) this.label.visible = !!this.speech?.active;
     if (!this.dead) {
       // 沿最短的方向转向目标朝向。
       const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
@@ -1237,6 +1285,13 @@ export class EntityView {
     } else if (!this.transient) {
       this.idleElapsed = 0;
     }
+    // 远处玩家仍逐帧插值位置与朝向，只降低骨骼采样频率。
+    dt += this.animationElapsed;
+    if (!this.foreground && dt < 1 / 12) {
+      this.animationElapsed = dt;
+      return;
+    }
+    this.animationElapsed = 0;
     const edge = this.trail && this.weapon ? this.itemAssets[this.weapon]?.held?.edge : undefined;
     // 低帧率时在两帧之间也求几次挥击姿势，否则快速划过的弧线会被拉成直线。
     const steps = this.punching && this.trail?.sampling && edge ? Math.max(1, Math.ceil(dt * 60)) : 1;
@@ -1264,8 +1319,9 @@ export class EntityView {
 
   dispose(): void {
     this.disposed = true;
-    this.stopCreatureLoad?.();
-    this.stopCreatureLoad = undefined;
+    this.stopModelLoad?.();
+    this.stopModelLoad = undefined;
+    this.pendingOutfit = null;
     this.clearSpeech();
     this.root.removeFromParent();
     this.label.element.remove();
@@ -1273,6 +1329,13 @@ export class EntityView {
   }
 
   private clearOutfit(): void {
+    for (const slot of EQUIP_SLOTS) {
+      this.stopEquipmentLoads[slot]?.();
+      delete this.stopEquipmentLoads[slot];
+    }
+    this.pendingEquipment.clear();
+    this.mountedAppearance = null;
+    this.hair = null;
     this.enchantEffect?.dispose();
     this.enchantEffect = undefined;
     this.shieldPose?.restore();
@@ -1300,6 +1363,7 @@ export class EntityView {
     this.pistolAims = [];
     this.restEnter = this.restLoop = this.restExit = this.interactAction = null;
     this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
+    this.animationElapsed = 0;
     this.idleVariants = [];
     this.hitActions = [];
     this.punches = [];
@@ -1334,7 +1398,7 @@ export class EntityView {
     }
     this.current = next;
     if (pose && this.combatPose) {
-      // 模型晚加载或远景恢复时，从权威动作的当前进度接上。
+      // 模型加载完成时，从权威动作的当前进度接上。
       const { until, duration } = this.combatPose;
       pose.setEffectiveTimeScale(pose.getClip().duration / (duration / 1000));
       pose.time = Math.min(1, Math.max(0, 1 - (until - performance.now()) / duration)) * pose.getClip().duration;

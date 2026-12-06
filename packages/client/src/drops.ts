@@ -8,6 +8,7 @@ import { equipmentTint, isOutfitSkinMaterial, itemModelRef } from './equipmentMo
 import { weaponEnchantment } from './enchantments';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
+import { ModelSubscriptions } from './modelSubscriptions';
 import type { WeaponEdge } from './meleeEffects';
 import type { WorldReflections } from './daylight';
 
@@ -107,6 +108,7 @@ export type ItemAssets = Partial<Record<ItemId, ItemModel>>;
 
 const loader = new GLTFLoader();
 const loads = new WeakMap<ItemAssets, Map<ItemId, Promise<ItemModel | null>>>();
+const wearers = new WeakMap<ItemAssets, ModelSubscriptions<ItemId, ItemModel>>();
 const fileLoads = new Map<string, Promise<THREE.Object3D>>();
 
 function loadFile(file: string): Promise<THREE.Object3D> {
@@ -209,7 +211,19 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
     return null;
   });
   pending.set(id, loading);
+  void loading.then(model => { if (model) wearers.get(assets)?.ready(id, model); });
   return loading;
+}
+
+export function watchItemModel(assets: ItemAssets, id: ItemId, show: (model: ItemModel) => void): (() => void) | undefined {
+  const cached = assets[id];
+  if (cached) { show(cached); return; }
+  let subscriptions = wearers.get(assets);
+  if (!subscriptions) {
+    subscriptions = new ModelSubscriptions(item => loadItemModel(assets, item));
+    wearers.set(assets, subscriptions);
+  }
+  return subscriptions.watch(id, model => { if (model) show(model); });
 }
 
 export async function loadItemAssets(): Promise<ItemAssets> {

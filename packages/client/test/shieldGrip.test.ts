@@ -51,10 +51,12 @@ function fixture() {
   const view = new EntityView({ id: 1, kind: 'player', name: '持盾验证', hp: 100, maxHp: 100, appearance: defaultAppearance('male') }, true, assets, items);
   views.push(view);
   const pending: Array<{ id: ItemId; finish: (model: ItemModel | null) => void }> = [];
-  vi.spyOn(drops, 'loadItemModel').mockImplementation((_cache, id) => new Promise(resolve => pending.push({ id, finish: model => {
-    if (model) items[id] = model;
-    resolve(model);
-  } })));
+  vi.spyOn(drops, 'watchItemModel').mockImplementation((_cache, id, show) => {
+    const cached = items[id];
+    if (cached) show(cached);
+    else pending.push({ id, finish: model => { if (model) { items[id] = model; show(model); } } });
+    return undefined;
+  });
   const advance = (seconds: number) => { for (let i = 0; i < Math.ceil(seconds * 60); i++) view.update(1 / 60); };
   const finger = () => view.root.getObjectByName('index_01_l')!;
   return { model, view, items, pending, advance, finger };

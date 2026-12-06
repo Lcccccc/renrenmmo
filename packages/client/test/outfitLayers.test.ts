@@ -38,7 +38,13 @@ function fixture() {
   const assets = new CharacterAssets();
   vi.spyOn(assets, 'cached').mockImplementation(() => ({ model: body, hair: null, anchor: 'male' }));
   vi.spyOn(assets, 'cachedEquipment').mockReturnValue(null);
-  const load = vi.spyOn(assets, 'loadEquipment').mockResolvedValue(null);
+  const load = vi.fn<CharacterAssets['loadEquipment']>().mockResolvedValue(null);
+  vi.spyOn(assets, 'watchEquipment').mockImplementation((item, avatar, show) => {
+    const cached = assets.cachedEquipment(item, avatar);
+    if (cached) show(cached);
+    else void load(item, avatar).then(source => { if (source) show(source); });
+    return undefined;
+  });
   vi.spyOn(assets, 'cachedNpcOutfit').mockReturnValue(null);
   const loadNpc = vi.spyOn(assets, 'loadNpcOutfit').mockResolvedValue(null);
   function gear(id: ItemId, missingBone = false) {
@@ -46,9 +52,9 @@ function fixture() {
     const resources = ref.parts.map(name => part(source.scene, name, missingBone));
     return { source: { model: source, parts: ref.parts, covers: ref.covers }, resources };
   }
-  function create(kind: 'player' | 'npc' = 'player') {
+  function create(kind: 'player' | 'npc' = 'player', isSelf = true) {
     return new EntityView({ id: 1, kind, name: '换装验证', hp: 100, maxHp: 100,
-      appearance: { ...defaultAppearance('male'), skinTone: 'skin-3' } }, true, assets, {});
+      appearance: { ...defaultAppearance('male'), skinTone: 'skin-3' } }, isSelf, assets, {});
   }
   function npcOutfit(missingBone = false) {
     const source = model(), ref = npcOutfitRef('male');
@@ -117,7 +123,7 @@ describe('基础身体与服务器装备的显示分层', () => {
     npc.dispose();
   });
 
-  it('NPC 切换体型、简模或销毁后，迟到的农夫服不能挂到旧身体上', async () => {
+  it('NPC 切换体型或销毁后，迟到的农夫服不能挂到旧身体上', async () => {
     const f = fixture(), outfit = f.npcOutfit();
     const pending: Array<(source: typeof outfit.source) => void> = [];
     f.loadNpc.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
@@ -127,10 +133,43 @@ describe('基础身体与服务器装备的显示分层', () => {
     expect(npc.root.getObjectByName('npc_outfit')).toBeUndefined();
     pending[1]!(outfit.source); await settled();
     expect(npc.root.getObjectByName('npc_outfit')).toBeDefined();
-    npc.setCompact(true); npc.setCompact(false);
+    npc.setAppearance(defaultAppearance('male'));
     for (const layer of BASE_BODY_LAYERS) expect(bodyVisible(npc, layer)).toBe(true);
     npc.dispose(); pending[2]!(outfit.source); await settled();
     expect(npc.root.getObjectByName('npc_outfit')).toBeUndefined();
+  });
+
+  it('其他玩家远近切换与画质切换沿用同一身体、发型和盔甲，远处仍可换装、换肤色', async () => {
+    const f = fixture(), hair = model(), anchor = new THREE.Group();
+    anchor.name = 'Hair_male'; hair.scene.name = '玩家发型';
+    f.body.scene.add(anchor);
+    vi.mocked(f.assets.cached).mockReturnValue({ model: f.body, hair, anchor: 'male' });
+    f.load.mockResolvedValue(f.gear('plate_chest_1').source);
+    const view = f.create('player', false);
+    view.setEquipment({ chest: 'plate_chest_1' });
+    expect(view.inForeground).toBe(false);
+    expect(view.root.getObjectByProperty('isMesh', true)).toBeUndefined();
+    expect(view.installPendingOutfit()).toBe(true);
+    await settled();
+    expect(view.root.getObjectByName('item_plate_chest_1')).toBeUndefined();
+    expect(view.installPendingEquipment(1)).toBe(1);
+    const body = view.root.getObjectByName('Skin'), style = view.root.getObjectByName('玩家发型');
+    const armor = view.root.getObjectByName('item_plate_chest_1');
+    expect(body).toBeDefined(); expect(style).toBeDefined(); expect(armor).toBeDefined();
+    for (const near of [true, false, true, false]) {
+      view.setPose(near ? 2 : 48, 0, true);
+      view.setForeground(near); view.setReducedDetail(!near); view.update(.1);
+      expect(view.root.getObjectByName('Skin')).toBe(body);
+      expect(view.root.getObjectByName('玩家发型')).toBe(style);
+      expect(view.root.getObjectByName('item_plate_chest_1')).toBe(armor);
+      expect(view.installPendingOutfit()).toBe(false);
+    }
+    view.setAppearance({ ...view.characterAppearance, skinTone: 'skin-8' });
+    expect(bodyMaterial(view, 'Skin').color.getHex()).toBe(SKIN_TONES['skin-8'].tint);
+    view.setEquipment({});
+    expect(bodyVisible(view, 'Shirt')).toBe(true);
+    expect(view.root.getObjectByName('item_plate_chest_1')).toBeUndefined();
+    view.dispose();
   });
 
   it('新角色直接显示原皮肤；胸甲只遮躯干，卸装恢复完整基础身体', async () => {
@@ -157,6 +196,52 @@ describe('基础身体与服务器装备的显示分层', () => {
     view.setEquipment({});
     for (const layer of BASE_BODY_LAYERS) expect(bodyVisible(view, layer)).toBe(true);
     expect(view.equipmentCount).toBe(0);
+    view.dispose();
+  });
+
+  it('远端穿戴件已下载但尚未挂载时，换装、换身体和离场均取消旧队列', () => {
+    const f = fixture(), view = f.create('player', false);
+    vi.mocked(f.assets.cachedEquipment).mockImplementation(item => f.gear(item).source);
+    view.setEquipment({ chest: 'plate_chest_1', hands: 'plate_hands_1' });
+    view.installPendingOutfit();
+    expect(view.installPendingEquipment(0)).toBe(0);
+    view.setEquipment({ chest: 'cloth_chest_1' });
+    view.setAppearance(defaultAppearance('male', 'teen'));
+    view.installPendingOutfit();
+    expect(view.installPendingEquipment(4)).toBe(1);
+    expect(view.root.getObjectByName('item_cloth_chest_1')).toBeDefined();
+    expect(view.root.getObjectByName('item_plate_chest_1')).toBeUndefined();
+    expect(view.root.getObjectByName('item_plate_hands_1')).toBeUndefined();
+    view.setEquipment({ chest: 'plate_chest_1' });
+    view.dispose();
+    expect(view.installPendingEquipment(4)).toBe(0);
+  });
+
+  it('同时换体型和发型时沿用旧身体的装备，完整新造型到达后用新身体挂最新穿戴', () => {
+    const f = fixture(), view = f.create('player', false);
+    const equipment = vi.mocked(f.assets.cachedEquipment).mockImplementation(item => f.gear(item).source);
+    view.setEquipment({ chest: 'plate_chest_1' });
+    view.installPendingOutfit(); view.installPendingEquipment(2);
+    const oldBody = view.root.getObjectByName('Skin'), oldChest = view.root.getObjectByName('item_plate_chest_1');
+    vi.mocked(f.assets.cached).mockReturnValue(null);
+    let ready!: Parameters<CharacterAssets['watchPlayerOutfit']>[1];
+    vi.spyOn(f.assets, 'watchPlayerOutfit').mockImplementation((_appearance, show) => { ready = show; return () => {}; });
+    view.setAppearance(defaultAppearance('female'));
+    const other = { ...f.body, scene: f.body.scene.clone(true) };
+    ready({ model: other, hair: null, anchor: 'female' });
+    expect(view.installPendingOutfit()).toBe(false);
+    expect(view.root.getObjectByName('Skin')).toBe(oldBody);
+    expect(view.root.getObjectByName('item_plate_chest_1')).toBe(oldChest);
+    view.setEquipment({ hands: 'plate_hands_1' });
+    expect(view.installPendingEquipment(2)).toBe(1);
+    expect(equipment).toHaveBeenLastCalledWith('plate_hands_1', 'male');
+    ready({ model: other, hair: model(), anchor: 'female' });
+    expect(view.installPendingOutfit()).toBe(true);
+    expect(view.installPendingEquipment(2)).toBe(1);
+    expect(equipment).toHaveBeenLastCalledWith('plate_hands_1', 'female');
+    expect(view.root.getObjectByName('Skin')).not.toBe(oldBody);
+    expect(view.root.getObjectByName('item_plate_chest_1')).toBeUndefined();
+    expect(view.root.getObjectByName('item_plate_hands_1')).toBeDefined();
     view.dispose();
   });
 
@@ -201,7 +286,9 @@ describe('基础身体与服务器装备的显示分层', () => {
     const f = fixture();
     vi.mocked(f.assets.cached).mockReturnValue(null);
     let finish!: (outfit: { model: typeof f.body; hair: null; anchor: string }) => void;
-    vi.spyOn(f.assets, 'load').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.spyOn(f.assets, 'watchPlayerOutfit').mockImplementation((_appearance, show) => {
+      finish = show; return () => {};
+    });
     const source = f.gear('plate_chest_1').source;
     vi.mocked(f.assets.cachedEquipment).mockReturnValue(source);
     const view = f.create();

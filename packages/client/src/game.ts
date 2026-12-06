@@ -66,7 +66,7 @@ import type { Net } from './net';
 import { pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
 import { RenderQuality } from './renderQuality';
-import { detailedCrowd } from './crowd';
+import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode } from './settings';
 import { WorldScene } from './scene';
@@ -141,7 +141,7 @@ export class Game {
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private nextCrowdAt = 0;
-  private detailedPlayers = new Set<number>();
+  private foregroundIds = new Set<number>();
   private attackerId = 0;
   private attackerUntil = 0;
   private targetSeq = 0;
@@ -646,7 +646,7 @@ export class Game {
     if (!remote) {
       remote = {
         view: new EntityView(info, false, this.assets, this.itemAssets, this.world.reflections,
-          Boolean(this.selfFaction && info.faction && this.selfFaction !== info.faction), info.kind === 'player'),
+          Boolean(this.selfFaction && info.faction && this.selfFaction !== info.faction)),
         buffer: new SnapshotBuffer(),
         kind: info.kind,
         name: info.name,
@@ -791,7 +791,7 @@ export class Game {
       const position = target?.root.position ?? shot.target;
       const height = (target?.height ?? 1.8) * .6;
       attacker?.shoot(position.x, position.z, height, shot.interval);
-      if (attacker?.muzzlePosition(this.muzzle)) {
+      if (attacker?.inForeground && attacker.muzzlePosition(this.muzzle)) {
         this.shotTarget.set(position.x, height, position.z);
         this.firearmEffects.shoot(this.muzzle, this.shotTarget, skillFx);
       }
@@ -799,7 +799,7 @@ export class Game {
     }
     if (!target) return;
     if (to !== this.selfId && from !== this.selfId && to !== this.selectedId && from !== this.selectedId &&
-        !target.detailed && !attacker?.detailed) return;
+        !target.inForeground && !attacker?.inForeground) return;
     const { x, z } = target.root.position;
     const swing = shot || skillFx?.repel ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
@@ -1320,17 +1320,16 @@ export class Game {
       this.nextCrowdAt = now + 250;
       const people: CrowdMember[] = [];
       for (const [id, r] of this.remotes) if (r.kind === 'player') people.push({
-        id, distance2: (r.x - this.local.x) ** 2 + (r.z - this.local.z) ** 2, detailed: r.view.detailed,
+        id, distance2: (r.x - this.local.x) ** 2 + (r.z - this.local.z) ** 2, foreground: r.view.inForeground,
         pinned: id === this.selectedId || (id === this.attackerId && now < this.attackerUntil),
       });
-      this.detailedPlayers = detailedCrowd(people, this.quality.lowDetail);
+      this.foregroundIds = foregroundPlayers(people, this.quality.lowDetail);
     }
-    let upgrades = 2;
+    installPlayerModels(this.remotes, this.foregroundIds, this.quality.lowDetail);
     let monsters = 0;
     for (const [id, remote] of this.remotes) {
       if (remote.kind === 'monster') monsters++;
-      else if (!this.detailedPlayers.has(id)) remote.view.setCompact(true);
-      else if (!remote.view.detailed && upgrades > 0) { remote.view.setCompact(false); upgrades--; }
+      else remote.view.setForeground(this.foregroundIds.has(id));
       if (remote.buffer.sample(renderTime, this.sample)) {
         remote.view.setPose(this.sample.x, this.sample.z, this.sample.moving && !remote.dead);
         if (remote.restAt && !this.sample.moving && !remote.dead) {
