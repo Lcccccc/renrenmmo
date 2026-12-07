@@ -57,6 +57,37 @@ function fixture(creature = false) {
 }
 
 describe('角色单次动作衔接', () => {
+  it('按键后先屈膝，等待时脚留在地上，确认后接着播同一段起跳', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setCombatPose('jumpPreparation', 1800, 800);
+    expect(current()).toBe('Jump_Start');
+    for (let i = 0; i < 20; i++) { now += 16; view.update(.016); }
+    const action = Reflect.get(view, 'current') as THREE.AnimationAction;
+    expect(view.root.position.y).toBe(0);
+    const time = action.time;
+    view.setCombatPose('jump', now + 710, 800);
+    expect(current()).toBe('Jump_Start');
+    expect(action.time).toBe(time);
+    now += 310; view.update(.016);
+    expect(current()).toBe('Jump_Loop');
+    expect(view.root.position.y).toBeCloseTo(1.2);
+  });
+
+  it('被拒绝或超时的预备动作可以直接接回跑步', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setPose(1, 0, true);
+    view.setCombatPose('jumpPreparation', 1800, 800); view.cancelJumpPreparation();
+    expect(current()).toBe('Jog_Fwd_Loop');
+    view.setCombatPose('jumpPreparation', 1800, 800);
+    now = 1801; view.update(.016);
+    expect(current()).toBe('Jog_Fwd_Loop');
+    expect(view.root.position.y).toBe(0);
+  });
+
   it('起跳、腾空和落地按权威时间升降，水平快照不能把角色压回地面', () => {
     let now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

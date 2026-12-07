@@ -79,6 +79,7 @@ const JUMP_TAKEOFF = { clip: 'Jump_Start', start: 0, end: JUMP_AIRBORNE_FROM_MS 
 const JUMP_AIR = { clip: 'Jump_Loop', start: JUMP_AIRBORNE_FROM_MS, end: JUMP_AIRBORNE_UNTIL_MS };
 const JUMP_LANDING = { clip: 'Jump_Land', start: JUMP_AIRBORNE_UNTIL_MS, end: SKILLS.jump.durationMs };
 const COMBAT_CLIPS = { dodge: 'Roll', firstAid: 'Fixing_Kneeling', repel: 'Kick' } as const;
+type CombatPose = keyof typeof COMBAT_CLIPS | 'jump' | 'jumpPreparation';
 const COMBAT_ANIMATIONS = [...Object.values(COMBAT_CLIPS), JUMP_TAKEOFF.clip, JUMP_AIR.clip, JUMP_LANDING.clip];
 
 function jumpStage(elapsed: number) {
@@ -370,7 +371,7 @@ export class EntityView {
   private punches: THREE.AnimationAction[] = [];
   /** 挥剑只有一个动作，这里放的是它的两份，轮流播放，这样连续挥剑时前一下能渐变到后一下。 */
   private swings: THREE.AnimationAction[] = [];
-  private combatPose?: { skill: 'dodge' | 'firstAid' | 'repel' | 'jump'; until: number; duration: number };
+  private combatPose?: { skill: CombatPose; until: number; duration: number };
   private combatActions = new Map<string, THREE.AnimationAction>();
   private guard: THREE.AnimationAction | null = null;
   private pistolIdle: THREE.AnimationAction | null = null;
@@ -830,18 +831,19 @@ export class EntityView {
   place(x: number, z: number): void {
     this.motionDistance = 0; this.motionRatio = 1; this.walking = false;
     this.root.position.set(x, 0, z);
-    if (this.combatPose?.skill === 'jump') {
+    if (this.combatPose?.skill === 'jump' || this.combatPose?.skill === 'jumpPreparation') {
       this.combatPose = undefined;
       this.refreshAction();
     }
   }
 
   /** 更新位置和是否在移动。朝向根据位置的变化自动计算。 */
-  setPose(x: number, z: number, moving: boolean): void {
+  setPose(x: number, z: number, moving: boolean, facing?: number): void {
     const dx = x - this.root.position.x;
     const dz = z - this.root.position.z;
     if (this.monsterKind) this.motionDistance += Math.hypot(dx, dz);
-    if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
+    if (facing !== undefined) this.targetYaw = facing;
+    else if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
     // 位置快照只描述地面路线；腾空高度由服务端动作时间决定。
     this.root.position.x = x;
     this.root.position.z = z;
@@ -1235,12 +1237,12 @@ export class EntityView {
     else this.refreshAction();
   }
 
-  setCombatPose(skill: 'dodge' | 'firstAid' | 'repel' | 'jump', until: number, duration: number): void {
+  setCombatPose(skill: CombatPose, until: number, duration: number): void {
     const now = performance.now();
     if (this.dead || until <= now) return;
     const current = this.combatPose;
     // 位移通知之后的状态广播可能仍带着上一招震退。跳跃和翻滚期间由位移动作控制身体。
-    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') &&
+    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'jumpPreparation' || current.skill === 'dodge') &&
         (skill === 'repel' || skill === 'firstAid')) return;
     if (current?.skill === skill && Math.abs(current.until - until) < 50) return;
     this.combatPose = { skill, until, duration };
@@ -1250,6 +1252,10 @@ export class EntityView {
 
   cancelFirstAidPose(): void {
     if (this.combatPose?.skill === 'firstAid') { this.combatPose = undefined; this.refreshAction(); }
+  }
+
+  cancelJumpPreparation(): void {
+    if (this.combatPose?.skill === 'jumpPreparation') { this.combatPose = undefined; this.refreshAction(); }
   }
 
   interact(): void {
@@ -1426,8 +1432,9 @@ export class EntityView {
     let duration = combat?.duration ?? 0;
     let elapsed = combat ? now - (combat.until - duration) : 0;
     let lift = 0;
-    if (combat?.skill === 'jump') {
-      const stage = jumpStage(elapsed);
+    if (combat?.skill === 'jump' || combat?.skill === 'jumpPreparation') {
+      // 未确认时让起跳片段停在最后一个地面姿势，确认后同一片段继续播放。
+      const stage = combat.skill === 'jumpPreparation' ? JUMP_TAKEOFF : jumpStage(elapsed);
       pose = this.combatActions.get(stage.clip);
       duration = stage.end - stage.start;
       elapsed -= stage.start;

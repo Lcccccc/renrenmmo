@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, emptyMap, isWalkable, Pathfinder, SKILLS } from '@mmo/shared';
+import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, emptyMap, isWalkable, Pathfinder, SKILLS, TICK_MS } from '@mmo/shared';
 import type { ClientMsg, Equipment } from '@mmo/shared';
 import { AutoAttack } from '../src/autoAttack';
 import type { AutoAttackContext, AutoAttackTarget } from '../src/autoAttack';
@@ -98,25 +98,153 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   local.place(self.x, self.z);
   const remote = { ...target, x: 110.4, name: '灰脊狼', monsterKind: 'wolf', hp: 100, maxHp: 100,
     view: { root: { position: { x: 110.4, z: self.z } } } };
-  const messages: ClientMsg[] = [], hud = { showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn() };
-  const game: Game = Object.create(Game.prototype);
+  const messages: ClientMsg[] = [], hud = { showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn(),
+    skillReadyAt: vi.fn(() => 0) };
+  const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
     autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
-    selfId: 1, selfView: { setReload: vi.fn(), turnTo: vi.fn(), setCombatPose: vi.fn() },
+    selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
+      setCombatPose: vi.fn(), cancelJumpPreparation: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
+    firstAidUntil: 0, moveGoal: null, jumpMoveQueued: false, jumpMoveAfter: -Infinity, lastSelfMotionStart: -Infinity,
     headingToShop: null, interactions: { busy: false, close: vi.fn() }, quest: { busy: false, interrupt: vi.fn() },
     remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
-    marker: { show: vi.fn() }, net: { send: (msg: ClientMsg) => messages.push(msg), serverNow: () => 0 },
+    marker: { show: vi.fn() }, net: { send: (msg: ClientMsg) => { messages.push(msg); return true; }, serverNow },
     firearm: { rounds: 6, reloadUntil: null },
   });
   const call = (method: string, ...args: unknown[]) => Reflect.get(game, method).apply(game, args);
-  return { game, local, auto, remote, messages, hud, call };
+  return { game, local, auto, remote, messages, hud, serverNow, call };
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+function runningGame() {
+  const s = gameSetup();
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  s.serverNow.mockImplementation(() => now);
+  function frame(time: number): void {
+    const dt = Math.min(.1, (time - now) / 1000);
+    now = time;
+    s.call('chaseTarget', now);
+    s.local.update(dt, now);
+    s.call('resumeJumpMove');
+    s.call('acquireAutoTarget', now);
+  }
+  return { ...s, frame, moves: () => s.messages.filter(m => m.t === 'moveTo') };
+}
+
+describe('手动跳跃与后续操作', () => {
+  it('射程内有怪物时先执行落地续跑，抵达目的地后才自动选敌', () => {
+    const s = runningGame(), goal = { x: 114.5, z: self.z };
+    s.call('onMoveInput', goal.x, goal.z);
+    const start = 1250, until = start + SKILLS.jump.durationMs;
+    for (let t = 50; t <= start; t += 50) s.frame(t);
+    const from = { x: s.local.x, z: s.local.z }, to = { x: from.x + 1.95, z: from.z };
+    s.call('useSkill', 'jump');
+    s.frame(start + 30);
+    s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill: 'jump', from, to, start, until } });
+    for (const t of [until - 16, until + 1, until + 17]) s.frame(t);
+    expect(s.moves()).toEqual([{ t: 'moveTo', ...goal }]);
+    expect(s.auto.active).toBe(false);
+    s.frame(until + TICK_MS + 1);
+    expect(s.moves()).toEqual([{ t: 'moveTo', ...goal }, { t: 'moveTo', ...goal }]);
+    expect(s.auto.active).toBe(false);
+    for (let t = until + 100; t <= until + 1200; t += 50) s.frame(t);
+    expect(s.local.x).toBe(goal.x);
+    expect(s.auto.active).toBe(true);
+  });
+
+  it.each(['沿用原指令', '等待确认时重选', '腾空时重选'] as const)('确认前已跑到原目的地，只在重选时返回该点（%s）', order => {
+    const s = runningGame(), goal = { x: self.x + .6, z: self.z };
+    s.call('onMoveInput', goal.x, goal.z);
+    s.frame(80); s.call('useSkill', 'jump');
+    s.frame(120);
+    expect(s.local.x).toBe(goal.x);
+    if (order === '等待确认时重选') s.call('onMoveInput', goal.x, goal.z);
+    const start = 120, until = start + SKILLS.jump.durationMs;
+    // 服务端起点略偏，本地先抵达也应结束旧指令。
+    const from = { x: goal.x, z: goal.z + .25 }, to = { x: from.x + 1.95, z: from.z };
+    s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill: 'jump', from, to, start, until } });
+    s.frame(start + 350);
+    if (order === '腾空时重选') s.call('onMoveInput', goal.x, goal.z);
+    const before = s.moves().length;
+    s.frame(until + TICK_MS); s.frame(until + TICK_MS + 50);
+    if (order === '沿用原指令') {
+      expect(s.moves()).toHaveLength(before);
+      expect(s.local.x).toBe(to.x);
+    } else {
+      expect(s.moves().slice(before)).toEqual([{ t: 'moveTo', ...goal }]);
+      expect(s.local.x).toBeLessThan(to.x);
+    }
+  });
+
+  it.each([0, .5])('确认时仍在跑动，只有在跳跃路线上经过的目的地才算到达（横向偏差 %d 米）', offset => {
+    const s = runningGame(), goal = { x: self.x + 1.2, z: self.z };
+    s.call('onMoveInput', goal.x, goal.z);
+    s.frame(40); s.call('useSkill', 'jump');
+    const start = 50, until = start + SKILLS.jump.durationMs;
+    const from = { x: self.x, z: self.z + offset }, to = { x: from.x + 1.95, z: from.z };
+    s.frame(start);
+    expect(s.local.hasMovement).toBe(true);
+    s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill: 'jump', from, to, start, until } });
+    s.frame(until + TICK_MS);
+    expect(s.moves().slice(1)).toEqual(offset === 0 ? [] : [{ t: 'moveTo', ...goal }]);
+  });
+
+  it('落地解锁后、下一帧之前改点，只发一次新的移动', () => {
+    const s = runningGame(), start = 50, until = start + SKILLS.jump.durationMs;
+    s.call('onMoveInput', 120, self.z); s.frame(start); s.call('useSkill', 'jump');
+    s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill: 'jump', from: self, to: { x: self.x + 1.95, z: self.z }, start, until } });
+    s.frame(until + 1);
+    s.serverNow.mockReturnValue(until + TICK_MS);
+    const goal = { x: 110, z: 102 };
+    s.call('onMoveInput', goal.x, goal.z);
+    s.frame(until + TICK_MS + 16);
+    expect(s.moves().slice(1)).toEqual([{ t: 'moveTo', ...goal }]);
+  });
+
+  it('冷却和发送失败不会进入预备，连续输入只发一次，并且只有跳跃被拒才结束预备', () => {
+    const s = gameSetup(), feedback = vi.fn();
+    Reflect.set(s.game, 'showSkillError', feedback);
+    s.hud.skillReadyAt.mockReturnValue(Infinity);
+    s.call('useSkill', 'jump');
+    expect(feedback).toHaveBeenCalledWith('cooldown');
+    expect(s.messages).toHaveLength(0);
+    s.hud.skillReadyAt.mockReturnValue(0);
+    const send = vi.spyOn(Reflect.get(s.game, 'net'), 'send').mockReturnValueOnce(false);
+    s.call('useSkill', 'jump'); expect(s.local.display.awaitingReply).toBe(false);
+    s.call('useSkill', 'jump'); s.call('useSkill', 'jump');
+    expect(send).toHaveBeenCalledTimes(2);
+    s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'busy' });
+    expect(s.local.display.awaitingReply).toBe(true);
+    s.game.handleMessage({ t: 'skillError', skill: 'jump', reason: 'blocked' });
+    expect(s.local.display.awaitingReply).toBe(false);
+  });
+
+  it.each([false, true])('空中两次改点只执行最后的指令，期间改选怪物 %s', select => {
+    const s = gameSetup();
+    s.call('onMoveInput', 116, 100); s.call('useSkill', 'jump');
+    const motion = { skill: 'jump' as const, from: self, to: { x: self.x + 1.95, z: self.z }, start: 0, until: 800 };
+    s.game.handleMessage({ t: 'combatMotion', id: 1, motion });
+    const before = s.messages.filter(m => m.t === 'moveTo').length;
+    s.call('onMoveInput', 113, 104); s.call('onMoveInput', 112, 101);
+    s.game.handleMessage({ t: 'combatMotion', id: 1, motion });
+    if (select) s.call('selectTarget', 7, s.remote, false);
+    s.call('resumeJumpMove');
+    expect(s.messages.filter(m => m.t === 'moveTo')).toHaveLength(before);
+    s.local.update(.016, performance.now() + 900);
+    s.serverNow.mockReturnValue(801);
+    s.call('resumeJumpMove');
+    expect(s.messages.filter(m => m.t === 'moveTo')).toHaveLength(before);
+    s.serverNow.mockReturnValue(851);
+    s.call('resumeJumpMove'); s.call('resumeJumpMove');
+    expect(s.messages.filter(m => m.t === 'moveTo').slice(before)).toEqual(select ? [] : [{ t: 'moveTo', x: 112, z: 101 }]);
+  });
+});
 
 describe('主动攻击接入游戏操作', () => {
-  describe.each(['dodge', 'repel'] as const)('%s 期间的手动选敌', skill => {
+  describe.each(['dodge', 'repel', 'jump'] as const)('%s 期间的手动选敌', skill => {
     it.each(['before', 'during'] as const)('在位移通知 %s 点选，结束后仍追击该目标', timing => {
       const s = gameSetup({});
       if (timing === 'before') s.call('selectTarget', 7, s.remote, false);
@@ -128,6 +256,7 @@ describe('主动攻击接入游戏操作', () => {
       expect(s.messages).toEqual([{ t: 'target', id: 7, seq: 1 }]);
       expect(Reflect.get(s.game, 'selectedId')).toBe(7);
       const now = performance.now() + SKILLS[skill].durationMs + 1;
+      s.serverNow.mockReturnValue(SKILLS[skill].durationMs + 51);
       s.local.update(.05, now); s.call('chaseTarget', now);
       expect(s.local.inCombatMotion).toBe(false);
       expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: s.remote.x, z: s.remote.z });
@@ -139,6 +268,7 @@ describe('主动攻击接入游戏操作', () => {
         to: { x: self.x + 3, z: self.z }, start: 0, until: SKILLS[skill].durationMs } });
       s.call('selectTarget', 7, s.remote, false); s.call('clearTarget', true, true);
       const now = performance.now() + SKILLS[skill].durationMs + 1;
+      s.serverNow.mockReturnValue(SKILLS[skill].durationMs + 51);
       s.local.update(.05, now); s.call('chaseTarget', now);
       expect(s.messages).toEqual([{ t: 'target', id: 7, seq: 1 }, { t: 'target', id: 0, seq: 2 }]);
       expect(Reflect.get(s.game, 'selectedId')).toBe(0);

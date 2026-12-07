@@ -241,7 +241,7 @@ describe('真实消息与攻击接触时机', () => {
     let now = 0;
     const sparks = new HitSparks(s.scene, () => now);
     const combatView = (view: ReturnType<typeof actor>) => Object.assign(view, {
-      attack: () => true, flash: vi.fn(), reactToHit: vi.fn(), clearSpeech: vi.fn(),
+      attack: () => true, flash: vi.fn(), reactToHit: vi.fn(), clearSpeech: vi.fn(), place: vi.fn(),
       dispose: () => view.root.removeFromParent(),
     });
     const selfView = combatView(s.view), remoteView = combatView(actor(s.scene, 2));
@@ -251,12 +251,13 @@ describe('真实消息与攻击接触时机', () => {
     Object.assign(game, {
       selfId: 1, selfView, selectedId: 0, remotes, drops: new Map(), skillEffects: s.fx, sparks,
       net: { serverNow: () => now }, floating: { spawn }, playAt: vi.fn(),
-      autoAttack: { reset: vi.fn() }, clearTarget: vi.fn(), telegraphs: { remove: vi.fn() },
+      local: { x: 0, z: 0, place: vi.fn() }, autoAttack: { reset: vi.fn() }, clearTarget: vi.fn(), telegraphs: { remove: vi.fn() },
     });
     const hit = { t: 'hit' as const, from: 2, to: 1, damage: 10, skillFx: { chargedStrike: true as const } };
     game.handleMessage(hit);
     game.handleMessage({ ...hit, from: 1, to: 2 });
     game.handleMessage({ t: 'leave', ids: [leavingId] });
+    expect(selfView.place).toHaveBeenCalledTimes(leavingId === 1 ? 1 : 0);
     // 本人复活会复用仍在场景内的模型；远端重新进入则创建新模型。
     now = 200;
     const returning = leavingId === 1 ? selfView : combatView(actor(s.scene));

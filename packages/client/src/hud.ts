@@ -397,6 +397,8 @@ export class Hud {
     this.updateCooldown(performance.now());
   }
 
+  skillReadyAt(skill: SkillId): number { return this.skillCooldowns[skill] ?? 0; }
+
   showTarget(name: string, hp: number, maxHp: number, identity: TargetIdentity, automatic = false): void {
     const player = identity.kind === 'player' ? identity : undefined;
     this.targetMenu.setTarget(player && name !== this.selfName ? name : null);

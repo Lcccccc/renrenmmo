@@ -9,6 +9,7 @@ import {
   stepMover,
 } from '@mmo/shared';
 import type { CombatMotion, GameMap, Mover, Point } from '@mmo/shared';
+import { LocalJumpDisplay } from './localJumpDisplay';
 
 interface TrailPoint extends Point {
   time: number;
@@ -40,9 +41,12 @@ export class LocalPlayer implements Mover {
   private motion?: CombatMotion;
   private motionUntil = -Infinity;
   get inCombatMotion(): boolean { return !!this.motion; }
+  get jumping(): boolean { return this.motion?.skill === 'jump'; }
+  readonly display: LocalJumpDisplay;
 
-  setCombatMotion(motion: CombatMotion): void {
-    this.place(this.x, this.z);
+  setCombatMotion(motion: CombatMotion, now = performance.now()): void {
+    this.display.accept(motion, now);
+    this.path = null; this.following = false; this.trail.length = 0;
     this.motion = motion; this.motionUntil = motion.until; this.moving = true;
   }
 
@@ -55,6 +59,7 @@ export class LocalPlayer implements Mover {
 
   constructor(private readonly map: GameMap) {
     this.pathfinder = new Pathfinder(map);
+    this.display = new LocalJumpDisplay(this.pathfinder);
   }
 
   /** 刚下达路径或正在跟随服务器纠正时，moving 还可能没在下一帧变成 true。 */
@@ -62,8 +67,15 @@ export class LocalPlayer implements Mover {
     return this.moving || this.path !== null || this.following;
   }
 
+  /** 等待确认时可能已跑到终点，服务器的跳跃路线也可能正好经过它。 */
+  reachesMoveGoal(goal: Point, jump: CombatMotion): boolean {
+    return Math.hypot(goal.x - this.x, goal.z - this.z) <= SETTLED_DISTANCE ||
+      distanceToSegment(goal.x, goal.z, jump.from.x, jump.from.z, jump.to.x, jump.to.z) <= SETTLED_DISTANCE;
+  }
+
   /** 直接放到某个位置（进入世界时）。 */
   place(x: number, z: number): void {
+    this.display.reset(x, z);
     this.motion = undefined; this.motionUntil = -Infinity;
     this.x = x;
     this.z = z;
@@ -107,9 +119,7 @@ export class LocalPlayer implements Mover {
       const point = sampleCombatMotion(motion, now);
       this.x = point.x; this.z = point.z; this.moving = now < motion.until;
       if (!this.moving) { this.motion = undefined; this.serverX = point.x; this.serverZ = point.z; this.serverMoving = false; }
-      this.recordTrail(now); return;
-    }
-    if (this.following) {
+    } else if (this.following) {
       const dx = this.serverX - this.x;
       const dz = this.serverZ - this.z;
       const k = 1 - Math.exp(-FOLLOW_SHARPNESS * dt);
@@ -123,6 +133,7 @@ export class LocalPlayer implements Mover {
       this.moving = stepMover(this, MOVE_SPEED * dt);
     }
     this.recordTrail(now);
+    this.display.update(this, now);
   }
 
   private recordTrail(now: number): void {
