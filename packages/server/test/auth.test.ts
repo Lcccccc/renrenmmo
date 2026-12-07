@@ -14,19 +14,20 @@ const key = (token: string) => `${KEY_PREFIX}session:${hash(token)}`;
 const request = { currentPassword: 'old-password', newPassword: 'new-password', confirmPassword: 'new-password' };
 
 function fixture() {
-  const account = { account_id: 7, character_id: 9, name: '测试账号', password_hash: hash(request.currentPassword), auth_version: 0 };
+  const account = { account_id: 7, character_id: 9, name: '测试账号', password_hash: hash(request.currentPassword), auth_version: 0, disabled_at: null as Date | null };
   const values = new Map<string, string>();
   const counts = new Map<string, number>();
   const session: Session = { accountId: 7, characterId: 9, name: account.name, authVersion: 0 };
   const token = 'original-session';
   values.set(key(token), JSON.stringify(session));
   const db = { query: vi.fn(async (sql: string, args: unknown[]) => {
+    if (sql.startsWith('SELECT id, auth_version, disabled_at')) return { rows: [{ id: 7, ...account }] };
     if (sql.startsWith('SELECT')) return { rows: [{ ...account }] };
     if (sql.startsWith('UPDATE accounts SET last_login_at')) {
-      return { rows: args[0] === 7 && args[1] === account.auth_version && args[2] === account.password_hash ? [{ id: 7 }] : [] };
+      return { rows: !account.disabled_at && args[0] === 7 && args[1] === account.auth_version && args[2] === account.password_hash ? [{ id: 7 }] : [] };
     }
     if (sql.startsWith('UPDATE accounts SET password_hash')) {
-      if (args[1] !== 7 || args[2] !== account.auth_version || args[3] !== account.password_hash) return { rows: [] };
+      if (account.disabled_at || args[1] !== 7 || args[2] !== account.auth_version || args[3] !== account.password_hash) return { rows: [] };
       account.password_hash = args[0] as string;
       account.auth_version++;
       return { rows: [{ auth_version: account.auth_version }] };
@@ -377,5 +378,59 @@ describe('修改密码与会话失效', () => {
     if (!login.ok) throw new Error('后续重试应恢复登录');
     expect(await f.auth.resolveSession(login.token)).toMatchObject({ authVersion: 3 });
     expect(await f.auth.resolveSession(f.token)).toBeNull();
+  });
+});
+
+describe('账号禁用', () => {
+  it('密码正确时提示禁用；错误密码仍按错误凭据处理，旧令牌和改密均不可用', async () => {
+    const f = fixture();
+    f.account.disabled_at = new Date();
+    f.account.auth_version++;
+    expect(await f.auth.login(f.account.name, request.currentPassword)).toMatchObject({
+      ok: false, status: 403, error: 'account_disabled',
+    });
+    expect(await f.auth.login(f.account.name, 'wrong-password')).toMatchObject({
+      ok: false, status: 401, error: 'bad_credentials',
+    });
+    expect(f.redis.set).not.toHaveBeenCalled();
+    expect(await f.auth.resolveSessionForEntry(f.token)).toEqual({ session: null, disabled: true });
+    expect(await f.auth.resolveSession(f.token)).toBeNull();
+    expect(await f.auth.changePassword(f.token, request)).toMatchObject({ ok: false, error: 'invalid_session' });
+    const restarted = new Auth(f.db as unknown as Pool, f.redis as unknown as Redis);
+    expect(await restarted.resolveSession(f.token)).toBeNull();
+  });
+
+  it('在线账号被禁用后通知踢下线；解禁后新登录可用，禁用前的令牌仍失效', async () => {
+    const f = fixture();
+    const callback = vi.fn(() => expect(f.auth.sessionInvalidation(f.session)).toBe('account_disabled'));
+    f.auth.onSessionsInvalidated = callback;
+    f.account.disabled_at = new Date();
+    f.account.auth_version++;
+    await f.auth.syncConnectedSessions([f.session, f.session]);
+    expect(callback).toHaveBeenCalledOnce();
+    expect(callback).toHaveBeenCalledWith(7);
+    expect(await f.auth.resolveSession(f.token)).toBeNull();
+
+    f.account.disabled_at = null;
+    f.account.auth_version++;
+    expect(await f.auth.resolveSessionForEntry(f.token)).toEqual({ session: null, disabled: false });
+    expect(await f.auth.resolveSession(f.token)).toBeNull();
+    const login = await f.auth.login(f.account.name, request.currentPassword);
+    if (!login.ok) throw new Error('解禁后应该允许登录');
+    expect(await f.auth.resolveSession(login.token)).toMatchObject({ accountId: 7, authVersion: 2 });
+  });
+
+  it('登录校验密码期间被禁用，不会签发会话', async () => {
+    const f = fixture();
+    let release!: (value: boolean) => void;
+    const waiting = new Promise<boolean>(resolve => { release = resolve; });
+    vi.mocked(verifyPassword).mockImplementationOnce(() => waiting);
+    const login = f.auth.login(f.account.name, request.currentPassword);
+    await vi.waitFor(() => expect(verifyPassword).toHaveBeenCalledTimes(1));
+    f.account.disabled_at = new Date();
+    f.account.auth_version++;
+    release(true);
+    expect(await login).toMatchObject({ ok: false, error: 'bad_credentials' });
+    expect(f.redis.set).not.toHaveBeenCalled();
   });
 });

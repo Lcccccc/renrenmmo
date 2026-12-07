@@ -1,7 +1,7 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.15.0';
+export const GAME_VERSION = '0.15.1';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
 export const GAME_PROTOCOL_VERSION = 11;
 
@@ -210,3 +210,5 @@ export const CLOSE_MAP_MISMATCH = 4003;
 export const CLOSE_PASSWORD_CHANGED = 4004;
 /** 改密提交结果不明，撤销旧连接后由玩家重新登录确认。 */
 export const CLOSE_PASSWORD_UNCERTAIN = 4005;
+/** 管理员禁用了账号，当前连接需要退出。 */
+export const CLOSE_ACCOUNT_DISABLED = 4006;

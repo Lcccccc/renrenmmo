@@ -9,6 +9,7 @@ import {
   CLOSE_MAP_MISMATCH,
   CLOSE_PASSWORD_CHANGED,
   CLOSE_PASSWORD_UNCERTAIN,
+  CLOSE_ACCOUNT_DISABLED,
   CLOSE_REPLACED,
   CLOSE_SERVER_FULL,
   decodeClientMsg,
@@ -241,6 +242,17 @@ async function main(): Promise<void> {
     if (characters.pendingCount) scheduleSave(0);
   }, AUTOSAVE_MS / SAVE_BUCKETS);
 
+  let checkingAccounts = false;
+  const accountStatusTimer = setInterval(() => {
+    if (shuttingDown || checkingAccounts) return;
+    const sessions = [...clients].flatMap(client => client.session ? [client.session] : []);
+    if (!sessions.length) return;
+    checkingAccounts = true;
+    void auth.syncConnectedSessions(sessions)
+      .catch(err => console.error(`[auth] 检查账号禁用状态失败：${errorText(err)}`))
+      .finally(() => { checkingAccounts = false; });
+  }, 1000);
+
   // ---- 进入世界 ----
 
   function disconnect(client: Client): void {
@@ -265,6 +277,10 @@ async function main(): Promise<void> {
     client.creation = null;
     // 立即停止操作，存档及 PvP 离线滞留仍沿用普通断线流程。
     disconnect(client);
+    if (reason === 'account_disabled') {
+      client.ws.close(CLOSE_ACCOUNT_DISABLED, 'account disabled');
+      return false;
+    }
     const uncertain = reason === 'password_uncertain';
     client.ws.close(uncertain ? CLOSE_PASSWORD_UNCERTAIN : CLOSE_PASSWORD_CHANGED,
       uncertain ? 'password update uncertain' : 'password changed');
@@ -275,9 +291,11 @@ async function main(): Promise<void> {
     let session: Session | null;
     let saved: SavedCharacter | null | undefined;
     try {
-      session = await auth.resolveSession(token);
+      const resolution = await auth.resolveSessionForEntry(token);
+      session = resolution.session;
       if (!session) {
-        client.ws.close(CLOSE_AUTH_FAILED, 'invalid session');
+        client.ws.close(resolution.disabled ? CLOSE_ACCOUNT_DISABLED : CLOSE_AUTH_FAILED,
+          resolution.disabled ? 'account disabled' : 'invalid session');
         return;
       }
       client.session = session;
@@ -636,6 +654,7 @@ async function main(): Promise<void> {
     clearInterval(statsTimer);
     clearInterval(heartbeat);
     clearInterval(autosaveTimer);
+    clearInterval(accountStatusTimer);
     compute.close();
 
     // 先把所有人的位置、血量和背包记下来，再断开连接、写库。

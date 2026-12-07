@@ -34,7 +34,8 @@ export interface Session {
 
 export type AuthResult = ({ ok: true } & AuthSuccess) | ({ ok: false; status: number } & ApiError);
 export type PasswordResult = { ok: true } | ({ ok: false; status: number } & ApiError);
-type SessionInvalidation = 'password_changed' | 'password_uncertain';
+type SessionInvalidation = 'password_changed' | 'password_uncertain' | 'account_disabled';
+type SessionResolution = { session: Session; disabled: false } | { session: null; disabled: boolean };
 interface UncertainAccount {
   recovery: Promise<void> | null;
 }
@@ -59,6 +60,8 @@ function isUniqueViolation(err: unknown): boolean {
 export class Auth {
   private dummyHash: Promise<string> | null = null;
   private readonly changedVersions = new Map<number, { version: number; reason: SessionInvalidation }>();
+  /** 保留最后一次禁用的版本；解禁后仍须拒绝那之前签发的会话。 */
+  private readonly lastDisabledVersion = new Map<number, number>();
   private readonly uncertainAccounts = new Map<number, UncertainAccount>();
   onSessionsInvalidated?: (accountId: number) => void;
 
@@ -133,8 +136,8 @@ export class Auth {
       return fail(429, 'too_many_attempts', '尝试登录的次数太多，请 15 分钟后再试。');
     }
 
-    const readAccount = () => this.db.query<{ account_id: number; password_hash: string; auth_version: number; character_id: number; name: string }>(
-      `SELECT a.id AS account_id, a.password_hash, a.auth_version, c.id AS character_id, c.name
+    const readAccount = () => this.db.query<{ account_id: number; password_hash: string; auth_version: number; disabled_at: Date | null; character_id: number; name: string }>(
+      `SELECT a.id AS account_id, a.password_hash, a.auth_version, a.disabled_at, c.id AS character_id, c.name
        FROM accounts a
        JOIN characters c ON c.account_id = a.id
        WHERE lower(a.username) = lower($1)`,
@@ -149,11 +152,12 @@ export class Auth {
     // 账号不存在时也算一次哈希，让两种失败的耗时接近。
     const matches = await verifyPassword(password, row?.password_hash ?? (await this.getDummyHash()));
     if (!row || !matches) return badCredentials;
+    if (row.disabled_at) return fail(403, 'account_disabled', '账号已被禁用，请联系管理员。');
 
     await this.redis.del(attemptsKey);
     // 校验哈希期间可能刚好改密，不能用已经作废的密码签发新版本会话。
     const updated = await this.db.query(
-      'UPDATE accounts SET last_login_at = now() WHERE id = $1 AND auth_version = $2 AND password_hash = $3 RETURNING id',
+      'UPDATE accounts SET last_login_at = now() WHERE id = $1 AND auth_version = $2 AND password_hash = $3 AND disabled_at IS NULL RETURNING id',
       [row.account_id, row.auth_version, row.password_hash],
     );
     if (updated.rows.length === 0) return badCredentials;
@@ -168,24 +172,31 @@ export class Auth {
 
   /** 用令牌取会话，并把有效期重新计时。令牌无效或过期时返回 null。 */
   async resolveSession(token: string): Promise<Session | null> {
+    return (await this.resolveSessionForEntry(token)).session;
+  }
+
+  /** 进入世界时区分禁用账号与普通失效会话，给浏览器准确的断开提示。 */
+  async resolveSessionForEntry(token: string): Promise<SessionResolution> {
     const raw = await this.redis.getEx(sessionKey(token), { type: 'EX', value: SESSION_TTL_S });
-    if (raw === null) return null;
+    if (raw === null) return { session: null, disabled: false };
     let session: Session;
     try {
       const value = JSON.parse(raw) as Partial<Session>;
       const version = value.authVersion === undefined ? 0 : value.authVersion;
       if (!Number.isSafeInteger(value.accountId) || value.accountId! <= 0 ||
           !Number.isSafeInteger(value.characterId) || value.characterId! <= 0 ||
-          typeof value.name !== 'string' || !Number.isSafeInteger(version) || version < 0) return null;
+          typeof value.name !== 'string' || !Number.isSafeInteger(version) || version < 0) return { session: null, disabled: false };
       session = { accountId: value.accountId!, characterId: value.characterId!, name: value.name, authVersion: version };
     } catch {
       // 内容损坏的会话当作无效处理。
-      return null;
+      return { session: null, disabled: false };
     }
     await this.recoverSessions(session.accountId);
-    const account = await this.db.query<{ auth_version: number }>('SELECT auth_version FROM accounts WHERE id = $1', [session.accountId]);
-    if (account.rows[0]?.auth_version !== session.authVersion || !this.isSessionCurrent(session)) return null;
-    return session;
+    const account = await this.db.query<{ auth_version: number; disabled_at: Date | null }>(
+      'SELECT auth_version, disabled_at FROM accounts WHERE id = $1', [session.accountId]);
+    if (account.rows[0]?.disabled_at) return { session: null, disabled: true };
+    if (account.rows[0]?.auth_version !== session.authVersion || !this.isSessionCurrent(session)) return { session: null, disabled: false };
+    return { session, disabled: false };
   }
 
   /** 进入世界的最后一段不能等待 I/O，用本进程已确认的改密版本拦截正在读档的旧连接。 */
@@ -194,6 +205,7 @@ export class Auth {
   }
 
   sessionInvalidation(session: Session): SessionInvalidation | null {
+    if (session.authVersion <= (this.lastDisabledVersion.get(session.accountId) ?? -1)) return 'account_disabled';
     if (this.uncertainAccounts.has(session.accountId)) return 'password_uncertain';
     const revoked = this.changedVersions.get(session.accountId);
     return revoked && session.authVersion < revoked.version ? revoked.reason : null;
@@ -204,6 +216,31 @@ export class Auth {
     if (version > (this.changedVersions.get(accountId)?.version ?? -1)) {
       this.changedVersions.set(accountId, { version, reason });
     }
+  }
+
+  /** 查询仍持有连接的账号，管理员禁用后及时踢下线；不在游戏 tick 内访问数据库。 */
+  async syncConnectedSessions(sessions: readonly Session[]): Promise<void> {
+    if (!sessions.length) return;
+    const ids = [...new Set(sessions.map(session => session.accountId))];
+    const result = await this.db.query<{ id: number; auth_version: number; disabled_at: Date | null }>(
+      'SELECT id, auth_version, disabled_at FROM accounts WHERE id = ANY($1::int[])', [ids]);
+    const accounts = new Map(result.rows.map(row => [row.id, row]));
+    const invalid = new Set<number>();
+    for (const session of sessions) {
+      const account = accounts.get(session.accountId);
+      if (!account) {
+        this.rememberVersion(session.accountId, session.authVersion + 1, 'password_changed');
+        invalid.add(session.accountId);
+      } else if (account.disabled_at) {
+        this.lastDisabledVersion.set(session.accountId, Math.max(this.lastDisabledVersion.get(session.accountId) ?? -1, account.auth_version));
+        this.rememberVersion(session.accountId, account.auth_version, 'account_disabled');
+        invalid.add(session.accountId);
+      } else if (account.auth_version !== session.authVersion) {
+        this.rememberVersion(session.accountId, account.auth_version, 'password_changed');
+        invalid.add(session.accountId);
+      }
+    }
+    for (const id of invalid) this.onSessionsInvalidated?.(id);
   }
 
   private async recoverSessions(accountId: number): Promise<void> {
@@ -237,11 +274,11 @@ export class Auth {
     const attemptsKey = `${KEY_PREFIX}password-attempts:${session.accountId}`;
     const [attempts] = await this.redis.multi().incr(attemptsKey).expire(attemptsKey, LOGIN_ATTEMPT_WINDOW_S, 'NX').exec();
     if (Number(attempts) > MAX_PASSWORD_ATTEMPTS) return fail(429, 'too_many_attempts', '修改密码尝试过多，请 15 分钟后再试。');
-    const res = await this.db.query<{ password_hash: string; auth_version: number }>(
-      'SELECT password_hash, auth_version FROM accounts WHERE id = $1', [session.accountId],
+    const res = await this.db.query<{ password_hash: string; auth_version: number; disabled_at: Date | null }>(
+      'SELECT password_hash, auth_version, disabled_at FROM accounts WHERE id = $1', [session.accountId],
     );
     const account = res.rows[0];
-    if (!account || account.auth_version !== session.authVersion || !this.isSessionCurrent(session)) {
+    if (!account || account.disabled_at || account.auth_version !== session.authVersion || !this.isSessionCurrent(session)) {
       return fail(401, 'invalid_session', '登录已失效，请重新登录。');
     }
     if (!await verifyPassword(body.currentPassword as string, account.password_hash)) {
@@ -252,7 +289,7 @@ export class Auth {
     try {
       updated = await this.db.query<{ auth_version: number }>(
         `UPDATE accounts SET password_hash = $1, auth_version = auth_version + 1
-         WHERE id = $2 AND auth_version = $3 AND password_hash = $4 RETURNING auth_version`,
+         WHERE id = $2 AND auth_version = $3 AND password_hash = $4 AND disabled_at IS NULL RETURNING auth_version`,
         [hash, session.accountId, session.authVersion, account.password_hash],
       );
     } catch (err) {

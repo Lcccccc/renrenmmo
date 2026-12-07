@@ -9,6 +9,7 @@
     "start": "tsx src/index.ts",
     "bots": "tsx scripts/bots.ts",
     "capacity": "tsx scripts/capacity.ts",
+    "accounts": "tsx scripts/accounts.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

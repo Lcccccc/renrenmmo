@@ -4,6 +4,7 @@ import {
   CLOSE_AUTH_FAILED,
   CLOSE_PASSWORD_CHANGED,
   CLOSE_PASSWORD_UNCERTAIN,
+  CLOSE_ACCOUNT_DISABLED,
   CLOSE_MAP_MISMATCH,
   CLOSE_REPLACED,
   CLOSE_SERVER_FULL,
@@ -246,6 +247,8 @@ function enterWorld(): void {
       returnToLogin('密码已修改，请使用新密码重新登录。', name, 'info');
     } else if (code === CLOSE_PASSWORD_UNCERTAIN) {
       returnToLogin(PASSWORD_CHANGE_UNCERTAIN_MESSAGE, name);
+    } else if (code === CLOSE_ACCOUNT_DISABLED) {
+      returnToLogin('账号已被禁用，请联系管理员。', name);
     } else if (code === CLOSE_AUTH_FAILED) {
       returnToLogin('登录已过期，请重新登录。', name);
     } else if (code === CLOSE_REPLACED) {

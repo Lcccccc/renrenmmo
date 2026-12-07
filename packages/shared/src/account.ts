@@ -45,6 +45,7 @@ export type ApiErrorCode =
   | 'invalid_password'
   | 'username_taken'
   | 'bad_credentials'
+  | 'account_disabled'
   | 'invalid_session'
   | 'incorrect_password'
   | 'password_changed'
