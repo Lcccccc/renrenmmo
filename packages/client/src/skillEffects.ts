@@ -12,14 +12,16 @@ export interface SkillActor {
   skillAnchor(out: THREE.Vector3): void;
 }
 
+type VisualEffectId = Exclude<SkillEffectId, 'jump'>;
+
 interface ActorState {
   actor: SkillActor;
-  effects: Map<SkillEffectId, number>;
+  effects: Map<VisualEffectId, number>;
 }
 interface Burst {
   owner: number;
   actor: SkillActor;
-  skill: SkillEffectId;
+  skill: VisualEffectId;
   hit: boolean;
   at: number;
   duration: number;
@@ -40,14 +42,18 @@ interface Particle {
   color: number;
 }
 
-const COLORS: Record<SkillEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, dodge: 0x92dcff, jump: 0x8fddbf, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, firstAid: 0x81e6a0, repel: 0xe9d7ab };
+const COLORS: Record<VisualEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, dodge: 0x92dcff, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, firstAid: 0x81e6a0, repel: 0xe9d7ab };
 const MAX_BURSTS = 32;
 const MAX_PARTICLES = 256;
 const UP = new THREE.Vector3(0, 1, 0);
 
+function hasVisualEffect(id: SkillEffectId): id is VisualEffectId {
+  return Object.hasOwn(COLORS, id);
+}
+
 /** 状态光效使用服务器时钟；短促命中只消费 hit 中的标记，不反推任何战斗状态。 */
 export class SkillEffects {
-  private readonly trails = new Map<number, { motion: CombatMotion; next: number; points: { at: number; point: THREE.Vector3 }[] }>();
+  private readonly trails = new Map<number, { motion: CombatMotion; color: number; next: number; points: { at: number; point: THREE.Vector3 }[] }>();
   private readonly actors = new Map<number, ActorState>();
   private readonly bursts: Burst[] = [];
   private readonly particles: Particle[] = [];
@@ -80,9 +86,9 @@ export class SkillEffects {
     const entry = this.actors.get(id);
     if (!entry || this.disposed) return;
     const previous = entry.effects;
-    const next = new Map<SkillEffectId, number>();
+    const next = new Map<VisualEffectId, number>();
     for (const effect of effects) {
-      if (!(effect.id === 'armorBroken' || SKILL_IDS.some(id => id === effect.id)) || effect.until <= now || !entry.actor.alive) continue;
+      if (!hasVisualEffect(effect.id) || effect.until <= now || !entry.actor.alive) continue;
       next.set(effect.id, effect.until);
       if (!restore && previous.get(effect.id) !== effect.until)
         this.burst(id, entry.actor, effect.id, false, now);
@@ -95,10 +101,10 @@ export class SkillEffects {
   }
 
   motion(id: number, motion: CombatMotion, now: number): void {
-    if (this.disposed || motion.until <= now || !this.actors.has(id)) return;
+    if (this.disposed || !hasVisualEffect(motion.skill) || motion.until <= now || !this.actors.has(id)) return;
     const previous = this.trails.get(id);
     if (previous?.motion.start === motion.start && previous.motion.skill === motion.skill) return;
-    this.trails.set(id, { motion, next: now, points: [] });
+    this.trails.set(id, { motion, color: COLORS[motion.skill], next: now, points: [] });
   }
 
   completeAid(id: number, now: number): void {
@@ -146,7 +152,7 @@ export class SkillEffects {
     return this.priority(b) - this.priority(a) || this.distance(a) - this.distance(b) || a - b;
   }
 
-  private burst(owner: number, actor: SkillActor, skill: SkillEffectId, hit: boolean, now: number, direction = UP, slash = false): void {
+  private burst(owner: number, actor: SkillActor, skill: VisualEffectId, hit: boolean, now: number, direction = UP, slash = false): void {
     const limit = this.low ? 12 : MAX_BURSTS;
     if (this.bursts.length >= limit) {
       let worst = 0;
@@ -198,12 +204,12 @@ export class SkillEffects {
       for (const p of trail.points) {
         const fade = Math.max(0, 1 - (now - p.at) / 250);
         this.point.copy(p.point); this.point.y += .3;
-        this.particle('slash_02', this.point, 1.6 * fade, .9 * fade, COLORS[trail.motion.skill], fade * .8, -.6);
+        this.particle('slash_02', this.point, 1.6 * fade, .9 * fade, trail.color, fade * .8, -.6);
       }
       const t = (now - trail.motion.until) / 250;
       if (t >= 0 && t < 1) {
         this.point.set(trail.motion.to.x, .1, trail.motion.to.z);
-        this.batch.quad('circle_03', this.point, 1 + t * 2, 1 + t * 2, COLORS[trail.motion.skill], (1 - t) * .7, 0, true);
+        this.batch.quad('circle_03', this.point, 1 + t * 2, 1 + t * 2, trail.color, (1 - t) * .7, 0, true);
       }
     }
     for (const [id, entry] of this.actors) for (const [skill, until] of entry.effects)
@@ -249,7 +255,7 @@ export class SkillEffects {
     this.batch.quad(texture, at, width, height, color, opacity, rotation);
   }
 
-  private aura(actor: SkillActor, skill: SkillEffectId, until: number, now: number, full: boolean): void {
+  private aura(actor: SkillActor, skill: VisualEffectId, until: number, now: number, full: boolean): void {
     const time = now / 1000;
     const fade = Math.min(1, (until - now) / 250, Math.max(0, (now - until + (skill === 'armorBroken' ? ARMOR_BREAK_MS : SKILLS[skill].durationMs)) / 150));
     const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' ? 7 : 4));

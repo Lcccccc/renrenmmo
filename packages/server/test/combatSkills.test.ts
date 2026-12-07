@@ -221,8 +221,10 @@ it('跳跃腾空只躲避近战与震地，冷却由服务端控制', () => {
   internals.dealDamage(s.enemy, s.p, 10, 200, undefined, {}, 'breath');
   expect(s.p.hp).toBe(30);
   s.advance(850);
-  expect(s.world.useSkill(s.id, 'jump', 1000, { x: 1, z: 0 })).toBe(false);
-  expect(s.world.useSkill(s.id, 'jump', 5000, { x: 1, z: 0 })).toBe(true);
+  expect(s.world.useSkill(s.id, 'jump', 999, { x: 1, z: 0 })).toBe(false);
+  expect(s.messages.at(-1)).toEqual({ t: 'skillError', skill: 'jump', reason: 'cooldown' });
+  expect(s.world.useSkill(s.id, 'jump', 1000, { x: 1, z: 0 })).toBe(true);
+  expect(s.messages).toContainEqual(expect.objectContaining({ t: 'skillState', cooldowns: { jump: 2000 } }));
 });
 
 it('腾空躲开的近战不会消耗破甲，仍记录双方交战时间', () => {

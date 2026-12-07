@@ -61,26 +61,28 @@ export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
   guard: { name: '坚守', level: 8, cost: 1, cooldownMs: 24_000, durationMs: 5_000 },
   battleFury: { name: '战意爆发', level: 15, cost: 2, cooldownMs: 30_000, durationMs: 6_000 },
   dodge: { name: '闪避翻滚', level: 5, cost: 0, cooldownMs: 8_000, durationMs: 450 },
-  jump: { name: '跳跃', level: 1, cost: 0, cooldownMs: 5_000, durationMs: 800 },
+  jump: { name: '跳跃', level: 1, cost: 0, cooldownMs: 1_000, durationMs: 800 },
   armorBreak: { name: '破甲打击', level: 10, cost: 1, cooldownMs: 12_000, durationMs: 5_000 },
   firstAid: { name: '战地急救', level: 6, cost: 0, cooldownMs: 30_000, durationMs: 2_500 },
   repel: { name: '震退', level: 12, cost: 1, cooldownMs: 18_000, durationMs: 300 },
 };
 
+export const JUMP_HEIGHT = 1.6;
+export const JUMP_DISTANCE = 2;
+export const JUMP_AIRBORNE_FROM_MS = 180;
+export const JUMP_AIRBORNE_UNTIL_MS = 620;
+
 export const SKILL_DESCRIPTIONS: Record<SkillId, string> = {
   chargedStrike: '5 秒内的下一击伤害提高 60%。', guard: '5 秒内受到的伤害降低 35%。',
   battleFury: '6 秒内伤害提高 25%，攻击间隔缩短 20%。',
   dodge: '向面朝方向翻滚最多 3 米，前 0.25 秒免疫伤害。',
-  jump: '沿移动或面朝方向跳跃最多 2 米，腾空时躲避近战与巨龙震地。',
+  jump: `最高跃起 ${JUMP_HEIGHT} 米，沿移动或面朝方向前进最多 ${JUMP_DISTANCE} 米，腾空时躲避近战与巨龙震地。`,
   armorBreak: '5 秒内下一次近战命中破甲 6 秒：玩家护甲降低 35%，怪物受到伤害增加 15%。',
   firstAid: '站定施救 2.5 秒，恢复 30% 最大生命；行动或受伤会中断。',
   repel: '近距离攻击当前目标，造成 60% 伤害并推开最多 3 米；巨龙免疫位移。',
 };
 export const DODGE_DISTANCE = 3;
 export const DODGE_IMMUNITY_MS = 250;
-export const JUMP_DISTANCE = 2;
-export const JUMP_AIRBORNE_FROM_MS = 180;
-export const JUMP_AIRBORNE_UNTIL_MS = 620;
 export const ARMOR_BREAK_MS = 6_000;
 export const ARMOR_BREAK_MULTIPLIER = 0.65;
 export const ARMOR_BREAK_MONSTER_MULTIPLIER = 1.15;

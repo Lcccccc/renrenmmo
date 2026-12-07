@@ -280,6 +280,28 @@ describe('真实消息与攻击接触时机', () => {
 });
 
 describe('增强战技反馈', () => {
+  it.each([false, true])('本人起跳和半空进入视野的玩家都不产生跳跃光效（低画质：%s）', low => {
+    const s = setup(), remote = actor(s.scene, 2);
+    const until = SKILLS.jump.durationMs;
+    const motion = { skill: 'jump' as const, from: { x: 0, z: 0 }, to: { x: 2, z: 0 }, start: 0, until };
+    const jump = { id: 'jump' as const, until };
+    s.fx.motion(1, motion, 0);
+    s.fx.set(1, [jump], 0);
+    for (const now of [0, 180, 400, 620, until, until + 100]) {
+      if (now === 400) {
+        s.fx.track(2, remote, [jump], now);
+        s.fx.motion(2, motion, now);
+      }
+      s.update(now, low);
+      expect(s.fx.stats).toMatchObject({ enhanced: 0, bursts: 0, particles: 0, quads: 0, drawCalls: 0 });
+    }
+    s.fx.set(1, [{ ...jump, until: 1000 + until }, { id: 'guard', until: 6000 }], 1000);
+    s.update(1010, low);
+    expect(s.fx.stats.bursts).toBe(1);
+    expect(s.fx.stats.particles).toBeGreaterThan(0);
+    s.fx.dispose();
+  });
+
   it.each([false, true])('轨迹去重、限额并在结束后回收（低画质：%s）', low => {
     const s = setup();
     const motion = { skill: 'dodge' as const, from: { x: 0, z: 0 }, to: { x: 3, z: 0 }, start: 0, until: 450 };

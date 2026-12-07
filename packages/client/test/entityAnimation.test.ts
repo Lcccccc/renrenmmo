@@ -72,7 +72,7 @@ describe('角色单次动作衔接', () => {
     expect(action.time).toBe(time);
     now += 310; view.update(.016);
     expect(current()).toBe('Jump_Loop');
-    expect(view.root.position.y).toBeCloseTo(1.2);
+    expect(view.root.position.y).toBeCloseTo(1.6);
   });
 
   it('被拒绝或超时的预备动作可以直接接回跑步', () => {
@@ -96,7 +96,7 @@ describe('角色单次动作衔接', () => {
     view.setCombatPose('jump', 1800, 800);
     for (const [ms, lift, clip] of [
       [0, 0, 'Jump_Start'], [179, 0, 'Jump_Start'], [180, 0, 'Jump_Loop'],
-      [290, .9, 'Jump_Loop'], [400, 1.2, 'Jump_Loop'], [510, .9, 'Jump_Loop'],
+      [290, 1.2, 'Jump_Loop'], [400, 1.6, 'Jump_Loop'], [510, 1.2, 'Jump_Loop'],
       [620, 0, 'Jump_Land'], [799, 0, 'Jump_Land'], [800, 0, 'Jog_Fwd_Loop'],
     ] as const) {
       now = 1000 + ms;
@@ -115,10 +115,10 @@ describe('角色单次动作衔接', () => {
     view.setForeground(false);
     view.setCombatPose('jump', 1800, 800);
     expect(current()).toBe('Jump_Loop');
-    expect(view.root.position.y).toBeCloseTo(1.2);
+    expect(view.root.position.y).toBeCloseTo(1.6);
     now = 1510;
     view.update(.01);
-    expect(view.root.position.y).toBeCloseTo(.9);
+    expect(view.root.position.y).toBeCloseTo(1.2);
     view.setDead(true);
     expect(view.root.position.y).toBe(0);
     view.setDead(false);
@@ -146,7 +146,7 @@ describe('角色单次动作衔接', () => {
     now = 1500;
     view.update(.016);
     expect(current()).toBe('Jump_Loop');
-    expect(view.root.position.y).toBeCloseTo(1.2);
+    expect(view.root.position.y).toBeCloseTo(1.6);
     now = 1800;
     view.update(.016);
     expect(view.root.position.y).toBe(0);
