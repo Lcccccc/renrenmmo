@@ -298,6 +298,28 @@ function touchContact(canvas: HTMLElement, phase: 'start' | 'move' | 'end', id: 
   }));
 }
 
+it('手机连续轻点地图时，每次都单独点选，系统打断中的轻点作废', () => {
+  const canvas = Object.assign(makeCanvas(), { ontouchstart: null });
+  const pick = vi.fn(() => true);
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), pick);
+  for (const id of [1, 2]) {
+    touchContact(canvas, 'start', id, 50, 1);
+    touchContact(canvas, 'end', id, 50, 0);
+    canvas.dispatchEvent(Object.assign(new Event('lostpointercapture'), { pointerType: 'touch', pointerId: id + 2 }));
+  }
+  expect(pick).toHaveBeenCalledTimes(2);
+
+  touchContact(canvas, 'start', 3, 50, 1);
+  touchContact(canvas, 'end', 3, 50, 0);
+  touchContact(canvas, 'start', 4, 50, 1);
+  canvas.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerType: 'touch', pointerId: 6 }));
+  touchContact(canvas, 'end', 4, 50, 0);
+  touchContact(canvas, 'start', 5, 50, 1);
+  touchContact(canvas, 'end', 5, 50, 0);
+  expect(pick).toHaveBeenCalledTimes(4);
+  input.dispose();
+});
+
 it('锁住鼠标时用真实触点双指缩放，先松右键也能完成手势', () => {
   const canvas = makeCanvas();
   Object.assign(canvas, { ontouchstart: null });

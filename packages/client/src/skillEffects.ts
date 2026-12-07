@@ -255,7 +255,8 @@ export class SkillEffects {
     const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' ? 7 : 4));
     const color = COLORS[skill];
     const layer = (skill === 'armorBroken' ? SKILL_IDS.length : SKILL_IDS.indexOf(skill));
-    this.point.copy(actor.root.position); this.point.y += .055 + layer * .018;
+    // 地面法阵标出水平位置，武器与身体上的光效跟随腾空的模型。
+    this.point.copy(actor.root.position).setY(.055 + layer * .018);
     const size = (skill === 'guard' ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
     this.batch.quad(skill === 'guard' && full ? 'magic_02' : 'circle_03', this.point, size, size, color,
       fade * (full ? .55 : .28), time * (skill === 'guard' ? -.35 : .4), true);
@@ -310,7 +311,7 @@ export class SkillEffects {
       this.batch.quad('slash_02', this.point, 1.1, 1.3, color, fade * pulse * .55, -.6);
       this.batch.quad('slash_02', this.point, 1.1, 1.3, color, fade * pulse * .55, .6);
     } else {
-      this.point.copy(actor.root.position); this.point.y += .2;
+      this.point.copy(actor.root.position).setY(.2);
       this.batch.quad('circle_03', this.point, size * 1.25, size * 1.25, color, fade * .5, time, true);
     }
   }
@@ -345,11 +346,11 @@ export class SkillEffects {
         if (burst.slash) this.batch.quad('slash_02', this.point, 2.1, 2.1, 0xffeaa8, fade, -.65 + expand * .9);
       }
     } else {
-      this.point.y += .07;
+      this.point.y = .07;
       const size = .7 + expand * 1.9;
       this.batch.quad('circle_03', this.point, size, size, color, fade * .85, 0, true);
       if (skill === 'guard') this.batch.quad('magic_02', this.point, size * .85, size * .85, color, fade * .8, t, true);
-      this.point.y += actor.height * (skill === 'battleFury' ? .4 + t * .35 : .45);
+      this.point.y += actor.root.position.y + actor.height * (skill === 'battleFury' ? .4 + t * .35 : .45);
       this.batch.quad(skill === 'battleFury' ? 'flame_05' : 'light_01', this.point,
         .7 + expand * .8, skill === 'battleFury' ? actor.height * (1 + t) : 1 + expand * .6, color, fade * .8);
     }

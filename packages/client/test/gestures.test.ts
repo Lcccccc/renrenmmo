@@ -9,7 +9,6 @@ function setup() {
     onPress: (x, y) => log.push(`press ${x},${y}`),
     onDrag: (x, y) => log.push(`drag ${x},${y}`),
     onRelease: () => log.push('release'),
-    onDoubleTap: () => log.push('jump'),
     onZoom: (factor) => {
       zooms.push(factor);
       log.push('zoom');
@@ -58,6 +57,18 @@ describe('PointerGestures：单指', () => {
     expect(log).toEqual(['press 10,20', 'release']);
     gestures.update(1000 + TOUCH_PRESS_DELAY_MS * 2);
     expect(log).toEqual(['press 10,20', 'release']);
+  });
+
+  it('轻点后立刻按住同一处，按通常的长按时机开始移动', () => {
+    const { gestures, log } = setup();
+    gestures.down(1, true, 10, 20, 1000);
+    gestures.up(1);
+    gestures.down(2, true, 10, 20, 1080);
+    gestures.update(1080 + TOUCH_PRESS_DELAY_MS);
+    expect(log).toEqual(['press 10,20', 'release', 'press 10,20']);
+    gestures.move(2, 50, 20);
+    gestures.up(2);
+    expect(log.slice(3)).toEqual(['drag 50,20', 'release']);
   });
 
   it('等待期间手指挪动了，按的是挪动之后的位置', () => {
@@ -176,12 +187,4 @@ describe('PointerGestures：双指缩放', () => {
     expect(zooms).toEqual([0.5]);
     expect(log).toEqual(['zoom']);
   });
-});
-
-
-it('双击画布轻点触发跳跃，第二下不会再次移动', () => {
-  const { gestures, log } = setup();
-  gestures.down(1, true, 10, 20, performance.now()); gestures.up(1);
-  gestures.down(2, true, 12, 22, performance.now()); gestures.up(2);
-  expect(log).toEqual(['press 10,20', 'release', 'jump']);
 });

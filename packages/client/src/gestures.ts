@@ -16,7 +16,6 @@ export interface GestureHandlers {
   onRelease(): void;
   /** 双指捏合。factor 是镜头距离要乘的倍数：手指张开时小于 1（拉近），并拢时大于 1（拉远）。 */
   onZoom(factor: number): void;
-  onDoubleTap?(): void;
 }
 
 /**
@@ -35,22 +34,19 @@ export class PointerGestures {
   private pending: { id: number; at: number } | null = null;
   private pressedId: number | null = null;
   private pinch: { a: number; b: number; distance: number } | null = null;
-  private lastTap: { x: number; y: number; at: number } | null = null;
-  private tapStart: { id: number; x: number; y: number; at: number } | null = null;
 
   constructor(private readonly handlers: GestureHandlers) {}
 
   down(id: number, touch: boolean, x: number, y: number, now: number): void {
     this.points.set(id, { x, y });
     if (this.points.size === 1) {
-      if (touch) { this.pending = { id, at: now }; this.tapStart = { id, x, y, at: now }; }
+      if (touch) this.pending = { id, at: now };
       else this.press(id);
       return;
     }
     // 第三根及以后的手指不管。
     if (this.points.size !== 2) return;
     this.pending = null;
-    this.tapStart = this.lastTap = null;
     this.release();
     const [a, b] = [...this.points.keys()];
     this.pinch = { a, b, distance: this.distanceBetween(a, b) };
@@ -66,8 +62,6 @@ export class PointerGestures {
     if (!point) return;
     point.x = x;
     point.y = y;
-    if (this.tapStart?.id === id && Math.hypot(x - this.tapStart.x, y - this.tapStart.y) > 18)
-      this.tapStart = null;
     const pinch = this.pinch;
     if (pinch) {
       if (id !== pinch.a && id !== pinch.b) return;
@@ -82,20 +76,6 @@ export class PointerGestures {
   }
 
   up(id: number): void {
-    const tap = this.tapStart?.id === id ? this.tapStart : null;
-    const point = this.points.get(id);
-    this.tapStart = null;
-    const now = performance.now();
-    if (tap && point && now - tap.at <= 220) {
-      const previous = this.lastTap;
-      if (previous && now - previous.at <= 330 && Math.hypot(point.x - previous.x, point.y - previous.y) <= 40) {
-        this.pending = this.lastTap = null;
-        this.handlers.onDoubleTap?.();
-        this.finish(id);
-        return;
-      }
-      this.lastTap = { x: point.x, y: point.y, at: now };
-    } else this.lastTap = null;
     // 轻点：还没等到算数就抬起来了，这时候补上。
     if (this.pending?.id === id) {
       this.pending = null;
@@ -106,7 +86,6 @@ export class PointerGestures {
 
   /** 被系统打断（比如来了通知、手势被浏览器拿走）。和抬起不同，还没算数的按下直接作废。 */
   cancel(id: number): void {
-    this.tapStart = this.lastTap = null;
     if (this.pending?.id === id) this.pending = null;
     this.finish(id);
   }
@@ -114,9 +93,6 @@ export class PointerGestures {
   /** 每帧调用：手指落下够久、又没有第二根手指，就算按下。 */
   update(now: number): void {
     if (!this.pending || now - this.pending.at < TOUCH_PRESS_DELAY_MS) return;
-    const tap = this.tapStart;
-    if (tap && this.lastTap && now - tap.at < 220 &&
-      now - this.lastTap.at <= 330 && Math.hypot(tap.x - this.lastTap.x, tap.y - this.lastTap.y) <= 40) return;
     const id = this.pending.id;
     this.pending = null;
     this.press(id);

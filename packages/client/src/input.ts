@@ -64,7 +64,6 @@ export class Input {
     onRotate: (yawDegrees: number, pitchDegrees: number) => void = () => {},
     private readonly onResetAngles: () => void = () => {},
     private readonly onHover: (point: HoverPoint | null) => void = () => {},
-    private readonly onJump: () => void = () => {},
   ) {
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
@@ -80,7 +79,6 @@ export class Input {
         this.pressed = false;
       },
       onZoom,
-      onDoubleTap: () => { if (this.active) this.onJump(); },
     });
 
     let touchSource: 'idle' | 'pointer' | 'touch' = 'idle';

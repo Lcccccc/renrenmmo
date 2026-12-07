@@ -27,7 +27,7 @@ function fixture(creature = false) {
     Pistol_Idle_Loop: 1, Pistol_Aim_Down: 1, Pistol_Aim_Neutral: 1, Pistol_Aim_Up: 1,
     Pistol_Shoot: 2, Pistol_Reload: 2,
     GroundSit_Enter: 2, GroundSit_Idle_Loop: 2, GroundSit_Exit: 2, Interact: 2,
-    Roll: 2, Fixing_Kneeling: 2, Kick: 2,
+    Roll: 2, Fixing_Kneeling: 2, Kick: 2, Jump_Start: 1.3, Jump_Loop: 2, Jump_Land: 1.2,
     Death01: .25, Death02: .25,
   };
   const animations = Object.entries(poses).map(([name, value]) => new THREE.AnimationClip(name, 1, [
@@ -57,6 +57,74 @@ function fixture(creature = false) {
 }
 
 describe('角色单次动作衔接', () => {
+  it('起跳、腾空和落地按权威时间升降，水平快照不能把角色压回地面', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, bone, current } = fixture();
+    const feet = new THREE.Vector3();
+    view.setCombatPose('jump', 1800, 800);
+    for (const [ms, lift, clip] of [
+      [0, 0, 'Jump_Start'], [179, 0, 'Jump_Start'], [180, 0, 'Jump_Loop'],
+      [290, .9, 'Jump_Loop'], [400, 1.2, 'Jump_Loop'], [510, .9, 'Jump_Loop'],
+      [620, 0, 'Jump_Land'], [799, 0, 'Jump_Land'], [800, 0, 'Jog_Fwd_Loop'],
+    ] as const) {
+      now = 1000 + ms;
+      view.update(1 / 60);
+      view.setPose(ms / 400, 2, true);
+      expect(current()).toBe(clip);
+      expect(bone.getWorldPosition(feet).y).toBeCloseTo(lift);
+      expect(view.headY).toBeCloseTo(view.height + lift);
+    }
+  });
+
+  it('旁观者半空进场立即接上高度，倒地和重新放置都能结束旧跳跃', () => {
+    let now = 1400;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setForeground(false);
+    view.setCombatPose('jump', 1800, 800);
+    expect(current()).toBe('Jump_Loop');
+    expect(view.root.position.y).toBeCloseTo(1.2);
+    now = 1510;
+    view.update(.01);
+    expect(view.root.position.y).toBeCloseTo(.9);
+    view.setDead(true);
+    expect(view.root.position.y).toBe(0);
+    view.setDead(false);
+    view.update(.01);
+    expect(current()).toBe('Idle_Loop');
+    view.setCombatPose('jump', 1800, 800);
+    view.place(4, 5);
+    view.update(.01);
+    expect(view.root.position.toArray()).toEqual([4, 0, 5]);
+    expect(current()).toBe('Idle_Loop');
+  });
+
+  it('震退后起跳，重复的震退状态不能盖掉腾空或落地动作', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setCombatPose('repel', 1300, 300);
+    expect(current()).toBe('Kick');
+    now = 1100;
+    view.setCombatPose('jump', 1900, 800);
+    // 位移通知之后，本人技能状态和附近玩家广播仍带着之前的震退。
+    view.setCombatPose('repel', 1300, 300);
+    view.setCombatPose('repel', 1300, 300);
+    expect(current()).toBe('Jump_Start');
+    now = 1500;
+    view.update(.016);
+    expect(current()).toBe('Jump_Loop');
+    expect(view.root.position.y).toBeCloseTo(1.2);
+    now = 1800;
+    view.update(.016);
+    expect(view.root.position.y).toBe(0);
+    expect(current()).toBe('Jump_Land');
+    now = 1900;
+    view.setCombatPose('firstAid', now + 2500, 2500);
+    expect(current()).toBe('Fixing_Kneeling');
+  });
+
   it.each([['dodge', 450, 'Roll'], ['firstAid', 2500, 'Fixing_Kneeling'], ['repel', 300, 'Kick']] as const)(
     '%s 按权威时长播放，结束后不回到绑定姿势', (skill, duration, clip) => {
       let now = 1000; vi.spyOn(performance, 'now').mockImplementation(() => now);

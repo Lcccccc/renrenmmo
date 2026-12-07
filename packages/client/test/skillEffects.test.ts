@@ -13,7 +13,7 @@ function loader(): EffectTextureLoader {
 }
 function actor(scene: THREE.Scene, x = 0) {
   const root = new THREE.Group(); root.position.x = x; scene.add(root);
-  return { root, height: 1.8, alive: true, weaponKind: 'blade' as WeaponKind | undefined,
+  return { root, height: 1.8, get headY() { return root.position.y + this.height; }, alive: true, weaponKind: 'blade' as WeaponKind | undefined,
     skillAnchor(out: THREE.Vector3) { out.copy(root.position); out.y += 1.1; } };
 }
 function effects(now = 0): ActiveEffect[] {
@@ -205,12 +205,14 @@ describe('真实消息与攻击接触时机', () => {
     const selfView = Object.assign(s.view, { inForeground: true, cancelFirstAidPose: vi.fn(), setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
       muzzlePosition: (out: THREE.Vector3) => { s.view.skillAnchor(out); return true; } });
     const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn(), inForeground: true });
+    if (pistol) target.root.position.y = 1.2;
     const game = Object.create(Game.prototype) as Game;
     const shot = { origin: { x: 0, z: 0 }, target: { x: 2, z: 0 }, interval: 800 };
+    const floating = vi.fn(), tracer = vi.fn();
     Object.assign(game, {
       selfId: 1, selfView, skillEffects: s.fx, sparks, quest: null,
       net: { serverNow: () => 200 }, hud: { setSkillState: vi.fn() },
-      floating: { spawn: vi.fn() }, playAt: vi.fn(), firearmEffects: { shoot: vi.fn() },
+      floating: { spawn: floating }, playAt: vi.fn(), firearmEffects: { shoot: tracer },
       viewOf: (id: number) => id === 1 ? selfView : targetView,
       muzzle: new THREE.Vector3(), shotTarget: new THREE.Vector3(),
     });
@@ -223,12 +225,14 @@ describe('真实消息与攻击接触时机', () => {
     game.handleMessage({ t: 'effects', id: 1, effects: [] });
     const impact = vi.spyOn(s.fx, 'impact');
     game.handleMessage({ t: 'hit', from: 1, to: 2, damage: 10, skillFx: { chargedStrike: true }, ...(pistol ? { shot } : {}) });
+    if (pistol) expect(tracer.mock.calls[0][1].y).toBeCloseTo(1.2 + .6 * target.height);
     expect(impact).not.toHaveBeenCalled();
     sparks.update(.01);
     expect(impact).toHaveBeenCalledTimes(pistol ? 1 : 0);
     sparks.update(.18);
     expect(impact).toHaveBeenCalledTimes(1);
     expect(targetView.flash).toHaveBeenCalledTimes(1);
+    expect(floating.mock.calls.at(-1)?.[1]).toBeCloseTo(target.root.position.y + target.height + .3);
     sparks.dispose(); s.fx.dispose();
   });
 

@@ -281,7 +281,6 @@ export class Game {
       (yaw, pitch) => this.rig.rotateBy(yaw, pitch),
       () => this.rig.smoothResetAngles(),
       (point) => this.onHover(point),
-      () => this.useSkill('jump'),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -790,7 +789,7 @@ export class Game {
     const target = this.viewOf(to);
     if (shot) {
       const position = target?.root.position ?? shot.target;
-      const height = (target?.height ?? 1.8) * .6;
+      const height = target ? target.root.position.y + target.height * .6 : 1.8 * .6;
       attacker?.shoot(position.x, position.z, height, shot.interval);
       if (attacker?.inForeground && attacker.muzzlePosition(this.muzzle)) {
         this.shotTarget.set(position.x, height, position.z);
@@ -813,7 +812,7 @@ export class Game {
         target.reactToHit();
         const at = target.root.position;
         const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
-        this.floating.spawn(at.x, target.height + 0.3, at.z, `-${damage}`, className);
+        this.floating.spawn(at.x, target.headY + 0.3, at.z, `-${damage}`, className);
       },
     });
 
@@ -845,7 +844,7 @@ export class Game {
     if (source === 'firstAid') this.skillEffects?.completeAid(id, this.net.serverNow());
     if (!source) view.drink();
     const { x, z } = view.root.position;
-    this.floating.spawn(x, view.height + 0.3, z, `+${amount}`, 'heal-text');
+    this.floating.spawn(x, view.headY + 0.3, z, `+${amount}`, 'heal-text');
     // 自己喝药水的声音跟着背包的变化走（见 onInventory），那个不会丢。
     if (!source && id !== this.selfId) this.playAt('drink', x, z, false);
   }
@@ -857,7 +856,7 @@ export class Game {
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const { x, z } = this.selfView.root.position;
-    this.floating.spawn(x, this.selfView.height + 1.1, z, text, 'skill-error-text');
+    this.floating.spawn(x, this.selfView.headY + 1.1, z, text, 'skill-error-text');
   }
 
   private updateBossStatus(): void {
@@ -914,7 +913,7 @@ export class Game {
       const gained = (newTotal[id] ?? 0) - (oldTotal[id] ?? 0);
       if (gained <= 0) continue;
       // 从名字和血条的上方冒出来，不和它们叠在一起。
-      const y = this.selfView.height + 0.9 + line++ * LOOT_TEXT_GAP;
+      const y = this.selfView.headY + 0.9 + line++ * LOOT_TEXT_GAP;
       this.floating.spawn(x, y, z, `+${gained} ${ITEMS[id].name}`, `loot-text ${id}`);
     }
   }
@@ -1058,18 +1057,18 @@ export class Game {
     camera.updateMatrixWorld();
     const v = this.projected;
     const candidates: PickCandidate[] = [];
-    /** 一个从地面 (x, z) 立起来、高 h 的目标，在屏幕上占的位置。 */
-    const add = (id: number, x: number, z: number, h: number): void => {
-      v.set(x, 0, z).project(camera);
+    /** 投影实际显示的脚底和头顶，跳起的玩家也能直接点中。 */
+    const add = (id: number, x: number, z: number, h: number, footY = 0): void => {
+      v.set(x, footY, z).project(camera);
       const foot = { x: v.x, y: v.y, z: v.z };
-      v.set(x, h, z).project(camera);
+      v.set(x, footY + h, z).project(camera);
       const candidate = screenPickCandidate(id, foot, { x: v.x, y: v.y, z: v.z }, width, height, MIN_PICK_RADIUS);
       if (candidate) candidates.push(candidate);
     };
     for (const [id, remote] of this.remotes) {
       if (remote.dead) continue;
       const pos = remote.view.root.position;
-      add(id, pos.x, pos.z, remote.view.height);
+      add(id, pos.x, pos.z, remote.view.height, pos.y);
     }
     for (const [id, drop] of this.drops) add(id, drop.x, drop.z, drop.height);
     for (const { id, at, view } of this.merchants) {
