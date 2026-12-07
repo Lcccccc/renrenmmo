@@ -65,6 +65,9 @@ export type ItemId =
   | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
   | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
 
+/** PvP 战败时可能损失的普通补给；钥匙、材料和高级药剂不在其中。 */
+export const PVP_LOSS_SUPPLIES = ['potion', 'bandage', 'rations', 'carrot', 'battle_sigil'] as const satisfies readonly ItemId[];
+
 export interface ItemDef {
   readonly id: ItemId;
   readonly name: string;

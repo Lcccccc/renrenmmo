@@ -19,7 +19,7 @@ import {
   AOI_CELL_SIZE,
   ATTACK_RANGE,
   attackProfile, isPistol, GAME_PROTOCOL_VERSION, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
-  armoredDamage, bagRoom, bagTotals, carriedItems, cloneSlots, combatStats, contractBoardPosition,
+  armoredDamage, bagRoom, bagTotals, cloneSlots, combatStats, contractBoardPosition,
   equipFromBag, FIELD_LOOT,
   putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
   buyProblem,
@@ -34,7 +34,6 @@ import {
   QUEST_INTERACTION_RANGE,
   isValidMoveTarget,
   isWalkable,
-  ITEM_IDS,
   ITEMS,
   MAP_LAYOUT_VERSION,
   MAX_TOTAL_XP,
@@ -121,6 +120,7 @@ import type { AiHost } from './monsterAi';
 import type { CharacterState } from './characters';
 import { lootKey } from './pvpLoot';
 import type { LootStack, LootTransfer, SavedLootStack } from './pvpLoot';
+import { planPvpLoss } from './pvpLoss';
 import type { WorldCompute, PathJob, PathResult } from './compute';
 import { Durations } from './metrics';
 import { SnapshotPlanner } from './snapshots';
@@ -2040,10 +2040,8 @@ export class World {
 
   private dropPlayerLoot(victim: Player, ownerId: number, now: number): void {
     const stacks: LootStack[] = [];
-    const possessions = carriedItems(bagTotals(victim.bag), victim.equipment);
-    for (const item of ITEM_IDS) {
-      const count = possessions[item] ?? 0;
-      if (count === 0) continue;
+    const loss = planPvpLoss(victim.bag, this.lootRandom);
+    for (const { item, count } of loss.drops) {
       const angle = stacks.length * Math.PI * (3 - Math.sqrt(5));
       let x = round2(victim.x + Math.cos(angle) * DROP_SCATTER_MIN);
       let z = round2(victim.z + Math.sin(angle) * DROP_SCATTER_MIN);
@@ -2054,9 +2052,7 @@ export class World {
       }
       stacks.push({ item, count, ownerId, x, z });
     }
-    victim.bag = { gold: 0, slots: [] };
-    victim.equipment = {};
-    victim.stats = combatStats(victim.equipment);
+    victim.bag = loss.bag;
     this.transferLoot(victim, { kind: 'death', stacks }, now, (id, settledAt) => {
       for (const stack of stacks) this.restoreLoot({
         ...stack, key: lootKey(id, stack.item), settledAt,

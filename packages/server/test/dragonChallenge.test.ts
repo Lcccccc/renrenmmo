@@ -93,7 +93,7 @@ describe('中桥巨龙挑战', () => {
     }
   });
 
-  it('30 级龙等整场确认才开始 30 分钟冷却，个人确认后才发布奖励，期间 PvP 全掉落', () => {
+  it('30 级龙等整场确认才开始 30 分钟冷却，个人确认后才发布奖励，期间 PvP 只损失少量财物', () => {
     let settle!: (readyAt: number) => void;
     const order: string[] = [];
     const writes: Parameters<WorldPersistence['transfer']>[] = [];
@@ -119,7 +119,15 @@ describe('中桥巨龙挑战', () => {
     world['dealDamage'](world['players'].get(foeId)!, player, 1000, now + 1);
     expect(order).toEqual(['battle', 'dragon', 'death']);
     const death = writes[1][2];
-    expect(death.kind === 'death' && death.stacks.map(s => s.item)).toEqual(expect.arrayContaining(['dragon_blade', 'dragon_ember', 'gold', 'battle_sigil']));
+    expect(death).toMatchObject({ kind: 'death', stacks: [
+      { item: 'gold', count: 20 }, { item: 'battle_sigil', count: 1 },
+    ] });
+    const rewardItems = writes[0][1].items;
+    const keptItems = writes[1][1].items;
+    expect(keptItems.dragon_blade).toBe(rewardItems.dragon_blade);
+    expect(keptItems.dragon_ember).toBe(rewardItems.dragon_ember);
+    expect(keptItems.gold).toBe((rewardItems.gold ?? 0) - 20);
+    expect(keptItems.battle_sigil).toBe((rewardItems.battle_sigil ?? 0) - 1);
     expect(writes[0][1]).toMatchObject({ xp: 2200, quests: { storyCount: 1 } });
     expect(conn.messages.some(m => m.t === 'inv' || m.t === 'progression' || m.t === 'quests')).toBe(false);
     expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { round: 1, level: 30, phase: 'settling' } });
@@ -131,7 +139,7 @@ describe('中桥巨龙挑战', () => {
     writes[0][3]('reward', now + ANCIENT_DRAGON.respawnMs);
     expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'progression', xp: 2200 }));
     writes[1][3]('death', now + ANCIENT_DRAGON.respawnMs + 1);
-    expect(world.getPlayer(playerId)!.items).toEqual({});
+    expect(world.getPlayer(playerId)!.items).toEqual(keptItems);
     world.tick(until - 1);
     expect(boss.dead).toBe(true);
     world.tick(until);
@@ -271,7 +279,7 @@ describe('中桥巨龙挑战', () => {
     expect(world['dragon'].pending(101)).toEqual([]);
   });
 
-  it('击龙后立即在 PvP 倒地，补给进度与背包一起在死亡掉落确认后发布', () => {
+  it('击龙后立即在 PvP 倒地，受保护补给进度与背包一起在死亡掉落确认后发布', () => {
     const { world, boss, writes } = worldWithPendingTransfers();
     const conn = connection(), owner = profile(101);
     const supply = questSnapshot(owner.quests, owner.characterId).offers[4];
@@ -283,7 +291,7 @@ describe('中桥巨龙挑战', () => {
     world['dealDamage'](player, boss, boss.hp, now);
     world['dealDamage'](world['players'].get(foe)!, player, 1000, now + 1);
     expect(writes.map(([, state, change]) => [change.kind, state.quests?.active[0]?.count])).toEqual([
-      ['dragon', supply.required], ['death', 0],
+      ['dragon', supply.required], ['death', supply.required],
     ]);
 
     const updates = () => conn.messages.filter(m => m.t === 'inv' || m.t === 'quests');
@@ -293,8 +301,8 @@ describe('中桥巨龙挑战', () => {
     expect(updates()).toEqual([]);
     writes[1][3]('death', now + 4);
     expect(updates()).toMatchObject([
-      { t: 'inv', slots: [], lostInPvp: true },
-      { t: 'quests', state: { storyCount: 1, active: [{ offerId: supply.id, count: 0 }] } },
+      { t: 'inv', lostInPvp: true },
+      { t: 'quests', state: { storyCount: 1, active: [{ offerId: supply.id, count: supply.required }] } },
     ]);
   });
 

@@ -79,7 +79,7 @@ describe('野外阵营战斗', () => {
     ]);
   });
 
-  it('全掉落提交后才可拾取，容量不足的余量保留并按时公开', () => {
+  it('少量财物确认后才可拾取，容量不足的余量保留并按时公开', () => {
     const pending: Array<{ state: CharacterState; change: LootTransfer; confirm: (id: string, time: number) => void }> = [];
     const world = new World(emptyMap(), () => 0.5, {
       save() {},
@@ -87,46 +87,41 @@ describe('野外阵营战斗', () => {
         pending.push({ state, change, confirm });
       },
     });
-    const winner = put(world, 11, 'stonewatch', 80.5, 80.5, 100, { sword: 38, potion: 1 });
+    const winner = put(world, 11, 'stonewatch', 80.5, 80.5, 100, { potion: 799 });
     const spectator = put(world, 12, 'tidebound', 80.5, 80.5);
-    const victim = put(world, 13, 'tidebound', 80.5, 80.5, 12, { sword: 5, gold: 8, potion: 2 }, 'sword');
+    const victim = put(world, 13, 'tidebound', 80.5, 80.5, 12, { sword: 5, gold: 800, potion: 20 }, 'sword');
     world.setTarget(winner.id, victim.id);
     world.tick(0);
-    expect(world.getPlayer(victim.id)).toMatchObject({ dead: true, items: {}, weapon: null });
+    expect(world.getPlayer(victim.id)).toMatchObject({ dead: true,
+      items: { sword: 5, gold: 720, potion: 18 }, weapon: 'sword' });
     expect(world.dropCount).toBe(0);
     const death = pending.shift()!;
-    expect(death.state).toMatchObject({ hp: 0, items: {}, weapon: null });
+    expect(death.state).toMatchObject({ hp: 0,
+      items: { sword: 5, gold: 720, potion: 18 }, weapon: 'sword' });
     expect(death.change).toMatchObject({ kind: 'death', stacks: [
-      { ownerId: 11, item: 'gold', count: 8 },
+      { ownerId: 11, item: 'gold', count: 80 },
       { ownerId: 11, item: 'potion', count: 2 },
-      { ownerId: 11, item: 'sword', count: 6 },
     ] });
     death.confirm('death', 20);
-    expect(dropCount(spectator.messages, 'sword')).toBe(6);
+    expect(dropCount(spectator.messages, 'potion')).toBe(2);
     world.tick(20 + DROP_PICKUP_DELAY_MS);
     world.tick(20 + DROP_PICKUP_DELAY_MS + 50);
     expect(pending).toHaveLength(1);
-    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:gold', count: 8 });
+    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:gold', count: 80 });
     expect(winner.messages.filter((msg) => msg.t === 'inv')).toHaveLength(1);
     pending.shift()!.confirm('gold', 700);
     world.tick(750);
     const next = pending.shift()!;
+    expect(next.change).toEqual({ kind: 'pickup', key: 'death:potion', before: 2, count: 1 });
     next.confirm('second', 760);
-    world.tick(800);
-    const last = pending.shift()!;
-    expect([next.change, last.change]).toEqual(expect.arrayContaining([
-      { kind: 'pickup', key: 'death:sword', before: 6, count: 1 },
-      { kind: 'pickup', key: 'death:potion', before: 2, count: 2 },
-    ]));
-    last.confirm('third', 810);
-    expect(dropCount(spectator.messages, 'sword')).toBe(5);
-    expect(world.getPlayer(winner.id)?.items).toEqual({ sword: 39, gold: 8, potion: 3 });
+    expect(dropCount(spectator.messages, 'potion')).toBe(1);
+    expect(world.getPlayer(winner.id)?.items).toEqual({ gold: 80, potion: 800 });
     expect(world.getPlayer(spectator.id)?.items).toEqual({});
 
     world.tick(20 + PVP_LOOT_EXCLUSIVE_MS);
-    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:sword', before: 5, count: 5 });
+    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:potion', before: 1, count: 1 });
     pending.shift()!.confirm('public', 20 + PVP_LOOT_EXCLUSIVE_MS);
-    expect(world.getPlayer(spectator.id)?.items).toEqual({ sword: 5 });
+    expect(world.getPlayer(spectator.id)?.items).toEqual({ potion: 1 });
     expect(world.dropCount).toBe(0);
   });
 
@@ -147,14 +142,14 @@ describe('野外阵营战斗', () => {
       .toMatchObject({ state: STATE_DEAD, respawnAt: 800 + PLAYER_RESPAWN_MS, faction: 'tidebound', appearance: { model: 'male' } });
     world.tick(800 + PLAYER_RESPAWN_MS);
     const state = world.getPlayer(victim.id)!;
-    expect(state).toMatchObject({ hp: 100, dead: false, items: {} });
+    expect(state).toMatchObject({ hp: 100, dead: false, items: { potion: 2 } });
     expect(villageAt(villagePositions(world.map.size), state.x, state.z)?.faction).toBe('tidebound');
   });
 
-  it('战利品已结算后重连，倒地期间仍会收到全掉落提示，复活后恢复普通背包', () => {
+  it('战利品已结算后重连，倒地期间仍会收到战败提示且保留装备', () => {
     const world = new World(emptyMap());
     const winner = put(world, 1, 'stonewatch', 80.5, 80.5);
-    const victim = put(world, 2, 'tidebound', 80.6, 80.7, 12, { gold: 8 }, 'sword');
+    const victim = put(world, 2, 'tidebound', 80.6, 80.7, 12, { gold: 80 }, 'sword');
     world.setTarget(winner.id, victim.id);
     world.tick(0);
 
@@ -164,12 +159,12 @@ describe('野外阵营战斗', () => {
       world.reconnect(victim.id, conn, now);
       return messages.find((msg) => msg.t === 'inv');
     };
-    expect(rejoin(100)).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {}, lostInPvp: true });
+    expect(rejoin(100)).toEqual({ t: 'inv', gold: 72, slots: [], equipment: { mainHand: 'sword' }, lostInPvp: true });
     world.tick(PLAYER_RESPAWN_MS);
-    expect(rejoin(PLAYER_RESPAWN_MS + 100)).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {} });
+    expect(rejoin(PLAYER_RESPAWN_MS + 100)).toEqual({ t: 'inv', gold: 72, slots: [], equipment: { mainHand: 'sword' } });
   });
 
-  it('拾取结算未返回时被杀，已保留的物品随死亡交易落地', () => {
+  it('拾取结算未返回时被杀，按已确认拾取计算少量损失', () => {
     const pending: Array<{ change: LootTransfer; confirm: (id: string, time: number) => void }> = [];
     const world = new World(emptyMap(), () => 0.5, {
       save() {},
@@ -179,9 +174,9 @@ describe('野外阵营战斗', () => {
     });
     const winner = put(world, 1, 'stonewatch', 80.6, 80.5);
     const victim = put(world, 2, 'tidebound', 80.5, 80.5, 12);
-    world.restoreLoot({ key: 'earlier', ownerId: 2, item: 'gold', x: 80.5, z: 80.5, count: 8, settledAt: 0 });
+    world.restoreLoot({ key: 'earlier', ownerId: 2, item: 'gold', x: 80.5, z: 80.5, count: 80, settledAt: 0 });
     world.tick(DROP_PICKUP_DELAY_MS);
-    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'earlier', count: 8 });
+    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'earlier', count: 80 });
     world.setTarget(winner.id, victim.id);
     world.tick(DROP_PICKUP_DELAY_MS + 50);
     expect(pending[1].change).toMatchObject({ kind: 'death', stacks: [{ ownerId: 1, item: 'gold', count: 8 }] });
@@ -189,7 +184,7 @@ describe('野外阵营战斗', () => {
     expect(victim.messages.filter((msg) => msg.t === 'inv')).toHaveLength(1);
     expect(world.dropCount).toBe(0);
     pending[1].confirm('defeat', 680);
-    expect(victim.messages.at(-1)).toMatchObject({ t: 'inv', gold: 0, slots: [], equipment: {}, lostInPvp: true });
+    expect(victim.messages.at(-1)).toMatchObject({ t: 'inv', gold: 72, slots: [], equipment: {}, lostInPvp: true });
     expect(world.dropCount).toBe(1);
   });
 

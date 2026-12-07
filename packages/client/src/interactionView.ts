@@ -494,7 +494,7 @@ export class InteractionView {
       this.attempt = null;
     } else if (lostInPvp || (this.attempt && this.forgeAwaitingInventory)) {
       this.attempt = null;
-      this.forgePanel.feedback(lostInPvp ? '物品已掉落，请重新检查背包。' : '背包已更新，请核对装备与材料。', false);
+      this.forgePanel.feedback(lostInPvp ? 'PvP 战败，装备已保留；请核对背包中的金币与补给。' : '背包已更新，请核对装备与材料。', false);
     }
     if (wasForging && !this.attempt) {
       this.forgePhase = 'idle';

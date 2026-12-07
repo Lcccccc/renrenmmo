@@ -1441,7 +1441,7 @@ export class Game {
 
     if (this.selfDead) {
       const seconds = Math.ceil((this.respawnAt - now) / 1000);
-      const status = this.lostInPvp ? '已掉落全部物品' : '你倒下了';
+      const status = this.lostInPvp ? 'PvP 战败 · 装备已保留' : '你倒下了';
       this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
     } else {
       this.chaseTarget(now);

@@ -11,7 +11,7 @@ export interface ForgeAttempt {
   index: number;
   item: ItemId;
 }
-/** 只有背包与整笔打造结果一致才展示成品；请求、结算状态和 PvP 丢失都不算成功。 */
+/** 只有背包与整笔打造结果一致才展示成品；请求、结算状态和 PvP 战败都不算成功。 */
 export function forgedItem(attempt: ForgeAttempt, after: Bag, lostInPvp = false): ItemId | null {
   if (lostInPvp) return null;
   const expected = prepareForge(attempt.before, MAX_LEVEL, attempt.recipe, attempt.index, attempt.item).bag;

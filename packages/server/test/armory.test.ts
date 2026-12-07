@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   BAG_SIZE,
   DROP_PICKUP_DELAY_MS,
-  EQUIP_SLOTS,
   MONSTER_ATTACK_DAMAGE,
   POTION_COOLDOWN_MS,
   REGEN_DELAY_MS,
@@ -122,29 +121,28 @@ describe('装备进入权威世界', () => {
     pve.tick(0);
     expect(pve.getPlayer(p.id)?.hp).toBe(100 - armoredDamage(MONSTER_ATTACK_DAMAGE, target.armor));
   });
-  it('七件穿戴物和行囊按种类合堆，获胜者收到全部，重新进入视野时装备与私有背包一致', () => {
+  it('七件穿戴物和背包装备保留，获胜者只拾取少量财物，重新进视野时装备一致', () => {
     const world = new World(emptyMap(), () => 0.9);
     const a = join(world, 'stonewatch'),
-      b = join(world, 'tidebound', armor, { hammer_5: 1, shield_3: 1, gold: 20 }, 1);
+      b = join(world, 'tidebound', armor, { hammer_5: 1, shield_3: 1, gold: 200, potion: 5 }, 1);
     world.setTarget(a.id, b.id);
     world.tick(0);
-    expect(world.getPlayer(b.id)).toMatchObject({ equipment: {}, slots: [], items: {} });
-    expect(b.messages).toContainEqual({ t: 'equipment', id: b.id, equipment: {} });
+    expect(world.getPlayer(b.id)).toMatchObject({ equipment: armor,
+      items: { hammer_5: 1, shield_3: 1, gold: 180, potion: 4 } });
+    expect(b.messages).not.toContainEqual({ t: 'equipment', id: b.id, equipment: {} });
     const drops = b.messages.flatMap((m) => (m.t === 'enter' ? m.entities : [])).filter((e) => e.kind === 'drop');
-    expect(drops).toHaveLength(8);
-    expect(drops.find((d) => d.item === 'hammer_5')?.count).toBe(2);
+    expect(drops).toHaveLength(2);
+    expect(drops.map(d => d.item)).toEqual(['gold', 'potion']);
     for (let n = 0; n < 9; n++) world.tick(DROP_PICKUP_DELAY_MS + n * 50);
     const won = world.getPlayer(a.id)!;
-    expect(won.items).toMatchObject({ gold: 20, hammer_5: 2, shield_3: 2 });
-    Object.values(armor).forEach((id) => expect(won.items[id]).toBeGreaterThan(0));
-    for (const slot of EQUIP_SLOTS) expect(world.equip(a.id, armor[slot]!)).toBe(true);
+    expect(won.items).toMatchObject({ gold: 20, potion: 1 });
     const observer = join(world, 'tidebound');
     const entered = observer.messages
       .flatMap((m) => (m.t === 'enter' ? m.entities : []))
-      .find((e) => e.id === a.id);
+      .find((e) => e.id === b.id);
     expect(entered).toMatchObject({ equipment: armor });
-    const inv = a.messages.filter((m) => m.t === 'inv').at(-1)!;
-    expect(bagTotals(inv)).toEqual({ gold: 20, hammer_5: 1, shield_3: 1 });
+    const inv = b.messages.filter((m) => m.t === 'inv').at(-1)!;
+    expect(bagTotals(inv)).toEqual({ gold: 180, potion: 4, hammer_5: 1, shield_3: 1 });
   });
   it('普通掉落也允许部分拾取，剩余堆向所有观察者重新展示', () => {
     const world = new World(emptyMap(), () => 0.9);

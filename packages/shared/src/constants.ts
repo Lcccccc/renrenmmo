@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.15.2';
+export const GAME_VERSION = '0.15.3';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 11;
+export const GAME_PROTOCOL_VERSION = 12;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -145,6 +145,12 @@ export const DISCARD_DIRECTIONS = 16;
 export const DISCARD_COOLDOWN_MS = 1000;
 /** PvP 战利品落地后的击杀者独享时间。 */
 export const PVP_LOOT_EXCLUSIVE_MS = 30000;
+/** PvP 战败只损失少量随身财物；仓库和所有装备都不参与。 */
+export const PVP_GOLD_LOSS_PERCENT = 10;
+export const PVP_GOLD_LOSS_MAX = 100;
+export const PVP_SUPPLY_LOSS_PERCENT = 10;
+export const PVP_SUPPLY_LOSS_MAX = 2;
+export const PVP_SUPPLY_RETAIN_MIN = 2;
 /** 物品落在怪物尸体周围这个半径内的随机位置。 */
 export const DROP_SCATTER_RADIUS = 1.2;
 /** 每只怪物必掉的金币数量范围（含两端）。 */

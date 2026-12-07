@@ -83,7 +83,7 @@ export interface Player extends EntityBase {
   nextDiscardAt: number;
   /** 只随已确认的完整背包发布一次；其他排队事务结束前保留。 */
   discarded?: DiscardReceipt;
-  /** 倒地时保留死因，重连的玩家也能收到这次全掉落的提示。 */
+  /** 倒地时保留死因，重连的玩家也能收到 PvP 战败提示。 */
   diedInPvp: boolean;
   targetSeq?: number;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */

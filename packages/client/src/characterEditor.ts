@@ -88,7 +88,7 @@ export class CharacterEditor {
     const options = element('div', 'avatar-options');
     const fields = element('div', 'avatar-fields');
     const note = element('p', 'avatar-note');
-    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。阵营确认后固定，造型可回本村修改。';
+    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。野外战败只损失少量随身金币与普通补给，装备保留。阵营确认后固定，造型可回本村修改。';
     fields.append(labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair), this.skin.element);
     options.append(this.preview.surface, fields);
     this.root.append(heading, factions, note, options);

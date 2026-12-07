@@ -236,7 +236,7 @@ describe('北桥遗迹物资', () => {
     world['dealDamage'](attacker,a.p,10000,8100);world.tick(8100);
     expect(a.p.relicId).toBeUndefined();expect(latest(b.messages,'relicStatus').status.ground).toHaveLength(1);
     expect(a.p.assets).toMatchObject({bank:{gold:90},merit:10,earned:100});
-    expect(a.p.bag.gold).toBe(kind==='玩家'?0:20);
+    expect(a.p.bag.gold).toBe(kind==='玩家'?18:20);
   });
   it('断线已经满十五秒时，在下一次 tick 前重连也会在原位置落地', () => {
     const { world, join } = setup();

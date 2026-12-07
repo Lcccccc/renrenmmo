@@ -344,7 +344,7 @@ describe('权威手枪战斗', () => {
     expect(hits(gunner.messages, gunner.id)).toHaveLength(0);
   });
 
-  it('死亡清空弹量，PvP 掉落真实手枪，复活不会获得免费弹匣', () => {
+  it('死亡清空弹量，PvP 保留真实手枪，复活不会获得免费弹匣', () => {
     const world = new World(emptyMap(), () => .9), gunner = player(world, undefined, undefined, undefined, {}, 12);
     const enemy = player(world, { mainHand: 'sword' }, { x: 81.5, z: 80.5 }, 'tidebound');
     world.tick(0); world.tick(2000);
@@ -352,8 +352,10 @@ describe('权威手枪战斗', () => {
     expect(world.getPlayer(gunner.id)?.dead).toBe(true);
     expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: null });
     const drops = enemy.messages.flatMap(m => m.t === 'enter' ? m.entities : []);
-    expect(drops.some(e => e.kind === 'drop' && e.item === 'pistol_1')).toBe(true);
+    expect(drops.some(e => e.kind === 'drop' && e.item === 'pistol_1')).toBe(false);
+    expect(world.getPlayer(gunner.id)?.equipment).toEqual({ mainHand: 'pistol_1' });
     world.tick(2050 + PLAYER_RESPAWN_MS);
     expect(ammunition(gunner.messages).rounds).toBe(0);
+    expect(world.getPlayer(gunner.id)?.equipment).toEqual({ mainHand: 'pistol_1' });
   });
 });

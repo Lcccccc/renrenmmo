@@ -113,7 +113,8 @@ describe('世界交互', () => {
     w.tick(4000);
     expect(w.getPlayer(a.id)!.hp).toBe(0);
     expect(queue).toHaveLength(2);
-    expect(queue[1][2]).toMatchObject({ kind: 'death', stacks: [{ item: 'iron_key', count: 1 }] });
+    expect(queue[1][2]).toMatchObject({ kind: 'death', stacks: [] });
+    expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
     queue[0][3]('claim', 3000);
     expect(w.dropCount).toBe(6);
     expect(w.interactions.chests.get('chest_test')!.until).toBe(303000);
