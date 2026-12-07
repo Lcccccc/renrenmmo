@@ -65,6 +65,7 @@ import type { HoverPoint } from './input';
 import { SnapshotBuffer } from './interpolation';
 import type { Sample } from './interpolation';
 import { LocalPlayer } from './localPlayer';
+import { KeyboardMovement, isMoveKey, shouldRefreshKeyboardGoal, straightMoveGoal } from './keyboardMovement';
 import type { Net } from './net';
 import { pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
@@ -129,6 +130,11 @@ const OTHERS_VOLUME = 0.6;
 /** 声音在画面最左、最右时偏向那一侧的程度。不偏到底，戴耳机时不会只有一边响。 */
 const PAN_WIDTH = 0.7;
 
+function isTextInput(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLElement && target.isContentEditable;
+}
+
 /** 客户端主体：把网络消息变成场景里的角色，并驱动每一帧的更新和渲染。 */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -142,6 +148,10 @@ export class Game {
   private readonly rig: CameraRig;
   private readonly input: Input;
   private readonly local: LocalPlayer;
+  private readonly keyboard = new KeyboardMovement();
+  private keyboardGoal: Point | null = null;
+  private keyboardDirection: Point | null = null;
+  private keyboardLastAt = -Infinity;
   private readonly targeting: Targeting;
   private readonly autoAttack: AutoAttack;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
@@ -272,7 +282,9 @@ export class Game {
     hud.warehouseButton.onclick = () => {
       if (this.activeShop?.faction === this.selfFaction) this.relics.panel.open('bank');
     };
-    this.hud.onBeforePanelOpen = () => { this.relics.interrupt(); this.interactions.closeForge(); this.quest?.interrupt(); };
+    this.hud.onBeforePanelOpen = () => {
+      this.cancelKeyboard(); this.relics.interrupt(); this.interactions.closeForge(); this.quest?.interrupt();
+    };
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -286,7 +298,10 @@ export class Game {
     container.appendChild(this.labels.domElement);
 
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('pointerdown', () => this.hud.chat.collapse());
+    canvas.addEventListener('pointerdown', (ev) => {
+      this.hud.chat.collapse();
+      if (ev.pointerType !== 'mouse' || ev.button === 0) this.yieldKeyboard();
+    });
     // 只在进场时读取样式中的默认距离，转屏或回正不能覆盖玩家选好的缩放。
     const cameraDistance = parseFloat(getComputedStyle(container).getPropertyValue('--camera-default-distance'));
     this.rig = new CameraRig(canvas, 1, cameraDistance);
@@ -312,7 +327,7 @@ export class Game {
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
-      if (open) this.input.cancelRotation();
+      if (open) { this.input.cancelRotation(); this.cancelKeyboard(); }
       if (this.hud.menuOpen) this.headingToShop = null;
     };
     this.hud.onEquip = (item, index) => {
@@ -336,7 +351,10 @@ export class Game {
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('blur', this.input.cancelRotation);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('focusin', this.onFocusIn);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.resize();
     this.renderer.setAnimationLoop(this.frame);
   }
@@ -593,11 +611,15 @@ export class Game {
   }
 
   stop(): void {
+    this.cancelKeyboard();
     this.autoAttack.reset();
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);
-    window.removeEventListener('blur', this.input.cancelRotation);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('focusin', this.onFocusIn);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.input.dispose();
     this.input.enabled = false;
     this.hud.hideItemTooltip();
@@ -659,6 +681,7 @@ export class Game {
       this.selfMaxHp = info.maxHp;
       this.selfFaction = info.faction;
       if (info.appearance) this.selfAppearance = { ...info.appearance };
+      this.resetKeyboardState();
       this.local.place(info.x, info.z);
       this.lastSelfMotionStart = -Infinity;
       this.jumpInput = 'none'; this.moveGoal = null;
@@ -828,6 +851,7 @@ export class Game {
       this.input.enabled = !dead && !this.hud.panelOpen;
       if (dead) {
         // 倒在服务器说的位置，放下手头的一切。
+        this.resetKeyboardState();
         this.local.place(x, z);
         this.jumpInput = 'none'; this.moveGoal = null;
         this.clearTarget(false);
@@ -996,7 +1020,113 @@ export class Game {
     this.net.send({ t: 'use', item, index });
   }
 
+  private keyboardAllowed(ev: KeyboardEvent): boolean {
+    return !!this.selfView && !this.selfDead && document.visibilityState === 'visible' &&
+      !this.hud.panelOpen && !this.hud.editingActions && !this.hud.menuOpen &&
+      !this.quest?.dialog.open && !this.relics.panel.mode && this.interactions.panel.hidden &&
+      !ev.isComposing && ev.keyCode !== 229 && !ev.ctrlKey && !ev.metaKey && !ev.altKey &&
+      !isTextInput(ev.target) && !isTextInput(document.activeElement);
+  }
+
+  private resetKeyboardState(): void {
+    this.keyboard.clear();
+    this.keyboardGoal = this.keyboardDirection = null;
+    this.keyboardLastAt = -Infinity;
+  }
+
+  private stopKeyboardOrder(): void {
+    if (this.keyboardGoal) {
+      this.local.stopMovement();
+      this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq, stopMove: true });
+      this.autoAttack.manual(performance.now());
+    }
+    this.keyboardGoal = this.keyboardDirection = null;
+    this.keyboardLastAt = -Infinity;
+    this.moveGoal = null;
+    this.jumpInput = 'none';
+  }
+
+  private cancelKeyboard(): void {
+    if (this.keyboard.clear()) this.stopKeyboardOrder();
+  }
+
+  private yieldKeyboard(): void {
+    if (this.keyboard.yieldToPointer()) this.stopKeyboardOrder();
+  }
+
+  private beginKeyboard(): void {
+    this.clearTarget(true, 'stop');
+    this.headingToShop = null;
+    this.relics.interrupt();
+    this.interactions.close();
+    this.net.send({ t: 'cancelInteraction' });
+    this.quest?.interrupt();
+    this.marker.hide();
+    this.keyboardGoal = this.keyboardDirection = null;
+    this.keyboardLastAt = -Infinity;
+  }
+
+  private updateKeyboard(now: number, keyChanged = false): void {
+    if (!this.keyboard.active || !this.selfView || this.selfDead) return;
+    const direction = this.keyboard.direction(this.rig.yawDegrees);
+    if (!direction) { this.stopKeyboardOrder(); return; }
+    if (this.local.inCombatMotion && !this.local.jumping) {
+      this.keyboardGoal = this.keyboardDirection = null;
+      return;
+    }
+    const from = this.local.steeringOrigin;
+    const goal = straightMoveGoal(from, direction,
+      (ax, az, bx, bz) => this.pathfinder.lineOfSight(ax, az, bx, bz));
+    if (!goal) { this.stopKeyboardOrder(); return; }
+    if (!shouldRefreshKeyboardGoal(this.keyboardGoal, this.keyboardDirection, this.keyboardLastAt,
+      from, direction, now, keyChanged)) return;
+    const path = this.local.findMovePath(goal.x, goal.z);
+    if (!path) { this.stopKeyboardOrder(); return; }
+    if (this.local.display.awaitingReply && !this.local.jumping) {
+      this.jumpInput = 'pending';
+    } else {
+      if (!this.net.send({ t: 'moveTo', x: goal.x, z: goal.z })) return;
+      if (!this.local.jumping) this.local.followMovePath(path);
+    }
+    this.moveGoal = goal;
+    this.keyboardGoal = goal;
+    this.keyboardDirection = direction;
+    this.keyboardLastAt = now;
+    this.selfView.setReload(null, this.net.serverNow());
+  }
+
+  private readonly onKeyUp = (ev: KeyboardEvent): void => {
+    if (!isMoveKey(ev.code)) return;
+    const wasActive = this.keyboard.active;
+    if (!this.keyboard.release(ev.code) || !wasActive) return;
+    if (this.keyboard.active) this.updateKeyboard(performance.now(), true);
+    else this.stopKeyboardOrder();
+  };
+
+  private readonly onFocusIn = (ev: FocusEvent): void => {
+    if (isTextInput(ev.target)) this.cancelKeyboard();
+  };
+
+  private readonly onBlur = (): void => {
+    this.input.cancelRotation();
+    this.cancelKeyboard();
+  };
+
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') this.cancelKeyboard();
+  };
+
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
+    if (isMoveKey(ev.code)) {
+      if (!this.keyboardAllowed(ev)) return;
+      ev.preventDefault();
+      if (ev.repeat) return;
+      const wasActive = this.keyboard.active;
+      if (!this.keyboard.press(ev.code)) return;
+      if (!wasActive && this.keyboard.active) this.beginKeyboard();
+      this.updateKeyboard(performance.now(), true);
+      return;
+    }
     if (this.quest?.dialog.open || this.relics.panel.mode) return;
     if (this.interactions.panel.hidden === false) {
       if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
@@ -1013,6 +1143,7 @@ export class Game {
         this.hud.chat.focusFromGame()) {
       ev.preventDefault();
       this.input.cancelRotation();
+      this.cancelKeyboard();
     } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
     }
@@ -1120,6 +1251,7 @@ export class Game {
   /** 任务续行复用普通移动，但不能把自己的下一段当作手动取消导航。 */
   private requestMove(x: number, z: number): boolean {
     if (!this.selfView || this.selfDead) return false;
+    this.yieldKeyboard();
     if (!this.moveToward(x, z)) return false;
     this.headingToShop = null;
     this.marker.show(x, z);
@@ -1348,7 +1480,7 @@ export class Game {
   private acquireAutoTarget(now: number): void {
     const id = this.autoAttack.acquire({
       now, self: this.local,
-      busy: this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
+      busy: this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
         this.firstAidUntil > this.net.serverNow() || this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
@@ -1444,6 +1576,12 @@ export class Game {
       const status = this.lostInPvp ? 'PvP 战败 · 装备已保留' : '你倒下了';
       this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
     } else {
+      if (this.keyboard.active) {
+        if (this.hud.panelOpen || this.hud.editingActions || this.hud.menuOpen ||
+            this.quest?.dialog.open || this.relics.panel.mode || !this.interactions.panel.hidden ||
+            isTextInput(document.activeElement) || document.visibilityState !== 'visible') this.cancelKeyboard();
+        else this.updateKeyboard(now);
+      }
       this.chaseTarget(now);
       this.local.update(dt, now, this.moveGoal);
       if (!this.local.display.preparing) this.releasePendingJumpMove();

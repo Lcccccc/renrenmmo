@@ -40,6 +40,7 @@ if (!ANIMATIONS) throw new Error('找不到无 Root Motion 的 Universal Animati
 /** 游戏里用到的动作。 */
 const CLIPS = [
   'Idle_Loop', 'Idle_LookAround_Loop', 'Idle_Talking_Loop', 'Idle_Tired_Loop', 'Jog_Fwd_Loop',
+  'Jog_Fwd_LeanL_Loop', 'Jog_Fwd_LeanR_Loop',
   'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
   'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
   'Drink', 'Death01', 'Death02',
@@ -47,6 +48,10 @@ const CLIPS = [
   'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact',
   'Pistol_Idle_Loop', 'Pistol_Aim_Down', 'Pistol_Aim_Neutral', 'Pistol_Aim_Up', 'Pistol_Shoot', 'Pistol_Reload',
 ];
+const REDUCED_CLIPS = new Map([
+  ['Jog_Fwd_LeanL_Loop', 2], ['Jog_Fwd_LeanR_Loop', 2],
+  ['Idle_LookAround_Loop', 2],
+]);
 /** 这些骨头保留位移，其余骨头只保留旋转，骨头的长短以人物自己的为准。 */
 const TRANSLATED_BONES = new Set(['root', 'pelvis']);
 
@@ -462,7 +467,13 @@ function copyAnimations(doc, source) {
       if (sourceSampler.getInterpolation() === 'CUBICSPLINE') throw new Error('不支持三次样条插值的动作');
 
       const output = sourceSampler.getOutput();
-      const count = output.getCount();
+      // 跑动侧倾和待机张望由短暂的平滑过渡衔接，隔帧取样可守住六种身体的下载预算。
+      const sourceCount = output.getCount();
+      const sampleIndices = [];
+      const stride = REDUCED_CLIPS.get(sourceAnimation.getName()) ?? 1;
+      for (let i = 0; i < sourceCount; i += stride) sampleIndices.push(i);
+      if (sampleIndices.at(-1) !== sourceCount - 1) sampleIndices.push(sourceCount - 1);
+      const count = sampleIndices.length;
       let values;
       if (targetPath === 'rotation') {
         const a = multiply(conjugate(globalRest(node.getParentNode())), globalRest(sourceNode.getParentNode()));
@@ -470,7 +481,7 @@ function copyAnimations(doc, source) {
         largestCorrection = Math.max(largestCorrection, angleBetween(b, [0, 0, 0, 1]));
         values = new Float32Array(count * 4);
         const q = [0, 0, 0, 1];
-        for (let i = 0; i < count; i++) values.set(multiply(multiply(a, output.getElement(i, q)), b), i * 4);
+        for (let i = 0; i < count; i++) values.set(multiply(multiply(a, output.getElement(sampleIndices[i], q)), b), i * 4);
       } else {
         // 位移按两边骨头的长度比例缩放，腿长的人物胯部相应高一些。
         const from = Math.hypot(...sourceNode.getTranslation());
@@ -480,7 +491,7 @@ function copyAnimations(doc, source) {
         values = new Float32Array(count * 3);
         const p = [0, 0, 0];
         for (let i = 0; i < count; i++) {
-          output.getElement(i, p);
+          output.getElement(sampleIndices[i], p);
           values.set([p[0] * ratio, p[1] * ratio, p[2] * ratio], i * 3);
         }
       }
@@ -489,7 +500,7 @@ function copyAnimations(doc, source) {
         .createAnimationSampler()
         .setInterpolation(sourceSampler.getInterpolation())
         .setInput(
-          doc.createAccessor().setType('SCALAR').setArray(Float32Array.from(sourceSampler.getInput().getArray())).setBuffer(buffer),
+          doc.createAccessor().setType('SCALAR').setArray(Float32Array.from(sampleIndices.map(i => sourceSampler.getInput().getArray()[i]))).setBuffer(buffer),
         )
         .setOutput(
           doc
@@ -578,7 +589,7 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
   splitSleeves(doc, root.listMeshes().find(mesh => mesh.getName() === 'Body'));
 
   const bytes = await io.writeBinary(doc);
-  if (bytes.byteLength > 1.5 * 1024 * 1024) throw new Error(`${spec.out} 超过 1.5 MB 人物模型预算`);
+  if (bytes.byteLength > 1.5 * 1024 * 1024) throw new Error(`${spec.out} ${(bytes.byteLength / 1024).toFixed(0)} KB，超过 1.5 MB 人物模型预算`);
   fs.mkdirSync(path.dirname(path.join(outDir, spec.out)), { recursive: true });
   fs.writeFileSync(path.join(outDir, spec.out), bytes);
   console.log(`${spec.out}  ${(bytes.byteLength / 1024).toFixed(0)} KB，动作按站立姿势最多修正了 ${largestCorrection.toFixed(1)}°`);

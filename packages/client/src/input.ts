@@ -333,6 +333,8 @@ export class MoveMarker {
     this.age = 0;
   }
 
+  hide(): void { this.mesh.visible = false; }
+
   update(dt: number): void {
     if (!this.mesh.visible) return;
     this.age += dt;

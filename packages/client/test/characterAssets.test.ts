@@ -8,7 +8,7 @@ import { AVATAR_BODIES, AVATAR_HAIRSTYLES } from '@mmo/shared';
 const modelDir = fileURLToPath(new URL('../public/models', import.meta.url));
 const requiredAnimations = [
   'Idle_Loop', 'Idle_LookAround_Loop', 'Idle_Talking_Loop', 'Idle_Tired_Loop',
-  'Jog_Fwd_Loop', 'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
+  'Jog_Fwd_Loop', 'Jog_Fwd_LeanL_Loop', 'Jog_Fwd_LeanR_Loop', 'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
   'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
   'Drink', 'Death01', 'Death02', 'Roll', 'Fixing_Kneeling', 'Kick', 'Jump_Start', 'Jump_Loop', 'Jump_Land',
   'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact',
@@ -29,11 +29,11 @@ function glbJson(file: string): Record<string, unknown> {
 }
 
 describe('人物发布素材', () => {
-  it('6 种身体都包含完整的 33 段无位移动作，单个文件不超过 1.6 MB', () => {
+  it('6 种身体都包含完整的 35 段无位移动作，单个文件不超过 1.5 MiB', () => {
     expect(AVATAR_BODIES).toHaveLength(6);
     for (const id of AVATAR_BODIES) {
       const file = bodyFile(id);
-      expect(fs.statSync(file).size, id).toBeLessThanOrEqual(1.6 * 1024 * 1024);
+      expect(fs.statSync(file).size, id).toBeLessThanOrEqual(1.5 * 1024 * 1024);
       const json = glbJson(file);
       expect((json.materials as Array<{ name: string }>).map(material => material.name), id)
         .toEqual(expect.arrayContaining(['Skin', 'Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots']));

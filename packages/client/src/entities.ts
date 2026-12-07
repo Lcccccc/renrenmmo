@@ -93,6 +93,8 @@ const FLASH_COLOR = new THREE.Color(0xff3020);
 /** 模型里的动作名字（来自 Quaternius 的 Universal Animation Library）。 */
 const CLIP_IDLE = 'Idle_Loop';
 const CLIP_RUN = 'Jog_Fwd_Loop';
+const CLIP_RUN_TURN_LEFT = 'Jog_Fwd_LeanL_Loop';
+const CLIP_RUN_TURN_RIGHT = 'Jog_Fwd_LeanR_Loop';
 const CLIP_PUNCHES = ['Punch_Jab', 'Punch_Cross'];
 const CLIP_SWING = 'Sword_Attack';
 /** 握着剑的戒备姿势。挥剑的动作从它开始、到它结束。 */
@@ -375,6 +377,9 @@ export class EntityView {
   private idle: THREE.AnimationAction | null = null;
   private idleVariants: THREE.AnimationAction[] = [];
   private run: THREE.AnimationAction | null = null;
+  private runTurnLeft: THREE.AnimationAction | null = null;
+  private runTurnRight: THREE.AnimationAction | null = null;
+  private runningTurn: -1 | 0 | 1 = 0;
   private talk: THREE.AnimationAction | null = null;
   private drinkAction: THREE.AnimationAction | null = null;
   private castAction: THREE.AnimationAction | null = null;
@@ -744,6 +749,10 @@ export class EntityView {
       this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
       this.run = clip(CLIP_RUN);
       this.run?.setEffectiveTimeScale(look.runRate);
+      this.runTurnLeft = clip(CLIP_RUN_TURN_LEFT);
+      this.runTurnRight = clip(CLIP_RUN_TURN_RIGHT);
+      this.runTurnLeft?.setEffectiveTimeScale(look.runRate);
+      this.runTurnRight?.setEffectiveTimeScale(look.runRate);
       this.talk = clip(CLIP_TALK);
       this.drinkAction = clip(CLIP_DRINK);
       this.restEnter = clip('GroundSit_Enter');
@@ -861,7 +870,12 @@ export class EntityView {
     // 位置快照只描述地面路线；腾空高度由服务端动作时间决定。
     this.root.position.x = x;
     this.root.position.z = z;
-    if (moving === this.moving) return;
+    const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
+    // 急转头时仍保持跑动，由身体朝向平滑跟上；小幅转弯用素材里的侧倾动作。
+    const turn: -1 | 0 | 1 = this.player && moving && Math.abs(diff) >= 0.16 && Math.abs(diff) <= 1.6
+      ? diff > 0 ? 1 : -1 : 0;
+    if (moving === this.moving && turn === this.runningTurn) return;
+    this.runningTurn = turn;
     this.moving = moving;
     // 一迈步就中断出拳的动作。
     if (moving) {
@@ -1416,6 +1430,8 @@ export class EntityView {
     this.combatActions.clear();
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
+    this.runTurnLeft = this.runTurnRight = null;
+    this.runningTurn = 0;
     this.pistolIdle = this.pistolReload = null;
     this.pistolShots = [];
     this.pistolAims = [];
@@ -1460,13 +1476,19 @@ export class EntityView {
     } else if (combat) pose = this.combatActions.get(COMBAT_CLIPS[combat.skill]);
     // 三段素材只提供骨骼姿势。即使模型尚未加载、动作未切换，也要同步整个人物的高度。
     this.root.position.y = lift;
+    const run = this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : this.run;
     const next = this.dead ? this.death : pose ? pose : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
-      this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
+      this.moving ? (this.walking && this.walk ? this.walk : run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
-      const fade = next === this.run && this.current === this.combatActions.get(JUMP_LANDING.clip) ? .08 : FADE_SECONDS;
+      const fade = (next === this.run || next === this.runTurnLeft || next === this.runTurnRight) &&
+        this.current === this.combatActions.get(JUMP_LANDING.clip) ? .08 : FADE_SECONDS;
       this.current.fadeOut(fade);
       next?.reset().fadeIn(fade).play();
+      // 直跑与侧倾是同一套步态，切换时沿用步频，脚不会反复从第一帧迈起。
+      const wasRunning = this.current === this.run || this.current === this.runTurnLeft || this.current === this.runTurnRight;
+      const nowRunning = next === this.run || next === this.runTurnLeft || next === this.runTurnRight;
+      if (wasRunning && nowRunning && next) next.time = (this.current.time / this.current.getClip().duration % 1) * next.getClip().duration;
     } else {
       // 首帧直接采用站姿，慢设备加载完模型时也不会先显示张臂的绑定姿势。
       next?.reset().play();

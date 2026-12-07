@@ -20,7 +20,7 @@ function fixture(creature = false) {
   arm.name = 'arm'; scene.add(arm);
   // 绑定姿势为 0，站姿为 1，单次动作为 2；若混入绑定姿势，实际骨骼角度会掉到 1 以下。
   const poses: Record<string, number> = creature ? { Idle: 1, Move: 1.5, Walk: 1.5, Attack: 2, Hit: 2, Cast: 2, Death: .25 } : {
-    Idle_Loop: 1, Jog_Fwd_Loop: 1.5, Idle_Talking_Loop: 1,
+    Idle_Loop: 1, Jog_Fwd_Loop: 1.5, Jog_Fwd_LeanL_Loop: 1.5, Jog_Fwd_LeanR_Loop: 1.5, Idle_Talking_Loop: 1,
     Idle_LookAround_Loop: 2, Idle_Tired_Loop: 2, Drink: 2,
     Punch_Jab: 2, Punch_Cross: 2, Sword_Attack: 2, Sword_Idle: 1,
     Hit_Chest: 2, Hit_Head: 2, Hit_Shoulder_L: 2, Hit_Shoulder_R: 2, Hit_Stomach: 2,
@@ -57,6 +57,17 @@ function fixture(creature = false) {
 }
 
 describe('角色单次动作衔接', () => {
+  it('跑动改向时短暂侧倾，身体跟上后回到普通跑步', () => {
+    const { view, current } = fixture();
+    view.setPose(0, 0, true);
+    expect(current()).toBe('Jog_Fwd_Loop');
+    view.setPose(1, 0, true);
+    expect(current()).toBe('Jog_Fwd_LeanR_Loop');
+    view.update(.2);
+    view.setPose(2, 0, true);
+    expect(current()).toBe('Jog_Fwd_Loop');
+  });
+
   it('按键后先屈膝，等待时脚留在地上，确认后接着播同一段起跳', () => {
     let now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -81,10 +92,10 @@ describe('角色单次动作衔接', () => {
     const { view, current } = fixture();
     view.setPose(1, 0, true);
     view.setCombatPose('jumpPreparation', 1800, 800); view.cancelJumpPreparation();
-    expect(current()).toBe('Jog_Fwd_Loop');
+    expect(current()).toBe('Jog_Fwd_LeanR_Loop');
     view.setCombatPose('jumpPreparation', 1800, 800);
     now = 1801; view.update(.016);
-    expect(current()).toBe('Jog_Fwd_Loop');
+    expect(current()).toBe('Jog_Fwd_LeanR_Loop');
     expect(view.root.position.y).toBe(0);
   });
 
@@ -97,12 +108,13 @@ describe('角色单次动作衔接', () => {
     for (const [ms, lift, clip] of [
       [0, 0, 'Jump_Start'], [179, 0, 'Jump_Start'], [180, 0, 'Jump_Loop'],
       [290, 1.35, 'Jump_Loop'], [400, 1.8, 'Jump_Loop'], [510, 1.35, 'Jump_Loop'],
-      [620, 0, 'Jump_Land'], [799, 0, 'Jump_Land'], [800, 0, 'Jog_Fwd_Loop'],
+      [620, 0, 'Jump_Land'], [799, 0, 'Jump_Land'], [800, 0, 'run'],
     ] as const) {
       now = 1000 + ms;
       view.update(1 / 60);
       view.setPose(ms / 400, 2, true);
-      expect(current()).toBe(clip);
+      if (clip === 'run') expect(['Jog_Fwd_Loop', 'Jog_Fwd_LeanL_Loop', 'Jog_Fwd_LeanR_Loop']).toContain(current());
+      else expect(current()).toBe(clip);
       expect(bone.getWorldPosition(feet).y).toBeCloseTo(lift);
       expect(view.headY).toBeCloseTo(view.height + lift);
     }

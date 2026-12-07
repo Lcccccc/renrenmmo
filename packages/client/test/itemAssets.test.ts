@@ -135,12 +135,12 @@ describe('道具发布素材', () => {
     expect(fs.existsSync(path.join(publicDir, 'ui/quaternius-outfits.webp'))).toBe(true);
   });
 
-  it('八套服装的全部骨骼都能在同造型的三种身体中绑定，人物的 33 段动作保留', () => {
+  it('八套服装的全部骨骼都能在同造型的三种身体中绑定，人物的 35 段动作保留', () => {
     for (const model of AVATAR_MODELS) {
       for (const body of ['', '_regular', '_teen']) {
         const character = glbJson(path.join(publicDir, 'models/characters-v2', `human_${model}${body}.glb`));
         const bones = new Set(character.skins!.flatMap(skin => skin.joints.map(joint => character.nodes![joint]!.name)));
-        expect(character.animations).toHaveLength(33);
+        expect(character.animations).toHaveLength(35);
         for (const style of ['peasant', 'ranger', 'wizard', 'knight']) {
           const outfit = glbJson(path.join(publicDir, 'models', catalog.directory, `${model}_${style}.glb`));
           for (const skin of outfit.skins!) for (const joint of skin.joints) {

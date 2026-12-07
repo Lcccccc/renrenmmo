@@ -6,6 +6,7 @@ import { AutoAttack } from '../src/autoAttack';
 import type { AutoAttackContext, AutoAttackTarget } from '../src/autoAttack';
 import { Game } from '../src/game';
 import { LocalPlayer } from '../src/localPlayer';
+import { KeyboardMovement } from '../src/keyboardMovement';
 import { Targeting } from '../src/targeting';
 import { InteractionView } from '../src/interactionView';
 
@@ -103,7 +104,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
     skillReadyAt: vi.fn(() => 0) };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
-    relics: { busy: false, interrupt: vi.fn() }, autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
+    relics: { busy: false, interrupt: vi.fn() }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
       setCombatPose: vi.fn(), cancelJumpPreparation: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
@@ -111,13 +112,74 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
     headingToShop: null, interactions: { busy: false, close: vi.fn() }, quest: { busy: false, interrupt: vi.fn() },
     remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
-    marker: { show: vi.fn() }, net: { send: (msg: ClientMsg) => { messages.push(msg); return true; }, serverNow },
+    marker: { show: vi.fn(), hide: vi.fn() }, rig: { yawDegrees: 0 },
+    net: { send: (msg: ClientMsg) => { messages.push(msg); return true; }, serverNow },
     firearm: { rounds: 6, reloadUntil: null },
   });
   const call = (method: string, ...args: unknown[]) => Reflect.get(game, method).apply(game, args);
   return { game, map, local, auto, remote, messages, hud, serverNow, call };
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('键盘移动接入', () => {
+  it('按 W 接管旧路线并朝屏幕上方跑，松键只提交一次停步', () => {
+    const s = gameSetup();
+    s.call('onMoveInput', 104.5, self.z);
+    const keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    keyboard.press('KeyW');
+    s.call('beginKeyboard');
+    expect(s.messages).toContainEqual({ t: 'cancelInteraction' });
+    s.call('updateKeyboard', 1000, true);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: self.x, z: self.z - 4 });
+    expect(s.local.path).not.toBeNull();
+    keyboard.release('KeyW');
+    s.call('stopKeyboardOrder');
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0, stopMove: true });
+    const count = s.messages.length;
+    s.call('stopKeyboardOrder');
+    expect(s.messages).toHaveLength(count);
+  });
+
+  it('持续按 W 会在短目标到达前续行，不会跑四米就停', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    keyboard.press('KeyW');
+    s.call('beginKeyboard');
+    for (let now = 0; now <= 2000; now += 50) {
+      s.call('updateKeyboard', now);
+      s.local.update(.05, now, Reflect.get(s.game, 'moveGoal'));
+    }
+    expect(s.messages.filter(message => message.t === 'moveTo').length).toBeGreaterThanOrEqual(3);
+    expect(s.local.z).toBeLessThan(self.z - 8);
+  });
+
+  it.each(['起跳确认前', '腾空中'] as const)('松开方向键后不在落地时续跑：%s', when => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    s.serverNow.mockReturnValue(1000);
+    keyboard.press('KeyW');
+    s.call('beginKeyboard');
+    s.call('updateKeyboard', 1000);
+    s.local.update(.05, 1050, Reflect.get(s.game, 'moveGoal'));
+    s.call('useSkill', 'jump');
+    if (when === '起跳确认前') {
+      keyboard.release('KeyW');
+      s.call('stopKeyboardOrder');
+    }
+    const motion = {
+      skill: 'jump' as const, from: { x: s.local.x, z: s.local.z },
+      to: { x: s.local.x, z: s.local.z - 1.95 }, start: 1000, until: 1000 + SKILLS.jump.durationMs,
+    };
+    s.call('applyCombatMotion', 1, motion);
+    if (when === '腾空中') {
+      keyboard.release('KeyW');
+      s.call('stopKeyboardOrder');
+    }
+    s.local.update(.05, motion.until + 50, Reflect.get(s.game, 'moveGoal'));
+    expect(s.local.z).toBeCloseTo(motion.to.z);
+    expect(s.local.path).toBeNull();
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0, stopMove: true });
+  });
+});
 
 function runningGame() {
   const s = gameSetup();

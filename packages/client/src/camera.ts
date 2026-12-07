@@ -74,6 +74,11 @@ export class CameraRig {
     return this.scale;
   }
 
+  /** 水平视角供键盘把屏幕方向换算为地图方向，俯角不参与移动。 */
+  get yawDegrees(): number {
+    return this.yaw;
+  }
+
   /** 角度以度为单位。水平角只保留圈内的位置，避免连续旋转时数值一直增大。 */
   rotateBy(yawDegrees: number, pitchDegrees: number): void {
     if (!Number.isFinite(yawDegrees) || !Number.isFinite(pitchDegrees)) return;

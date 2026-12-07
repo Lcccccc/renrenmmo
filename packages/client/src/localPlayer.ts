@@ -47,6 +47,8 @@ export class LocalPlayer implements Mover {
   private motionUntil = -Infinity;
   get inCombatMotion(): boolean { return !!this.motion; }
   get jumping(): boolean { return this.motion?.skill === 'jump'; }
+  /** 腾空期间以权威落点规划下一段，避免目标落在身后。 */
+  get steeringOrigin(): Point { return this.motion?.to ?? this; }
   cancelJumpRun(): boolean {
     const continuing = this.jumpRunPath !== null && this.path === this.jumpRunPath;
     if (!this.jumping && !this.display.awaitingReply && !continuing) return false;
