@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BAG_SIZE, FORGE_RECIPES, prepareForge, readBag } from '@mmo/shared';
-import { ForgeSelection, forgeAvailability, forgeComparison } from '../src/forgeModel';
+import { ForgeSelection, forgeAvailability, forgeComparison, forgeStatDelta } from '../src/forgeModel';
 
 const blade = FORGE_RECIPES.find(r => r.id === 'blade_2')!;
 describe('铁匠配方选择与条件', () => {
@@ -73,5 +73,12 @@ describe('铁匠配方选择与条件', () => {
       { label: '攻击间隔', before: 0.7, after: 0.7, unit: '秒' },
     ]);
     expect(forgeComparison('shield_1', 'shield_2')).toEqual([{ label: '护甲', before: 6, after: 12, unit: '' }]);
+  });
+  it('手枪攻击间隔的秒数差值不显示浮点尾数', () => {
+    const [attack, interval] = forgeComparison('pistol_6', 'pistol_7');
+    expect(forgeStatDelta(attack.before, attack.after)).toBe(9);
+    expect(interval).toMatchObject({ before: 0.75, after: 0.85, unit: '秒' });
+    expect(forgeStatDelta(interval.before, interval.after)).toBe(0.1);
+    expect(forgeStatDelta(interval.after, interval.before)).toBe(-0.1);
   });
 });

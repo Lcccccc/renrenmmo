@@ -1,6 +1,6 @@
 import { FORGE_RECIPES, ITEMS, QUALITY_NAMES } from '@mmo/shared';
 import type { Bag, Equipment, ForgeRecipe, ItemId } from '@mmo/shared';
-import { FORGE_FILTERS, ForgeSelection, forgeAvailability, forgeComparison, recipeCategory } from './forgeModel';
+import { FORGE_FILTERS, ForgeSelection, forgeAvailability, forgeComparison, forgeStatDelta, recipeCategory } from './forgeModel';
 import type { ForgeFilter } from './forgeModel';
 import type { ItemTooltip } from './itemTooltip';
 import { itemIcon, uiIcon, uiText } from './ui';
@@ -271,7 +271,7 @@ export class ForgePanel {
     const stats = block('forge-comparison');
     for (const stat of forgeComparison(recipe.input, recipe.output)) {
       const row = block('forge-stat');
-      const delta = stat.after - stat.before;
+      const delta = forgeStatDelta(stat.before, stat.after);
       row.append(uiText('', stat.label), uiText('forge-stat-values', `${stat.before}${stat.unit} → ${stat.after}${stat.unit}`),
         uiText('forge-stat-delta', delta === 0 ? '不变' : `${delta > 0 ? '+' : ''}${delta}${stat.unit}`));
       row.dataset.improved = String(stat.label === '攻击间隔' ? delta < 0 : delta > 0);

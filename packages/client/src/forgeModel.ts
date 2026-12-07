@@ -63,3 +63,8 @@ export function forgeComparison(input: ItemId, output: ItemId): { label: string;
   ];
   return [{ label: '护甲', before: a.armor ?? 0, after: b.armor ?? 0, unit: '' }];
 }
+
+/** 攻击间隔由整数毫秒换算成秒，差值只保留毫秒精度。 */
+export function forgeStatDelta(before: number, after: number): number {
+  return Math.round((after - before) * 1000) / 1000;
+}
