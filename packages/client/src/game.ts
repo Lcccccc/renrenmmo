@@ -85,6 +85,7 @@ import type { NatureAssets } from './natureAssets';
 /** 视野里除自己以外的一个实体（其他玩家或怪物）。 */
 interface Remote {
   relicUntil?: number;
+  combatTargetId?: number;
   honor?: string;
   restAt?: Point;
   view: EntityView;
@@ -156,6 +157,8 @@ export class Game {
   private readonly autoAttack: AutoAttack;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
+  /** WASD 接管后保留目标，但松键不会把玩家重新送回怪物身边。 */
+  private chaseSuspended = false;
   private nextCrowdAt = 0;
   private foregroundIds = new Set<number>();
   private attackerId = 0;
@@ -471,6 +474,11 @@ export class Game {
       case 'targetCleared':
         if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) this.clearTarget(false);
         break;
+      case 'combatTarget': {
+        const remote = this.remotes.get(msg.id);
+        if (remote) remote.combatTargetId = msg.targetId;
+        break;
+      }
       case 'retaliationHint':
         // 兼容旧服务的提示；主动选敌只看当前状态，迟到的受击通知不再触发战斗。
         break;
@@ -738,12 +746,14 @@ export class Game {
           ? ANCIENT_DRAGON.combatRadius
           : info.monsterKind ? MONSTERS[info.monsterKind].combatRadius : 0,
         monsterKind: info.monsterKind,
+        combatTargetId: info.combatTargetId,
       };
       remote.view.setReducedDetail(this.quality.lowDetail);
       this.remotes.set(info.id, remote);
       this.world.scene.add(remote.view.root);
     }
     remote.honor = info.honor;
+    remote.combatTargetId = info.combatTargetId;
     this.showCarrier(info.id, info.relicUntil ?? 0);
     remote.restAt = info.restAt;
     remote.x = info.x;
@@ -1037,7 +1047,8 @@ export class Game {
   private stopKeyboardOrder(): void {
     if (this.keyboardGoal) {
       this.local.stopMovement();
-      this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq, stopMove: true });
+      this.chaseSuspended = this.targeting.targetId !== 0;
+      this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true });
       this.autoAttack.manual(performance.now());
     }
     this.keyboardGoal = this.keyboardDirection = null;
@@ -1055,7 +1066,10 @@ export class Game {
   }
 
   private beginKeyboard(): void {
-    this.clearTarget(true, 'stop');
+    this.local.stopMovement();
+    this.autoAttack.manual(performance.now());
+    this.chaseSuspended = this.targeting.targetId !== 0;
+    this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true });
     this.headingToShop = null;
     this.relics.interrupt();
     this.interactions.close();
@@ -1092,7 +1106,6 @@ export class Game {
     this.keyboardGoal = goal;
     this.keyboardDirection = direction;
     this.keyboardLastAt = now;
-    this.selfView.setReload(null, this.net.serverNow());
   }
 
   private readonly onKeyUp = (ev: KeyboardEvent): void => {
@@ -1169,8 +1182,14 @@ export class Game {
     return id === this.selfId ? this.selfView : (this.remotes.get(id)?.view ?? null);
   }
 
+  private combatFacing(targetId: number, x: number, z: number): number | undefined {
+    if (!targetId || targetId === this.selfId && this.selfDead || this.remotes.get(targetId)?.dead) return undefined;
+    const position = this.viewOf(targetId)?.root.position;
+    return position ? Math.atan2(position.x - x, position.z - z) : undefined;
+  }
+
   private reload(): void {
-    if (!this.selfDead && !this.local.moving && isPistol(this.equipment)) this.net.send({ t: 'reload' });
+    if (!this.selfDead && isPistol(this.equipment)) this.net.send({ t: 'reload' });
   }
 
   // ---- 输入 ----
@@ -1197,7 +1216,7 @@ export class Game {
     if (skill === 'jump' && sent) {
       this.local.display.prepare(yaw, now, next);
       this.selfView.setCombatPose('jumpPreparation', now + SKILLS.jump.durationMs, SKILLS.jump.durationMs);
-      if (!this.local.hasMovement || this.targeting.targetId) this.moveGoal = null;
+      if (!this.local.hasMovement || (this.targeting.targetId && !this.keyboard.active)) this.moveGoal = null;
     }
   }
 
@@ -1222,7 +1241,7 @@ export class Game {
       this.lastSelfMotionStart = motion.start;
       // 起跳后重选同一个点也算新指令，只有沿用旧路线时才检查是否已经到达。
       const goal = this.moveGoal;
-      const resume = motion.skill === 'jump' && !this.targeting.targetId && goal &&
+      const resume = motion.skill === 'jump' && (this.keyboard.active || !this.targeting.targetId) && goal &&
         (this.jumpInput !== 'none' || !this.local.reachesMoveGoal(goal, motion)) &&
         this.local.findMovePath(goal.x, goal.z, motion.to);
       if (!resume || (this.jumpInput !== 'sent' && !this.net.send({ t: 'moveTo', ...goal }))) {
@@ -1274,7 +1293,6 @@ export class Game {
       this.net.send({ t: 'moveTo', x, z });
     }
     this.moveGoal = { x, z };
-    this.selfView?.setReload(null, this.net.serverNow());
     return true;
   }
 
@@ -1363,6 +1381,7 @@ export class Game {
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
   private selectTarget(id: number, remote: Remote, automatic: boolean): void {
+    this.chaseSuspended = false;
     const stopMove = this.local.cancelJumpRun();
     const attackId = this.canAttack(remote) ? id : 0;
     if (stopMove || attackId || this.targeting.targetId) {
@@ -1453,6 +1472,7 @@ export class Game {
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
   private clearTarget(notify: boolean, input?: 'manual' | 'stop'): void {
+    this.chaseSuspended = false;
     const sendTarget = notify && (this.targeting.targetId !== 0 || input !== undefined);
     if (input === 'stop') this.local.stopMovement();
     const stopMove = sendTarget && (input === 'stop' || this.local.cancelJumpRun());
@@ -1515,9 +1535,9 @@ export class Game {
     }
     const pos = remote.view.root.position;
     this.ring.show(pos.x, pos.z);
+    if (this.keyboard.active || this.chaseSuspended) return;
     // 自动模式只原地攻击；手动点选才交给追击器，防止射程边缘自动向前挪动。
     if (this.autoAttack.active) return;
-    if (this.firearm.reloadUntil !== null && isPistol(this.equipment) && !this.local.moving) return;
     const order = this.targeting.update(now, { x: this.local.x, z: this.local.z, moving: this.local.hasMovement }, remote, profile);
     if (order) {
       if (this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
@@ -1590,7 +1610,8 @@ export class Game {
     }
     const display = this.local.display;
     if (this.selfView) {
-      this.selfView.setPose(display.x, display.z, this.local.moving, display.yaw);
+      this.selfView.setPose(display.x, display.z, this.local.moving, display.yaw,
+        this.combatFacing(this.targeting.targetId, display.x, display.z));
       if (this.selfRestAt && !this.local.moving && !this.selfDead) {
         this.selfView.setResting(true); this.selfView.turnTo(this.selfRestAt.x, this.selfRestAt.z);
       }
@@ -1614,7 +1635,8 @@ export class Game {
       if (remote.kind === 'monster') monsters++;
       else remote.view.setForeground(this.foregroundIds.has(id));
       if (remote.buffer.sample(renderTime, this.sample)) {
-        remote.view.setPose(this.sample.x, this.sample.z, this.sample.moving && !remote.dead);
+        remote.view.setPose(this.sample.x, this.sample.z, this.sample.moving && !remote.dead, undefined,
+          remote.kind === 'player' ? this.combatFacing(remote.combatTargetId ?? 0, this.sample.x, this.sample.z) : undefined);
         if (remote.restAt && !this.sample.moving && !remote.dead) {
           remote.view.setResting(true); remote.view.turnTo(remote.restAt.x, remote.restAt.z);
         } else if (!remote.restAt) remote.view.setResting(false);

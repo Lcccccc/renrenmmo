@@ -4,7 +4,7 @@
 
 ## Quaternius 素材
 
-六种人物身体、32 种发型、35 段人物动画、精选自然模型、动物、怪物、蒙皮服装以及全部三维道具和装备模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。自然模型包括树木、岩石、灌木、蘑菇和花草；动物与怪物包括狼、蛮牛、软泥、菇怪、幽魂、恶魔和巨龙；道具和装备包括金币、药水、剑斧锤盾、手枪、男女农夫与游侠服装、食物、钥匙、书卷、器皿、旅行用品、战技徽记、冒险者告示牌、宝箱、营火和村庄摊位：
+六种人物身体、32 种发型、38 段人物动画、精选自然模型、动物、怪物、蒙皮服装以及全部三维道具和装备模型来自 Quaternius，并依据 CC0 1.0 Universal 提供。自然模型包括树木、岩石、灌木、蘑菇和花草；动物与怪物包括狼、蛮牛、软泥、菇怪、幽魂、恶魔和巨龙；道具和装备包括金币、药水、剑斧锤盾、手枪、男女农夫与游侠服装、食物、钥匙、书卷、器皿、旅行用品、战技徽记、冒险者告示牌、宝箱、营火和村庄摊位：
 
 - [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html)
 - [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)

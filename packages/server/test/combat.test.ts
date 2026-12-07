@@ -133,16 +133,31 @@ describe('玩家攻击', () => {
     expect(world.getPlayer(playerId)!.hp).toBe(PLAYER_MAX_HP);
   });
 
-  it('移动中不能攻击，站定之后才打', () => {
+  it('移动中进入近战射程立即挥击，停下后仍遵守原攻击冷却', () => {
     const { world, sim, monsterId, playerId } = setup(101.5);
     world.setTarget(playerId, monsterId);
     world.moveTo(playerId, 101.9, 100.5); // 0.4 个单位，要走两个 tick
     sim.tick();
     expect(world.getPlayer(playerId)!.moving).toBe(true);
-    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
     sim.tick();
     expect(world.getPlayer(playerId)!.moving).toBe(false);
     expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS - TICK_MS);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 2);
+  });
+
+  it('目标变更向旁观者可靠同步，新入场玩家也能看到当前锁定目标', () => {
+    const { world, monsterId, playerId, conn } = setup(101.5);
+    conn.take();
+    expect(world.setTarget(playerId, monsterId)).toBe(true);
+    expect(conn.take()).toContainEqual({ t: 'combatTarget', id: playerId, targetId: monsterId });
+    const observer = new FakeConn();
+    world.join('旁观者', observer, 0, { x: 102.5, z: 100.5 });
+    expect(enteredInfos(observer.take()).find(entity => entity.id === playerId))
+      .toMatchObject({ combatTargetId: monsterId });
+    world.setTarget(playerId, 0);
+    expect(observer.take()).toContainEqual({ t: 'combatTarget', id: playerId, targetId: 0 });
   });
 
   it('目标只能是场上活着的怪物', () => {

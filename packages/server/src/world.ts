@@ -46,6 +46,7 @@ import {
   MONSTER_QUEST_CREDIT_RATIO,
   MONSTER_RESPAWN_PLAYER_MARGIN, MONSTER_SPAWN_SPACING, STARTER_HIGH_LEVEL_MARGIN,
   MONSTER_STOP_DISTANCE,
+  MOVING_PISTOL_DAMAGE_MULTIPLIER,
   monsterDamage,
   monsterMaxHp,
   monsterXp,
@@ -590,7 +591,13 @@ export class World {
     p.pathJobSeq = null;
     p.path = null;
     p.moving = false;
-    if (!keepTarget) p.targetId = 0;
+    if (!keepTarget) this.setPlayerTarget(p, 0);
+  }
+
+  private setPlayerTarget(p: Player, targetId: number): void {
+    if (p.targetId === targetId) return;
+    p.targetId = targetId;
+    this.broadcastNear(p.id, { t: 'combatTarget', id: p.id, targetId });
   }
 
   requestKeyframe(id: number): void {
@@ -654,7 +661,6 @@ export class World {
     }
     this.interactions.cancel(p);
     this.relics.cancel(p);
-    this.cancelReload(p);
     p.jumpLandedAt = undefined;
     p.pendingTarget = { x, z };
     p.moveSeq++;
@@ -669,7 +675,7 @@ export class World {
 
   /**
    * 玩家选择攻击目标，targetId 为 0 表示取消。目标必须是活着的怪物或可交战的敌方玩家。
-   * 这里只记下目标；能不能打到（距离、视线、是否站定）在 tick 里判定。
+   * 这里只记下目标；能不能打到（距离、视线和冷却）在 tick 里判定。
    */
   setTarget(id: number, targetId: number, seq?: number, stopMove = false): boolean {
     const p = this.players.get(id);
@@ -682,7 +688,7 @@ export class World {
     if (targetId) this.cancelFirstAid(p);
     p.targetSeq = seq;
     if (targetId === 0) {
-      p.targetId = 0;
+      this.setPlayerTarget(p, 0);
       return true;
     }
     if (!this.attackTarget(p, targetId)) {
@@ -691,14 +697,14 @@ export class World {
     }
     this.interactions.cancel(p);
     this.relics.cancel(p);
-    p.targetId = targetId;
+    this.setPlayerTarget(p, targetId);
     const target = this.players.get(targetId);
     if (target) this.pinPlayer(p, target);
     return true;
   }
 
   private rejectTarget(p: Player, id: number): void {
-    p.targetId = 0;
+    this.setPlayerTarget(p, 0);
     if (p.targetSeq !== undefined) p.conn.send({ t: 'targetCleared', id, seq: p.targetSeq });
   }
 
@@ -736,7 +742,7 @@ export class World {
 
   private canHandleFirearm(p: Player, now: number): boolean {
     return !p.dead && p.disconnectedUntil === null && isPistol(p.publishedEquipment)
-      && !p.motion && !p.firstAidUntil && !p.path && !p.moving && !p.pendingTarget && !p.queued && p.pathJobSeq === null && !p.restAt
+      && !p.motion && !p.firstAidUntil && !p.restAt
       && !this.interactions.busy(p.id) && now >= p.firearmBlockedUntil;
   }
 
@@ -1662,7 +1668,7 @@ export class World {
 
   /**
    * 玩家对目标的一次攻击判定。客户端负责把角色走到目标旁边，
-   * 这里只在“目标活着、玩家站定、距离够近、中间没有墙、冷却结束”时结算伤害。
+   * 移动不阻断普通攻击；目标、距离、视线、冷却和技能硬直仍由服务器判定。
    */
   private playerAttack(p: Player, now: number): void {
     const target = this.attackTarget(p, p.targetId);
@@ -1670,7 +1676,7 @@ export class World {
       this.rejectTarget(p, p.targetId);
       return;
     }
-    if (p.motion || p.firstAidUntil || p.path || p.pendingTarget || p.pathJobSeq !== null || now < p.nextAttackAt) return;
+    if (p.motion || p.firstAidUntil || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null || this.inSafeZone(p.x, p.z))) return;
@@ -1705,6 +1711,9 @@ export class World {
     const weapon = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now && weapon?.brokenMonsterBonus) {
       damage = Math.max(1, Math.round(damage * (1 + weapon.brokenMonsterBonus)));
+    }
+    if (pistol && p.moving) {
+      damage = Math.max(1, Math.round(damage * MOVING_PISTOL_DAMAGE_MULTIPLIER));
     }
     if (pistol) {
       p.firearm.rounds--;
@@ -1798,8 +1807,8 @@ export class World {
     e.dead = true;
     e.path = null;
     e.moving = false;
-    e.targetId = 0;
     if (e.kind === 'player') {
+      this.setPlayerTarget(e, 0);
       this.cancelFirstAid(e); e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
       e.rationsUntil = e.nextRationAt = e.fireResistUntil = undefined;
       e.firearm.rounds = 0;
@@ -1816,6 +1825,7 @@ export class World {
       }
       if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
     } else {
+      e.targetId = 0;
       this.ai.onDeath(e, now);
       if (e.bossCast) this.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
@@ -2513,6 +2523,7 @@ function info(e: Entity): EntityInfo {
     if (e.relicId) out.relicUntil = e.relicUntil;
     if (e.publishedHonor) out.honor = e.publishedHonor;
     if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;
+    if (e.targetId) out.combatTargetId = e.targetId;
     if (e.restAt) out.restAt = { ...e.restAt };
     if (Object.keys(e.publishedEquipment).length) out.equipment = { ...e.publishedEquipment };
     if (e.faction) out.faction = e.faction;

@@ -16,11 +16,13 @@ afterEach(() => {
 });
 
 function fixture(creature = false) {
-  const scene = new THREE.Group(), arm = new THREE.Bone();
-  arm.name = 'arm'; scene.add(arm);
+  const scene = new THREE.Group(), spine = new THREE.Bone(), arm = new THREE.Bone(), leg = new THREE.Bone();
+  spine.name = 'spine_01'; arm.name = 'arm'; leg.name = 'leg';
+  spine.add(arm); scene.add(spine, leg);
   // 绑定姿势为 0，站姿为 1，单次动作为 2；若混入绑定姿势，实际骨骼角度会掉到 1 以下。
   const poses: Record<string, number> = creature ? { Idle: 1, Move: 1.5, Walk: 1.5, Attack: 2, Hit: 2, Cast: 2, Death: .25 } : {
-    Idle_Loop: 1, Jog_Fwd_Loop: 1.5, Jog_Fwd_LeanL_Loop: 1.5, Jog_Fwd_LeanR_Loop: 1.5, Idle_Talking_Loop: 1,
+    Idle_Loop: 1, Jog_Fwd_Loop: 1.5, Jog_Fwd_LeanL_Loop: 1.5, Jog_Fwd_LeanR_Loop: 1.5,
+    Jog_Bwd_Loop: 1.5, Jog_Left_Loop: 1.5, Jog_Right_Loop: 1.5, Idle_Talking_Loop: 1,
     Idle_LookAround_Loop: 2, Idle_Tired_Loop: 2, Drink: 2,
     Punch_Jab: 2, Punch_Cross: 2, Sword_Attack: 2, Sword_Idle: 1,
     Hit_Chest: 2, Hit_Head: 2, Hit_Shoulder_L: 2, Hit_Shoulder_R: 2, Hit_Stomach: 2,
@@ -32,6 +34,7 @@ function fixture(creature = false) {
   };
   const animations = Object.entries(poses).map(([name, value]) => new THREE.AnimationClip(name, 1, [
     new THREE.NumberKeyframeTrack('arm.rotation[z]', [0, 1], [value, value]),
+    new THREE.NumberKeyframeTrack('leg.rotation[z]', [0, 1], [value, value]),
   ]));
   const model = { scene, animations, height: 1.8 }, assets = new CharacterAssets();
   vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male' });
@@ -43,6 +46,7 @@ function fixture(creature = false) {
   }, !creature, assets, { sword: item, pistol_1: item });
   views.push(view);
   const bone = view.root.getObjectByName('arm')!;
+  const shownLeg = view.root.getObjectByName('leg')!;
   const current = () => (Reflect.get(view, 'current') as THREE.AnimationAction).getClip().name;
   function advance(seconds: number, dt = 1 / 60, minimum = 1) {
     const seen = new Set<string>();
@@ -53,10 +57,62 @@ function fixture(creature = false) {
     }
     return seen;
   }
-  return { view, bone, current, advance };
+  return { view, bone, leg: shownLeg, current, advance };
 }
 
 describe('角色单次动作衔接', () => {
+  it('锁定敌人时依据移动方向选择侧跑和倒跑，面朝敌人', () => {
+    const { view, current } = fixture();
+    view.setPose(0, 0, true, undefined, 0);
+    view.setPose(1, 0, true, undefined, 0);
+    expect(current()).toBe('Jog_Right_Loop');
+    view.setPose(0, 0, true, undefined, 0);
+    expect(current()).toBe('Jog_Left_Loop');
+    view.setPose(0, -1, true, undefined, 0);
+    expect(current()).toBe('Jog_Bwd_Loop');
+    view.update(.5);
+    expect(view.root.rotation.y).toBeCloseTo(0);
+  });
+
+  it('跑动时腿继续侧跑，上身挥击；松键后从同一攻击进度接回全身动作', () => {
+    const { view, bone, leg, current, advance } = fixture();
+    view.setEquipment({ mainHand: 'sword' });
+    view.setPose(0, 0, true, undefined, 0);
+    view.setPose(1, 0, true, undefined, 0);
+    expect(view.attack(1, 5)).toBe(true);
+    expect(current()).toBe('Jog_Right_Loop_lower');
+    expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Sword_Attack_upper');
+    advance(.3);
+    expect(bone.rotation.z).toBeCloseTo(2);
+    expect(leg.rotation.z).toBeCloseTo(1.5);
+    view.setPose(1, 0, false, undefined, 0);
+    expect(current()).toBe('Sword_Attack');
+    advance(.25);
+    expect(bone.rotation.z).toBeCloseTo(2);
+    advance(2);
+    expect(bone.rotation.z).toBeGreaterThanOrEqual(1);
+  });
+
+  it('手枪在跑动中射击和换弹，上身动作与跑步腿部同时播放', () => {
+    const { view, bone, leg, current, advance } = fixture();
+    view.setEquipment({ mainHand: 'pistol_1' });
+    view.setPose(0, 0, true, undefined, 0);
+    view.setPose(1, 0, true, undefined, 0);
+    view.shoot(1, 5, 1.8, 800);
+    expect(current()).toBe('Jog_Right_Loop_lower');
+    expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Pistol_Shoot_upper');
+    advance(.3);
+    expect(bone.rotation.z).toBeCloseTo(2);
+    expect(leg.rotation.z).toBeCloseTo(1.5);
+    view.setReload(2000, 0);
+    expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Pistol_Reload_upper');
+    advance(.3);
+    expect(bone.rotation.z).toBeCloseTo(2);
+    expect(leg.rotation.z).toBeCloseTo(1.5);
+    view.setReload(null, 2000);
+    advance(.3);
+    expect(current()).toBe('Jog_Right_Loop');
+  });
   it('跑动改向时短暂侧倾，身体跟上后回到普通跑步', () => {
     const { view, current } = fixture();
     view.setPose(0, 0, true);

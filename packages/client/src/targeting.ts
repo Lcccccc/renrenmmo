@@ -18,7 +18,7 @@ export interface SelfState extends Point {
 /**
  * 追击目标的逻辑。
  *
- * 服务端只判定伤害（目标活着、玩家站定、距离够近、中间没有墙），不会替玩家走路。
+ * 服务端只判定伤害（目标活着、距离够近、中间没有墙），不会替玩家走路。
  * 所以由客户端负责把角色带到目标旁边：目标远了就朝它走，走到攻击距离内就停下。
  * 这里不直接移动角色，只返回“现在应该走去哪”，调用方像处理一次普通的点击那样去执行。
  */
@@ -56,7 +56,7 @@ export class Targeting {
 
     const radius = target.combatRadius ?? 0;
     if (visible && distance <= profile.stopRange + radius) {
-      // 够近了：还在走就停下，服务端只在站定时结算攻击。
+      // 够近了就停在目标旁边；追入射程的途中也能攻击。
       this.hasOrder = false;
       return self.moving ? { x: self.x, z: self.z } : null;
     }

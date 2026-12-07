@@ -116,18 +116,19 @@ describe('权威手枪战斗', () => {
     expect(world.reload(gunner.id)).toBe(false);
   });
 
-  it('已接受但还未处理的移动立即打断换弹，移动时不射击', () => {
+  it('已接受的移动不打断换弹，移动中射击按原伤害的八成结算', () => {
     const world = new World(emptyMap(), () => .9);
     const gunner = player(world), target = player(world, {}, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0);
     expect(world.moveTo(gunner.id, 100, 80.5, 1000)).toBe(true);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 2000 });
     expect(world.reload(gunner.id, 1000)).toBe(false);
     world.tick(2000);
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(0);
+    expect(hits(gunner.messages, gunner.id)).toMatchObject([{ damage: 16 }]);
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
   });
 
-  it('后台寻路和结果等待应用期间不能射击或补弹，到达目的地后恢复', () => {
+  it('后台寻路期间仍能射击，走远后可手动补弹', () => {
     const { world, requests } = backgroundWorld();
     const gunner = player(world), target = player(world, {}, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
@@ -135,13 +136,13 @@ describe('权威手枪战斗', () => {
     expect(world.moveTo(gunner.id, 80.5, 90.5, 2100)).toBe(true);
     world.tick(2800);
     expect(requests).toHaveLength(1);
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(1);
+    expect(hits(gunner.messages, gunner.id)).toMatchObject([{ damage: 20 }, { damage: 20 }]);
     expect(world.reload(gunner.id, 2800)).toBe(false);
     requests[0].finish();
     expect(world.reload(gunner.id, 3000)).toBe(false);
     world.tick(3050);
     expect(world.reload(gunner.id, 3050)).toBe(false);
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(1);
+    expect(hits(gunner.messages, gunner.id)).toHaveLength(2);
     for (let now = 3100; now <= 6500; now += 50) world.tick(now);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 90.5 });
     expect(world.reload(gunner.id, 6500)).toBe(true);
@@ -149,21 +150,21 @@ describe('权威手枪战斗', () => {
     expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
   });
 
-  it('后台寻路耗时超过装填时长也不能自动换弹，确认无路后解除等待', () => {
+  it('后台寻路耗时超过装填时长仍正常完成自动换弹', () => {
     const { world, requests } = backgroundWorld(), gunner = player(world);
     world.moveTo(gunner.id, 80.5, 90.5, 0); world.tick(0); world.tick(3000);
     expect(requests).toHaveLength(1);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
     expect(world.reload(gunner.id, 3000)).toBe(false);
     requests[0].finish('unreachable');
     expect(world.reload(gunner.id, 4000)).toBe(false);
     world.tick(4000);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 6000 });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
     world.tick(6000);
     expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
   });
 
-  it.each(['path', 'failed'] as const)('旧任务返回 %s 不能解除新后台任务的射击、换弹限制', outcome => {
+  it.each(['path', 'failed'] as const)('旧任务返回 %s 不会覆盖新路线或额外射击', outcome => {
     const { world, requests } = backgroundWorld();
     const gunner = player(world), target = player(world, {}, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
@@ -172,18 +173,18 @@ describe('权威手枪战斗', () => {
     expect(requests).toHaveLength(2);
     requests[0].finish(outcome); world.tick(3000);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 80.5 });
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(1);
+    expect(hits(gunner.messages, gunner.id)).toHaveLength(2);
     expect(world.reload(gunner.id, 3000)).toBe(false);
     requests[1].finish('unreachable'); world.tick(3050);
     expect(hits(gunner.messages, gunner.id)).toHaveLength(2);
     expect(requests).toHaveLength(2);
   });
 
-  it.each(['path', 'failed'] as const)('停步覆盖后台移动后立即恢复换弹，迟到的 %s 不再影响人物', outcome => {
+  it.each(['path', 'failed'] as const)('停步覆盖后台移动不重置装填，迟到的 %s 不再影响人物', outcome => {
     const { world, requests } = backgroundWorld(), gunner = player(world);
     world.moveTo(gunner.id, 80.5, 90.5, 0); world.tick(0);
     world.moveTo(gunner.id, 80.5, 80.5, 150); world.tick(150);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 2150 });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 2000 });
     requests[0].finish(outcome); world.tick(200);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 80.5 });
     world.tick(2150);
@@ -191,13 +192,13 @@ describe('权威手枪战斗', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it.each([true, false])('后台任务失败后在线状态为 %s，重试期间保持限制，完成移动后恢复', online => {
+  it.each([true, false])('后台任务失败后在线状态为 %s，重试期间仍能完成装填', online => {
     const { world, requests, worker } = backgroundWorld(), gunner = player(world);
     world.moveTo(gunner.id, 80.5, 90.5, 0); world.tick(0);
     worker.online = online; requests[0].finish('failed');
     expect(world.reload(gunner.id, 25)).toBe(false);
     world.tick(50);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 2000 });
     world.tick(150);
     if (online) {
       expect(requests).toHaveLength(2);
@@ -209,14 +210,14 @@ describe('权威手枪战斗', () => {
     expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
   });
 
-  it('原路线已绕到墙另一侧时重新寻路，不能在等待旧结果期间开始装填', () => {
+  it('原路线已绕到墙另一侧时重新寻路，等待旧结果期间装填继续', () => {
     const { world, requests } = backgroundWorld(), gunner = player(world);
     world.moveTo(gunner.id, 82.5, 86.5, 0); world.tick(0);
     world.moveTo(gunner.id, 79.5, 86.5, 150); world.tick(150);
     expect(requests).toHaveLength(1);
     for (let now = 200; now <= 2500; now += 50) world.tick(now);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 82.5, z: 86.5 });
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
     requests[0].finish(); world.tick(2550);
     // 旧结果的首段要穿墙；当前位置重算后应沿墙上方水平走，不能切回旧的拐点。
     expect(world.getVitals(gunner.id)?.x).toBeLessThan(82.5);

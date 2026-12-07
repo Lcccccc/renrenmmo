@@ -16,7 +16,7 @@ function escapeOffset(cast: BossCast, dx: number, dz: number): number | undefine
   return Math.abs(dx) < 5 ? -side * 2 : side * (range + 1);
 }
 
-it.each([3, 4, 5])('%i 名满级角色混用近战和手枪，走位、用药后在 2–4 分钟内击败 30 级巨龙', count => {
+it.each([3, 4, 5])('%i 名满级角色混用近战和手枪，走位、用药后在 1.5–4 分钟内击败 30 级巨龙', count => {
   const world = new World(map, () => .4);
   const bossId = world.spawnWorldBoss({ defeats: 10, readyAt: 0 })!;
   const boss = world.getMonster(bossId)!;
@@ -60,5 +60,5 @@ it.each([3, 4, 5])('%i 名满级角色混用近战和手枪，走位、用药后
     world.tick(elapsed);
   }
   expect(world.getMonster(bossId)!.dead).toBe(true);
-  expect(elapsed).toBeGreaterThanOrEqual(120_000);
+  expect(elapsed).toBeGreaterThanOrEqual(90_000);
 });

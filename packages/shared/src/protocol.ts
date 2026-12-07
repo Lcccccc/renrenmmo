@@ -55,6 +55,8 @@ export interface CharacterInfo {
   reloadUntil?: number;
   /** 服务端确认的营火朝向点；仅用于休息姿态，不参与移动。 */
   restAt?: Point;
+  /** 当前攻击目标仅用于战斗朝向；伤害仍由服务器判定。 */
+  combatTargetId?: number;
   id: number;
   kind: CharacterKind;
   name: string;
@@ -213,6 +215,7 @@ export type ServerMsg =
   | ({ t: 'firearmState' } & FirearmState)
   | { t: 'reloadPose'; id: number; until: number | null; completed?: true }
   | { t: 'restPose'; id: number; at: Point | null }
+  | { t: 'combatTarget'; id: number; targetId: number }
   | { t: 'chests'; states: ChestState[] }
   | { t: 'interaction'; state: InteractionState | null }
   | { t: 'interactionError'; reason: InteractionError }

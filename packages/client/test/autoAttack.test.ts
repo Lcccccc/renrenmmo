@@ -122,6 +122,26 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('键盘移动接入', () => {
+  it('战斗中按 WASD 立即接管移动并保留目标，松键不自动追击，重选目标才续追', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    s.remote.x = s.remote.view.root.position.x = 120.5;
+    s.call('selectTarget', 7, s.remote, false);
+    s.call('chaseTarget', 1000);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
+    keyboard.press('KeyW'); s.call('beginKeyboard'); s.call('updateKeyboard', 1050, true);
+    expect((Reflect.get(s.game, 'targeting') as Targeting).targetId).toBe(7);
+    expect(s.messages).toContainEqual({ t: 'target', id: 7, seq: 2, stopMove: true });
+    expect(s.messages.at(-1)).toMatchObject({ t: 'moveTo', z: self.z - 4 });
+    keyboard.release('KeyW'); s.call('stopKeyboardOrder');
+    const count = s.messages.length;
+    s.call('chaseTarget', 2000);
+    expect(s.messages).toHaveLength(count);
+    expect((Reflect.get(s.game, 'targeting') as Targeting).targetId).toBe(7);
+    s.call('selectTarget', 7, s.remote, false);
+    s.call('chaseTarget', 2050);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
+  });
+
   it('按 W 接管旧路线并朝屏幕上方跑，松键只提交一次停步', () => {
     const s = gameSetup();
     s.call('onMoveInput', 104.5, self.z);

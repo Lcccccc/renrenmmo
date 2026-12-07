@@ -95,6 +95,9 @@ const CLIP_IDLE = 'Idle_Loop';
 const CLIP_RUN = 'Jog_Fwd_Loop';
 const CLIP_RUN_TURN_LEFT = 'Jog_Fwd_LeanL_Loop';
 const CLIP_RUN_TURN_RIGHT = 'Jog_Fwd_LeanR_Loop';
+const CLIP_RUN_BACKWARD = 'Jog_Bwd_Loop';
+const CLIP_RUN_LEFT = 'Jog_Left_Loop';
+const CLIP_RUN_RIGHT = 'Jog_Right_Loop';
 const CLIP_PUNCHES = ['Punch_Jab', 'Punch_Cross'];
 const CLIP_SWING = 'Sword_Attack';
 /** 握着剑的戒备姿势。挥剑的动作从它开始、到它结束。 */
@@ -119,6 +122,27 @@ const GUARD_SECONDS = 2.5;
 const PLAYER_RUN_RATE = 1.2;
 const MONSTER_RUN_RATE = 0.85;
 const TALK_SECONDS = 4.5;
+
+interface MotionClips { upper: Map<string, THREE.AnimationClip>; lower: Map<string, THREE.AnimationClip> }
+const motionClips = new WeakMap<CharacterModel, MotionClips>();
+
+/** 蒙皮动作按脊椎分层，腿继续跑，上身同时完成真实的攻击与换弹动作。 */
+function splitMotionClips(source: CharacterModel): MotionClips {
+  const cached = motionClips.get(source);
+  if (cached) return cached;
+  const upperBones = new Set<string>();
+  source.scene.getObjectByName('spine_01')?.traverse(node => upperBones.add(node.name));
+  const upper = new Map<string, THREE.AnimationClip>(), lower = new Map<string, THREE.AnimationClip>();
+  for (const clip of source.animations) {
+    for (const [group, keepUpper] of [[upper, true], [lower, false]] as const) {
+      const tracks = clip.tracks.filter(track => upperBones.has(track.name.split('.')[0]) === keepUpper);
+      if (tracks.length) group.set(clip.name, new THREE.AnimationClip(`${clip.name}_${keepUpper ? 'upper' : 'lower'}`, clip.duration, tracks));
+    }
+  }
+  const result = { upper, lower };
+  motionClips.set(source, result);
+  return result;
+}
 
 /** 模型里可以换色的材质的名字，见 tools/models/build.mjs。 */
 type TintSlot = 'Skin' | 'Shirt' | 'Pants' | 'Boots' | 'Hair';
@@ -379,7 +403,12 @@ export class EntityView {
   private run: THREE.AnimationAction | null = null;
   private runTurnLeft: THREE.AnimationAction | null = null;
   private runTurnRight: THREE.AnimationAction | null = null;
+  private runBackward: THREE.AnimationAction | null = null;
+  private runLeft: THREE.AnimationAction | null = null;
+  private runRight: THREE.AnimationAction | null = null;
+  private readonly lowerRuns = new Map<THREE.AnimationAction, THREE.AnimationAction>();
   private runningTurn: -1 | 0 | 1 = 0;
+  private runDirection: 'forward' | 'backward' | 'left' | 'right' = 'forward';
   private talk: THREE.AnimationAction | null = null;
   private drinkAction: THREE.AnimationAction | null = null;
   private castAction: THREE.AnimationAction | null = null;
@@ -387,22 +416,27 @@ export class EntityView {
   private transient: THREE.AnimationAction | null = null;
   /** 出拳的几个动作轮流用。 */
   private punches: THREE.AnimationAction[] = [];
+  private punchesUpper: (THREE.AnimationAction | null)[] = [];
   /** 挥剑只有一个动作，这里放的是它的两份，轮流播放，这样连续挥剑时前一下能渐变到后一下。 */
   private swings: THREE.AnimationAction[] = [];
+  private swingsUpper: (THREE.AnimationAction | null)[] = [];
   private combatPose?: { skill: CombatPose; until: number; duration: number };
   private combatActions = new Map<string, THREE.AnimationAction>();
   private guard: THREE.AnimationAction | null = null;
   private pistolIdle: THREE.AnimationAction | null = null;
   private pistolShots: THREE.AnimationAction[] = [];
+  private pistolShotsUpper: (THREE.AnimationAction | null)[] = [];
   private pistolAims: (THREE.AnimationAction | null)[] = [];
   private pistolAim = 1;
   private pistolReload: THREE.AnimationAction | null = null;
+  private pistolReloadUpper: THREE.AnimationAction | null = null;
   private reloadDeadline: number | null = null;
   /** 还要保持戒备姿势多久。只在拿着武器时有意义。 */
   private guardLeft = 0;
   private punchCount = 0;
   /** 正在播放（或者最近一次播放）的攻击动作，出拳或者挥剑。 */
   private punch: THREE.AnimationAction | null = null;
+  private punchUpper: THREE.AnimationAction | null = null;
   /** 右手上挂武器的节点。没有模型、用胶囊体代替时没有。 */
   private weaponSocket: THREE.Object3D | null = null;
   private pistolSocket: THREE.Object3D | null = null;
@@ -425,6 +459,7 @@ export class EntityView {
   private trail: WeaponTrail | null = null;
   private death: THREE.AnimationAction | null = null;
   private current: THREE.AnimationAction | null = null;
+  private overlay: THREE.AnimationAction | null = null;
   private moving = false;
   private resting = false;
   private sittingDown = false;
@@ -745,14 +780,29 @@ export class EntityView {
       // 连击需要独立的播放游标；动作轨道只读，同屏人物可以共用原始关键帧。
       const alternateAction = (action: THREE.AnimationClip) =>
         mixer.clipAction(new THREE.AnimationClip(action.name, action.duration, action.tracks, action.blendMode));
+      const split = splitMotionClips(source);
+      const upperClip = (name: string) => {
+        const found = split.upper.get(name);
+        return found ? mixer.clipAction(found) : null;
+      };
       this.idle = clip(CLIP_IDLE);
       this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
       this.run = clip(CLIP_RUN);
-      this.run?.setEffectiveTimeScale(look.runRate);
       this.runTurnLeft = clip(CLIP_RUN_TURN_LEFT);
       this.runTurnRight = clip(CLIP_RUN_TURN_RIGHT);
-      this.runTurnLeft?.setEffectiveTimeScale(look.runRate);
-      this.runTurnRight?.setEffectiveTimeScale(look.runRate);
+      this.runBackward = clip(CLIP_RUN_BACKWARD);
+      this.runLeft = clip(CLIP_RUN_LEFT);
+      this.runRight = clip(CLIP_RUN_RIGHT);
+      for (const run of [this.run, this.runTurnLeft, this.runTurnRight, this.runBackward, this.runLeft, this.runRight]) {
+        if (!run) continue;
+        run.setEffectiveTimeScale(look.runRate);
+        const lower = split.lower.get(run.getClip().name);
+        if (lower) {
+          const action = mixer.clipAction(lower);
+          action.setEffectiveTimeScale(look.runRate);
+          this.lowerRuns.set(run, action);
+        }
+      }
       this.talk = clip(CLIP_TALK);
       this.drinkAction = clip(CLIP_DRINK);
       this.restEnter = clip('GroundSit_Enter');
@@ -774,10 +824,16 @@ export class EntityView {
 
       this.hitActions = CLIP_HITS.map(clip).filter((action) => action !== null);
       this.punches = CLIP_PUNCHES.map(clip).filter((action) => action !== null);
+      this.punchesUpper = CLIP_PUNCHES.map(upperClip);
       const swing = THREE.AnimationClip.findByName(source.animations, CLIP_SWING);
       if (swing) {
         this.swings = [mixer.clipAction(swing), alternateAction(swing)];
         for (const action of this.swings) action.setEffectiveTimeScale(SWING_RATE);
+        const upper = split.upper.get(CLIP_SWING);
+        if (upper) {
+          this.swingsUpper = [mixer.clipAction(upper), alternateAction(upper)];
+          for (const action of this.swingsUpper) action?.setEffectiveTimeScale(SWING_RATE);
+        }
       }
       this.guard = clip(CLIP_GUARD);
       this.pistolIdle = clip('Pistol_Idle_Loop');
@@ -788,17 +844,28 @@ export class EntityView {
         aim.clampWhenFinished = true;
       }
       const shot = THREE.AnimationClip.findByName(source.animations, 'Pistol_Shoot');
-      if (shot) this.pistolShots = [mixer.clipAction(shot), alternateAction(shot)];
+      if (shot) {
+        this.pistolShots = [mixer.clipAction(shot), alternateAction(shot)];
+        const upper = split.upper.get('Pistol_Shoot');
+        if (upper) this.pistolShotsUpper = [mixer.clipAction(upper), alternateAction(upper)];
+      }
       this.pistolReload = clip('Pistol_Reload');
+      this.pistolReloadUpper = upperClip('Pistol_Reload');
       if (this.pistolReload) {
         this.pistolReload.setLoop(THREE.LoopOnce, 1);
         this.pistolReload.clampWhenFinished = true;
         this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (this.reloadMs / 1000));
       }
+      if (this.pistolReloadUpper) {
+        this.pistolReloadUpper.setLoop(THREE.LoopOnce, 1);
+        this.pistolReloadUpper.clampWhenFinished = true;
+        this.pistolReloadUpper.setEffectiveTimeScale(this.pistolReloadUpper.getClip().duration / (this.reloadMs / 1000));
+      }
       const deaths = CLIP_DEATHS.map(clip).filter((action) => action !== null);
       this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
       for (const once of [
-        ...this.punches, ...this.swings, ...this.pistolShots, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
+        ...this.punches, ...this.punchesUpper, ...this.swings, ...this.swingsUpper,
+        ...this.pistolShots, ...this.pistolShotsUpper, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
       ]) {
         if (!once) continue;
         once.setLoop(THREE.LoopOnce, 1);
@@ -811,7 +878,8 @@ export class EntityView {
           this.refreshAction();
         }
 
-        if (ev.action === this.punch) {
+        if ((ev.action === this.punch || ev.action === this.punchUpper) &&
+            ev.action === (this.overlay ?? this.current)) {
           this.punching = false;
           this.refreshAction();
         }
@@ -860,27 +928,36 @@ export class EntityView {
     }
   }
 
-  /** 更新位置和是否在移动。朝向根据位置的变化自动计算。 */
-  setPose(x: number, z: number, moving: boolean, facing?: number): void {
+  /** 更新位置、移动方向和战斗朝向。锁定敌人时跑步方向与面朝方向可以不同。 */
+  setPose(x: number, z: number, moving: boolean, facing?: number, combatFacing?: number): void {
     const dx = x - this.root.position.x;
     const dz = z - this.root.position.z;
     if (this.monsterKind) this.motionDistance += Math.hypot(dx, dz);
-    if (facing !== undefined) this.targetYaw = facing;
+    const jumping = this.combatPose?.skill === 'jump' || this.combatPose?.skill === 'jumpPreparation';
+    if (combatFacing !== undefined && !jumping) this.targetYaw = combatFacing;
+    else if (facing !== undefined) this.targetYaw = facing;
     else if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
+    let direction = this.runDirection;
+    if (!moving || combatFacing === undefined) direction = 'forward';
+    else if (dx * dx + dz * dz > 1e-6) {
+      const angle = Math.atan2(Math.sin(Math.atan2(dx, dz) - combatFacing), Math.cos(Math.atan2(dx, dz) - combatFacing));
+      direction = Math.abs(angle) > Math.PI * .75 ? 'backward' : angle > Math.PI * .25 ? 'right' :
+        angle < -Math.PI * .25 ? 'left' : 'forward';
+    }
     // 位置快照只描述地面路线；腾空高度由服务端动作时间决定。
     this.root.position.x = x;
     this.root.position.z = z;
     const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
     // 急转头时仍保持跑动，由身体朝向平滑跟上；小幅转弯用素材里的侧倾动作。
-    const turn: -1 | 0 | 1 = this.player && moving && Math.abs(diff) >= 0.16 && Math.abs(diff) <= 1.6
+    const turn: -1 | 0 | 1 = this.player && moving && combatFacing === undefined && Math.abs(diff) >= 0.16 && Math.abs(diff) <= 1.6
       ? diff > 0 ? 1 : -1 : 0;
-    if (moving === this.moving && turn === this.runningTurn) return;
+    if (moving === this.moving && turn === this.runningTurn && direction === this.runDirection) return;
     this.runningTurn = turn;
+    this.runDirection = direction;
     this.moving = moving;
-    // 一迈步就中断出拳的动作。
+    // 起步中断休息和交谈，挥击与装填由上身骨骼继续播放。
     if (moving) {
       this.resting = this.sittingDown = false;
-      this.punching = false;
       this.transient = null;
       this.talkLeft = 0;
       this.idleElapsed = 0;
@@ -1166,16 +1243,22 @@ export class EntityView {
     if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
     const armed = this.weapon !== null && this.swings.length > 0;
     const moves = armed ? this.swings : this.punches;
-    if (moves.length === 0 || this.moving) return false;
+    const upper = armed ? this.swingsUpper : this.punchesUpper;
+    if (moves.length === 0) return false;
     this.transient = null;
     this.talkLeft = 0;
     this.punching = true;
-    this.punch = moves[this.punchCount++ % moves.length];
-    if (this.current === this.punch) this.punch.reset().play();
+    const index = this.punchCount++ % moves.length;
+    this.punch = moves[index];
+    this.punchUpper = upper[index] ?? null;
+    if (this.current === this.punch || this.overlay === this.punchUpper && this.overlay) {
+      (this.moving && this.punchUpper ? this.punchUpper : this.punch).reset().play();
+    }
     else this.refreshAction();
     if (armed) {
       this.enchantEffect?.strike();
       this.punch.time = SWING_START;
+      if (this.punchUpper) this.punchUpper.time = SWING_START;
       this.guardLeft = GUARD_SECONDS;
       const kind = this.weaponKind;
       if (this.foreground && this.weaponSocket && (kind === 'blade' || kind === 'axe')) {
@@ -1190,6 +1273,7 @@ export class EntityView {
   setReload(until: number | null, serverNow: number): void {
     this.reloadDeadline = until === null ? null : performance.now() + until - serverNow;
     if (this.pistolReload) this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (this.reloadMs / 1000));
+    if (this.pistolReloadUpper) this.pistolReloadUpper.setEffectiveTimeScale(this.pistolReloadUpper.getClip().duration / (this.reloadMs / 1000));
     if (until !== null) {
       this.punching = false;
       this.transient = null;
@@ -1209,11 +1293,16 @@ export class EntityView {
     this.reloadDeadline = null;
     this.transient = null;
     this.talkLeft = 0;
-    if (this.moving || !this.pistolShots.length) return;
+    if (!this.pistolShots.length) return;
     this.punching = true;
-    this.punch = this.pistolShots[this.punchCount++ % this.pistolShots.length];
+    const index = this.punchCount++ % this.pistolShots.length;
+    this.punch = this.pistolShots[index];
+    this.punchUpper = this.pistolShotsUpper[index] ?? null;
     this.punch.setEffectiveTimeScale(Math.max(1, this.punch.getClip().duration / (interval / 1000 * .9)));
-    if (this.current === this.punch) this.punch.reset().play();
+    this.punchUpper?.setEffectiveTimeScale(Math.max(1, this.punchUpper.getClip().duration / (interval / 1000 * .9)));
+    if (this.current === this.punch || this.overlay === this.punchUpper && this.overlay) {
+      (this.moving && this.punchUpper ? this.punchUpper : this.punch).reset().play();
+    }
     else this.refreshAction();
     // 命中是即时结算；枪口第一帧就对准射击方向，避免刚选中身后目标时弹道横穿身体。
     this.yaw = this.targetYaw;
@@ -1430,10 +1519,13 @@ export class EntityView {
     this.combatActions.clear();
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
-    this.runTurnLeft = this.runTurnRight = null;
+    this.overlay = this.punchUpper = this.runTurnLeft = this.runTurnRight = this.runBackward = this.runLeft = this.runRight = null;
+    this.lowerRuns.clear();
     this.runningTurn = 0;
-    this.pistolIdle = this.pistolReload = null;
+    this.runDirection = 'forward';
+    this.pistolIdle = this.pistolReload = this.pistolReloadUpper = null;
     this.pistolShots = [];
+    this.pistolShotsUpper = [];
     this.pistolAims = [];
     this.restEnter = this.restLoop = this.restExit = this.interactAction = null;
     this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
@@ -1441,7 +1533,9 @@ export class EntityView {
     this.idleVariants = [];
     this.hitActions = [];
     this.punches = [];
+    this.punchesUpper = [];
     this.swings = [];
+    this.swingsUpper = [];
     this.punching = false;
     this.talkLeft = this.idleElapsed = 0;
     this.weaponSocket = this.weaponObject = this.pistolSocket = null;
@@ -1457,7 +1551,7 @@ export class EntityView {
     const pistol = this.weaponKind === 'pistol';
     const standing = pistol ? (this.guardLeft > 0 ? this.pistolAims[this.pistolAim] : null) ?? this.pistolIdle ?? this.idle
       : this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
-    const reloading = pistol && !this.moving && this.reloadDeadline !== null && this.pistolReload;
+    const reloading = pistol && this.reloadDeadline !== null && this.pistolReload;
     const combat = this.combatPose;
     let pose: THREE.AnimationAction | undefined;
     let duration = combat?.duration ?? 0;
@@ -1476,33 +1570,53 @@ export class EntityView {
     } else if (combat) pose = this.combatActions.get(COMBAT_CLIPS[combat.skill]);
     // 三段素材只提供骨骼姿势。即使模型尚未加载、动作未切换，也要同步整个人物的高度。
     this.root.position.y = lift;
-    const run = this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : this.run;
-    const next = this.dead ? this.death : pose ? pose : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
+    const run = this.runDirection === 'backward' ? this.runBackward ?? this.run :
+      this.runDirection === 'left' ? this.runLeft ?? this.run : this.runDirection === 'right' ? this.runRight ?? this.run :
+        this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : this.run;
+    const upper = reloading ? this.pistolReloadUpper : this.punching ? this.punchUpper : null;
+    const nextOverlay = !this.dead && !pose && this.moving && run && this.lowerRuns.has(run) ? upper : null;
+    const next = this.dead ? this.death : pose ? pose : nextOverlay ? this.lowerRuns.get(run!)! :
+      reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
-    if (next === this.current) return;
-    if (this.current) {
-      const fade = (next === this.run || next === this.runTurnLeft || next === this.runTurnRight) &&
-        this.current === this.combatActions.get(JUMP_LANDING.clip) ? .08 : FADE_SECONDS;
-      this.current.fadeOut(fade);
-      next?.reset().fadeIn(fade).play();
-      // 直跑与侧倾是同一套步态，切换时沿用步频，脚不会反复从第一帧迈起。
-      const wasRunning = this.current === this.run || this.current === this.runTurnLeft || this.current === this.runTurnRight;
-      const nowRunning = next === this.run || next === this.runTurnLeft || next === this.runTurnRight;
-      if (wasRunning && nowRunning && next) next.time = (this.current.time / this.current.getClip().duration % 1) * next.getClip().duration;
-    } else {
-      // 首帧直接采用站姿，慢设备加载完模型时也不会先显示张臂的绑定姿势。
-      next?.reset().play();
-      this.updateAnimation(0);
+    if (next === this.current && nextOverlay === this.overlay) return;
+    const previous = this.current, previousOverlay = this.overlay;
+    const fade = run && (next === run || next === this.lowerRuns.get(run)) &&
+      previous === this.combatActions.get(JUMP_LANDING.clip) ? .08 : FADE_SECONDS;
+    if (previous !== next) {
+      previous?.fadeOut(fade);
+      next?.reset().fadeIn(previous ? fade : 0).play();
+      // 换方向、切换上下身动作时沿用步频，脚不会反复从第一帧迈起。
+      const isRun = (action: THREE.AnimationAction | null | undefined) => !!action &&
+        ([this.run, this.runTurnLeft, this.runTurnRight, this.runBackward, this.runLeft, this.runRight].includes(action) ||
+          [...this.lowerRuns.values()].includes(action));
+      if (previous && next && isRun(previous) && isRun(next))
+        next.time = (previous.time / previous.getClip().duration % 1) * next.getClip().duration;
+    }
+    if (previousOverlay !== nextOverlay) {
+      previousOverlay?.fadeOut(FADE_SECONDS);
+      nextOverlay?.reset().fadeIn(previousOverlay || previous ? FADE_SECONDS : 0).play();
+    }
+    // 跑动开始或停止时，挥击和装填仍从同一帧接着播放。
+    if (this.punching && this.punch && this.punchUpper) {
+      if (nextOverlay === this.punchUpper && previous === this.punch) this.punchUpper.time = this.punch.time;
+      if (next === this.punch && previousOverlay === this.punchUpper) this.punch.time = this.punchUpper.time;
+    }
+    if (reloading && this.pistolReload && this.pistolReloadUpper) {
+      if (nextOverlay === this.pistolReloadUpper && previous === this.pistolReload) this.pistolReloadUpper.time = this.pistolReload.time;
+      if (next === this.pistolReload && previousOverlay === this.pistolReloadUpper) this.pistolReload.time = this.pistolReloadUpper.time;
     }
     this.current = next;
+    this.overlay = nextOverlay;
+    if (!previous) this.updateAnimation(0);
     if (pose) {
       // 模型加载完成时，从权威动作的当前进度接上。
       pose.setEffectiveTimeScale(pose.getClip().duration / (duration / 1000));
       pose.time = THREE.MathUtils.clamp(elapsed / duration, 0, 1) * pose.getClip().duration;
       this.updateAnimation(0);
-    } else if (reloading && next) {
+    } else if (reloading && (nextOverlay || next)) {
       const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / this.reloadMs));
-      next.time = progress * next.getClip().duration;
+      const action = nextOverlay ?? next!;
+      action.time = progress * action.getClip().duration;
       this.updateAnimation(0);
     }
   }

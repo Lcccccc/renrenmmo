@@ -579,7 +579,7 @@ export class Hud {
     this.updateCooldown(performance.now());
   }
 
-  setFirearm(state: FirearmState, now: number, moving: boolean): void {
+  setFirearm(state: FirearmState, now: number, _moving: boolean): void {
     const pistol = this.currentWeapon !== null && ITEMS[this.currentWeapon].weapon?.kind === 'pistol';
     this.firearmPanel.hidden = !pistol;
     if (!pistol) return;
@@ -590,11 +590,11 @@ export class Hud {
     const left = reloading ? Math.max(0, state.reloadUntil! - now) : 0;
     const text = `${state.rounds} / ${magazineSize} · 备用 ∞`;
     if (this.ammo.textContent !== text) this.ammo.textContent = text;
-    const hint = this.currentHp <= 0 ? '倒地后需要重新装填' : moving ? '站定后可换弹'
-      : reloading ? `换弹中 ${(left / 1000).toFixed(1)} 秒` : state.rounds === 0 ? '等待自动换弹' : '站定射击 · 移动打断换弹';
+    const hint = this.currentHp <= 0 ? '倒地后需要重新装填'
+      : reloading ? `换弹中 ${(left / 1000).toFixed(1)} 秒` : state.rounds === 0 ? '等待自动换弹' : '移动可射击与换弹 · 跑射伤害 -20%';
     if (this.reloadHint.textContent !== hint) this.reloadHint.textContent = hint;
     this.reloadFill.style.width = reloading ? `${Math.round((1 - left / reloadMs) * 100)}%` : '0%';
-    this.reloadButton.disabled = this.currentHp <= 0 || moving || reloading || state.rounds >= magazineSize;
+    this.reloadButton.disabled = this.currentHp <= 0 || reloading || state.rounds >= magazineSize;
     this.reloadButton.setAttribute('aria-label', `手枪换弹，${text}，${hint}`);
   }
 
