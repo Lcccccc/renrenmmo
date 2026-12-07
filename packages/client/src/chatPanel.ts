@@ -5,9 +5,10 @@ import { ChatSession } from './chatSession';
 import { uiIcon } from './ui';
 import { GameSelect } from './gameSelect';
 
-const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊' };
+const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊', system: '系统' };
 const scopes: Record<ChatChannel, string> = {
   nearby: `附近 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家`, world: '两个阵营的在线玩家', whisper: '指定的在线玩家，可跨阵营',
+  system: '系统公告记录，只读',
 };
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const VISIBLE_MESSAGES = 10;
@@ -20,12 +21,13 @@ export class ChatPanel {
   private readonly launcher = this.element.querySelector<HTMLButtonElement>('.chat-open')!;
   private readonly failureCount = this.launcher.querySelector<HTMLElement>('.chat-failure-count')!;
   private readonly editor = this.element.querySelector<HTMLElement>('.chat-editor')!;
-  private readonly channel = new GameSelect('发送频道', 'chat-channel');
+  private readonly channel = new GameSelect('聊天频道', 'chat-channel');
   private readonly address = this.element.querySelector<HTMLElement>('.chat-address')!;
   private readonly recipient = this.element.querySelector<HTMLInputElement>('#chat-recipient')!;
   private readonly contacts = new GameSelect('最近私聊', 'chat-contacts');
   private readonly input = this.element.querySelector<HTMLInputElement>('#chat-text')!;
   private readonly button = this.element.querySelector<HTMLButtonElement>('.chat-send')!;
+  private readonly systemHint = this.element.querySelector<HTMLElement>('.chat-system-hint')!;
   private readonly feedback = this.element.querySelector<HTMLElement>('.chat-feedback')!;
   private readonly failure = this.element.querySelector<HTMLElement>('.chat-failure')!;
   private readonly failureReason = this.failure.querySelector<HTMLElement>('.chat-failure-reason')!;
@@ -121,8 +123,19 @@ export class ChatPanel {
     };
     this.latest.onclick = () => { this.history.goToLatest(); this.updateReading(); };
     this.unread.onclick = () => {
-      const id = this.session?.unreadIds.values().next().value;
-      if (id !== undefined) this.history.reveal(id);
+      const session = this.session;
+      const id = session?.unreadIds.values().next().value;
+      if (id !== undefined && session) {
+        if (session.channel === 'system') {
+          const message = session.messages.find(entry => entry.id === id);
+          if (message?.channel === 'whisper') session.select('whisper', session.isSelf(message.from) ? message.to : message.from);
+          else session.select('nearby');
+          this.history.reset();
+          this.history.render(session.messages, entry => this.row(entry, session));
+          this.updateComposer();
+        }
+        this.history.reveal(id);
+      }
       this.updateReading();
     };
     new ResizeObserver(this.scheduleRender).observe(this.log);
@@ -224,7 +237,12 @@ export class ChatPanel {
     // 点名字时键盘可能还在选词，先让输入法把这几个字留在原对话的草稿里。
     if (this.composing) this.blurControl();
     if (to === undefined) this.session?.confirmRecipient();
+    const wasSystem = this.session?.channel === 'system';
     this.session?.select(channel, to);
+    if (wasSystem !== (channel === 'system')) {
+      this.history.reset();
+      this.scheduleRender();
+    }
     this.openEditor();
   }
 
@@ -239,6 +257,7 @@ export class ChatPanel {
 
   private focusComposer(): void {
     const s = this.session;
+    if (s?.channel === 'system') { this.channel.element.focus({ preventScroll: true }); return; }
     const addressing = s?.channel === 'whisper' && (s.editingRecipient || !isValidUsername(s.recipient));
     (addressing ? this.recipient : this.input).focus({ preventScroll: true });
   }
@@ -255,15 +274,19 @@ export class ChatPanel {
     if (!s) return;
     if (this.channel.value !== s.channel) this.channel.value = s.channel;
     this.channel.title = scopes[s.channel];
+    const system = s.channel === 'system';
+    this.input.hidden = this.button.hidden = system;
+    this.systemHint.hidden = !system;
+    this.input.disabled = system;
     this.address.hidden = s.channel !== 'whisper';
     if (!s.editingRecipient && !this.composing && this.recipient.value !== s.recipient) this.recipient.value = s.recipient;
     if (!this.composing && this.input.value !== s.draft.text) this.input.value = s.draft.text;
-    let feedback = s.draft.error;
+    let feedback = system ? '' : s.draft.error;
     if (s.editingRecipient) feedback = '请先确认收件人';
     else if (s.outboxFull) feedback = '待处理消息已满，请等待回执或处理失败的消息。';
     if (this.feedback.textContent !== feedback) this.feedback.textContent = feedback;
     this.button.textContent = s.editingRecipient ? '确认收件人' : '发送';
-    this.button.disabled = !s.editingRecipient && (!s.draft.text.trim() || s.outboxFull);
+    this.button.disabled = system || !s.editingRecipient && (!s.draft.text.trim() || s.outboxFull);
     if (!this.address.hidden) this.updateContacts(s);
   }
 
@@ -309,7 +332,8 @@ export class ChatPanel {
       this.frame = 0;
       const session = this.session;
       if (!session || this.element.hidden || document.hidden) return;
-      this.history.render(session.messages, m => this.row(m, session));
+      const messages = session.channel === 'system' ? session.messages.filter(m => m.channel === 'system') : session.messages;
+      this.history.render(messages, m => this.row(m, session));
       this.log.style.setProperty('--chat-history-height', `${Math.ceil(this.history.recentHeight(VISIBLE_MESSAGES))}px`);
       if (this.history.following) this.history.goToLatest();
       this.updateReading();
@@ -342,9 +366,9 @@ export class ChatPanel {
     li.append(time);
     const tag = document.createElement('span');
     tag.className = 'chat-tag';
-    tag.textContent = m.t === 'worldNotice' ? '[世界公告]' : `[${labels[m.channel]}]`;
+    tag.textContent = `[${labels[m.channel]}]`;
     li.append(tag);
-    if (m.t === 'worldNotice') {
+    if (m.t === 'systemNotice') {
       li.append(m.text);
       return li;
     }

@@ -6,6 +6,8 @@ export interface Config {
   host: string | undefined;
   /** 构建好的客户端所在的目录。设置后服务器同时提供页面，不设置时只提供接口。 */
   staticDir: string | undefined;
+  /** 仅本机运维命令使用的 Unix 套接字；开发环境不配置时不开放。 */
+  adminSocket: string | undefined;
   mapSeed: number;
   maxPlayers: number;
   pathWorkers: number;
@@ -26,6 +28,7 @@ export function loadConfig(): Config {
     port: Number(process.env.PORT) || SERVER_PORT,
     host: process.env.HOST || undefined,
     staticDir: process.env.STATIC_DIR || undefined,
+    adminSocket: process.env.RENRENMMO_ADMIN_SOCKET || undefined,
     mapSeed: Number(process.env.MAP_SEED) || 20261127,
     maxPlayers: Number(process.env.MAX_PLAYERS) || 2000,
     pathWorkers: workerCount('PATH_WORKERS', 2, 8),

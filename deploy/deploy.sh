@@ -216,7 +216,10 @@ DynamicUser=yes
 WorkingDirectory=$APP_DIR/current/packages/server
 Environment=NODE_ENV=production
 Environment=STATIC_DIR=$APP_DIR/current/packages/client/dist
+Environment=RENRENMMO_ADMIN_SOCKET=/run/renrenmmo/announce.sock
 EnvironmentFile=$ENV_FILE
+RuntimeDirectory=renrenmmo
+RuntimeDirectoryMode=0700
 ExecStart=$node_bin --import tsx src/index.ts
 Restart=always
 RestartSec=3

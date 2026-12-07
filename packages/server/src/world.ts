@@ -295,7 +295,7 @@ export class World {
       character: id => this.characters.get(id),
       near: (p, at) => this.nearQuestPoint(p, at),
       broadcast: msg => this.broadcastAll(msg),
-      notice: text => this.broadcastAll(this.chat.worldNotice(text)),
+      notice: text => this.broadcastAll(this.chat.systemNotice(text)),
       carrier: (p, until) => this.broadcastNear(p.id, { t: 'relicCarrier', id: p.id, until }),
       guard: point => this.spawnRelicGuard(point),
       save: (change, p, reward, confirm) => {
@@ -333,7 +333,7 @@ export class World {
         this.addToView(m);
         if (m === this.boss) {
           const status = this.dragon.status;
-          const notice = this.chat.worldNotice(`${m.name}已在中桥重生（第 ${status.round} 轮 · ${status.level} 级）。`);
+          const notice = this.chat.systemNotice(`${m.name}已在中桥重生（第 ${status.round} 轮 · ${status.level} 级）。`);
           this.broadcastAll({ t: 'bossStatus', status, notice });
         }
       },
@@ -2203,8 +2203,19 @@ export class World {
     }
   }
 
-  private broadcastAll(msg: ServerMsg): void {
-    for (const p of this.players.values()) if (p.disconnectedUntil === null) p.conn.send(msg);
+  /** 运维公告与游戏事件共用编号和系统频道，返回在线接收连接数。 */
+  announceSystem(text: string): number {
+    return this.broadcastAll(this.chat.systemNotice(text));
+  }
+
+  private broadcastAll(msg: ServerMsg): number {
+    let sent = 0;
+    for (const p of this.players.values()) {
+      if (p.disconnectedUntil !== null || p.conn.canSend?.() === false) continue;
+      p.conn.send(msg);
+      sent++;
+    }
+    return sent;
   }
 
   private knowsPlayer(p: Player, id: number): boolean {

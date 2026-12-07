@@ -18,7 +18,7 @@ export class ChatSession {
   channel: ChatChannel = 'nearby';
   recipient = '';
   private readonly history: ChatEntry[] = [];
-  private readonly counts: Record<ChatChannel, number> = { nearby: 0, world: 0, whisper: 0 };
+  private readonly counts: Record<ChatChannel, number> = { nearby: 0, world: 0, whisper: 0, system: 0 };
   private readonly unread = new Set<number>();
   private readonly drafts = new Map<string, Draft>();
   private readonly pending = new Map<number, ChatSend>();
@@ -85,11 +85,13 @@ export class ChatSession {
   }
 
   edit(text: string): void {
+    if (this.channel === 'system') return;
     if (text) this.drafts.set(this.key, { text, error: '' });
     else this.drafts.delete(this.key);
   }
 
   send(): boolean {
+    if (this.channel === 'system') return false;
     // 同一个动作只确认新地址，下一次发送才会使用刚展示的草稿。
     if (this.confirmRecipient() || this.outboxFull) return false;
     const key = this.key, draft = this.drafts.get(key) ?? { text: '', error: '' };
@@ -129,7 +131,7 @@ export class ChatSession {
   }
 
   receive(message: ChatEntry | ChatError): ChatEntry | undefined {
-    const request = message.t !== 'worldNotice' && message.requestId !== undefined ? this.pending.get(message.requestId) : undefined;
+    const request = message.t !== 'systemNotice' && message.requestId !== undefined ? this.pending.get(message.requestId) : undefined;
     if (request) {
       this.pending.delete(request.requestId);
       if (message.t === 'chatError') {

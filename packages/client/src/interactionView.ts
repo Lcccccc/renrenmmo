@@ -464,9 +464,9 @@ export class InteractionView {
     this.syncForge();
     this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
   }
-  worldNotice(text: string): void {
+  systemNotice(text: string): void {
     const line = document.createElement('div');
-    line.textContent = '世界公告 · ' + text;
+    line.textContent = '系统公告 · ' + text;
     this.bulletin.append(line);
     this.bulletin.hidden = false;
     const timer = window.setTimeout(() => {

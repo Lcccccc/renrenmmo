@@ -35,6 +35,7 @@
           </div>
           <form class="chat-compose" aria-label="发送消息">
             <span class="chat-channel-slot"></span>
+            <span class="chat-system-hint" hidden>系统消息只读</span>
             <input id="chat-text" type="text" aria-label="消息内容" autocomplete="off" enterkeyhint="send" placeholder="输入消息…" />
             <button type="submit" class="chat-send">发送</button>
             <button type="button" class="chat-close" aria-controls="chat-editor" aria-keyshortcuts="Escape">收起</button>
@@ -219,7 +220,7 @@
               <dt>镜头</dt>
               <dd>按住右键左右拖动可旋转 360°，上下拖动调整俯角；双击右键平滑回正。滚轮或双指捏合调远近，系统设置也可调整镜头。</dd>
               <dt>背包与聊天</dt>
-              <dd>数字键 1–0 使用十格快捷栏，B 打开背包，M 切换音效。拖动快捷格可换位，恢复用品可从背包拖到快捷栏；右键快捷格或点「快捷栏」设置技能和用品，触屏也可在背包详情中选「放入快捷栏」。鼠标悬停物品查看属性，右键打开快捷操作；背包拖动整格换位，触屏用「调整位置」。按 Enter 或点「聊天」输入，回车发送，空行回车收起，Esc 保留草稿返回游戏。附近发言显示头顶气泡，点玩家名字或目标头像可跨阵营私聊。</dd>
+              <dd>数字键 1–0 使用十格快捷栏，B 打开背包，M 切换音效。拖动快捷格可换位，恢复用品可从背包拖到快捷栏；右键快捷格或点「快捷栏」设置技能和用品，触屏也可在背包详情中选「放入快捷栏」。鼠标悬停物品查看属性，右键打开快捷操作；背包拖动整格换位，触屏用「调整位置」。按 Enter 或点「聊天」输入，回车发送，空行回车收起，Esc 保留草稿返回游戏。附近发言显示头顶气泡，点玩家名字或目标头像可跨阵营私聊；「系统」频道只读，可单独回看公告。</dd>
             </dl>
           </details>
         </form>

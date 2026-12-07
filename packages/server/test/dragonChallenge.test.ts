@@ -172,7 +172,7 @@ describe('中桥巨龙挑战', () => {
     world.tick(until);
     world.tick(until + 50);
     const [notice] = notices(fighter);
-    expect(notice).toMatchObject({ t: 'worldNotice', channel: 'world', text: '远古巨龙已在中桥重生（第 1 轮 · 21 级）。' });
+    expect(notice).toMatchObject({ t: 'systemNotice', channel: 'system', text: '远古巨龙已在中桥重生（第 1 轮 · 21 级）。' });
     for (const conn of [fighter, west, east]) expect(notices(conn)).toEqual([notice]);
     expect(notices(offline)).toEqual([]);
     for (const conn of [west, east]) {

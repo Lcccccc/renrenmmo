@@ -480,7 +480,7 @@ describe('主动攻击接入游戏操作', () => {
     expect(packets.at(-1)).toEqual({ t: 'relicChannel', action: 'take', until: 70 + RELIC.takeMs });
     world.tick(70 + RELIC.takeMs);
     expect(world.getVitals(id)).toEqual(position);
-    expect(packets.filter(m => m.t === 'worldNotice')).toHaveLength(1);
+    expect(packets.filter(m => m.t === 'systemNotice')).toHaveLength(1);
   });
 
   describe.each(['dodge', 'repel', 'jump'] as const)('%s 期间的手动选敌', skill => {

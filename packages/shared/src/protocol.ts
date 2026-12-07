@@ -148,17 +148,17 @@ export function decodeSnapshot(bytes: Uint8Array): SnapshotFrame | null {
 }
 
 export type ChatDestination = { channel: 'nearby' | 'world' } | { channel: 'whisper'; to: string };
-export type ChatChannel = ChatDestination['channel'];
+export type ChatChannel = ChatDestination['channel'] | 'system';
 export type ChatSend = ChatDestination & { t: 'chatSend'; requestId: number; text: string };
 export type ChatMessage = ChatDestination & {
   t: 'chatMessage'; id: number; time: number; from: string; faction: Faction; text: string;
   /** 只有发给发送者的回显带请求号，用于确认相应的草稿。 */
   requestId?: number;
 };
-export interface WorldNotice {
-  t: 'worldNotice'; channel: 'world'; id: number; time: number; text: string;
+export interface SystemNotice {
+  t: 'systemNotice'; channel: 'system'; id: number; time: number; text: string;
 }
-export type ChatEntry = ChatMessage | WorldNotice;
+export type ChatEntry = ChatMessage | SystemNotice;
 export type ChatError = { t: 'chatError'; requestId: number } & (
   { reason: 'unavailable' } | { reason: 'rateLimited'; retryMs: number }
 );
@@ -203,7 +203,7 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
-  | WorldNotice
+  | SystemNotice
   | { t: 'relicStatus'; status: RelicStatus }
   | { t: 'relicMarkers'; markers: CarrierMarker[] }
   | { t: 'relicCarrier'; id: number; until: number }
@@ -231,7 +231,7 @@ export type ServerMsg =
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
   | { t: 'level'; id: number; level: number; maxHp: number }
   | { t: 'effects'; id: number; effects: ActiveEffect[] }
-  | { t: 'bossStatus'; status: BossStatus; notice?: WorldNotice }
+  | { t: 'bossStatus'; status: BossStatus; notice?: SystemNotice }
   | { t: 'bossCast'; id: number; cast: BossCast | null }
   | { t: 'enter'; entities: EntityInfo[] }
   | { t: 'leave'; ids: number[] }

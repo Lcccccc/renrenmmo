@@ -14,6 +14,22 @@ function message(id: number, dest: ChatDestination, from = '守望者', requestI
 }
 
 describe('本次连接的聊天记录和草稿', () => {
+  it('系统频道只收公告，不能编辑或发送，切回原频道保留草稿', () => {
+    const { s, sent } = setup();
+    s.edit('队伍集合');
+    s.select('system');
+    s.edit('伪造公告');
+    expect(s.draft.text).toBe('');
+    expect(s.send()).toBe(false);
+    expect(sent).toEqual([]);
+    const notice = { t: 'systemNotice' as const, channel: 'system' as const, id: 1, time: 1, text: '服务器即将更新。' };
+    expect(s.receive(notice)).toEqual(notice);
+    expect(s.receive(notice)).toBeUndefined();
+    s.select('nearby');
+    expect(s.draft.text).toBe('队伍集合');
+    expect(s.messages).toEqual([notice]);
+  });
+
   it('发出即腾空输入框，回执前可连发两条，乱序和重复回执都保留下一份草稿', () => {
     const { s, sent } = setup();
     s.edit('东门集合'); expect(s.send()).toBe(true);

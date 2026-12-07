@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatPanel } from '../src/chatPanel';
-import type { ChatEntry, ChatSend, WorldNotice } from '@mmo/shared';
+import type { ChatEntry, ChatSend, SystemNotice } from '@mmo/shared';
 
 vi.mock('../src/ui', () => ({ uiIcon: () => null }));
 // 控件的浏览、确认与取消由 SelectState 和浏览器交互验收覆盖；这里检查聊天草稿的接入。
@@ -212,12 +212,12 @@ it('敌方世界发言、收到的跨阵营私聊与发出的私聊都提供对�
   expect(reply(rows[3])).toBeUndefined();
 });
 
-it('世界公告与聊天按顺序显示一次，独立署名且保留正在写的草稿', () => {
-  const { chat, controls, render, Control, edit, body } = setup();
+it('系统公告与聊天按顺序显示一次，切换只读系统频道仍保留聊天草稿', () => {
+  const { chat, controls, render, Control, edit, body, channel, sent } = setup();
   edit('正在集合');
   const fromPlayer = { t: 'chatMessage' as const, channel: 'world' as const, from: '信使',
     faction: 'tidebound' as const, time: 1, text: '收到' };
-  const notice: WorldNotice = { t: 'worldNotice', channel: 'world', id: 2, time: 2, text: '远古巨龙已在中桥重生。' };
+  const notice: SystemNotice = { t: 'systemNotice', channel: 'system', id: 2, time: 2, text: '远古巨龙已在中桥重生。' };
   chat.receive({ ...fromPlayer, id: 1 });
   chat.receive(notice);
   chat.receive(notice);
@@ -225,8 +225,19 @@ it('世界公告与聊天按顺序显示一次，独立署名且保留正在写�
   render();
   const rows = controls.get('.chat-log')!.children as InstanceType<typeof Control>[];
   expect(rows.map(row => row.dataset.id)).toEqual(['1', '2', '3']);
-  expect(rows[1].children).toMatchObject([{ tag: 'time' }, { textContent: '[世界公告]' }, notice.text]);
+  expect(rows[1].children).toMatchObject([{ tag: 'time' }, { textContent: '[系统]' }, notice.text]);
   expect(rows.every(row => /^\d{2}:\d{2}$/.test((row.children[0] as InstanceType<typeof Control>).textContent))).toBe(true);
+  expect(body.value).toBe('正在集合');
+  channel.value = 'system'; channel.onchange!(); render();
+  expect((controls.get('.chat-log')!.children as InstanceType<typeof Control>[]).map(row => row.dataset.id)).toEqual(['2']);
+  expect(body.hidden).toBe(true);
+  expect(controls.get('.chat-send')!.hidden).toBe(true);
+  expect(controls.get('.chat-system-hint')!.hidden).toBe(false);
+  edit('伪造公告');
+  expect(sent).toEqual([]);
+  channel.value = 'nearby'; channel.onchange!(); render();
+  expect((controls.get('.chat-log')!.children as InstanceType<typeof Control>[]).map(row => row.dataset.id)).toEqual(['1', '2', '3']);
+  expect(body.hidden).toBe(false);
   expect(body.value).toBe('正在集合');
 });
 

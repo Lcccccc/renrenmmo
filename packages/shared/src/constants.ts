@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.15.5';
+export const GAME_VERSION = '0.15.6';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 13;
+export const GAME_PROTOCOL_VERSION = 14;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;
@@ -33,7 +33,7 @@ export const MOVE_SPEED = 6;
 /** AOI 格子边长。每个玩家能看到自己所在格和周围 8 格。 */
 export const AOI_CELL_SIZE = 32;
 
-export const CHAT_VERSION = 1;
+export const CHAT_VERSION = 2;
 export const CHAT_NEARBY_RADIUS = 32;
 export const CHAT_TEXT_LIMIT = 160;
 export const CHAT_HISTORY_LIMIT = 100;

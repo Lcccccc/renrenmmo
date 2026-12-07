@@ -27,6 +27,22 @@ function room() {
 }
 
 describe('聊天投递', () => {
+  it('系统公告只投递给两个阵营的在线连接，与世界发言共用有序编号', async () => {
+    const { world, join } = room();
+    const west = join('石溪旅人', 32), east = join('晨潮旅人', 220, 'tidebound');
+    const offline = join('离线旅人', 32);
+    world.disconnect(offline.id);
+    for (const player of [west, east, offline]) player.messages.splice(0);
+    expect(world.announceSystem('游戏即将升级。')).toBe(2);
+    const notice = { t: 'systemNotice', channel: 'system', id: expect.any(Number), time: expect.any(Number), text: '游戏即将升级。' };
+    expect(west.messages).toEqual([notice]);
+    expect(east.messages).toEqual([notice]);
+    expect(offline.messages).toEqual([]);
+    const noticeId = (west.messages[0] as { id: number }).id;
+    await west.say({ channel: 'world' });
+    expect(west.chats()[0]).toMatchObject({ id: noticeId + 1, channel: 'world' });
+  });
+
   it('在跨格的 32 米边界内只发同阵营，移动后用当前位置。世界频道广播至两个阵营', async () => {
     const { world, join } = room();
     const a = join('队长', 63.5), b = join('边界同伴', 63.5 + CHAT_NEARBY_RADIUS);

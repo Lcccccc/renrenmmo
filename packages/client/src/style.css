@@ -2085,6 +2085,7 @@ button.bag-cell { cursor: pointer; }
 .chat-log:empty, .chat-feedback:empty, .chat-notices:not(:has(button:not([hidden]))) { display: none; }
 .chat-log li { --channel-ink: #c4e5a2; }
 .chat-log li[data-channel="world"] { --channel-ink: #ffda8f; }
+.chat-log li[data-channel="system"] { --channel-ink: #ffd38b; color: #fff2d5; padding-left: 4px; background: linear-gradient(90deg, #b3893b26, transparent 85%); }
 .chat-log li[data-channel="whisper"] { --channel-ink: #f4b6df; color: #fce1f0; }
 .chat-time { margin-right: 6px; color: #c9bba3; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chat-tag { margin-right: 5px; color: var(--channel-ink); font-weight: 700; }
@@ -2117,6 +2118,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .chat-panel :is(.chat-compose button:where(:not(.game-select)), .chat-notices button, .chat-failure button) { font-size: 12px; }
 .chat-channel { font-family: var(--font-display); font-weight: 700; }
 .chat-compose .chat-send { background: linear-gradient(#564930, #3b3425); box-shadow: inset 0 0 0 1px #ad915a88; font-weight: 650; }
+.chat-system-hint { flex: 1; min-width: 0; padding: 2px 5px; color: #ffdc9d; }
 .chat-compose .chat-close { background: transparent; color: #ded2b8; }
 .chat-send:disabled { opacity: .65; cursor: default; }
 .chat-address label { padding-left: 4px; color: var(--gold); white-space: nowrap; }

@@ -1,6 +1,7 @@
 import { isRelicConflict, loadRelics, relicWorldKey } from './relicStore';
 import { relocateLoot } from './relocateLoot';
 import { createServer } from 'node:http';
+import type { Server as NetServer } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
@@ -27,6 +28,7 @@ import {
 } from '@mmo/shared';
 import type { CharacterProfile } from '@mmo/shared';
 import { Auth } from './auth';
+import { listenAdminNotices } from './adminNotice';
 import type { Session } from './auth';
 import { CharacterStore, spawnFromSave } from './characters';
 import type { Vitals, CharacterState, SavedCharacter } from './characters';
@@ -115,6 +117,7 @@ async function main(): Promise<void> {
   const compute = new ComputePool(map, config.pathWorkers, config.syncWorker);
   const wire = { bytes: 0, skippedSnapshots: 0, slowDisconnects: 0 };
   let shuttingDown = false;
+  let adminServer: NetServer | undefined;
   const world = new World(map, Math.random, {
     save(characterId, state) {
       characters.markDirty(characterId, state);
@@ -661,6 +664,7 @@ async function main(): Promise<void> {
     for (const player of [...online.values()]) removeFromWorld(player);
     for (const ws of wss.clients) ws.close(1001, 'server shutting down');
     wss.close();
+    adminServer?.close();
     httpServer.close();
 
     let timeout: NodeJS.Timeout | undefined;
@@ -689,6 +693,14 @@ async function main(): Promise<void> {
   };
   httpServer.on('error', onListenError);
   wss.on('error', onListenError);
+  if (config.adminSocket) {
+    adminServer = await listenAdminNotices(config.adminSocket, text => {
+      const recipients = world.announceSystem(text);
+      console.log(`[admin] 系统公告已向 ${recipients} 名在线玩家排队发送：${text}`);
+      return recipients;
+    });
+    adminServer.on('error', err => console.error(`[admin] 公告接口异常：${errorText(err)}`));
+  }
   httpServer.listen({ port: config.port, host: config.host }, () => {
     const host = config.host?.includes(':') ? `[${config.host}]` : (config.host ?? 'localhost');
     console.log(

@@ -24,7 +24,7 @@ function setup(stock = 2, guard = false, store?: WorldPersistence) {
 function latest<T extends ServerMsg['t']>(messages: ServerMsg[], t: T) {
   return messages.filter((m): m is Extract<ServerMsg,{t:T}> => m.t === t).at(-1)!;
 }
-const notices = (messages: ServerMsg[]) => messages.filter(m => m.t === 'worldNotice');
+const notices = (messages: ServerMsg[]) => messages.filter(m => m.t === 'systemNotice');
 
 describe('北桥遗迹物资', () => {
   it('两阵营和村内低等级角色各收到三次公告，同阵营交接不广播，回村只结算一次', () => {
@@ -80,7 +80,7 @@ describe('北桥遗迹物资', () => {
     }
   });
 
-  it('攻击中断读条并告知操作者，物资和世界公告保持原状', () => {
+  it('攻击中断读条并告知操作者，物资和系统公告保持原状', () => {
     const { world, join } = setup();
     const a = join('开箱者', 'stonewatch'), b = join('截击者', 'tidebound');
     world.villageAction(a.id, { t: 'relic', action: 'take' }, 0);
@@ -170,7 +170,7 @@ describe('北桥遗迹物资', () => {
     const players = receipts.map((messages, index) => {
       const faction = index % 2 ? 'tidebound' : 'stonewatch';
       const position = index === 0 ? site : index === 1 ? outpost : mentorPosition(map.size, faction);
-      return world.join('成员' + index, { send(msg) { if (msg.t === 'worldNotice') messages.push(msg.text); } },
+      return world.join('成员' + index, { send(msg) { if (msg.t === 'systemNotice') messages.push(msg.text); } },
         0, position, undefined, undefined, null, { faction, appearance: defaultAppearance('male'),
           characterId: index + 100, xp: index < 2 ? totalXpForLevel(15) : 0 });
     });

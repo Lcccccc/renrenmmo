@@ -385,7 +385,7 @@ export class Game {
         if (msg.at) view?.turnTo(msg.at.x, msg.at.z);
         break;
       }
-      case 'worldNotice': this.interactions.worldNotice(msg.text); break;
+      case 'systemNotice': this.interactions.systemNotice(msg.text); break;
       case 'relicStatus': this.relics.status(msg.status); break;
       case 'relicChannel': this.relics.channelState(msg); break;
       case 'relicMarkers': this.hud.setCarrierMarkers(msg.markers); break;
@@ -588,7 +588,7 @@ export class Game {
         this.bossStatus = msg.status;
         this.bossCountdownSeconds = -1;
         this.updateBossStatus();
-        if (msg.notice) this.interactions.worldNotice(msg.notice.text);
+        if (msg.notice) this.interactions.systemNotice(msg.notice.text);
         break;
       case 'equipment': {
         const view = this.viewOf(msg.id);

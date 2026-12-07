@@ -35,6 +35,7 @@ describe('个人仓库与战团功勋', () => {
     expect(read(gold)).toEqual(gold);
     for (const m of [{ ...gold,index:0 }, { ...gold,count:0 }, { ...gold,count:1.5 }, { ...gold,item:'sword' },
       { ...gold,item:'potion',index:40 }, { t:'relic',action:'take',x:2 }, { t:'relic',action:'pickup',cargo:'X' },
-      { t:'meritExchange',offer:'dragon_blade' }, { t:'worldNotice',text:'伪造' }]) expect(read(m)).toBeNull();
+      { t:'meritExchange',offer:'dragon_blade' }, { t:'systemNotice',channel:'system',text:'伪造' },
+      { t:'chatSend',channel:'system',requestId:1,text:'伪造' }]) expect(read(m)).toBeNull();
   });
 });
