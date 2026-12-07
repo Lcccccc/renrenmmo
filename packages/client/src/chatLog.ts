@@ -42,6 +42,11 @@ export class ChatLog {
     return visible >= Math.min(row.offsetHeight, height / 2) - 1;
   }
 
+  /** 按实际换行高度容纳最近的消息，旧记录仍可向上滚动查看。 */
+  recentHeight(count: number): number {
+    return [...this.rows.values()].slice(-count).reduce((height, row) => height + row.offsetHeight, 0);
+  }
+
   render(messages: readonly ChatEntry[], makeRow: (message: ChatEntry) => HTMLLIElement): void {
     const retained = new Set(messages.map(m => m.id));
     let anchor: HTMLLIElement | undefined;

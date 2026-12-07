@@ -10,6 +10,7 @@ const scopes: Record<ChatChannel, string> = {
   nearby: `附近 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家`, world: '两个阵营的在线玩家', whisper: '指定的在线玩家，可跨阵营',
 };
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const VISIBLE_MESSAGES = 10;
 
 export type ChatInputMode = 'mouse' | 'touch' | 'keyboard';
 
@@ -127,6 +128,7 @@ export class ChatPanel {
     new ResizeObserver(this.scheduleRender).observe(this.log);
     document.addEventListener('visibilitychange', this.scheduleRender);
     window.addEventListener('resize', this.layoutKeyboard);
+    window.addEventListener('resize', this.scheduleRender);
     window.visualViewport?.addEventListener('resize', this.layoutKeyboard);
     window.visualViewport?.addEventListener('scroll', this.layoutKeyboard);
   }
@@ -308,6 +310,8 @@ export class ChatPanel {
       const session = this.session;
       if (!session || this.element.hidden || document.hidden) return;
       this.history.render(session.messages, m => this.row(m, session));
+      this.log.style.setProperty('--chat-history-height', `${Math.ceil(this.history.recentHeight(VISIBLE_MESSAGES))}px`);
+      if (this.history.following) this.history.goToLatest();
       this.updateReading();
       this.updateFailure();
       this.updateComposer();
@@ -331,7 +335,11 @@ export class ChatPanel {
     const li = document.createElement('li');
     li.dataset.id = String(m.id);
     li.dataset.channel = m.channel;
-    li.title = clock.format(m.time);
+    const time = document.createElement('time');
+    time.className = 'chat-time';
+    time.dateTime = new Date(m.time).toISOString();
+    time.textContent = clock.format(m.time);
+    li.append(time);
     const tag = document.createElement('span');
     tag.className = 'chat-tag';
     tag.textContent = m.t === 'worldNotice' ? '[世界公告]' : `[${labels[m.channel]}]`;

@@ -32,6 +32,7 @@ it('跟随最新、回看时追加新消息，以及前方某一频道的旧行�
   const { history, list, render } = viewport();
   render([1, 2, 3, 4, 5, 6]);
   expect(list.scrollTop).toBe(100); expect(history.isVisible(6)).toBe(true);
+  expect(history.recentHeight(4)).toBe(100);
   list.scrollTop = 47; history.scrolled();
   expect(history.following).toBe(false);
   render([1, 2, 3, 4, 5, 6, 7]);

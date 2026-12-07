@@ -26,6 +26,8 @@ vi.mock('../src/chatLog', () => ({ ChatLog: class {
   render(messages: readonly ChatEntry[], row: (m: ChatEntry) => HTMLElement): void {
     this.root.replaceChildren(...messages.map(row));
   }
+  recentHeight(): number { return 0; }
+  goToLatest(): void {}
   isVisible(): boolean { return false; }
 } }));
 afterEach(() => vi.unstubAllGlobals());
@@ -36,6 +38,7 @@ function setup() {
   let frame: FrameRequestCallback | undefined;
   class Control extends EventTarget {
     value = '';
+    textContent = '';
     hidden = false;
     children: (Control | string)[] = [];
     readonly dataset: Record<string, string> = {};
@@ -222,7 +225,8 @@ it('世界公告与聊天按顺序显示一次，独立署名且保留正在写�
   render();
   const rows = controls.get('.chat-log')!.children as InstanceType<typeof Control>[];
   expect(rows.map(row => row.dataset.id)).toEqual(['1', '2', '3']);
-  expect(rows[1].children).toMatchObject([{ textContent: '[世界公告]' }, notice.text]);
+  expect(rows[1].children).toMatchObject([{ tag: 'time' }, { textContent: '[世界公告]' }, notice.text]);
+  expect(rows.every(row => /^\d{2}:\d{2}$/.test((row.children[0] as InstanceType<typeof Control>).textContent))).toBe(true);
   expect(body.value).toBe('正在集合');
 });
 

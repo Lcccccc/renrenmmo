@@ -2057,8 +2057,9 @@ button.bag-cell { cursor: pointer; }
 
 .chat-panel {
   --chat-width: 320px;
-  --chat-lines: 4;
   --chat-line: 18px;
+  --chat-history-height: calc(10 * var(--chat-line));
+  --chat-viewport-limit: 45dvh;
   grid-area: chat;
   display: grid;
   justify-self: start;
@@ -2071,7 +2072,7 @@ button.bag-cell { cursor: pointer; }
 .chat-log, .chat-open, .chat-compose, .chat-address, .chat-failure, .chat-notices button { pointer-events: auto; }
 .chat-log {
   position: relative;
-  max-height: calc(var(--chat-lines) * var(--chat-line) + 4px);
+  max-height: min(calc(var(--chat-history-height) + 4px), var(--chat-viewport-limit));
   margin: 0; padding: 2px 6px;
   border-left: 2px solid #bea17199; border-radius: 2px;
   background: linear-gradient(90deg, #101810dc, #101810b8 68%, #10181065);
@@ -2085,6 +2086,7 @@ button.bag-cell { cursor: pointer; }
 .chat-log li { --channel-ink: #c4e5a2; }
 .chat-log li[data-channel="world"] { --channel-ink: #ffda8f; }
 .chat-log li[data-channel="whisper"] { --channel-ink: #f4b6df; color: #fce1f0; }
+.chat-time { margin-right: 6px; color: #c9bba3; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chat-tag { margin-right: 5px; color: var(--channel-ink); font-weight: 700; }
 .chat-faction { margin-right: 4px; color: #ddd2b7; font-size: .87em; }
 .chat-name { padding: 0; border: 0; color: inherit; background: none; font: inherit; font-weight: 650; text-shadow: inherit; }
@@ -2138,15 +2140,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   bottom: max(var(--hud-bottom), calc(var(--chat-keyboard-inset) + 5px));
 }
 .hud-bottom.chat-keyboard > :is(.hud-dock, .hud-status) { display: none; }
-@media (max-width: 690px) and (orientation: portrait) {
-  .chat-panel { --chat-lines: 2; }
-}
-@media (orientation: landscape) and (max-height: 520px) {
-  .chat-panel { --chat-lines: 2; }
-}
+.chat-keyboard .chat-panel { --chat-viewport-limit: calc(3 * var(--chat-line)); }
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
-  /* 窄横屏给错误文案整行空间，并暂时少显示一行历史，保留触摸操作区域。 */
-  .hud-bottom:not(.chat-keyboard) .chat-panel:has(.chat-editor:not([hidden]) .chat-failure:not([hidden])) { --chat-lines: 1; }
+  /* 窄横屏给错误文案整行空间，保留触摸操作区域。 */
+  .hud-bottom:not(.chat-keyboard) .chat-panel:has(.chat-editor:not([hidden]) .chat-failure:not([hidden])) { --chat-viewport-limit: var(--chat-line); }
   .hud-bottom:not(.chat-keyboard) .chat-failure { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hud-bottom:not(.chat-keyboard) .chat-failure-message { grid-column: 1 / -1; }
 }
@@ -2167,7 +2164,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
     gap: 1px;
     font-size: var(--chat-label-size);
   }
-  .chat-log { max-height: calc(var(--chat-lines) * var(--chat-line) + 2px); padding: 1px 4px; }
+  .chat-log { max-height: min(calc(var(--chat-history-height) + 2px), var(--chat-viewport-limit)); padding: 1px 4px; }
   .chat-editor { gap: 1px; }
   .chat-compose, .chat-address { padding: 0; }
   .chat-open { gap: 3px; padding-inline: 6px; }
