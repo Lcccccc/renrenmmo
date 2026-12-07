@@ -1,4 +1,4 @@
-import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
+import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
@@ -48,6 +48,7 @@ import {
   monsterXp,
   MOVE_MIN_INTERVAL_MS,
   MOVE_SPEED,
+  runningJumpWaypoint,
   merchantPosition,
   Pathfinder,
   PICKUP_RADIUS,
@@ -545,6 +546,8 @@ export class World {
 
   private stopPlayer(p: Player, keepTarget = false): void {
     p.moveSeq++;
+    p.jumpMoveTarget = undefined;
+    p.jumpLandedAt = undefined;
     p.pendingTarget = null;
     p.pathJobSeq = null;
     p.path = null;
@@ -597,14 +600,20 @@ export class World {
    */
   moveTo(id: number, x: number, z: number, now = this.clock): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.motion) return false;
-    this.cancelFirstAid(p);
-    if (!isValidMoveTarget(this.map, p.x, p.z, x, z)) {
+    if (!p || p.dead || p.disconnectedUntil !== null || (p.motion && p.motion.skill !== 'jump')) return false;
+    if (!p.motion) this.cancelFirstAid(p);
+    const from = p.motion?.to ?? p;
+    if (!isValidMoveTarget(this.map, from.x, from.z, x, z)) {
       this.stats.rejectedMoves++;
       return false;
     }
+    if (p.motion) {
+      p.jumpMoveTarget = { x, z };
+      return true;
+    }
     this.interactions.cancel(p);
     this.cancelReload(p);
+    p.jumpLandedAt = undefined;
     p.pendingTarget = { x, z };
     p.moveSeq++;
     p.pathJobSeq = null;
@@ -620,9 +629,14 @@ export class World {
    * 玩家选择攻击目标，targetId 为 0 表示取消。目标必须是活着的怪物或可交战的敌方玩家。
    * 这里只记下目标；能不能打到（距离、视线、是否站定）在 tick 里判定。
    */
-  setTarget(id: number, targetId: number, seq?: number): boolean {
+  setTarget(id: number, targetId: number, seq?: number, stopMove = false): boolean {
     const p = this.players.get(id);
     if (!p || p.dead) return false;
+    // 指令按发送顺序到达。点选时要求停步，即使已落地或寻路仍在后台也应撤销。
+    if (stopMove) {
+      if (p.motion) p.jumpMoveTarget = undefined;
+      else this.stopPlayer(p, true);
+    }
     if (targetId) this.cancelFirstAid(p);
     p.targetSeq = seq;
     if (targetId === 0) {
@@ -829,7 +843,12 @@ export class World {
     if (skill === 'dodge' || skill === 'jump') {
       if (!direction || !Number.isFinite(direction.x + direction.z) || Math.abs(direction.x) > 1 ||
         Math.abs(direction.z) > 1 || Math.hypot(direction.x, direction.z) < .5) return reject('blocked');
-      destination = this.skillDestination(p, direction, skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE, false);
+      const next = skill === 'jump' ? runningJumpWaypoint(p) : undefined;
+      if (next) {
+        destination = this.skillDestination(p, { x: next.x - p.x, z: next.z - p.z }, RUNNING_JUMP_DISTANCE, false);
+      } else {
+        destination = this.skillDestination(p, direction, skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE, false);
+      }
       if (Math.hypot(destination.x - p.x, destination.z - p.z) < .3) return reject('blocked');
     }
     if (skill === 'firstAid') {
@@ -907,11 +926,17 @@ export class World {
   }
 
   private updateCombatMotion(e: Character, now: number): void {
-    if (!e.motion) return;
-    Object.assign(e, sampleCombatMotion(e.motion, now));
-    e.moving = now < e.motion.until;
+    const motion = e.motion;
+    if (!motion) return;
+    Object.assign(e, sampleCombatMotion(motion, now));
+    e.moving = now < motion.until;
     if (!e.moving) e.motion = undefined;
     this.afterMove(e);
+    if (!e.moving && e.kind === 'player' && motion.skill === 'jump') {
+      const target = e.jumpMoveTarget;
+      e.jumpMoveTarget = undefined;
+      if (target && this.moveTo(e.id, target.x, target.z, now)) e.jumpLandedAt = motion.until;
+    }
   }
 
   private nearQuestPoint(p: Player, point: Point): boolean {
@@ -1311,9 +1336,12 @@ export class World {
         if (now >= p.rationsUntil || p.hp >= p.maxHp) p.rationsUntil = p.nextRationAt = undefined;
       }
       if (p.path) {
-        p.moving = stepMover(p, MOVE_SPEED * DT);
+        // 落地可能发生在两个 tick 之间，空中的那部分时间已经算进了跳跃。
+        const dt = p.jumpLandedAt === undefined ? DT : Math.min(DT, (now - p.jumpLandedAt) / 1000);
+        p.moving = stepMover(p, MOVE_SPEED * dt);
         this.afterMove(p);
       }
+      p.jumpLandedAt = undefined;
       if (p.lootWrites === 0 && this.dropCount > 0) this.pickUpNearby(p, now);
       this.updateFirearm(p, now);
       if (p.targetId !== 0) this.playerAttack(p, now);
@@ -1667,9 +1695,7 @@ export class World {
       e.firearm.rounds = 0;
       this.cancelReload(e);
       this.sendFirearmState(e);
-      e.moveSeq++;
-      e.pendingTarget = null;
-      e.pathJobSeq = null;
+      this.stopPlayer(e);
       e.respawnAt = now + PLAYER_RESPAWN_MS;
       e.chargedStrikeUntil = e.guardUntil = e.battleFuryUntil = 0;
       this.broadcastEffects(e, now);

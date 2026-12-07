@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { emptyMap, generateMap, MAX_TOTAL_XP, SKILLS, defaultAppearance, FIRST_AID_RATIO, decodeClientMsg } from '@mmo/shared';
+import { emptyMap, generateMap, JUMP_DISTANCE, MAX_MOVE_DISTANCE, MOVE_SPEED, RUNNING_JUMP_DISTANCE, MAX_TOTAL_XP, SKILLS, defaultAppearance, FIRST_AID_RATIO, decodeClientMsg } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { Player, Character } from '../src/entity';
@@ -240,4 +240,127 @@ it('腾空躲开的近战不会消耗破甲，仍记录双方交战时间', () =
   expect(s.p.armorBreakUntil).toBeGreaterThan(200);
   expect(s.p.lastPvpAt).toBe(200);
   expect(s.enemy.lastPvpAt).toBe(200);
+});
+
+
+describe('跑跳和落地续行', () => {
+  const east = { x: 1, z: 0 }, north = { x: 0, z: 1 };
+
+  it.each([false, true])('站定起跳，包括刚提交寻路（%s），只按朝向短跳', pending => {
+    const s = setup();
+    if (pending) s.world.moveTo(s.id, 70, 50);
+    expect(s.world.useSkill(s.id, 'jump', 0, north)).toBe(true);
+    const { from, to } = s.p.motion!;
+    expect(to.x).toBe(from.x);
+    expect(to.z - from.z).toBeGreaterThan(JUMP_DISTANCE - .15);
+    expect(to.z - from.z).toBeLessThanOrEqual(JUMP_DISTANCE);
+    s.advance(900);
+    expect(s.p.path).toBeNull();
+  });
+
+  it('跑跳沿权威路线的当前路段前进，墙前截断，仍须提供合法方向', () => {
+    const map = emptyMap(256); map.blocked[50 * map.size + 53] = 1;
+    const s = setup(map);
+    s.world.moveTo(s.id, 52, 50); s.world.tick(50);
+    expect(s.world.useSkill(s.id, 'jump', 50, { x: NaN, z: 0 })).toBe(false);
+    expect(s.world.useSkill(s.id, 'jump', 50, north)).toBe(true);
+    const { from, to } = s.p.motion!;
+    expect(to.z).toBe(from.z);
+    expect(to.x).toBeGreaterThan(52.8);
+    expect(to.x).toBeLessThan(53);
+  });
+
+  it.each([0, 25])('落地帧只走余下的 %i 毫秒，两次连跳不会比正常跑步更快', remainder => {
+    const s = setup();
+    s.world.moveTo(s.id, 80, 50);
+    s.advance(100);
+    const x = s.p.x, start = 100 + remainder;
+    for (let i = 0; i < 2; i++) {
+      const at = start + i * SKILLS.jump.cooldownMs;
+      expect(s.world.useSkill(s.id, 'jump', at, north)).toBe(true);
+      const { from, to, until } = s.p.motion!;
+      expect(to.x - from.x).toBeCloseTo(RUNNING_JUMP_DISTANCE);
+      expect(to.z).toBe(from.z);
+      expect(s.world.moveTo(s.id, 80, 50, at + 10)).toBe(true);
+      expect(s.p.pendingTarget).toBeNull();
+      const landingTick = until + remainder;
+      s.advance(landingTick, 150 + i * 1000);
+      expect(s.p.x).toBeCloseTo(to.x + MOVE_SPEED * remainder / 1000);
+      expect(s.p.moving).toBe(true);
+      s.advance(1100 + i * 1000, landingTick + 50);
+    }
+    // 跳跃请求在 tick 之间到达。未到下一步进的时间不能另外再算一次。
+    expect(s.p.x - x).toBeCloseTo(MOVE_SPEED * (2 - 2 * remainder / 1000));
+  });
+
+  it('空中多次改点只执行最后一个合法点，从落点寻路', () => {
+    const s = setup();
+    s.world.useSkill(s.id, 'jump', 0, east);
+    const landing = s.p.motion!.to;
+    expect(s.world.moveTo(s.id, 62, 50)).toBe(true);
+    expect(s.world.moveTo(s.id, landing.x, 55)).toBe(true);
+    expect(s.world.moveTo(s.id, 220, 50)).toBe(false);
+    s.advance(750);
+    expect(s.p.path).toBeNull();
+    expect(s.p.z).toBe(50);
+    s.advance(1800, 800);
+    expect(s.p.x).toBeCloseTo(landing.x);
+    expect(s.p.z).toBe(55);
+  });
+
+  it('空中移动的距离限制从权威落点计算', () => {
+    const s = setup();
+    s.world.useSkill(s.id, 'jump', 0, north);
+    const landing = s.p.motion!.to;
+    expect(s.world.moveTo(s.id, landing.x, landing.z + MAX_MOVE_DISTANCE - .1)).toBe(true);
+    expect(s.world.moveTo(s.id, landing.x, landing.z + MAX_MOVE_DISTANCE + .1)).toBe(false);
+    s.advance(850);
+    expect(s.p.path?.at(-1)?.z).toBeCloseTo(landing.z + MAX_MOVE_DISTANCE - .1);
+  });
+
+  it.each([false, true])('选敌指令迟于落地到达，只取消这次跳跃的续跑（落地后已另行改点 %s）', redirected => {
+    const s = setup();
+    s.world.useSkill(s.id, 'jump', 0, east);
+    s.world.moveTo(s.id, 65, 50);
+    s.advance(850);
+    expect(s.p.moving).toBe(true);
+    const stopped = { x: s.p.x, z: s.p.z };
+    if (redirected) s.world.moveTo(s.id, stopped.x, 58);
+    s.world.setTarget(s.id, 0, 1, !redirected);
+    s.advance(1050, 900);
+    expect(s.p.x).toBe(stopped.x);
+    if (redirected) expect(s.p.z).toBeGreaterThan(stopped.z);
+    else expect(s.p.z).toBe(stopped.z);
+    expect(s.p.moving).toBe(redirected);
+  });
+
+  it.each(['选敌', '查看队友', '断线', '倒地'] as const)('%s 后落地不会再走旧路线', reason => {
+    const s = setup();
+    s.world.useSkill(s.id, 'jump', 0, east);
+    const landing = s.p.motion!.to;
+    s.world.moveTo(s.id, 65, 50);
+    if (reason === '选敌') s.world.setTarget(s.id, s.other, 1, true);
+    if (reason === '查看队友') s.world.setTarget(s.id, 0, 1, true);
+    if (reason === '断线') {
+      s.world.disconnect(s.id);
+      expect(s.world.moveTo(s.id, 65, 50)).toBe(false);
+    }
+    if (reason === '倒地') { s.p.hp = 1; s.damage(25); }
+    s.advance(1000);
+    expect(s.p.jumpMoveTarget).toBeUndefined();
+    expect(s.p.path).toBeNull();
+    if (reason !== '倒地') expect(s.p.x).toBeCloseTo(landing.x);
+    else expect(s.p.dead).toBe(true);
+  });
+
+  it('普通地面改点与查看队友先于落地 tick 到达，仍从落点前往新地点', () => {
+    const s = setup();
+    s.world.useSkill(s.id, 'jump', 0, east);
+    const { to, until } = s.p.motion!;
+    s.advance(until - 50);
+    s.world.moveTo(s.id, to.x, 58, until);
+    s.world.setTarget(s.id, 0, 1);
+    s.advance(until + 1500, until);
+    expect(s.p).toMatchObject({ x: to.x, z: 58, moving: false });
+  });
 });

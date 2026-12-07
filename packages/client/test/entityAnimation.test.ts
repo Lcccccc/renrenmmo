@@ -131,6 +131,23 @@ describe('角色单次动作衔接', () => {
     expect(current()).toBe('Idle_Loop');
   });
 
+  it('持续跑动时从落地直接混入跑步，80 毫秒后跑步权重到满', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setPose(0, 0, true);
+    view.setCombatPose('jump', 1800, 800);
+    now = 1700; view.update(.1);
+    expect(current()).toBe('Jump_Land');
+    now = 1800; view.update(0);
+    expect(current()).toBe('Jog_Fwd_Loop');
+    const run = Reflect.get(view, 'current') as THREE.AnimationAction;
+    now += 40; view.update(.04);
+    expect(run.getEffectiveWeight()).toBeCloseTo(.5);
+    now += 40; view.update(.04);
+    expect(run.getEffectiveWeight()).toBeCloseTo(1);
+  });
+
   it('震退后起跳，重复的震退状态不能盖掉腾空或落地动作', () => {
     let now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

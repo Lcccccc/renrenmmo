@@ -1448,8 +1448,9 @@ export class EntityView {
       this.moving ? (this.walking && this.walk ? this.walk : this.run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current) return;
     if (this.current) {
-      this.current.fadeOut(FADE_SECONDS);
-      next?.reset().fadeIn(FADE_SECONDS).play();
+      const fade = next === this.run && this.current === this.combatActions.get(JUMP_LANDING.clip) ? .08 : FADE_SECONDS;
+      this.current.fadeOut(fade);
+      next?.reset().fadeIn(fade).play();
     } else {
       // 首帧直接采用站姿，慢设备加载完模型时也不会先显示张臂的绑定姿势。
       next?.reset().play();

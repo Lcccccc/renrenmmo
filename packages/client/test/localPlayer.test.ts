@@ -74,6 +74,32 @@ describe('LocalPlayer', () => {
     expect(player).toMatchObject({ x: 118, z: 100, moving: false });
   });
 
+  it.each([false, true])('取消续跑后只向静止快照平滑对齐，新的普通移动优先（改点 %s）', redirected => {
+    const local = new LocalPlayer(emptyMap()), start = performance.now(), until = start + 800;
+    local.place(100, 100);
+    local.setCombatMotion({ skill: 'jump', from: { x: 100, z: 100 }, to: { x: 102, z: 100 }, start, until }, start);
+    expect(local.cancelJumpRun()).toBe(true);
+    local.update(FRAME, until);
+    local.onServerState(102.6, 100, false, until - 50);
+    local.onServerState(102.6, 100, true, until + 50);
+    local.update(FRAME, until + 60);
+    expect(local.x).toBe(102);
+    expect(local.corrections).toBe(0);
+
+    local.onServerState(102.6, 100, false, until + 100);
+    local.update(FRAME, until + 110);
+    expect(local.x).toBeGreaterThan(102);
+    expect(local.x).toBeLessThan(102.15);
+    expect(local.moving).toBe(false);
+    if (redirected) {
+      local.requestMove(99.5, 100);
+      local.onServerState(102.6, 100, false, until + 150);
+    }
+    runFrames(local, 75, until + 150);
+    expect(local.x).toBe(redirected ? 99.5 : 102.6);
+    expect(local.hasMovement).toBe(false);
+  });
+
   it('服务端位置偏离预测轨迹太远时，改为跟随服务端', () => {
     const player = new LocalPlayer(emptyMap(256));
     player.place(100, 100);

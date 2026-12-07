@@ -4,10 +4,9 @@ import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
   ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems, attackProfile, isPistol,
-  CLIENT_MOVE_DISTANCE, CLIENT_SHOP_RANGE, dragonLegendaryPercent,
+  CLIENT_SHOP_RANGE, dragonLegendaryPercent,
   generateMap,
   INTERP_DELAY_MS,
-  isValidMoveTarget,
   isWalkable,
   ITEM_IDS,
   ITEMS,
@@ -19,11 +18,11 @@ import {
   playerMaxHp,
   PLAYER_RESPAWN_MS,
   POTION_COOLDOWN_MS,
+  runningJumpWaypoint,
   sameAppearance,
   SKILLS,
   STATE_DEAD,
   STATE_MOVING,
-  TICK_MS,
   villageAt,
   villagePositions,
 } from '@mmo/shared';
@@ -373,7 +372,7 @@ export class Game {
           if (id === this.selfId) {
             this.local.place(this.local.x, this.local.z);
             this.selfView?.place(this.local.x, this.local.z);
-            this.jumpMoveQueued = false; this.moveGoal = null;
+            this.jumpInput = 'none'; this.moveGoal = null;
             this.autoAttack.reset();
             this.clearTarget(false);
             this.selfName = null;
@@ -490,7 +489,8 @@ export class Game {
         if (msg.skill === 'jump' && this.local.display.awaitingReply) {
           this.local.display.reject(performance.now());
           this.selfView?.cancelJumpPreparation();
-          this.jumpMoveQueued = false;
+          this.releasePendingJumpMove();
+          this.jumpInput = 'none';
         }
         this.showSkillError(msg.reason);
         break;
@@ -623,8 +623,7 @@ export class Game {
       if (info.appearance) this.selfAppearance = { ...info.appearance };
       this.local.place(info.x, info.z);
       this.lastSelfMotionStart = -Infinity;
-      this.jumpMoveAfter = -Infinity;
-      this.jumpMoveQueued = false; this.moveGoal = null;
+      this.jumpInput = 'none'; this.moveGoal = null;
       this.autoAttack.reset();
       this.clearTarget(false);
       if (!this.selfView) {
@@ -759,7 +758,6 @@ export class Game {
 
   /** 服务器发来的自己的权威状态。 */
   private onSelfState(x: number, z: number, state: EntityState, hp: number, respawnAt?: number, sampleTime?: number): void {
-    if (sampleTime !== undefined && sampleTime >= this.jumpMoveAfter - TICK_MS) this.jumpMoveAfter = -Infinity;
     if (hp < this.selfHp || state === STATE_DEAD) this.quest?.interrupt();
     this.selfHp = hp;
     this.selfView?.setHp(hp);
@@ -775,7 +773,7 @@ export class Game {
       if (dead) {
         // 倒在服务器说的位置，放下手头的一切。
         this.local.place(x, z);
-        this.jumpMoveQueued = false; this.moveGoal = null;
+        this.jumpInput = 'none'; this.moveGoal = null;
         this.clearTarget(false);
         this.headingToShop = null;
         this.hud.closeShop();
@@ -867,7 +865,7 @@ export class Game {
   private showSkillError(reason: SkillErrorReason): void {
     if (!this.selfView) return;
     const text = {
-      busy: '请先站定或结束当前动作', target: '需要近处可攻击的目标', weapon: '此技能需要近战武器或空手', fullHealth: '生命已满', blocked: '前方无法翻滚',
+      busy: '请先站定或结束当前动作', target: '需要近处可攻击的目标', weapon: '此技能需要近战武器或空手', fullHealth: '生命已满', blocked: '前方空间不足',
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const { x, z } = this.selfView.root.position;
@@ -992,10 +990,9 @@ export class Game {
 
   private firstAidUntil = 0;
   private moveGoal: Point | null = null;
-  /** 起跳确认前只记录新点的目的地，确认后也可以接续尚未到达的旧目的地。 */
-  private jumpMoveQueued = false;
+  /** 显式改点优先于旧路线。超时后先恢复普通移动，迟到的确认仍能识别这次改点。 */
+  private jumpInput: 'none' | 'pending' | 'sent' = 'none';
   private lastSelfMotionStart = -Infinity;
-  private jumpMoveAfter = -Infinity;
 
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
@@ -1007,11 +1004,11 @@ export class Game {
     if (skill === 'firstAid' || skill === 'dodge') {
       this.clearTarget(true, true); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
-    const next = skill === 'jump' ? this.local.path?.[this.local.pathIndex] : undefined;
+    const next = skill === 'jump' ? runningJumpWaypoint(this.local) : undefined;
     const yaw = next ? Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
     if (skill === 'jump' && sent) {
-      this.local.display.prepare(yaw, now);
+      this.local.display.prepare(yaw, now, next);
       this.selfView.setCombatPose('jumpPreparation', now + SKILLS.jump.durationMs, SKILLS.jump.durationMs);
       if (!this.local.hasMovement || this.targeting.targetId) this.moveGoal = null;
     }
@@ -1037,14 +1034,15 @@ export class Game {
       if (this.selfDead || this.selfName === null || motion.start <= this.lastSelfMotionStart) return;
       this.lastSelfMotionStart = motion.start;
       // 起跳后重选同一个点也算新指令，只有沿用旧路线时才检查是否已经到达。
-      this.jumpMoveQueued = motion.skill === 'jump' && !this.targeting.targetId && this.moveGoal !== null &&
-        (this.jumpMoveQueued || !this.local.reachesMoveGoal(this.moveGoal, motion));
-      if (!this.jumpMoveQueued) {
+      const goal = this.moveGoal;
+      const resume = motion.skill === 'jump' && !this.targeting.targetId && goal &&
+        (this.jumpInput !== 'none' || !this.local.reachesMoveGoal(goal, motion)) &&
+        this.local.findMovePath(goal.x, goal.z, motion.to);
+      if (!resume || (this.jumpInput !== 'sent' && !this.net.send({ t: 'moveTo', ...goal }))) {
         this.moveGoal = null;
         this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
       }
-      // 服务端在下一次固定步进解除位移锁。较早到达的落地快照可提前放行续跑。
-      this.jumpMoveAfter = motion.skill === 'jump' ? motion.until + TICK_MS : -Infinity;
+      this.jumpInput = 'none';
       if (this.local.display.awaitingReply && (motion.skill !== 'jump' || motion.until <= serverNow))
         this.selfView?.cancelJumpPreparation();
       this.local.setCombatMotion({ ...motion, start: motion.start + offset, until: motion.until + offset }, now);
@@ -1057,30 +1055,33 @@ export class Game {
   }
 
   private onMoveInput(x: number, z: number): void {
+    if (!this.requestMove(x, z)) return;
     this.interactions.close();
     this.quest?.interrupt();
-    this.requestMove(x, z);
   }
 
   /** 任务续行复用普通移动，但不能把自己的下一段当作手动取消导航。 */
   private requestMove(x: number, z: number): boolean {
     if (!this.selfView || this.selfDead) return false;
-    // 点地面就是放弃当前的目标，也不再去找商人。
-    this.clearTarget(true, true);
-    this.headingToShop = null;
     if (!this.moveToward(x, z)) return false;
+    this.headingToShop = null;
     this.marker.show(x, z);
     return true;
   }
 
   private moveToward(x: number, z: number): boolean {
-    if (this.local.jumping || this.net.serverNow() < this.jumpMoveAfter) {
-      // 空中只记最后一次点击。落地时再从真实落点寻路并发给服务器。
-      if (!isValidMoveTarget(this.map, this.local.x, this.local.z, x, z, CLIENT_MOVE_DISTANCE)) return false;
-      this.jumpMoveQueued = true;
+    if (this.local.inCombatMotion && !this.local.jumping) return false;
+    const path = this.local.findMovePath(x, z);
+    if (!path) return false;
+    this.clearTarget(true, true);
+    if (this.local.jumping || this.local.display.awaitingReply) {
+      if (this.local.jumping) {
+        if (!this.net.send({ t: 'moveTo', x, z })) return false;
+      } else {
+        this.jumpInput = 'pending';
+      }
     } else {
-      if (!this.local.requestMove(x, z)) return false;
-      this.jumpMoveQueued = this.local.display.awaitingReply;
+      this.local.followMovePath(path);
       this.net.send({ t: 'moveTo', x, z });
     }
     this.moveGoal = { x, z };
@@ -1088,11 +1089,12 @@ export class Game {
     return true;
   }
 
-  private resumeJumpMove(): void {
-    if (!this.jumpMoveQueued || this.local.inCombatMotion || this.local.display.awaitingReply || this.net.serverNow() < this.jumpMoveAfter) return;
-    this.jumpMoveQueued = false;
-    if (this.moveGoal && this.local.requestMove(this.moveGoal.x, this.moveGoal.z))
-      this.net.send({ t: 'moveTo', ...this.moveGoal });
+  /** 被拒或等到超时，期间新点的目的地仍按普通移动执行一次。 */
+  private releasePendingJumpMove(): void {
+    if (this.jumpInput !== 'pending' || !this.moveGoal || this.local.inCombatMotion) return;
+    const { x, z } = this.moveGoal;
+    if (this.local.requestMove(x, z) && this.net.send({ t: 'moveTo', x, z })) this.jumpInput = 'sent';
+    else { this.moveGoal = null; this.jumpInput = 'none'; }
   }
 
   private onHover(point: HoverPoint | null): void {
@@ -1145,6 +1147,12 @@ export class Game {
     if (!this.selfView || this.selfDead) return false;
     const id = this.pickAt(px, py);
     if (id === 0) return false;
+    const drop = this.drops.get(id);
+    if (drop) {
+      // 寻路成功后才接管移动，走到物品跟前由服务器自动拾取。
+      this.onMoveInput(drop.x, drop.z);
+      return true;
+    }
     this.quest?.interrupt();
     if (this.interactions.select(id)) return true;
     this.interactions.close();
@@ -1155,12 +1163,6 @@ export class Game {
     }
     if (this.quest?.select(id)) return true;
     this.headingToShop = null;
-    const drop = this.drops.get(id);
-    if (drop) {
-      // 点地上的物品就是走到它那里，走到跟前服务器会自动让角色捡起来。
-      this.onMoveInput(drop.x, drop.z);
-      return true;
-    }
     const remote = this.remotes.get(id);
     if (!remote) return false;
     this.selectTarget(id, remote, false);
@@ -1169,25 +1171,28 @@ export class Game {
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
   private selectTarget(id: number, remote: Remote, automatic: boolean): void {
-    this.moveGoal = null; this.jumpMoveQueued = false;
+    const stopMove = this.local.cancelJumpRun();
+    const attackId = this.canAttack(remote) ? id : 0;
+    if (stopMove || attackId || this.targeting.targetId) {
+      this.moveGoal = null; this.jumpInput = 'none';
+    }
     if (!automatic) {
       if (this.autoAttack.active) {
-        this.stopAutomaticMove();
+        if (!stopMove) this.stopAutomaticMove();
         this.targeting.clear();
       }
       this.autoAttack.manual(performance.now());
     }
-    const attackId = this.canAttack(remote) ? id : 0;
     if (!attackId && !remote.dead && isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z))
       this.floating.spawn(this.local.x, 2.3, this.local.z, '离开安全区后才能射击', 'loot-text');
     const wasAttacking = this.targeting.targetId !== 0;
     this.targeting.set(attackId);
-    this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq });
     if (!attackId) {
       // 转去查看队友时，停下上一次追击已下达的移动。
       this.ring.hide();
-      if (wasAttacking) this.stopAutomaticMove();
+      if (wasAttacking && !stopMove) this.stopAutomaticMove();
     }
+    this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq, stopMove: stopMove || undefined });
     const changed = this.selectedId !== id;
     this.selectedId = id;
     this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.kind === 'player' ? {
@@ -1203,13 +1208,13 @@ export class Game {
    * 走过去用的是普通的 moveTo，服务器不知道“去找商人”这回事，它只在买卖时检查离商人够不够近。
    */
   private visitMerchant(merchant: Merchant): void {
-    this.clearTarget(true, true);
     const m = merchant.at;
     const dx = this.local.x - m.x;
     const dz = this.local.z - m.z;
     const distance = Math.hypot(dx, dz);
     if (distance <= CLIENT_SHOP_RANGE) {
-      this.moveGoal = null; this.jumpMoveQueued = false;
+      this.clearTarget(true, true);
+      this.moveGoal = null; this.jumpInput = 'none';
       this.headingToShop = null;
       this.activeShop = merchant;
       this.hud.openShop();
@@ -1253,10 +1258,17 @@ export class Game {
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
   private clearTarget(notify: boolean, manual = false): void {
-    if (this.autoAttack.active && !this.selfDead) this.stopAutomaticMove();
+    const sendTarget = notify && (this.targeting.targetId !== 0 || manual);
+    const stopMove = sendTarget && this.local.cancelJumpRun();
+    if (this.autoAttack.active && !this.selfDead && !stopMove) this.stopAutomaticMove();
     if (manual) this.autoAttack.manual(performance.now());
     else this.autoAttack.finish();
-    if (notify && (this.targeting.targetId || manual)) this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq });
+    if (sendTarget) {
+      this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq, stopMove: stopMove || undefined });
+      if (stopMove) {
+        this.moveGoal = null; this.jumpInput = 'none';
+      }
+    }
     this.selectedId = 0;
     this.targeting.clear();
     this.ring.hide();
@@ -1272,7 +1284,7 @@ export class Game {
   private acquireAutoTarget(now: number): void {
     const id = this.autoAttack.acquire({
       now, self: this.local,
-      busy: this.jumpMoveQueued || this.local.hasMovement || this.local.display.yaw !== undefined ||
+      busy: this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
         this.firstAidUntil > this.net.serverNow() || this.headingToShop !== null || this.selfRestAt !== null || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
@@ -1292,7 +1304,7 @@ export class Game {
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
    */
   private chaseTarget(now: number): void {
-    if (this.local.inCombatMotion || this.net.serverNow() < this.jumpMoveAfter || this.firstAidUntil > this.net.serverNow() || !this.selectedId) return;
+    if (this.local.inCombatMotion || this.local.display.preparing || this.firstAidUntil > this.net.serverNow() || !this.selectedId) return;
     const remote = this.remotes.get(this.selectedId);
     if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
       // 目标死了、离开视野，或者双方中有人进入了安全区。
@@ -1369,8 +1381,8 @@ export class Game {
       this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
     } else {
       this.chaseTarget(now);
-      this.local.update(dt, now);
-      this.resumeJumpMove();
+      this.local.update(dt, now, this.moveGoal);
+      if (!this.local.display.preparing) this.releasePendingJumpMove();
       this.acquireAutoTarget(now);
       this.updateSteps(dt);
     }
@@ -1409,7 +1421,7 @@ export class Game {
     }
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
-    this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt, this.local.hasMovement || this.jumpMoveQueued);
+    this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt, this.local.hasMovement || this.jumpInput === 'pending');
     this.interactions.update(this.local.x,this.local.z,this.net.serverNow(),dt,this.selfDead,this.selfFaction,this.quality.lowDetail);
 
     this.marker.update(dt);

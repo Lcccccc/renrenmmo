@@ -21,6 +21,8 @@ const TRAIL_SPACING = 0.25;
 /** 跟随服务端位置时的平滑程度。 */
 const FOLLOW_SHARPNESS = 10;
 const SETTLED_DISTANCE = 0.05;
+/** 位置快照精确到厘米，停步校正最后半厘米可以直接对齐。 */
+const STOP_SNAP_DISTANCE = 0.005;
 
 /**
  * 本地玩家：点击后不等服务器，立刻按同一套寻路规则开始走（本地预测）。
@@ -39,13 +41,32 @@ export class LocalPlayer implements Mover {
   corrections = 0;
 
   private motion?: CombatMotion;
+  private jumpRunPath: Point[] | null = null;
+  private jumpStopAt?: number;
   private motionUntil = -Infinity;
   get inCombatMotion(): boolean { return !!this.motion; }
   get jumping(): boolean { return this.motion?.skill === 'jump'; }
+  cancelJumpRun(): boolean {
+    const continuing = this.jumpRunPath !== null && this.path === this.jumpRunPath;
+    if (!this.jumping && !this.display.awaitingReply && !continuing) return false;
+    if (!this.motion) {
+      this.path = null; this.moving = false; this.following = false;
+    }
+    this.jumpRunPath = null;
+    this.jumpStopAt = performance.now();
+    return true;
+  }
+  /** 确认腾空后从权威落点寻路。试探新目的地时保留当前路线。 */
+  findMovePath(x: number, z: number, from: Point = this.motion?.to ?? this): Point[] | null {
+    if (!isValidMoveTarget(this.map, from.x, from.z, x, z, CLIENT_MOVE_DISTANCE)) return null;
+    return this.pathfinder.findPath(from.x, from.z, x, z);
+  }
   readonly display: LocalJumpDisplay;
 
   setCombatMotion(motion: CombatMotion, now = performance.now()): void {
     this.display.accept(motion, now);
+    this.jumpRunPath = null;
+    if (motion.skill !== 'jump') this.jumpStopAt = undefined;
     this.path = null; this.following = false; this.trail.length = 0;
     this.motion = motion; this.motionUntil = motion.until; this.moving = true;
   }
@@ -83,6 +104,8 @@ export class LocalPlayer implements Mover {
     this.serverZ = z;
     this.serverMoving = false;
     this.path = null;
+    this.jumpRunPath = null;
+    this.jumpStopAt = undefined;
     this.moving = false;
     this.following = false;
     this.trail = [];
@@ -91,12 +114,17 @@ export class LocalPlayer implements Mover {
   /** 尝试朝 (x, z) 移动。目标无效或走不到时返回 false，这时不应该发给服务器。 */
   requestMove(x: number, z: number): boolean {
     if (this.motion) return false;
-    if (!isValidMoveTarget(this.map, this.x, this.z, x, z, CLIENT_MOVE_DISTANCE)) return false;
-    const path = this.pathfinder.findPath(this.x, this.z, x, z);
+    const path = this.findMovePath(x, z);
     if (!path) return false;
-    setPath(this, path);
-    this.following = false;
+    this.followMovePath(path);
     return true;
+  }
+
+  followMovePath(path: Point[], jumpRun = false): void {
+    setPath(this, path);
+    this.jumpRunPath = jumpRun ? this.path : null;
+    this.jumpStopAt = undefined;
+    this.following = false;
   }
 
   /** 收到快照里自己的权威位置。 */
@@ -106,32 +134,49 @@ export class LocalPlayer implements Mover {
     this.serverZ = z;
     this.serverMoving = moving;
     if (this.following) return;
-    if (this.distanceToPrediction(x, z) > CORRECTION_THRESHOLD) {
+    // 取消续跑时服务器可能已经多走了一小步。等到停步后的静止快照，再对齐真正的终点。
+    const stoppedJump = this.jumpStopAt !== undefined && sampleTime >= this.jumpStopAt &&
+      !moving && !this.hasMovement && (x !== this.x || z !== this.z);
+    if (stoppedJump || this.distanceToPrediction(x, z) > CORRECTION_THRESHOLD) {
       this.following = true;
       this.path = null;
       this.corrections++;
     }
   }
 
-  update(dt: number, now: number): void {
+  update(dt: number, now: number, jumpGoal?: Point | null): void {
     if (this.motion) {
       const motion = this.motion;
       const point = sampleCombatMotion(motion, now);
       this.x = point.x; this.z = point.z; this.moving = now < motion.until;
-      if (!this.moving) { this.motion = undefined; this.serverX = point.x; this.serverZ = point.z; this.serverMoving = false; }
+      if (!this.moving) {
+        this.motion = undefined;
+        this.serverX = point.x; this.serverZ = point.z; this.serverMoving = false;
+        const path = motion.skill === 'jump' && jumpGoal && this.findMovePath(jumpGoal.x, jumpGoal.z);
+        if (path) {
+          this.followMovePath(path, true);
+          const remaining = Math.min(dt, (now - motion.until) / 1000);
+          this.moving = stepMover(this, MOVE_SPEED * remaining);
+        }
+      }
     } else if (this.following) {
       const dx = this.serverX - this.x;
       const dz = this.serverZ - this.z;
       const k = 1 - Math.exp(-FOLLOW_SHARPNESS * dt);
       this.x += dx * k;
       this.z += dz * k;
-      const settled = Math.hypot(dx, dz) < SETTLED_DISTANCE;
-      this.moving = !settled;
+      const aligningStop = this.jumpStopAt !== undefined && !this.serverMoving;
+      const settled = Math.hypot(dx, dz) < (aligningStop ? STOP_SNAP_DISTANCE : SETTLED_DISTANCE);
+      this.moving = !settled && !aligningStop;
       // 追上了而且服务端也停了：回到正常的预测模式。
-      if (settled && !this.serverMoving) this.following = false;
+      if (settled && !this.serverMoving) {
+        this.following = false;
+        if (this.jumpStopAt !== undefined) { this.x = this.serverX; this.z = this.serverZ; }
+      }
     } else {
       this.moving = stepMover(this, MOVE_SPEED * dt);
     }
+    if (!this.path) this.jumpRunPath = null;
     this.recordTrail(now);
     this.display.update(this, now);
   }

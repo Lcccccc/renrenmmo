@@ -27,6 +27,8 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'target', id: 17 }))).toEqual({ t: 'target', id: 17 });
     expect(decodeClientMsg(encode({ t: 'target', id: 0 }))).toEqual({ t: 'target', id: 0 });
     expect(decodeClientMsg(encode({ t: 'target', id: 17, seq: 3 }))).toEqual({ t: 'target', id: 17, seq: 3 });
+    expect(decodeClientMsg(encode({ t: 'target', id: 0, seq: 4, stopMove: true })))
+      .toEqual({ t: 'target', id: 0, seq: 4, stopMove: true });
     expect(decodeClientMsg(encode({ t: 'use', item: 'potion' }))).toEqual({ t: 'use', item: 'potion' });
     expect(decodeClientMsg(encode({ t: 'equip', item: 'sword', index: 0 }))).toEqual({ t: 'equip', item: 'sword', index: 0 });
     expect(decodeClientMsg(encode({ t: 'unequip', slot: 'mainHand', item: 'sword' }))).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
@@ -74,6 +76,10 @@ describe('protocol', () => {
       '{"t":"target","id":1,"seq":0}',
       '{"t":"target","id":1,"seq":1.5}',
       '{"t":"target","id":1,"seq":"3"}',
+      '{"t":"target","id":0,"stopMove":"true"}',
+      '{"t":"target","id":0,"stopMove":1}',
+      '{"t":"target","id":0,"stopMove":false}',
+      '{"t":"target","id":0,"stopMove":null}',
       '{"t":"use"}',
       '{"t":"use","item":"wand"}',
       '{"t":"use","item":"toString"}',

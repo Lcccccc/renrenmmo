@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyMap, JUMP_DISTANCE, Pathfinder, sampleCombatMotion, SKILLS } from '@mmo/shared';
+import { emptyMap, JUMP_DISTANCE, MOVE_SPEED, RUNNING_JUMP_DISTANCE, Pathfinder, sampleCombatMotion, SKILLS } from '@mmo/shared';
 import type { CombatMotion } from '@mmo/shared';
 import { LocalPlayer } from '../src/localPlayer';
 
@@ -17,29 +17,40 @@ describe('本人跑动接跳跃', () => {
       const local = new LocalPlayer(emptyMap());
       local.place(origin.x, origin.z);
       const pressAt = 1231, ackAt = pressAt + rtt;
-      const motion = jump(serverX, serverX + 1.95, pressAt + rtt / 2);
-      let frame = 0, previousFrame = 0, lastX = origin.x, anchor = 0, firstConfirmed = true;
-      for (let now = 0; now <= motion.until + 40; now++) {
-        if (now === 203) local.requestMove(125.5, origin.z);
-        if (now === pressAt) {
-          anchor = local.display.x;
-          local.display.prepare(Math.PI / 2, now);
-        }
+      const motion = jump(serverX, serverX + RUNNING_JUMP_DISTANCE, pressAt + rtt / 2);
+      const goal = { x: 125.5, z: origin.z };
+      let frame = 0, previousFrame = 0, lastX = origin.x;
+      for (let now = 0; now <= motion.until + 100; now++) {
+        if (now === 203) local.requestMove(goal.x, goal.z);
+        if (now === pressAt) local.display.prepare(Math.PI / 2, now, local.path![local.pathIndex]);
         if (now === ackAt) local.setCombatMotion(motion, now);
-        if (now !== Math.round(frame * 1000 / fps)) continue;
-        frame++;
-        local.update((now - previousFrame) / 1000, now);
+        const render = now === Math.round(frame * 1000 / fps);
+        if (!render && now !== motion.until) continue;
+        if (render) frame++;
+        local.update((now - previousFrame) / 1000, now, goal);
         previousFrame = now;
-        if (now >= pressAt && now < ackAt) expect(local.display.x).toBe(anchor);
-        if (now >= ackAt && firstConfirmed) {
-          expect(local.display.x).toBe(anchor);
-          firstConfirmed = false;
+        if (now > pressAt) expect(local.display.x, `RTT ${rtt}, t=${now}`).toBeGreaterThan(lastX);
+        if (now >= ackAt && now <= motion.until) expect(local.x).toBeCloseTo(sampleCombatMotion(motion, now).x, 5);
+        if (now >= motion.until) {
+          expect(local.display.x).toBeCloseTo(motion.to.x + MOVE_SPEED * (now - motion.until) / 1000, 5);
+          expect(local.moving).toBe(true);
         }
-        expect(local.display.x).toBeGreaterThanOrEqual(lastX - .01);
-        if (now >= ackAt) expect(local.x).toBeCloseTo(sampleCombatMotion(motion, now).x, 5);
         lastX = local.display.x;
       }
-      expect(local.display.x).toBeCloseTo(motion.to.x, 5);
+      expect(local.display.z).toBe(origin.z);
+    }
+  });
+
+  it('确认前只跑当前路段，在墙前拐点停住', () => {
+    const map = emptyMap();
+    map.blocked[100 * map.size + 102] = 1;
+    const local = new LocalPlayer(map);
+    local.place(origin.x, origin.z);
+    const corner = { x: 101.5, z: origin.z };
+    local.display.prepare(Math.PI / 2, 0, corner);
+    for (const now of [40, 80, 200, 450]) {
+      local.update(.04, now);
+      expect(local.display.x).toBeCloseTo(Math.min(corner.x, origin.x + MOVE_SPEED * now / 1000));
       expect(local.display.z).toBe(origin.z);
     }
   });

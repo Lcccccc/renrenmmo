@@ -1,14 +1,13 @@
-import { CORRECTION_THRESHOLD, JUMP_DISTANCE, SKILLS } from '@mmo/shared';
+import { CORRECTION_THRESHOLD, JUMP_DISTANCE, MOVE_SPEED, SKILLS } from '@mmo/shared';
 import type { CombatMotion, Pathfinder, Point } from '@mmo/shared';
 
 interface Route { points: Point[]; length: number }
 type JumpDisplayState =
-  | { phase: 'prepare'; until: number }
+  | { phase: 'prepare'; start: number; last: number; until: number; run?: Route }
   | { phase: 'travel'; route: Route | null; firstFrame?: number; until: number }
   | { phase: 'recover'; last: number; until: number };
 
 const RECOVERY_MS = 150;
-const MAX_VISUAL_ROUTE = JUMP_DISTANCE + CORRECTION_THRESHOLD;
 
 /** 本人脚下实际画出的位置。寻路、快照比较和交互距离始终读取 LocalPlayer 的模拟位置。 */
 export class LocalJumpDisplay implements Point {
@@ -17,6 +16,7 @@ export class LocalJumpDisplay implements Point {
   yaw?: number;
   awaitingReply = false;
   private state?: JumpDisplayState;
+  get preparing(): boolean { return this.state?.phase === 'prepare'; }
 
   constructor(private readonly finder: Pathfinder) {}
 
@@ -27,10 +27,14 @@ export class LocalJumpDisplay implements Point {
     this.awaitingReply = false;
   }
 
-  prepare(yaw: number, now: number): void {
+  prepare(yaw: number, now: number, waypoint?: Point): void {
     this.awaitingReply = true;
     this.yaw = yaw;
-    this.state = { phase: 'prepare', until: now + SKILLS.jump.durationMs };
+    // 等待确认时只沿已经可走的这一段跑，不能预测拐弯或越过障碍。
+    const length = waypoint ? Math.hypot(waypoint.x - this.x, waypoint.z - this.z) : 0;
+    const run = waypoint && length > 0 && this.finder.lineOfSight(this.x, this.z, waypoint.x, waypoint.z)
+      ? { points: [{ x: this.x, z: this.z }, waypoint], length } : undefined;
+    this.state = { phase: 'prepare', start: now, last: now, until: now + SKILLS.jump.durationMs, run };
   }
 
   reject(now: number): void {
@@ -51,14 +55,23 @@ export class LocalJumpDisplay implements Point {
       this.recover(now);
       return;
     }
-    this.yaw = Math.atan2(motion.to.x - motion.from.x, motion.to.z - motion.from.z);
-    this.state = { phase: 'travel', route: this.routeTo(motion.to, MAX_VISUAL_ROUTE), until: motion.until };
+    const dx = motion.to.x - motion.from.x, dz = motion.to.z - motion.from.z;
+    this.yaw = Math.atan2(dx, dz);
+    // 从上一帧实际画出的位置和时间接上，确认到达的那一帧也有前进量。
+    const firstFrame = this.state?.phase === 'prepare' && this.state.run ? this.state.last : undefined;
+    const limit = Math.max(JUMP_DISTANCE, Math.hypot(dx, dz)) + CORRECTION_THRESHOLD;
+    this.state = { phase: 'travel', route: this.routeTo(motion.to, limit), firstFrame, until: motion.until };
   }
 
   update(simulated: Point, now: number): void {
     const state = this.state;
     if (!state) this.yaw = undefined;
     if (state?.phase === 'prepare') {
+      if (state.run) {
+        const distance = MOVE_SPEED * (Math.min(now, state.until) - state.start) / 1000;
+        this.sample(state.run, Math.min(1, distance / state.run.length));
+        state.last = now;
+      }
       // 超时只释放画面。可靠响应仍在途中，避免第二次请求与第一次的应答错配。
       if (now >= state.until) this.recover(now);
       return;
@@ -79,7 +92,7 @@ export class LocalJumpDisplay implements Point {
       const route = this.routeTo(simulated, Infinity);
       if (route) { this.sample(route, fraction); return; }
     }
-    if (state && now >= state.until) this.state = undefined;
+    if (state && now >= state.until) { this.state = undefined; this.yaw = undefined; }
     this.x = simulated.x; this.z = simulated.z;
   }
 

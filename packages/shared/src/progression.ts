@@ -1,4 +1,4 @@
-import { PLAYER_MAX_HP } from './constants';
+import { MOVE_SPEED, PLAYER_MAX_HP } from './constants';
 
 export const MAX_LEVEL = 30;
 export const MAX_TOTAL_XP = 95_700;
@@ -69,6 +69,7 @@ export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
 
 export const JUMP_HEIGHT = 1.8;
 export const JUMP_DISTANCE = 2;
+export const RUNNING_JUMP_DISTANCE = MOVE_SPEED * SKILLS.jump.durationMs / 1000;
 export const JUMP_AIRBORNE_FROM_MS = 180;
 export const JUMP_AIRBORNE_UNTIL_MS = 620;
 
@@ -76,7 +77,7 @@ export const SKILL_DESCRIPTIONS: Record<SkillId, string> = {
   chargedStrike: '5 秒内的下一击伤害提高 60%。', guard: '5 秒内受到的伤害降低 35%。',
   battleFury: '6 秒内伤害提高 25%，攻击间隔缩短 20%。',
   dodge: '向面朝方向翻滚最多 3 米，前 0.25 秒免疫伤害。',
-  jump: `最高跃起 ${JUMP_HEIGHT} 米，沿移动或面朝方向前进最多 ${JUMP_DISTANCE} 米，腾空时躲避近战与巨龙震地。`,
+  jump: `最高跃起 ${JUMP_HEIGHT} 米。站定时向前跳最多 ${JUMP_DISTANCE} 米，跑动时沿当前方向跳最多 ${RUNNING_JUMP_DISTANCE} 米。腾空时可躲避近战与巨龙震地。`,
   armorBreak: '5 秒内下一次近战命中破甲 6 秒：玩家护甲降低 35%，怪物受到伤害增加 15%。',
   firstAid: '站定施救 2.5 秒，恢复 30% 最大生命；行动或受伤会中断。',
   repel: '近距离攻击当前目标，造成 60% 伤害并推开最多 3 米；巨龙免疫位移。',

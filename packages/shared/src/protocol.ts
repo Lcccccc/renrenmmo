@@ -179,8 +179,8 @@ export type ClientMsg =
   | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'moveTo'; x: number; z: number }
-  /** 选中一个怪物或敌对玩家。id 为 0 表示取消。seq 用来区分连续点选的请求。 */
-  | { t: 'target'; id: number; seq?: number }
+  /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
+  | { t: 'target'; id: number; seq?: number; stopMove?: true }
   /** 快捷药水键可按种类使用，点击背包时携带选中的格子。 */
   | { t: 'use'; item: ItemId; index?: number }
   | { t: 'equip'; item: ItemId; index: number }
@@ -327,12 +327,15 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_CONTRACT_OFFER_ID
         ? { t: 'contract', action: m.action, offerId: m.offerId as number }
         : null;
-    case 'target':
+    case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
-      if (m.seq === undefined) return { t: 'target', id: m.id as number };
-      return Number.isSafeInteger(m.seq) && (m.seq as number) > 0
-        ? { t: 'target', id: m.id as number, seq: m.seq as number }
-        : null;
+      if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;
+      if (m.stopMove !== undefined && m.stopMove !== true) return null;
+      const target: Extract<ClientMsg, { t: 'target' }> = { t: 'target', id: m.id as number };
+      if (m.seq !== undefined) target.seq = m.seq as number;
+      if (m.stopMove) target.stopMove = true;
+      return target;
+    }
     case 'use':
       if (!isItemId(m.item) || !ITEMS[m.item].usable) return null;
       if (m.index === undefined) return { t: 'use', item: m.item };

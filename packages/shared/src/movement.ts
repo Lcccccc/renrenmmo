@@ -17,6 +17,12 @@ export function setPath(m: Mover, path: Point[] | null): void {
   m.pathIndex = 1;
 }
 
+/** 跑跳沿已经开始行走的路段起跳。只排了寻路、或正在原地停步，都按站定处理。 */
+export function runningJumpWaypoint(m: Mover & { moving: boolean }): Point | undefined {
+  const next = m.moving ? m.path?.[m.pathIndex] : undefined;
+  return next && Math.hypot(next.x - m.x, next.z - m.z) > .001 ? next : undefined;
+}
+
 /** 沿路径前进 dist 的距离。返回这一步之后是否还在移动。 */
 export function stepMover(m: Mover, dist: number): boolean {
   while (m.path && dist > 0) {
