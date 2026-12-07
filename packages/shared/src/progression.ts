@@ -67,7 +67,7 @@ export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
   repel: { name: '震退', level: 12, cost: 1, cooldownMs: 18_000, durationMs: 300 },
 };
 
-export const JUMP_HEIGHT = 1.6;
+export const JUMP_HEIGHT = 1.8;
 export const JUMP_DISTANCE = 2;
 export const JUMP_AIRBORNE_FROM_MS = 180;
 export const JUMP_AIRBORNE_UNTIL_MS = 620;
