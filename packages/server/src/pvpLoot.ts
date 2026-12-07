@@ -1,3 +1,6 @@
+import { storedChange } from './relicStore';
+import type { RelicChange } from './relicStore';
+import type { VillageAssets } from '@mmo/shared';
 import { isItemId, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
 import type { ChestState, ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
@@ -25,6 +28,8 @@ export type LootTransfer =
   | { kind: 'dragon'; worldKey: string; encounter: number; stacks: readonly LootStack[] }
   | { kind: 'chest'; worldKey: string; objectId: string; generation: number; cooldownMs: number; stacks: readonly LootStack[] }
   | { kind: 'inventory' }
+  | { kind: 'village'; assets: VillageAssets }
+  | { kind: 'relic'; change: RelicChange; assets?: VillageAssets }
   | { kind: 'discard'; stacks: readonly LootStack[] }
   | { kind: 'death'; stacks: readonly LootStack[] }
   | { kind: 'pickup'; key: string; before: number; count: number };
@@ -55,6 +60,7 @@ export async function writeLootTransfer(
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
       }))
     : [];
+  const assets = 'assets' in transfer ? transfer.assets : undefined;
   const result = await db.query(
     `WITH reserved AS MATERIALIZED (
        SELECT id FROM pvp_drops WHERE id = $8::text AND count = $9::int FOR UPDATE
@@ -65,16 +71,21 @@ export async function writeLootTransfer(
      ), dragon_reserved AS MATERIALIZED (
        SELECT character_id FROM dragon_rewards WHERE world_key = $21::text AND encounter = $22::int
          AND character_id = $2 AND claimed_by IS NULL FOR UPDATE
+     ), relic_applied AS MATERIALIZED (
+       SELECT apply_relic_change($1::uuid, $23::jsonb) AS ok WHERE $23::jsonb IS NOT NULL
      ), applied AS (
-       INSERT INTO pvp_loot_transfers (id, character_id)
-       SELECT $1::uuid, $2::int WHERE ($8 IS NULL OR EXISTS (SELECT 1 FROM reserved))
+       INSERT INTO pvp_loot_transfers (id, character_id, settled_at)
+       SELECT $1::uuid, $2::int, CASE WHEN $23::jsonb IS NULL THEN clock_timestamp() ELSE now() END WHERE ($8 IS NULL OR EXISTS (SELECT 1 FROM reserved))
          AND ($17 IS NULL OR EXISTS (SELECT 1 FROM chest_reserved))
+         AND ($23::jsonb IS NULL OR (SELECT ok FROM relic_applied))
          AND ($21 IS NULL OR EXISTS (SELECT 1 FROM dragon_reserved))
        ON CONFLICT (id) DO NOTHING RETURNING settled_at
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
          expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb,
-         xp = $15, quests = $16::jsonb, updated_at = now()
+         xp = $15, quests = $16::jsonb, updated_at = now(),
+         warehouse_slots = COALESCE($24::jsonb, warehouse_slots), warehouse_gold = COALESCE($25::int, warehouse_gold),
+         merit = COALESCE($26::int, merit), lifetime_merit = COALESCE($27::int, lifetime_merit)
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
      ), created AS (
@@ -105,10 +116,18 @@ export async function writeLootTransfer(
       sanitizeXp(state.xp), JSON.stringify(state.quests ?? {}),
       chest?.worldKey ?? null, chest?.objectId ?? null, chest?.generation ?? null, chest?.cooldownMs ?? 0,
       dragon?.worldKey ?? null, dragon?.encounter ?? null,
+      transfer.kind === 'relic' ? storedChange(transfer.change) : null,
+      assets ? JSON.stringify(assets.bank.slots) : null, assets?.bank.gold ?? null, assets?.merit ?? null, assets?.earned ?? null,
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
   if (typeof settledAt !== 'number') {
+    if (transfer.kind === 'relic') {
+      // 世界轮次回执比通用掉落凭据保留得久。另一连接刚提交时用新的语句快照读取。
+      const prior = await db.query('SELECT extract(epoch FROM settled_at)::float8 * 1000 AS settled_at FROM relic_operations WHERE id = $1', [id]);
+      const at = prior.rows[0]?.settled_at;
+      if (typeof at === 'number') return { id, settledAt: at };
+    }
     if (chest) throw new ChestConflictError();
     if (dragon) {
       // 重叠重试可能在本语句等待行锁时完成，领取记录也比普通交易幂等标识保留得更久。

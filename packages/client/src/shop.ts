@@ -27,6 +27,7 @@ interface Row {
  * 按钮能不能点用的是和服务器相同的规则（buyProblem、sellProblem），所以一般不会发出注定失败的请求。
  */
 export class ShopPanel {
+  readonly warehouse = document.createElement('button');
   readonly element = document.createElement('div');
   onBuy: ((item: ItemId, count: number) => void) | null = null;
   onSell: ((item: ItemId, count: number) => void) | null = null;
@@ -65,7 +66,8 @@ export class ShopPanel {
     close.setAttribute('aria-label', '关上商店');
     close.append(uiIcon('close'));
     close.addEventListener('click', () => this.onClose?.());
-    header.append(heading, this.bulkButton, close);
+    this.warehouse.type = 'button'; this.warehouse.textContent = '仓库'; this.warehouse.hidden = true;
+    header.append(heading, this.warehouse, this.bulkButton, close);
     this.setBulk(false);
 
     const buyList = document.createElement('div');

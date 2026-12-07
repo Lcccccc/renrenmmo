@@ -1,5 +1,5 @@
 import {
-  ELITE_MONSTER_COUNT, isWalkable, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
+  ELITE_MONSTER_COUNT, isWalkable, patrolSites, QUEST_INTERACTION_RANGE, MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
   mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND, STARTER_HIGH_LEVEL_MARGIN,
   STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions,
 } from '@mmo/shared';
@@ -132,12 +132,16 @@ export class MonsterHabitatPlanner {
   constructor(private readonly map: GameMap) {
     this.villages = villagePositions(map.size);
     this.land = new Int32Array(map.size * map.size);
+    const depot = map.bridges.length ? patrolSites(map).northBridge : null;
+    // 普通怪的最远巡逻点与箱边之间仍留出索敌距离。这里照常允许追击和 PvP。
+    const depotMargin = QUEST_INTERACTION_RANGE + MONSTER_AGGRO_RADIUS + Math.max(...Object.values(MONSTER_AMBIENT).map(a => a.radius)) + 1;
     const queue = new Int32Array(this.land.length);
     for (let key = 0; key < this.land.length; key++) {
       const x = key % map.size, z = Math.floor(key / map.size);
       if (!isWalkable(map, x + .5, z + .5) || map.terrain[key] === Terrain.Water || map.terrain[key] === Terrain.Bridge
         || villageAt(this.villages, x + .5, z + .5)) this.land[key] = -1;
-      else if (validSpawn(map, this.villages, { x: x + .5, z: z + .5 })) this.points.push({ x: x + .5, z: z + .5 });
+      else if ((!depot || Math.hypot(x + .5 - depot.x, z + .5 - depot.z) >= depotMargin) &&
+        validSpawn(map, this.villages, { x: x + .5, z: z + .5 })) this.points.push({ x: x + .5, z: z + .5 });
     }
     let component = 0;
     for (let key = 0; key < this.land.length; key++) {

@@ -2757,3 +2757,26 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 
 .combat-screen-flash { position: fixed; inset: 0; z-index: 5; pointer-events: none; background: #ffe9ad; opacity: 0; }
+
+.relic-journal { border-top: 1px solid #a28a544d; padding-top: 4px; }
+.relic-journal summary { color: #e0bc77; cursor: pointer; }
+.relic-journal p { margin: 5px 0; line-height: 1.5; }
+.relic-journal progress { width: 100%; height: 8px; accent-color: #dcc077; }
+.armory-honor { color: #d3b279; font-size: .85em; }
+.village-panel { width: min(32rem, calc(100vw - 24px)); max-height: min(80dvh, 38rem); gap: 8px; }
+.village-panel .panel-header { flex: none; display: flex; justify-content: space-between; align-items: center; }
+.village-tabs, .village-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.village-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; display: grid; gap: 4px; overscroll-behavior: contain; }
+.village-list button, .village-tabs button, .village-transfer button, .shop-header > button { color: var(--cream); background: #283129; border: 1px solid #82704c; border-radius: 3px; padding: 4px 8px; }
+.village-list button { display: flex; align-items: center; gap: 8px; text-align: left; }
+.village-list .item-icon { width: 28px; height: 28px; flex: none; }
+.village-panel [aria-pressed=true] { border-color: #e8c57e; background: #4c4732; }
+.village-panel button:disabled { opacity: .55; }
+.village-panel input { max-width: 8em; background: #151f1a; color: var(--cream); border: 1px solid #82704c; padding: 4px; }
+.village-panel .story-dialog-status { margin: 0; flex: none; }
+.village-transfer[hidden] { display: none; }
+@media (pointer: coarse) { .village-panel button, .village-panel input { min-height: 44px; } }
+@media (pointer: coarse) and (orientation: landscape) { .village-panel { max-height: calc(100dvh - 16px); } }
+
+.world-bulletin { top: 13%; text-align: center; }
+@media (pointer: coarse) and (orientation: landscape) { .world-bulletin { top: 2%; } }

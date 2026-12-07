@@ -1,3 +1,7 @@
+import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchangeMerit } from '@mmo/shared';
+import type { VillageAssets, VillageMessage } from '@mmo/shared';
+import { RelicTransport } from './relicTransport';
+import type { RelicChange } from './relicStore';
 import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
@@ -146,6 +150,7 @@ export interface WorldStats {
 }
 
 export interface PlayerState {
+  assets: VillageAssets;
   name: string;
   x: number;
   z: number;
@@ -163,6 +168,7 @@ export interface PlayerState {
 }
 
 interface PlayerProfile extends CharacterProfile {
+  assets?: VillageAssets;
   slots?: BagSlots;
   equipment?: Equipment;
   characterId: number;
@@ -171,6 +177,7 @@ interface PlayerProfile extends CharacterProfile {
 }
 
 export interface WorldPersistence {
+  relic?(change: RelicChange, confirm: () => void): void;
   save(characterId: number, state: CharacterState): void;
   settleDragon?(battle: DragonBattle, confirm: (readyAt: number) => void): void;
   appearance?(characterId: number, appearance: Appearance): void;
@@ -215,6 +222,8 @@ export class World {
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
   readonly interactions: WorldInteractions;
+  readonly relics: RelicTransport;
+  private relicGuard?: Monster;
   readonly chat: WorldChat;
   readonly map: GameMap;
   readonly stats: WorldStats = {
@@ -281,6 +290,22 @@ export class World {
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.monsterHomes = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.chat = new WorldChat(this.players, this.aoi);
+    this.relics = new RelicTransport(map, {
+      character: id => this.characters.get(id),
+      near: (p, at) => this.nearQuestPoint(p, at),
+      broadcast: msg => this.broadcastAll(msg),
+      notice: text => this.broadcastAll(this.chat.worldNotice(text)),
+      carrier: (p, until) => this.broadcastNear(p.id, { t: 'relicCarrier', id: p.id, until }),
+      guard: point => this.spawnRelicGuard(point),
+      save: (change, p, reward, confirm) => {
+        if (p) this.transferLoot(p, { kind: 'relic', change, ...(reward && { assets: p.assets }) }, this.clock, () => {
+          if (reward) this.publishMerit(p);
+          confirm();
+        });
+        else if (this.persistence?.relic) this.persistence.relic(change, confirm);
+        else confirm();
+      },
+    });
     this.dropGrid = new DropGrid(map.size, DROP_CELL_SIZE);
     const host: AiHost = {
       pathfinder: this.monsterPathfinder,
@@ -354,6 +379,7 @@ export class World {
     return p
       ? {
           name: p.name,
+          assets: { ...p.assets, bank: copyBag(p.assets.bank) },
           x: p.x,
           z: p.z,
           moving: p.moving,
@@ -484,6 +510,9 @@ export class World {
       // 刚上线也要等一段时间才开始回血，不能靠重新登录跳过等待。
       lastCombatAt: now,
       nextRegenAt: 0,
+      assets: profile?.assets ? { ...profile.assets, bank: copyBag(profile.assets.bank) } : newVillageAssets(),
+      publishedHonor: honorTitle(profile?.assets?.earned ?? 0),
+      publishedMerit: { balance: profile?.assets?.merit ?? 0, earned: profile?.assets?.earned ?? 0 },
       bag: readBag(items, profile?.slots),
       equipment,
       stats: combatStats(equipment),
@@ -501,19 +530,25 @@ export class World {
     return id;
   }
 
-  disconnect(id: number): void {
+  disconnect(id: number, now = this.clock): void {
     const p = this.players.get(id);
     if (!p) return;
     this.cancelReload(p);
     this.interactions.cancel(p);
+    this.relics.cancel(p);
     p.conn = DISCONNECTED;
     this.cancelFirstAid(p);
     p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
+    if (this.relics.hasOrAcquiring(p)) p.disconnectedUntil = Math.max(p.disconnectedUntil, now + PVP_DISCONNECT_MS);
     this.stopPlayer(p);
   }
 
   canLeave(id: number, now: number): boolean {
     const p = this.players.get(id);
+    if (p && p.disconnectedUntil !== null && now >= p.disconnectedUntil && this.relics.hasOrAcquiring(p)) {
+      this.relics.lose(p);
+      return false;
+    }
     return !p || (p.disconnectedUntil !== null && now >= p.disconnectedUntil && p.lootWrites === 0 && !p.motion);
   }
 
@@ -522,6 +557,9 @@ export class World {
     if (!p) return;
     // 顶号会直接替换连接，不一定先经过 disconnect；新连接也必须重新开始装填。
     this.cancelReload(p);
+    // 连接能在两次 tick 之间恢复，超时后的重连也必须兑现已经到期的落地规则。
+    if (p.disconnectedUntil !== null && now >= p.disconnectedUntil) this.relics.lose(p);
+    else this.relics.cancel(p);
     p.conn = conn;
     p.disconnectedUntil = null;
     p.viewRevision++;
@@ -575,6 +613,8 @@ export class World {
     this.sendQuests(p);
     this.sendSkillState(p, now);
     this.interactions.welcome(p);
+    this.relics.welcome(p);
+    p.conn.send({ t: 'merit', ...p.publishedMerit });
     if (this.boss) p.conn.send({ t: 'bossStatus', status: this.dragon.status });
   }
 
@@ -584,6 +624,7 @@ export class World {
     this.dragon.leave(player.characterId, onDragonChapter(player));
     this.characters.delete(player.characterId);
     this.interactions.cancel(player);
+    this.relics.lose(player);
     this.removeFromView(player, false);
     for (const [key, cooldowns] of this.skillHistory) {
       if (Object.values(cooldowns).every(until => until <= this.clock)) this.skillHistory.delete(key);
@@ -612,6 +653,7 @@ export class World {
       return true;
     }
     this.interactions.cancel(p);
+    this.relics.cancel(p);
     this.cancelReload(p);
     p.jumpLandedAt = undefined;
     p.pendingTarget = { x, z };
@@ -648,6 +690,7 @@ export class World {
       return false;
     }
     this.interactions.cancel(p);
+    this.relics.cancel(p);
     p.targetId = targetId;
     const target = this.players.get(targetId);
     if (target) this.pinPlayer(p, target);
@@ -664,7 +707,7 @@ export class World {
     if (p?.motion) return false;
     if (p) this.cancelFirstAid(p);
     const started = !!p && this.interactions.start(p, objectId, now);
-    if (p && started) this.cancelReload(p);
+    if (p && started) { this.relics.cancel(p); this.cancelReload(p); }
     return started;
   }
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
@@ -672,6 +715,7 @@ export class World {
     const p = this.players.get(id);
     const started = !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
     if (p && started) {
+      this.relics.cancel(p);
       this.cancelReload(p);
       const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
       p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
@@ -845,9 +889,9 @@ export class World {
         Math.abs(direction.z) > 1 || Math.hypot(direction.x, direction.z) < .5) return reject('blocked');
       const next = skill === 'jump' ? runningJumpWaypoint(p) : undefined;
       if (next) {
-        destination = this.skillDestination(p, { x: next.x - p.x, z: next.z - p.z }, RUNNING_JUMP_DISTANCE, false);
+        destination = this.skillDestination(p, { x: next.x - p.x, z: next.z - p.z }, RUNNING_JUMP_DISTANCE * (p.relicId ? RELIC.speed : 1), false);
       } else {
-        destination = this.skillDestination(p, direction, skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE, false);
+        destination = this.skillDestination(p, direction, (skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE) * (p.relicId ? RELIC.speed : 1), false);
       }
       if (Math.hypot(destination.x - p.x, destination.z - p.z) < .3) return reject('blocked');
     }
@@ -865,6 +909,7 @@ export class World {
     if (definition.cost && !takeFromBag(p.bag, 'battle_sigil', definition.cost)) return reject('missingItem');
     this.cancelFirstAid(p);
     this.interactions.cancel(p);
+    this.relics.cancel(p);
     this.cancelReload(p);
     p.skillCooldowns[skill] = now + definition.cooldownMs;
     if (skill === 'chargedStrike') p.chargedStrikeUntil = now + definition.durationMs;
@@ -907,7 +952,9 @@ export class World {
     if (length < .001) return point;
     const finder = e.kind === 'monster' ? this.monsterPathfinder : this.pathfinder;
     // 分段检查整条路线，不能跨墙、越河或把目标推进安全区。
-    for (let step = .15; step <= distance + .001; step += .15) {
+    const steps = Math.ceil(distance / .15);
+    for (let i = 1; i <= steps; i++) {
+      const step = Math.min(i * .15, distance);
       const next = { x: e.x + direction.x / length * step, z: e.z + direction.z / length * step };
       if (!finder.lineOfSight(e.x, e.z, next.x, next.z) || (repel && this.inSafeZone(next.x, next.z))) break;
       point = next;
@@ -1011,6 +1058,7 @@ export class World {
     if (!takeFromBag(p.bag, item, 1, index)) return false;
     this.cancelFirstAid(p);
     this.interactions.cancel(p);
+    this.relics.cancel(p);
     this.cancelReload(p);
     const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
     p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
@@ -1141,6 +1189,51 @@ export class World {
    * 活着、离商人够近才能买卖。用的是服务器算出来的位置，客户端说自己在哪不算数。
    * 现在商人周围都是安全区，没有人会倒在那里；判断死活是为了以后挪动商人或者改了安全区也不出错。
    */
+  villageAction(id: number, msg: VillageMessage, now = this.clock): void {
+    const p = this.players.get(id);
+    if (!p?.faction || p.dead || p.disconnectedUntil !== null) return;
+    if (msg.t === 'relic') {
+      this.interactions.cancel(p);
+      this.relics.request(p, msg, now);
+      return;
+    }
+    const hint = (text: string) => p.conn.send({ t: 'villageHint', text });
+    if (msg.t !== 'openWarehouse' && p.lootWrites) { hint('正在保存上一笔操作，请稍后再试。'); return; }
+    if (msg.t === 'meritExchange') {
+      if (!this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction))) { hint('请到本村导师身边兑换。'); return; }
+      const next = exchangeMerit(p.bag, p.assets.merit, msg.offer);
+      if (!next) { hint('功勋或行囊空间不足。'); return; }
+      p.bag = next.bag;
+      p.assets = { ...p.assets, merit: next.merit };
+      this.transferLoot(p, { kind: 'village', assets: p.assets }, now, () => {
+        this.publishMerit(p); hint('兑换成功，物品已放入行囊。');
+      });
+      return;
+    }
+    const merchant = merchantPosition(this.map.size, p.faction);
+    if (Math.hypot(p.x - merchant.x, p.z - merchant.z) > SHOP_RANGE) { hint('请到本村商人身边使用仓库。'); return; }
+    const sendBank = () => p.conn.send({ t: 'warehouseState', bank: copyBag(p.assets.bank) });
+    if (msg.t === 'openWarehouse') {
+      if (p.lootWrites) p.awaitingWarehouse = true;
+      else sendBank();
+      return;
+    }
+    const next = warehouseTransfer(p.bag, p.assets.bank, msg);
+    if (!next) { hint('格子内容已变动，或剩余容量不足。'); return; }
+    p.bag = next.bag;
+    p.assets = { ...p.assets, bank: next.bank };
+    this.transferLoot(p, { kind: 'village', assets: p.assets }, now, sendBank);
+  }
+
+  private publishMerit(p: Player): void {
+    p.publishedMerit = { balance: p.assets.merit, earned: p.assets.earned };
+    p.conn.send({ t: 'merit', ...p.publishedMerit });
+    const title = honorTitle(p.assets.earned);
+    if (title === p.publishedHonor) return;
+    p.publishedHonor = title;
+    this.broadcastNear(p.id, { t: 'honor', id: p.id, title });
+  }
+
   private canTrade(p: Player): boolean {
     return !p.dead && p.lootWrites === 0 && this.merchants.some((m) => Math.hypot(m.x - p.x, m.z - p.z) <= SHOP_RANGE);
   }
@@ -1187,7 +1280,7 @@ export class World {
 
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
   spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
-    habitat?: MonsterHabitat, elite = false): number {
+    habitat?: MonsterHabitat, elite = false, relicGuard = false): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
     const safeLevel = Math.max(definition.minLevel, Math.min(elite ? 30 : definition.maxLevel, Math.floor(level)));
@@ -1195,7 +1288,8 @@ export class World {
     const monster: Monster = {
       kind: 'monster',
       id,
-      name: elite ? `精锐·${definition.name}` : definition.name,
+      ...(relicGuard && { relicGuard: true as const }),
+      name: relicGuard ? '北桥遗迹守卫' : elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
       level: safeLevel,
       ...(elite ? { elite: true } : {}),
@@ -1212,7 +1306,7 @@ export class World {
       stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius,
       combatRadius: definition.combatRadius,
       separationRadius: definition.separationRadius,
-      habitat: habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
+      habitat: relicGuard ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
       contributions: new Map(),
       bossCast: null,
       nextBossSkillAt: 0,
@@ -1237,6 +1331,20 @@ export class World {
     this.entities.set(id, monster);
     this.monsterHomes.add(id, x, z);
     this.addToView(monster);
+    return id;
+  }
+
+  private spawnRelicGuard(at: Point): number {
+    const old = this.relicGuard;
+    if (old) {
+      if (old.inWorld) this.removeFromView(old, false);
+      this.monsterHomes.remove(old.id);
+      this.entities.delete(old.id);
+      this.monstersById.delete(old.id);
+      this.monsters.splice(this.monsters.indexOf(old), 1);
+    }
+    const id = this.spawnMonster(at.x, at.z, 'skullGhost', RELIC.guardLevel, undefined, false, true);
+    this.relicGuard = this.monstersById.get(id);
     return id;
   }
 
@@ -1338,7 +1446,7 @@ export class World {
       if (p.path) {
         // 落地可能发生在两个 tick 之间，空中的那部分时间已经算进了跳跃。
         const dt = p.jumpLandedAt === undefined ? DT : Math.min(DT, (now - p.jumpLandedAt) / 1000);
-        p.moving = stepMover(p, MOVE_SPEED * dt);
+        p.moving = stepMover(p, MOVE_SPEED * (p.relicId ? RELIC.speed : 1) * dt);
         this.afterMove(p);
       }
       p.jumpLandedAt = undefined;
@@ -1353,6 +1461,7 @@ export class World {
       }
     }
 
+    this.relics.tick(now);
     this.interactions.tick(now);
     this.expireDrops(now);
     if (this.tickCount % SNAPSHOT_EVERY_TICKS === 0) this.sendSnapshots(now);
@@ -1633,6 +1742,7 @@ export class World {
     if (target.kind === 'player') {
       this.cancelFirstAid(target);
       this.interactions.cancel(target);
+      this.relics.cancel(target, '受到攻击，物资读条已中断。');
       target.rationsUntil = target.nextRationAt = undefined;
       if (attacker.kind === 'monster' && attacker.monsterKind === 'demon' && attacker.level >= 26 &&
           (target.fireResistUntil ?? 0) > now) amount = Math.max(1, Math.round(amount * .7));
@@ -1699,13 +1809,17 @@ export class World {
       e.respawnAt = now + PLAYER_RESPAWN_MS;
       e.chargedStrikeUntil = e.guardUntil = e.battleFuryUntil = 0;
       this.broadcastEffects(e, now);
+      this.relics.lose(e);
       e.diedInPvp = attacker.kind === 'player';
-      if (e.disconnectedUntil !== null) e.disconnectedUntil = e.respawnAt;
+      if (e.disconnectedUntil !== null) {
+        e.disconnectedUntil = this.relics.hasOrAcquiring(e) ? Math.max(e.disconnectedUntil, e.respawnAt) : e.respawnAt;
+      }
       if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
     } else {
       this.ai.onDeath(e, now);
       if (e.bossCast) this.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
+      if (this.relics.guardDied(e.id)) { e.contributions.clear(); return; }
       if (e.monsterKind === 'ancientDragon') {
         this.settleDragon(e, now);
       } else {
@@ -1967,6 +2081,10 @@ export class World {
       p.lootWrites--;
       if (p.lootWrites > 0) return;
       this.sendInventory(p);
+      if (p.awaitingWarehouse) {
+        p.awaitingWarehouse = undefined;
+        this.villageAction(p.id, { t: 'openWarehouse' });
+      }
       if (p.questUpdatePending) this.sendQuests(p);
       if (EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot])) {
         p.publishedEquipment = { ...p.equipment };
@@ -2396,6 +2514,8 @@ function info(e: Entity): EntityInfo {
   const effects = activeEffects(e, 0);
   if (effects.length) out.effects = effects;
   if (e.kind === 'player') {
+    if (e.relicId) out.relicUntil = e.relicUntil;
+    if (e.publishedHonor) out.honor = e.publishedHonor;
     if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;
     if (e.restAt) out.restAt = { ...e.restAt };
     if (Object.keys(e.publishedEquipment).length) out.equipment = { ...e.publishedEquipment };

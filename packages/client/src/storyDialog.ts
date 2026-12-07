@@ -31,6 +31,8 @@ export class StoryDialog {
   private readonly action = node('button', 'story-primary');
   private readonly closeButton = node('button', 'panel-close');
   private readonly selector = new GameSelect('选择回顾章节', 'story-review-select');
+  readonly deliverButton = node('button', 'story-secondary');
+  readonly meritButton = node('button', 'story-secondary');
   private readonly back = node('button', 'story-secondary');
   private state: QuestSnapshot | null = null;
   private mode: StoryDialogMode | null = null;
@@ -54,7 +56,9 @@ export class StoryDialog {
     this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite');
     const footer = node('footer', 'story-dialog-footer');
     this.back.type = this.action.type = 'button'; this.back.textContent = '关闭'; this.back.onclick = () => this.close();
-    footer.append(this.status, this.back, this.action);
+    this.meritButton.type = 'button'; this.meritButton.textContent = '战团功勋'; this.meritButton.hidden = true;
+    this.deliverButton.type = 'button'; this.deliverButton.textContent = '交付物资'; this.deliverButton.hidden = true;
+    footer.append(this.status, this.deliverButton, this.meritButton, this.back, this.action);
     this.element.append(header, this.content, footer);
     this.element.addEventListener('cancel', ev => { ev.preventDefault(); this.close(); });
     this.element.addEventListener('close', () => {

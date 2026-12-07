@@ -173,7 +173,7 @@ export class Hud {
     this.player.details.append(xp);
     this.target.portrait.dataset.portrait = 'monster';
     this.targetAutoAttack.hidden = true;
-    this.target.details.append(this.targetFaction, this.targetAutoAttack);
+    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
@@ -345,6 +345,12 @@ export class Hud {
     this.el.hidden = true;
     this.chat.setHudVisible(false);
   }
+
+  get warehouseButton(): HTMLButtonElement { return this.shop.warehouse; }
+  setOwnHonor(text: string): void { this.bag.setHonor(text); }
+  setTargetHonor(text: string): void { this.targetHonor.textContent = text; this.targetHonor.hidden = !text; }
+  private readonly targetHonor = uiText('target-faction', '');
+  setCarrierMarkers(markers: import('@mmo/shared').CarrierMarker[]): void { this.minimap.setCarriers(markers); }
 
   setMap(map: GameMap): void {
     this.minimap.setMap(map);

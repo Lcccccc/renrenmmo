@@ -83,7 +83,7 @@ describe('宝箱持久化', () => {
     await writeLootTransfer(db, 'tx', 1, state, chest);
     expect(sql).toContain('FOR UPDATE');
     expect(sql).toContain('chest_saved');
-    expect(params.slice(16)).toEqual(['test:8', 'chest_test', 0, 300000, null, null]);
+    expect(params.slice(16, 22)).toEqual(['test:8', 'chest_test', 0, 300000, null, null]);
     expect(JSON.parse(params[10] as string)[0]).toMatchObject({
       item: 'gold',
       count: 40,

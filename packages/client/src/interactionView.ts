@@ -82,6 +82,12 @@ export class InteractionView {
   private state: InteractionState | null = null;
   private pending = false;
   private pendingAt = 0;
+  private crateFactory?: () => THREE.Group;
+  private bagFactory?: () => THREE.Group;
+  onRelicBagReady?: () => void;
+  relicProp(type: 'crate' | 'bag'): THREE.Group | undefined {
+    return type === 'crate' ? this.crateFactory?.() : this.bagFactory?.();
+  }
   private disposed = false;
   private loading = false;
   private loaded = new Set<string>();
@@ -89,6 +95,8 @@ export class InteractionView {
   private readonly effects: CampEffects;
   private readonly notice = document.createElement('aside');
   private noticeUntil = 0;
+  private readonly bulletin = document.createElement('aside');
+  private readonly bulletinTimers = new Set<number>();
   private nextFireSound = 0;
   private attempt: (ForgeAttempt & { object: WorldObject }) | null = null;
   private forgePhase: ForgePhase = 'idle';
@@ -118,6 +126,9 @@ export class InteractionView {
         this.showForge();
       });
     };
+    this.bulletin.className = 'interaction-notice world-bulletin';
+    this.bulletin.hidden = true;
+    this.bulletin.setAttribute('role', 'status');
     this.notice.className = 'interaction-notice';
     this.notice.hidden = true;
     this.notice.setAttribute('role', 'status');
@@ -137,7 +148,7 @@ export class InteractionView {
     this.progress.max = 1;
     this.progress.hidden = true;
     this.prompt.append(this.title, this.hint, this.progress, this.action, this.cancel, this.retry);
-    document.getElementById('hud')!.append(this.prompt, this.panel, this.notice);
+    document.getElementById('hud')!.append(this.prompt, this.panel, this.notice, this.bulletin);
     for (const [i, object] of (map.sites?.objects ?? []).entries()) {
       const root = new THREE.Group();
       root.position.set(object.x, 0, object.z);
@@ -197,6 +208,11 @@ export class InteractionView {
           });
           return group;
         };
+        if (pack === 'camp') this.crateFactory = () => create('Crate_Wooden', .85, 1.15, 1.15);
+        if (pack === 'market') {
+          this.bagFactory = () => create('Bag_2', .44, .46, .34);
+          this.onRelicBagReady?.();
+        }
         if (pack === 'core')
           for (const t of this.targets) {
             const model = create(
@@ -448,6 +464,18 @@ export class InteractionView {
     this.syncForge();
     this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
   }
+  worldNotice(text: string): void {
+    const line = document.createElement('div');
+    line.textContent = '世界公告 · ' + text;
+    this.bulletin.append(line);
+    this.bulletin.hidden = false;
+    const timer = window.setTimeout(() => {
+      line.remove();
+      this.bulletin.hidden = !this.bulletin.childElementCount;
+      this.bulletinTimers.delete(timer);
+    }, 4000);
+    this.bulletinTimers.add(timer);
+  }
   notify(text: string, item?: import('@mmo/shared').ItemId): void {
     this.notice.replaceChildren();
     if (item) this.notice.append(itemIcon(item));
@@ -652,6 +680,8 @@ export class InteractionView {
     this.disposed = true;
     this.close();
     this.effects.dispose();
+    for (const timer of this.bulletinTimers) window.clearTimeout(timer);
+    this.bulletin.remove();
     this.notice.remove();
     this.prompt.remove();
     this.panel.remove();

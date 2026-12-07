@@ -1,3 +1,6 @@
+import { MERIT_OFFERS, validWarehouse } from './relics';
+import type { VillageMessage, WarehouseRequest, CarrierMarker, RelicStatus, RelicChannel } from './relics';
+import type { Bag } from './bag';
 import type { Point } from './pathfinding';
 import { FORGE_RECIPES } from './interactions';
 import { isStorySiteId } from './worldObjects';
@@ -45,6 +48,8 @@ export interface SkillHitFx {
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
 export interface CharacterInfo {
+  relicUntil?: number;
+  honor?: string;
   motion?: CombatMotion;
   /** 进场时恢复装填进度，避免从头播放。 */
   reloadUntil?: number;
@@ -165,6 +170,7 @@ export function readChatText(value: unknown): string | null {
 }
 
 export type ClientMsg =
+  | VillageMessage
   | { t: 'reload' }
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
@@ -195,6 +201,15 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
+  | WorldNotice
+  | { t: 'relicStatus'; status: RelicStatus }
+  | { t: 'relicMarkers'; markers: CarrierMarker[] }
+  | { t: 'relicCarrier'; id: number; until: number }
+  | { t: 'relicChannel'; action: RelicChannel | null; until: number }
+  | { t: 'villageHint'; text: string }
+  | { t: 'warehouseState'; bank: Bag }
+  | { t: 'merit'; balance: number; earned: number }
+  | { t: 'honor'; id: number; title: string }
   | ({ t: 'firearmState' } & FirearmState)
   | { t: 'reloadPose'; id: number; until: number | null; completed?: true }
   | { t: 'restPose'; id: number; at: Point | null }
@@ -261,6 +276,20 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
   if (typeof value !== 'object' || value === null) return null;
   const m = value as Record<string, unknown>;
   switch (m.t) {
+    case 'openWarehouse': return Object.keys(m).length === 1 ? { t: m.t } : null;
+    case 'warehouse': {
+      const r = m as Partial<WarehouseRequest>;
+      return Object.keys(m).length === (m.item === 'gold' ? 4 : 5) && validWarehouse(r) ? r as WarehouseRequest : null;
+    }
+    case 'meritExchange':
+      return Object.keys(m).length === 2 && typeof m.offer === 'string' && MERIT_OFFERS.some(o => o.id === m.offer)
+        ? { t: m.t, offer: m.offer } : null;
+    case 'relic':
+      if (m.action === 'pickup') return Object.keys(m).length === 3 && typeof m.cargo === 'string' &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(m.cargo)
+        ? { t: m.t, action: m.action, cargo: m.cargo } : null;
+      return Object.keys(m).length === 2 && (m.action === 'take' || m.action === 'drop' ||
+        m.action === 'deliver' || m.action === 'cancel') ? { t: m.t, action: m.action } : null;
     case 'join':
       if (typeof m.token !== 'string' || m.token.length === 0 || m.token.length > MAX_TOKEN_LENGTH) return null;
       if (m.protocolVersion !== undefined && (!Number.isSafeInteger(m.protocolVersion) || (m.protocolVersion as number) < 1)) return null;

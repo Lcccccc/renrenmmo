@@ -342,6 +342,20 @@ export class EntityView {
   private maxHp: number;
   private readonly look: Look;
   private model: THREE.Object3D | null = null;
+  private relicBag?: THREE.Object3D;
+  setRelicBag(carrying: boolean, create: () => THREE.Object3D | undefined): void {
+    if (!carrying) { this.relicBag?.removeFromParent(); this.relicBag = undefined; return; }
+    this.relicBag ??= create();
+    this.attachRelicBag();
+  }
+  private attachRelicBag(): void {
+    const bag = this.relicBag, bone = this.model?.getObjectByName('spine_02');
+    const rest = this.bindPose?.getObjectByName('spine_02');
+    if (!bag || !bone || !rest) return;
+    rest.getWorldQuaternion(bag.quaternion).invert();
+    bag.position.set(0, -.09, -.22).applyQuaternion(bag.quaternion);
+    bone.add(bag);
+  }
   private mountedAppearance: Appearance | null = null;
   private disposed = false;
   private appearance: Appearance;
@@ -712,6 +726,7 @@ export class EntityView {
       this.shieldSocket = model.getObjectByName('Shield_L') ?? null;
       this.shieldPose = ShieldGripPose.fromModel(model);
       this.bindPose = source.scene;
+      this.attachRelicBag();
       this.refreshBaseLayers();
       if (this.npc) this.attachNpcOutfit();
       for (const slot of EQUIP_SLOTS) if (this.equipment[slot]) this.attachItem(slot);
@@ -1371,6 +1386,7 @@ export class EntityView {
   }
 
   private clearOutfit(): void {
+    this.relicBag?.removeFromParent();
     for (const slot of EQUIP_SLOTS) {
       this.stopEquipmentLoads[slot]?.();
       delete this.stopEquipmentLoads[slot];

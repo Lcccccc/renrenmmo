@@ -99,7 +99,7 @@ describe('手动操作取消旧场景对话框', () => {
     const game: Game = Object.create(Game.prototype);
     const requestMove = vi.fn(() => true), pickAt = vi.fn(() => 7), selectTarget = vi.fn(), visitMerchant = vi.fn();
     Object.assign(game, {
-      interactions: s.view, selfView: {}, selfDead: false, requestMove, pickAt, selectTarget, visitMerchant,
+      relics: { interrupt: vi.fn(), select: vi.fn(() => false) }, interactions: s.view, selfView: {}, selfDead: false, requestMove, pickAt, selectTarget, visitMerchant,
       quest: { interrupt: vi.fn(), select: vi.fn(() => false) }, merchants: [],
       drops: new Map(), remotes: new Map([[7, {}]]),
     });

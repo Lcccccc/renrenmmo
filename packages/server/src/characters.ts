@@ -1,3 +1,7 @@
+import { copyBag } from '@mmo/shared';
+import type { VillageAssets } from '@mmo/shared';
+import { writeRelicChange } from './relicStore';
+import type { RelicChange } from './relicStore';
 import { randomUUID } from 'node:crypto';
 import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readBag, readEquipment, readAppearance, readExpedition, readQuestState, sanitizeInventory, sanitizeXp } from '@mmo/shared';
 import type { Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState } from '@mmo/shared';
@@ -11,6 +15,7 @@ export interface CharacterState {
   x: number;
   z: number;
   hp: number;
+  assets?: VillageAssets;
   items: Inventory;
   /** 手里拿的武器，空手是 null。 */
   weapon: ItemId | null;
@@ -27,6 +32,7 @@ export interface SavedCharacter {
   x: number;
   z: number;
   hp: number | null;
+  assets?: VillageAssets;
   items: Inventory;
   weapon: ItemId | null;
   slots?: BagSlots;
@@ -78,6 +84,7 @@ interface QueuedBattle {
 
 function copyState(state: CharacterState): CharacterState {
   const copy = { ...state, items: { ...state.items } };
+  if (state.assets) copy.assets = { ...state.assets, bank: copyBag(state.assets.bank) };
   if (state.slots) copy.slots = cloneSlots(state.slots);
   if (state.equipment) copy.equipment = { ...state.equipment };
   if (state.expedition) copy.expedition = { ...state.expedition };
@@ -101,7 +108,7 @@ export class CharacterStore {
   private flushPromise: Promise<void> | null = null;
   /** 成功完成的写入批次数，load 用它判断读到的数据是否可能过时。 */
   private flushCount = 0;
-  private readonly lootQueue: (QueuedLoot | QueuedBattle)[] = [];
+  private readonly lootQueue: (QueuedLoot | QueuedBattle | { id: string; relic: RelicChange; confirm: () => void })[] = [];
   private readonly latestLootSave = new Map<number, QueuedLoot>();
   private vitals = new Map<number, Vitals>();
   private flushingVitals?: Map<number, Vitals>;
@@ -128,7 +135,7 @@ export class CharacterStore {
       this.appearances, this.flushingAppearances]) {
       if (states) for (const id of states.keys()) ids.add(id);
     }
-    return ids.size + (this.lootQueue.some(action => 'battle' in action) ? 1 : 0);
+    return ids.size + (this.lootQueue.some(action => 'battle' in action || 'relic' in action) ? 1 : 0);
   }
 
   get pendingLootCount(): number {
@@ -156,6 +163,10 @@ export class CharacterStore {
     this.vitals.delete(characterId);
     this.lootQueue.push(action);
     this.latestLootSave.set(characterId, action);
+  }
+
+  queueRelic(relic: RelicChange, confirm: () => void): void {
+    this.lootQueue.push({ id: randomUUID(), relic, confirm });
   }
 
   queueDragonBattle(battle: DragonBattle, confirm: QueuedBattle['confirm']): void {
@@ -194,7 +205,7 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment, xp, quests FROM characters WHERE id = $1', [characterId]);
+      const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment, xp, quests, warehouse_slots, warehouse_gold, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
       const storedAppearance = readAppearance(row?.appearance);
       const pendingAppearance = this.appearances.get(characterId) ?? this.flushingAppearances?.get(characterId);
@@ -224,6 +235,8 @@ export class CharacterStore {
         hp: moving?.hp ?? (typeof row.hp === 'number' ? row.hp : null),
         // 库里存的是 JSON，这里只留下认识的物品和合法的数量。
         items: bagTotals(bag),
+        ...(row.warehouse_slots !== undefined && { assets: { bank: readBag({ gold: row.warehouse_gold }, row.warehouse_slots),
+          merit: Number(row.merit), earned: Number(row.lifetime_merit) } }),
         // 物品表里已经没有这种武器（或者它不再是武器）时，当作空手。
         weapon: equipment.mainHand ?? null,
         ...(!legacy ? { slots: bag.slots } : {}),
@@ -250,6 +263,12 @@ export class CharacterStore {
   private async writePending(): Promise<void> {
     // 后到的普通快照可能已经包含交易结果，所以必须先落实这些交易再写快照。
     for (let action = this.lootQueue[0]; action; action = this.lootQueue[0]) {
+      if ('relic' in action) {
+        await writeRelicChange(this.db, action.id, action.relic);
+        this.lootQueue.shift();
+        action.confirm();
+        continue;
+      }
       if ('battle' in action) {
         const readyAt = await writeDragonBattle(this.db, action.id, action.battle);
         this.lootQueue.shift();

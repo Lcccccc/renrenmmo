@@ -63,12 +63,12 @@ export class LocalJumpDisplay implements Point {
     this.state = { phase: 'travel', route: this.routeTo(motion.to, limit), firstFrame, until: motion.until };
   }
 
-  update(simulated: Point, now: number): void {
+  update(simulated: Point, now: number, speedFactor = 1): void {
     const state = this.state;
     if (!state) this.yaw = undefined;
     if (state?.phase === 'prepare') {
       if (state.run) {
-        const distance = MOVE_SPEED * (Math.min(now, state.until) - state.start) / 1000;
+        const distance = MOVE_SPEED * speedFactor * (Math.min(now, state.until) - state.start) / 1000;
         this.sample(state.run, Math.min(1, distance / state.run.length));
         state.last = now;
       }

@@ -47,13 +47,14 @@ describe('World', () => {
     const conn = new FakeConn();
     const id = world.join('  小明 ', conn, 1000, { x: 100, z: 100 });
 
-    const [welcome, inv, firearm, progression, quests, skills, enter, ...rest] = conn.take();
+    const [welcome, inv, firearm, progression, quests, skills, merit, enter, ...rest] = conn.take();
     expect(rest).toEqual([]);
     expect(welcome).toEqual({ t: 'welcome', selfId: id, seed: 4242, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION, serverTime: 1000 });
     expect(firearm).toEqual({ t: 'firearmState', rounds: 0, reloadUntil: null });
     expect(inv).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {} });
     expect(progression).toEqual({ t: 'progression', level: 1, xp: 0 });
     expect(quests).toMatchObject({ t: 'quests', state: { storyChapter: 0, active: [] } });
+    expect(merit).toEqual({ t: 'merit', balance: 0, earned: 0 });
     expect(skills).toEqual({ t: 'skillState', cooldowns: {}, effects: [] });
     expect(enter).toEqual({
       t: 'enter',

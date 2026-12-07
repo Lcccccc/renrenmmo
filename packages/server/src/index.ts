@@ -1,3 +1,4 @@
+import { isRelicConflict, loadRelics, relicWorldKey } from './relicStore';
 import { relocateLoot } from './relocateLoot';
 import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
@@ -86,7 +87,7 @@ interface OnlinePlayer {
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
 function toSave(state: PlayerState): CharacterState {
   const { x, z, items, weapon, slots, equipment, xp, quests } = state;
-  return { x, z, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, xp, quests };
+  return { x, z, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, xp, quests };
 }
 
 async function main(): Promise<void> {
@@ -128,6 +129,7 @@ async function main(): Promise<void> {
       });
       scheduleSave(0);
     },
+    relic(change, confirm) { characters.queueRelic(change, confirm); scheduleSave(0); },
     settleDragon(battle, confirm) {
       characters.queueDragonBattle(battle, readyAt => confirm(readyAt - performance.timeOrigin));
       scheduleSave(0);
@@ -139,6 +141,7 @@ async function main(): Promise<void> {
   const expectedMonsters = Math.min(MONSTER_COUNT, monsterPopulation(villagePositions(map.size).length));
   const monsters = world.spawnMonsters(expectedMonsters);
   if (monsters < expectedMonsters) console.warn(`[server] 怪物生成缺额：计划 ${expectedMonsters}，实际 ${monsters}，请检查地图可用位置。`);
+  if (map.bridges.length) world.relics.restore(await loadRelics(pool, relicWorldKey(map.seed)));
   const cycle = await loadDragonCycle(pool, dragonWorldKey(map.seed));
   world.restoreDragonRewards(await loadDragonRewards(pool));
   const boss = world.spawnWorldBoss({ defeats: cycle.defeats, readyAt: cycle.readyAt - performance.timeOrigin }, performance.now());
@@ -190,7 +193,7 @@ async function main(): Promise<void> {
 
   function flushCharacters(): Promise<void> {
     return characters.flush().catch((err: unknown) => {
-      if (err instanceof DragonConflictError) {
+      if (err instanceof DragonConflictError || isRelicConflict(err)) {
         // 其他写入者已经提交不同的结果，继续保存本进程的背包会覆盖真实奖励。
         console.error(`[db] ${errorText(err)}，停止写入并由服务重启恢复`);
         process.exit(1);
@@ -245,7 +248,7 @@ async function main(): Promise<void> {
     if (!player) return;
     client.player = null;
     player.client = null;
-    world.disconnect(player.playerId);
+    world.disconnect(player.playerId, performance.now());
     if (world.canLeave(player.playerId, performance.now())) removeFromWorld(player);
     else detached.add(player);
   }
@@ -344,7 +347,7 @@ async function main(): Promise<void> {
     const { spawn, hp } = spawnFromSave(saved, (x, z) => isWalkable(map, x, z));
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
-      { characterId: session.characterId, ...profile, slots: saved.slots, equipment: saved.equipment, xp: saved.xp, quests: saved.quests });
+      { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment, xp: saved.xp, quests: saved.quests });
     const player: OnlinePlayer = {
       client,
       playerId,
@@ -513,6 +516,12 @@ async function main(): Promise<void> {
           break;
         case 'discard':
           if (client.player) world.discard(client.player.playerId, msg, now);
+          break;
+        case 'relic':
+        case 'warehouse':
+        case 'openWarehouse':
+        case 'meritExchange':
+          if (client.player) world.villageAction(client.player.playerId, msg, now);
           break;
         case 'buy':
           if (client.player) world.buy(client.player.playerId, msg.item, msg.count);

@@ -1,0 +1,64 @@
+import { bagRoom, cloneSlots, putInBag, takeFromBag } from './bag';
+import type { Bag } from './bag';
+import { BAG_SIZE, ITEM_IDS, ITEMS, isItemId } from './items';
+import type { ItemId } from './items';
+import type { Point } from './pathfinding';
+import type { Faction } from './villages';
+
+export const RELIC = {
+  minLevel: 15, stock: 2, refillMs: 300_000, warningMs: 30_000, guardLevel: 18,
+  takeMs: 8000, pickupMs: 3000, deliveryMs: 3000, peaceMs: 15_000, lifetimeMs: 600_000,
+  speed: .85, markerMs: 2000, cell: 8, gold: 60, merit: 10,
+} as const;
+
+export interface VillageAssets { bank: Bag; merit: number; earned: number }
+export function newVillageAssets(): VillageAssets { return { bank: { gold: 0, slots: [] }, merit: 0, earned: 0 }; }
+export function copyBag(bag: Bag): Bag { return { gold: bag.gold, slots: cloneSlots(bag.slots) }; }
+export function honorTitle(earned: number): string {
+  return earned >= 800 ? '裂隙守卫' : earned >= 300 ? '战团先锋' : earned >= 100 ? '遗迹行者' : '';
+}
+export type WarehouseRequest = { t: 'warehouse'; direction: 'deposit' | 'withdraw'; item: ItemId; count: number; index?: number };
+export function validWarehouse(r: Partial<WarehouseRequest>): boolean {
+  return (r.direction === 'deposit' || r.direction === 'withdraw') && isItemId(r.item) &&
+    Number.isSafeInteger(r.count) && r.count! >= 1 && r.count! <= (r.item === 'gold' ? ITEMS.gold.maxCount : ITEMS[r.item].stackSize) &&
+    (r.item === 'gold' ? r.index === undefined :
+      Number.isInteger(r.index) && r.index! >= 0 && r.index! < BAG_SIZE);
+}
+export function warehouseTransfer(bag: Bag, bank: Bag, r: WarehouseRequest): { bag: Bag; bank: Bag } | null {
+  if (!validWarehouse(r)) return null;
+  const next = { bag: copyBag(bag), bank: copyBag(bank) };
+  const [from, to] = r.direction === 'deposit' ? [next.bag, next.bank] : [next.bank, next.bag];
+  if (bagRoom(to, r.item) < r.count || !takeFromBag(from, r.item, r.count, r.index)) return null;
+  putInBag(to, r.item, r.count);
+  return next;
+}
+export interface MeritOffer { id: string; cost: number; items: { item: ItemId; count: number }[] }
+export const MERIT_OFFERS: MeritOffer[] = [
+  { id: 'supplies', cost: 10, items: [{ item: 'greater_potion', count: 3 }, { item: 'battle_sigil', count: 5 }] },
+];
+for (const item of ITEM_IDS) {
+  const d = ITEMS[item];
+  const melee = d.weapon && ['blade', 'axe', 'hammer'].includes(d.weapon.kind);
+  const cost = melee ? ([0, 0, 0, 30, 60, 120][d.tier]) :
+    item === 'shield_3' ? 60 : item === 'shield_2' || (d.material && d.tier === 2) ? 30 : undefined;
+  if (cost) MERIT_OFFERS.push({ id: item, cost, items: [{ item, count: 1 }] });
+}
+MERIT_OFFERS.sort((a, b) => a.cost - b.cost);
+
+export function exchangeMerit(bag: Bag, merit: number, id: string): { bag: Bag; merit: number } | null {
+  const offer = MERIT_OFFERS.find(o => o.id === id);
+  if (!offer || merit < offer.cost) return null;
+  const next = copyBag(bag);
+  for (const { item, count } of offer.items) if (putInBag(next, item, count) !== count) return null;
+  return { bag: next, merit: merit - offer.cost };
+}
+export type RelicRequest =
+  | { t: 'relic'; action: 'take' | 'deliver' | 'drop' | 'cancel' }
+  | { t: 'relic'; action: 'pickup'; cargo: string };
+export type RelicChannel = 'take' | 'pickup' | 'deliver';
+export interface RelicGround extends Point { id: string; expires: number }
+export interface RelicStatus {
+  stock: number; guard: boolean; nextRefill: number; ground: RelicGround[];
+}
+export interface CarrierMarker extends Point { faction: Faction }
+export type VillageMessage = WarehouseRequest | RelicRequest | { t: 'openWarehouse' } | { t: 'meritExchange'; offer: string };

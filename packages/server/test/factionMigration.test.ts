@@ -45,7 +45,7 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
       expect((await chooseLegacy(2, 'female')).rowCount).toBe(0);
       expect((await chooseLegacy(4, 'male')).rowCount).toBe(1);
       await store.chooseCharacter(4, tide, { x: 239.5, z: 128.5 });
-      await db.query(await readFile(new URL('009_progression_quests_and_private_drops.sql', migrations), 'utf8'));
+      for (const file of files.filter(file => file >= '009')) await db.query(await readFile(new URL(file, migrations), 'utf8'));
 
       const result = await db.query('SELECT appearance FROM characters ORDER BY id');
       expect(result.rows.map(row => row.appearance)).toEqual([

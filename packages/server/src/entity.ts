@@ -33,6 +33,12 @@ interface EntityBase extends Mover {
 }
 
 export interface Player extends EntityBase {
+  assets: import('@mmo/shared').VillageAssets;
+  publishedHonor: string;
+  publishedMerit: { balance: number; earned: number };
+  awaitingWarehouse?: true;
+  relicId?: string;
+  relicUntil?: number;
   firearm: FirearmState;
   /** 用药等全身动作结束后才能自动装填，避免抢占动作。 */
   firearmBlockedUntil: number;
@@ -117,6 +123,7 @@ export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
   readonly elite?: true;
+  readonly relicGuard?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
   homeX: number;
   homeZ: number;

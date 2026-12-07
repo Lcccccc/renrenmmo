@@ -32,6 +32,7 @@ const STOP_SNAP_DISTANCE = 0.005;
  * 偏离太远时放弃预测，改为平滑地跟随服务端位置，直到追上为止。
  */
 export class LocalPlayer implements Mover {
+  speedFactor = 1;
   x = 0;
   z = 0;
   path: Point[] | null = null;
@@ -42,19 +43,23 @@ export class LocalPlayer implements Mover {
 
   private motion?: CombatMotion;
   private jumpRunPath: Point[] | null = null;
-  private jumpStopAt?: number;
+  private stopRequestedAt?: number;
   private motionUntil = -Infinity;
   get inCombatMotion(): boolean { return !!this.motion; }
   get jumping(): boolean { return this.motion?.skill === 'jump'; }
   cancelJumpRun(): boolean {
     const continuing = this.jumpRunPath !== null && this.path === this.jumpRunPath;
     if (!this.jumping && !this.display.awaitingReply && !continuing) return false;
+    this.stopMovement();
+    return true;
+  }
+  /** 已获确认的跳跃或翻滚会继续到落点，只取消后续行走。 */
+  stopMovement(): void {
     if (!this.motion) {
       this.path = null; this.moving = false; this.following = false;
     }
     this.jumpRunPath = null;
-    this.jumpStopAt = performance.now();
-    return true;
+    this.stopRequestedAt = performance.now();
   }
   /** 确认腾空后从权威落点寻路。试探新目的地时保留当前路线。 */
   findMovePath(x: number, z: number, from: Point = this.motion?.to ?? this): Point[] | null {
@@ -66,7 +71,7 @@ export class LocalPlayer implements Mover {
   setCombatMotion(motion: CombatMotion, now = performance.now()): void {
     this.display.accept(motion, now);
     this.jumpRunPath = null;
-    if (motion.skill !== 'jump') this.jumpStopAt = undefined;
+    if (motion.skill !== 'jump') this.stopRequestedAt = undefined;
     this.path = null; this.following = false; this.trail.length = 0;
     this.motion = motion; this.motionUntil = motion.until; this.moving = true;
   }
@@ -105,7 +110,7 @@ export class LocalPlayer implements Mover {
     this.serverMoving = false;
     this.path = null;
     this.jumpRunPath = null;
-    this.jumpStopAt = undefined;
+    this.stopRequestedAt = undefined;
     this.moving = false;
     this.following = false;
     this.trail = [];
@@ -123,7 +128,7 @@ export class LocalPlayer implements Mover {
   followMovePath(path: Point[], jumpRun = false): void {
     setPath(this, path);
     this.jumpRunPath = jumpRun ? this.path : null;
-    this.jumpStopAt = undefined;
+    this.stopRequestedAt = undefined;
     this.following = false;
   }
 
@@ -134,10 +139,10 @@ export class LocalPlayer implements Mover {
     this.serverZ = z;
     this.serverMoving = moving;
     if (this.following) return;
-    // 取消续跑时服务器可能已经多走了一小步。等到停步后的静止快照，再对齐真正的终点。
-    const stoppedJump = this.jumpStopAt !== undefined && sampleTime >= this.jumpStopAt &&
+    // 服务器收到停步时可能已经多走了一小步。等停步后的静止快照，再对齐真正的终点。
+    const stopped = this.stopRequestedAt !== undefined && sampleTime >= this.stopRequestedAt &&
       !moving && !this.hasMovement && (x !== this.x || z !== this.z);
-    if (stoppedJump || this.distanceToPrediction(x, z) > CORRECTION_THRESHOLD) {
+    if (stopped || this.distanceToPrediction(x, z) > CORRECTION_THRESHOLD) {
       this.following = true;
       this.path = null;
       this.corrections++;
@@ -156,7 +161,7 @@ export class LocalPlayer implements Mover {
         if (path) {
           this.followMovePath(path, true);
           const remaining = Math.min(dt, (now - motion.until) / 1000);
-          this.moving = stepMover(this, MOVE_SPEED * remaining);
+          this.moving = stepMover(this, MOVE_SPEED * this.speedFactor * remaining);
         }
       }
     } else if (this.following) {
@@ -165,20 +170,20 @@ export class LocalPlayer implements Mover {
       const k = 1 - Math.exp(-FOLLOW_SHARPNESS * dt);
       this.x += dx * k;
       this.z += dz * k;
-      const aligningStop = this.jumpStopAt !== undefined && !this.serverMoving;
+      const aligningStop = this.stopRequestedAt !== undefined && !this.serverMoving;
       const settled = Math.hypot(dx, dz) < (aligningStop ? STOP_SNAP_DISTANCE : SETTLED_DISTANCE);
       this.moving = !settled && !aligningStop;
       // 追上了而且服务端也停了：回到正常的预测模式。
       if (settled && !this.serverMoving) {
         this.following = false;
-        if (this.jumpStopAt !== undefined) { this.x = this.serverX; this.z = this.serverZ; }
+        if (this.stopRequestedAt !== undefined) { this.x = this.serverX; this.z = this.serverZ; }
       }
     } else {
-      this.moving = stepMover(this, MOVE_SPEED * dt);
+      this.moving = stepMover(this, MOVE_SPEED * this.speedFactor * dt);
     }
     if (!this.path) this.jumpRunPath = null;
     this.recordTrail(now);
-    this.display.update(this, now);
+    this.display.update(this, now, this.speedFactor);
   }
 
   private recordTrail(now: number): void {

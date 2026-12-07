@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, decodeClientMsg, emptyMap, encode, isWalkable, MOVE_SPEED, Pathfinder, SKILLS, TICK_MS } from '@mmo/shared';
-import type { ClientMsg, Equipment } from '@mmo/shared';
+import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, decodeClientMsg, defaultAppearance, emptyMap, encode, isWalkable, MOVE_SPEED, Pathfinder, RELIC, SKILLS, TICK_MS, totalXpForLevel } from '@mmo/shared';
+import type { ClientMsg, Equipment, ServerMsg } from '@mmo/shared';
 import { World } from '../../server/src/world';
 import { AutoAttack } from '../src/autoAttack';
 import type { AutoAttackContext, AutoAttackTarget } from '../src/autoAttack';
@@ -99,11 +99,11 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   local.place(self.x, self.z);
   const remote = { ...target, x: 110.4, name: '灰脊狼', monsterKind: 'wolf', hp: 100, maxHp: 100,
     view: { root: { position: { x: 110.4, z: self.z } } } };
-  const messages: ClientMsg[] = [], hud = { showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn(),
+  const messages: ClientMsg[] = [], hud = { setTargetHonor: vi.fn(), showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn(),
     skillReadyAt: vi.fn(() => 0) };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
-    autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
+    relics: { busy: false, interrupt: vi.fn() }, autoAttack: auto, local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
       setCombatPose: vi.fn(), cancelJumpPreparation: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
@@ -377,6 +377,30 @@ describe('手动跳跃与后续操作', () => {
 });
 
 describe('主动攻击接入游戏操作', () => {
+  it.each([true, false])('护送停步同时撤销本地与服务器路线，可在同一轮输入开始交互（已走动 %s）', walking => {
+    const s = gameSetup(), world = new World(s.map, () => .5), packets: ServerMsg[] = [];
+    const at = world.relics.site;
+    world.relics.restore({ depot: { stock: 2, guard: false, revision: 0, nextRefill: RELIC.refillMs }, cargo: [] });
+    s.local.place(at.x, at.z);
+    const id = world.join('运输者', { send: m => packets.push(m) }, 0, at, undefined, undefined, null,
+      { faction: 'stonewatch', appearance: defaultAppearance('male'), characterId: 1, xp: totalXpForLevel(15) });
+    s.call('requestMove', at.x + 15, at.z);
+    world.moveTo(id, at.x + 15, at.z, 0);
+    if (walking) { s.local.update(.05, 50); world.tick(50); }
+    s.call('clearTarget', true, 'stop');
+    const stop = decodeClientMsg(encode(s.messages.at(-1)!));
+    if (stop?.t !== 'target' || !stop.stopMove) throw new Error('缺少权威停步指令');
+    world.setTarget(id, stop.id, stop.seq, stop.stopMove);
+    const position = world.getVitals(id);
+    expect(s.local.hasMovement).toBe(false);
+    expect(Reflect.get(s.game, 'moveGoal')).toBeNull();
+    world.villageAction(id, { t: 'relic', action: 'take' }, 70);
+    expect(packets.at(-1)).toEqual({ t: 'relicChannel', action: 'take', until: 70 + RELIC.takeMs });
+    world.tick(70 + RELIC.takeMs);
+    expect(world.getVitals(id)).toEqual(position);
+    expect(packets.filter(m => m.t === 'worldNotice')).toHaveLength(1);
+  });
+
   describe.each(['dodge', 'repel', 'jump'] as const)('%s 期间的手动选敌', skill => {
     it.each(['before', 'during'] as const)('在位移通知 %s 点选，结束后仍追击该目标', timing => {
       const s = gameSetup({});
@@ -400,7 +424,7 @@ describe('主动攻击接入游戏操作', () => {
       const s = gameSetup({});
       s.game.handleMessage({ t: 'combatMotion', id: 1, motion: { skill, from: self,
         to: { x: self.x + 3, z: self.z }, start: 0, until: SKILLS[skill].durationMs } });
-      s.call('selectTarget', 7, s.remote, false); s.call('clearTarget', true, true);
+      s.call('selectTarget', 7, s.remote, false); s.call('clearTarget', true, 'manual');
       const now = performance.now() + SKILLS[skill].durationMs + 1;
       s.serverNow.mockReturnValue(SKILLS[skill].durationMs + 51);
       s.local.update(.05, now); s.call('chaseTarget', now);

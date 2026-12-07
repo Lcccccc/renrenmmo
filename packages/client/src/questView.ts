@@ -206,6 +206,8 @@ export class QuestView {
     this.render();
   }
 
+  mountActivity(element: HTMLElement): void { this.content.insertBefore(element, this.hint); }
+
   setState(state: QuestSnapshot): void {
     this.state = state;
     this.dialog.setState(state);

@@ -120,7 +120,7 @@ export class BagPanel {
     const body = block('armory-body');
     const character = block('armory-character');
     const identity = block('armory-identity');
-    identity.append(this.name, this.home);
+    identity.append(this.name, this.home, this.honor);
     const stage = block('paperdoll');
     const compass = block('doll-compass');
     compass.ariaHidden = 'true';
@@ -186,6 +186,8 @@ export class BagPanel {
 
   resetDiscard(): void { this.discardDialog.reset(); this.notice.textContent = ''; }
 
+  private readonly honor = uiText('armory-honor', '');
+  setHonor(text: string): void { this.honor.textContent = text; this.honor.hidden = !text; }
   setCharacter(name: string, { faction, appearance }: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
     this.portrait = { name, appearance, assets, items };
     this.name.textContent = name;

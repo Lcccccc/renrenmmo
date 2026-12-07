@@ -41,6 +41,8 @@ export class Minimap {
   private merchants: Point[] = [];
   private questMarkers: readonly QuestMarker[] = [];
   private treasureHint: (Point & { until: number }) | null = null;
+  private carriers: import('@mmo/shared').CarrierMarker[] = [];
+  setCarriers(markers: import('@mmo/shared').CarrierMarker[]): void { this.carriers = markers; this.lastX = -Infinity; }
   private lastPaint = -Infinity;
   private lastX = -Infinity;
   private lastZ = -Infinity;
@@ -56,6 +58,7 @@ export class Minimap {
   }
 
   setMap(map: GameMap): void {
+    this.carriers = [];
     this.terrain = terrainImage(map);
     this.merchants = villagePositions(map.size).map(({ faction }) => merchantPosition(map.size, faction));
     this.lastPaint = this.lastX = this.lastZ = this.lastYaw = -Infinity;
@@ -118,6 +121,19 @@ export class Minimap {
       ctx.closePath();
       ctx.stroke();
       ctx.fill();
+    }
+    for (const carrier of this.carriers) {
+      const dx = carrier.x - x, dz = carrier.z - z;
+      const distance = Math.hypot(dx, dz);
+      const s = half / Math.max(RADIUS, distance / .9);
+      ctx.save(); ctx.translate(half + dx*s, half + dz*s);
+      ctx.fillStyle = carrier.faction === 'stonewatch' ? '#f4b06f' : '#7ee4ee';
+      ctx.strokeStyle = '#302719'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (distance > RADIUS) {
+        ctx.rotate(Math.atan2(dz,dx)); ctx.moveTo(9,0); ctx.lineTo(-6,6); ctx.lineTo(-6,-6);
+      } else { ctx.moveTo(0,-7); ctx.lineTo(7,0); ctx.lineTo(0,7); ctx.lineTo(-7,0); }
+      ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
     }
     if (this.treasureHint) {
       if (this.treasureHint.until <= now) this.treasureHint = null;

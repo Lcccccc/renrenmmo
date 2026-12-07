@@ -200,6 +200,7 @@ function enterWorld(): void {
       return;
     }
     // 场景加载期间也按网络顺序收下公告，以免后到的聊天先占用更大的消息编号。
+    if (msg.t === 'worldNotice') hud.chat.receive(msg);
     if (msg.t === 'bossStatus' && msg.notice) hud.chat.receive(msg.notice);
     if (msg.t !== 'welcome') {
       if (game) game.handleMessage(msg);

@@ -1,3 +1,5 @@
+import { RELIC, honorTitle, mentorPosition, CLIENT_QUEST_INTERACTION_RANGE } from '@mmo/shared';
+import { RelicView } from './relicView';
 import { CombatFeedback } from './combatFeedback';
 import { InteractionView } from './interactionView';
 import * as THREE from 'three';
@@ -81,6 +83,8 @@ import type { NatureAssets } from './natureAssets';
 
 /** 视野里除自己以外的一个实体（其他玩家或怪物）。 */
 interface Remote {
+  relicUntil?: number;
+  honor?: string;
   restAt?: Point;
   view: EntityView;
   buffer: SnapshotBuffer;
@@ -98,6 +102,7 @@ interface Remote {
 }
 
 interface Merchant {
+  faction: Faction;
   id: number;
   at: Point;
   view: EntityView;
@@ -171,6 +176,7 @@ export class Game {
   private selfAppearance: Appearance | undefined;
   private readonly appearanceEditor: AppearanceEditor;
   private appearanceRetryAt = 0;
+  private readonly relics: RelicView;
   private readonly interactions: InteractionView;
   private quest: QuestView | null = null;
   private questState: QuestSnapshot | null = null;
@@ -240,21 +246,33 @@ export class Game {
       view.place(at.x, at.z);
       view.turnTo(village.x, village.z);
       this.world.scene.add(view.root);
-      return { id, at, view };
+      return { id, at, view, faction: village.faction };
     });
 
     this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => {
-      if (msg.t === 'interact' || msg.t === 'forge') this.clearTarget(true, true);
+      if (msg.t === 'interact' || msg.t === 'forge') this.clearTarget(true, 'manual');
       net.send(msg);
     }, (x,z) => {
       // 前往交互点保留自己的提示，普通地面移动才取消旧选择。
       this.quest?.interrupt();
+      this.relics.interrupt();
       this.requestMove(x,z);
     }, (sound, object) => {
       this.playAt(sound, object.x, object.z, sound === 'forge' || sound === 'chestUnlock');
       if (sound === 'forge') { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
     });
-    this.hud.onBeforePanelOpen = () => { this.interactions.closeForge(); this.quest?.interrupt(); };
+    this.relics = new RelicView(map, this.world.scene, hud, this.interactions, pathfinder, m => net.send(m),
+      (x,z) => this.requestMove(x,z), () => this.clearTarget(true, 'stop'), () => {
+        this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+      });
+    this.interactions.onRelicBagReady = () => {
+      if (this.relics.carriedUntil) this.showCarrier(this.selfId,this.relics.carriedUntil);
+      for (const [id,r] of this.remotes) if (r.relicUntil) this.showCarrier(id,r.relicUntil);
+    };
+    hud.warehouseButton.onclick = () => {
+      if (this.activeShop?.faction === this.selfFaction) this.relics.panel.open('bank');
+    };
+    this.hud.onBeforePanelOpen = () => { this.relics.interrupt(); this.interactions.closeForge(); this.quest?.interrupt(); };
     this.quality.setMode(qualityMode);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -344,6 +362,22 @@ export class Game {
         else { const remote = this.remotes.get(msg.id); if (remote) remote.restAt = msg.at ?? undefined; }
         view?.setResting(!!msg.at);
         if (msg.at) view?.turnTo(msg.at.x, msg.at.z);
+        break;
+      }
+      case 'worldNotice': this.interactions.worldNotice(msg.text); break;
+      case 'relicStatus': this.relics.status(msg.status); break;
+      case 'relicChannel': this.relics.channelState(msg); break;
+      case 'relicMarkers': this.hud.setCarrierMarkers(msg.markers); break;
+      case 'relicCarrier': this.showCarrier(msg.id, msg.until); break;
+      case 'villageHint': this.relics.panel.hint(msg.text); this.interactions.notify(msg.text); break;
+      case 'warehouseState': this.relics.panel.warehouse(msg.bank); break;
+      case 'merit':
+        this.relics.panel.merit(msg.balance, msg.earned);
+        this.hud.setOwnHonor([honorTitle(msg.earned), '功勋 ' + msg.balance].filter(Boolean).join(' · '));
+        break;
+      case 'honor': {
+        const r = this.remotes.get(msg.id); if (r) r.honor = msg.title;
+        if (msg.id === this.selectedId) this.hud.setTargetHonor(msg.title);
         break;
       }
       case 'chests': this.interactions.chests(msg.states); break;
@@ -443,6 +477,7 @@ export class Game {
         this.onHeal(msg.id, msg.amount, msg.source);
         break;
       case 'inv': {
+        this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
         this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded);
         break;
@@ -462,6 +497,7 @@ export class Game {
           `抗灼药剂生效：剩余 ${Math.ceil((msg.until - this.net.serverNow()) / 1000)} 秒。`, msg.item);
         break;
       case 'progression':
+        this.relics.level = msg.level;
         this.interactions.progression(msg.level);
         this.selfMaxHp = playerMaxHp(msg.level);
         this.hud.setProgression(msg.level, msg.xp);
@@ -526,7 +562,7 @@ export class Game {
         this.bossStatus = msg.status;
         this.bossCountdownSeconds = -1;
         this.updateBossStatus();
-        if (msg.notice) this.interactions.notify(`世界公告 · ${msg.notice.text}`);
+        if (msg.notice) this.interactions.worldNotice(msg.notice.text);
         break;
       case 'equipment': {
         const view = this.viewOf(msg.id);
@@ -587,6 +623,8 @@ export class Game {
     this.hud.setBossStatus(null);
     this.hud.hideTarget();
     this.hud.hide();
+    this.hud.warehouseButton.onclick = null;
+    this.relics.dispose();
     this.interactions.dispose();
     this.quest?.dispose();
     for (const remote of this.remotes.values()) remote.view.dispose();
@@ -636,12 +674,17 @@ export class Game {
           this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
-            this.pathfinder, (x, z) => this.requestMove(x, z), () => this.selfView?.interact());
+            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact());
+          this.quest.mountActivity(this.relics.journal);
+          this.quest.dialog.meritButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('exchange'); };
+          this.quest.dialog.deliverButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('deliver'); };
           if (this.questState) this.quest.setState(this.questState);
         }
       } else this.selfView.clearSpeech();
       if (info.appearance) this.selfView.setAppearance(info.appearance);
       this.portraits.queue.bind('self', { kind: 'player', name: info.name, appearance: this.selfView.characterAppearance }, image => this.hud.setPlayerPortrait(image));
+      this.relics.faction = info.faction; this.relics.level = info.level;
+      this.showCarrier(info.id, info.relicUntil ?? 0);
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.setReload(info.reloadUntil ?? null, this.net.serverNow());
       this.selfView.place(info.x, info.z);
@@ -677,6 +720,8 @@ export class Game {
       this.remotes.set(info.id, remote);
       this.world.scene.add(remote.view.root);
     }
+    remote.honor = info.honor;
+    this.showCarrier(info.id, info.relicUntil ?? 0);
     remote.restAt = info.restAt;
     remote.x = info.x;
     remote.z = info.z;
@@ -693,6 +738,17 @@ export class Game {
     if (info.motion) this.applyCombatMotion(info.id, info.motion);
     // 先放一个初始状态，之后的快照会接着它插值。
     remote.buffer.push(this.net.serverNow(), info.x, info.z, info.state === STATE_MOVING);
+  }
+
+  private showCarrier(id: number, until: number): void {
+    if (id === this.selfId) {
+      this.relics.carriedUntil = until;
+      this.local.speedFactor = until ? RELIC.speed : 1;
+    } else {
+      const remote = this.remotes.get(id);
+      if (remote) remote.relicUntil = until;
+    }
+    this.viewOf(id)?.setRelicBag(!!until, () => this.interactions.relicProp('bag'));
   }
 
   private onDropEnter(info: DropInfo): void {
@@ -941,7 +997,7 @@ export class Game {
   }
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
-    if (this.quest?.dialog.open) return;
+    if (this.quest?.dialog.open || this.relics.panel.mode) return;
     if (this.interactions.panel.hidden === false) {
       if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
       return;
@@ -1002,7 +1058,7 @@ export class Game {
       if (this.hud.skillReadyAt(skill) > now) { this.showSkillError('cooldown'); return; }
     }
     if (skill === 'firstAid' || skill === 'dodge') {
-      this.clearTarget(true, true); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+      this.clearTarget(true, 'manual'); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
     const next = skill === 'jump' ? runningJumpWaypoint(this.local) : undefined;
     const yaw = next ? Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
@@ -1056,6 +1112,7 @@ export class Game {
 
   private onMoveInput(x: number, z: number): void {
     if (!this.requestMove(x, z)) return;
+    this.relics.interrupt();
     this.interactions.close();
     this.quest?.interrupt();
   }
@@ -1073,7 +1130,7 @@ export class Game {
     if (this.local.inCombatMotion && !this.local.jumping) return false;
     const path = this.local.findMovePath(x, z);
     if (!path) return false;
-    this.clearTarget(true, true);
+    this.clearTarget(true, 'manual');
     if (this.local.jumping || this.local.display.awaitingReply) {
       if (this.local.jumping) {
         if (!this.net.send({ t: 'moveTo', x, z })) return false;
@@ -1138,6 +1195,7 @@ export class Game {
       if (site.mesh.visible) add(site.pickId, site.x, site.z, 1.7);
     }
 
+    for (const c of this.relics.crates.values()) if (c.root.visible) add(c.id,c.x,c.z,1.05);
     for (const t of this.interactions.targets) if (t.root.visible) add(t.pickId,t.object.x,t.object.z,1.2);
     return pickEntity(candidates, px, py);
   }
@@ -1154,6 +1212,8 @@ export class Game {
       return true;
     }
     this.quest?.interrupt();
+    if (this.relics.select(id)) return true;
+    this.relics.interrupt();
     if (this.interactions.select(id)) return true;
     this.interactions.close();
     const merchant = this.merchants.find((shop) => shop.id === id);
@@ -1198,6 +1258,7 @@ export class Game {
     this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.kind === 'player' ? {
       kind: 'player', faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
+    this.hud.setTargetHonor(remote.honor ?? '');
     if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
       ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
       image => this.hud.setTargetPortrait(image));
@@ -1213,10 +1274,11 @@ export class Game {
     const dz = this.local.z - m.z;
     const distance = Math.hypot(dx, dz);
     if (distance <= CLIENT_SHOP_RANGE) {
-      this.clearTarget(true, true);
+      this.clearTarget(true, 'manual');
       this.moveGoal = null; this.jumpInput = 'none';
       this.headingToShop = null;
       this.activeShop = merchant;
+      this.hud.warehouseButton.hidden = merchant.faction !== this.selfFaction;
       this.hud.openShop();
       return;
     }
@@ -1237,6 +1299,7 @@ export class Game {
         if (this.headingToShop === merchant && distance <= CLIENT_SHOP_RANGE) {
           this.headingToShop = null;
           this.activeShop = merchant;
+          this.hud.warehouseButton.hidden = merchant.faction !== this.selfFaction;
           this.hud.openShop();
         }
         if (this.activeShop === merchant && this.hud.shopOpen) {
@@ -1257,11 +1320,12 @@ export class Game {
   }
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
-  private clearTarget(notify: boolean, manual = false): void {
-    const sendTarget = notify && (this.targeting.targetId !== 0 || manual);
-    const stopMove = sendTarget && this.local.cancelJumpRun();
+  private clearTarget(notify: boolean, input?: 'manual' | 'stop'): void {
+    const sendTarget = notify && (this.targeting.targetId !== 0 || input !== undefined);
+    if (input === 'stop') this.local.stopMovement();
+    const stopMove = sendTarget && (input === 'stop' || this.local.cancelJumpRun());
     if (this.autoAttack.active && !this.selfDead && !stopMove) this.stopAutomaticMove();
-    if (manual) this.autoAttack.manual(performance.now());
+    if (input) this.autoAttack.manual(performance.now());
     else this.autoAttack.finish();
     if (sendTarget) {
       this.net.send({ t: 'target', id: 0, seq: ++this.targetSeq, stopMove: stopMove || undefined });
@@ -1285,7 +1349,7 @@ export class Game {
     const id = this.autoAttack.acquire({
       now, self: this.local,
       busy: this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
-        this.firstAidUntil > this.net.serverNow() || this.headingToShop !== null || this.selfRestAt !== null || this.interactions.busy || !!this.quest?.busy,
+        this.firstAidUntil > this.net.serverNow() || this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
     }, this.remotes, attackProfile(this.equipment));
@@ -1421,6 +1485,13 @@ export class Game {
     }
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
+    this.relics.update(this.local, this.local.hasMovement, this.selfDead, this.net.serverNow());
+    if (this.quest?.dialog.open && this.selfFaction) {
+      const at = mentorPosition(this.map.size, this.selfFaction);
+      const away = Math.hypot(at.x-this.local.x, at.z-this.local.z) > CLIENT_QUEST_INTERACTION_RANGE;
+      this.quest.dialog.meritButton.hidden = away;
+      this.quest.dialog.deliverButton.hidden = away || !this.relics.carriedUntil;
+    }
     this.quest?.update(this.local.x, this.local.z, now, this.selfDead, dt, this.local.hasMovement || this.jumpInput === 'pending');
     this.interactions.update(this.local.x,this.local.z,this.net.serverNow(),dt,this.selfDead,this.selfFaction,this.quality.lowDetail);
 

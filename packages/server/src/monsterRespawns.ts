@@ -22,7 +22,7 @@ export class MonsterRespawns {
   constructor(private readonly seed: number) {}
 
   onDeath(m: Monster, now: number): void {
-    if (m.monsterKind === 'ancientDragon') {
+    if (m.monsterKind === 'ancientDragon' || m.relicGuard) {
       // 世界首领的复活截止时间由整场结算的数据库回执指定。
       m.respawnAt = Infinity;
       return;
