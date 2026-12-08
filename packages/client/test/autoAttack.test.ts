@@ -135,12 +135,12 @@ describe('桌面鼠标战斗指令', () => {
     expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(0);
   });
 
-  it('右键点敌只手动追击；触摸点敌保留原有追击与自动出手', () => {
+  it('右键与触摸点敌都追击并交给服务器自动出手', () => {
     const s = gameSetup();
     Object.assign(s.game, { pickAt: () => 7 });
     s.remote.x = s.remote.view.root.position.x = 120.5;
     expect(s.call('onPick', 20, 30, 'mouse')).toBe(true);
-    expect(s.messages[0]).toMatchObject({ t: 'target', id: 7, manual: true });
+    expect(s.messages[0]).toMatchObject({ t: 'target', id: 7, manual: undefined });
     s.call('chaseTarget', 1000);
     expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
     s.call('clearTarget', true);
@@ -151,7 +151,7 @@ describe('桌面鼠标战斗指令', () => {
     expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
   });
 
-  it('右键选中的手动目标在 WASD 接管和停步后仍保持手动模式', () => {
+  it('左键选中的手动目标在 WASD 接管和停步后仍保持手动模式', () => {
     const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
     s.call('selectTarget', 7, s.remote, false, true);
     keyboard.press('KeyW'); s.call('beginKeyboard'); s.call('updateKeyboard', 1000, true);
@@ -162,16 +162,29 @@ describe('桌面鼠标战斗指令', () => {
     expect(targets.slice(1).every(message => message.stopMove === true)).toBe(true);
   });
 
-  it('右键追击途中左键攻击同一目标保留移动', () => {
+  it('再次右键同一目标会从手动出手切回自动攻击', () => {
+    const s = gameSetup();
+    Object.assign(s.game, { pickAt: () => 7 });
+    s.call('selectTarget', 7, s.remote, false, true);
+    expect(Reflect.get(s.game, 'manualTarget')).toBe(true);
+    expect(s.call('onPick', 20, 30, 'mouse')).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 7, manual: undefined });
+    expect(Reflect.get(s.game, 'manualTarget')).toBe(false);
+  });
+
+  it('右键追击途中左键攻击同一目标保留移动和自动出手', () => {
     const s = gameSetup();
     Object.assign(s.game, { pickAt: () => 7, floating: { spawn: vi.fn() } });
     s.call('onPick', 20, 30, 'mouse');
     expect(s.local.requestMove(105.5, self.z)).toBe(true);
     expect(s.local.hasMovement).toBe(true);
     s.remote.x = s.remote.view.root.position.x = 104.5;
+    const targetOrders = s.messages.filter(message => message.t === 'target').length;
     expect(s.call('onAttackPick', 20, 30)).toBe(true);
     expect(s.local.hasMovement).toBe(true);
-    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 7, manual: true, stopMove: undefined });
+    expect(s.messages.filter(message => message.t === 'target')).toHaveLength(targetOrders);
+    expect(Reflect.get(s.game, 'manualTarget')).toBe(false);
+    expect((Reflect.get(s.game, 'targeting') as Targeting).targetId).toBe(7);
   });
 });
 

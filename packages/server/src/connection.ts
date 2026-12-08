@@ -77,7 +77,8 @@ export function createConnection(
     send(msg) {
       if (!canSend()) return;
       // 积压时只丢快照和瞬时战斗表现。聊天回执、实体进出视野和装备等消息需要可靠投递。
-      if ((msg.t === 'snap' || msg.t === 'hit' || msg.t === 'heal') && ws.bufferedAmount + queued > SNAPSHOT_DROP_BYTES) return;
+      if ((msg.t === 'snap' || msg.t === 'hit' || msg.t === 'heal' || msg.t === 'attackMiss') &&
+        ws.bufferedAmount + queued > SNAPSHOT_DROP_BYTES) return;
       let data = encoded.get(msg);
       if (data === undefined) {
         const text = encode(msg);

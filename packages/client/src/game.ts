@@ -181,6 +181,11 @@ export class Game {
   private readonly drops = new Map<number, DropView>();
   private readonly sample: Sample = { x: 0, z: 0, moving: false };
   private readonly projected = new THREE.Vector3();
+  private readonly attackRay = new THREE.Raycaster();
+  private readonly attackGround = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly attackHit = new THREE.Vector3();
+  private readonly attackNdc = new THREE.Vector2();
+  private attackDirection: Point | undefined;
   /** 安全区里的商人。他们的位置是共享规则的一部分。 */
   private readonly merchants: Merchant[];
   /** 点了商人、正在朝他走过去；走到跟前就打开商店。中途点了别的就作罢。 */
@@ -320,7 +325,10 @@ export class Game {
       () => this.rig.smoothResetAngles(),
       (point) => this.onHover(point),
       (px, py) => this.onAttackPick(px, py),
-      (pressed) => { this.net.send({ t: 'attack', pressed }); },
+      (pressed) => {
+        this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
+        if (!pressed) this.attackDirection = undefined;
+      },
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -488,6 +496,9 @@ export class Game {
       case 'hit':
         if (msg.to === this.selfId) this.quest?.interrupt();
         this.onHit(msg.from, msg.to, msg.damage, msg.shot, msg.skillFx);
+        break;
+      case 'attackMiss':
+        this.onAttackMiss(msg.id, msg.direction, msg.shot);
         break;
       case 'firearmState':
         this.firearm = { rounds: msg.rounds, reloadUntil: msg.reloadUntil };
@@ -930,6 +941,25 @@ export class Game {
     else if (shot) return;
     else cue = !skillFx?.repel && attacker?.armed ? 'slash' : 'punch';
     this.playAt(cue, x, z, from === this.selfId || to === this.selfId);
+  }
+
+  private onAttackMiss(id: number, direction: Point, shot?: { interval: number; dry?: true }): void {
+    const view = this.viewOf(id);
+    if (!view) return;
+    const pos = view.root.position;
+    const x = pos.x + direction.x * 10, z = pos.z + direction.z * 10;
+    if (shot) {
+      const height = pos.y + view.height * .6;
+      view.shoot(x, z, height, shot.interval);
+      if (!shot.dry && view.inForeground && view.muzzlePosition(this.muzzle)) {
+        this.shotTarget.set(x, height, z);
+        this.firearmEffects.shoot(this.muzzle, this.shotTarget);
+      }
+      if (!shot.dry) this.playAt('gunshot', pos.x, pos.z, id === this.selfId);
+    } else {
+      view.attack(x, z);
+      this.playAt(view.armed ? 'slash' : 'punch', pos.x, pos.z, id === this.selfId);
+    }
   }
 
   /**
@@ -1388,19 +1418,24 @@ export class Game {
     this.headingToShop = null;
     const remote = this.remotes.get(id);
     if (!remote) return false;
-    if (source === 'mouse') this.selectTarget(id, remote, false, true);
-    else this.selectTarget(id, remote, false);
+    this.selectTarget(id, remote, false);
     return true;
   }
 
-  /** 左键只选敌和出手；空地沿用已选目标，场景交互仍交给右键。 */
+  /** 左键选敌并出手；没有目标时也提交一次空挥意图。 */
   private onAttackPick(px: number, py: number): boolean {
     if (!this.selfView || this.selfDead) return false;
     const picked = this.pickAt(px, py);
     const id = picked || this.selectedId;
     const remote = this.remotes.get(id);
-    if (!remote || (picked && !this.canAttack(remote))) return false;
-    if (picked || !this.manualTarget) this.selectTarget(id, remote, false, true, false);
+    if (!remote) {
+      this.attackDirection = this.attackAim(px, py);
+      return true;
+    }
+    if (picked && !this.canAttack(remote)) return false;
+    // 右键已锁定的目标保持自动攻击；左键可以额外尝试出手，不把它改回手动模式。
+    if (this.targeting.targetId !== id || (picked !== 0 && this.selectedId !== id))
+      this.selectTarget(id, remote, false, true, false);
     if (!this.canAttack(remote)) return false;
     const distance = Math.hypot(remote.x - this.local.x, remote.z - this.local.z);
     if (distance > attackProfile(this.equipment).range + remote.combatRadius) {
@@ -1411,14 +1446,34 @@ export class Game {
       this.floating.spawn(this.local.x, 2.3, this.local.z, '目标被障碍阻挡', 'loot-text');
       return false;
     }
+    const dx = remote.x - this.local.x, dz = remote.z - this.local.z;
+    const distanceToTarget = Math.hypot(dx, dz);
+    this.attackDirection = distanceToTarget > 1e-6 ? { x: dx / distanceToTarget, z: dz / distanceToTarget } : this.attackAim(px, py);
     return true;
+  }
+
+  private attackAim(px: number, py: number): Point {
+    const canvas = this.renderer.domElement;
+    const camera = this.rig.camera;
+    if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      this.attackNdc.set(px / canvas.clientWidth * 2 - 1, 1 - py / canvas.clientHeight * 2);
+      camera.updateMatrixWorld();
+      this.attackRay.setFromCamera(this.attackNdc, camera);
+      if (this.attackRay.ray.intersectPlane(this.attackGround, this.attackHit)) {
+        const dx = this.attackHit.x - this.local.x, dz = this.attackHit.z - this.local.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance > 1e-6) return { x: dx / distance, z: dz / distance };
+      }
+    }
+    const yaw = this.selfView?.root.rotation.y ?? 0;
+    return { x: Math.sin(yaw), z: Math.cos(yaw) };
   }
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
   private selectTarget(id: number, remote: Remote, automatic: boolean, manual = false, chase = true): void {
     this.input?.cancelAttack();
     this.chaseSuspended = !chase;
-    // 右键已在追这只目标时，左键接上攻击不截断当前路线；换目标才停掉旧路线。
+    // 已在追这只目标时，左键接上攻击不截断当前路线；换目标才停掉旧路线。
     const continuingSameMove = !chase && this.targeting.targetId === id && this.local.hasMovement;
     const stopMove = this.local.cancelJumpRun() || (!chase && !this.keyboard.active && this.local.hasMovement && !continuingSameMove);
     if (stopMove && !this.keyboard.active) this.local.stopMovement();

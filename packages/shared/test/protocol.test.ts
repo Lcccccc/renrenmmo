@@ -41,6 +41,8 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'changeAppearance', appearance }))).toEqual({ t: 'changeAppearance', appearance });
     expect(decodeClientMsg(encode({ t: 'target', id: 7, manual: true }))).toEqual({ t: 'target', id: 7, manual: true });
     expect(decodeClientMsg(encode({ t: 'attack', pressed: true }))).toEqual({ t: 'attack', pressed: true });
+    expect(decodeClientMsg(encode({ t: 'attack', pressed: true, direction: { x: 0.6, z: 0.8 } })))
+      .toEqual({ t: 'attack', pressed: true, direction: { x: 0.6, z: 0.8 } });
     expect(decodeClientMsg(encode({ t: 'attack', pressed: false }))).toEqual({ t: 'attack', pressed: false });
   });
 
@@ -88,6 +90,11 @@ describe('protocol', () => {
       '{"t":"attack"}',
       '{"t":"attack","pressed":1}',
       '{"t":"attack","pressed":true,"damage":999}',
+      '{"t":"attack","pressed":false,"direction":{"x":0,"z":1}}',
+      '{"t":"attack","pressed":true,"direction":{"x":2,"z":0}}',
+      '{"t":"attack","pressed":true,"direction":{"x":0,"z":0}}',
+      '{"t":"attack","pressed":true,"direction":{"x":null,"z":1}}',
+      '{"t":"attack","pressed":true,"direction":{"x":0,"z":1,"damage":999}}',
       '{"t":"use"}',
       '{"t":"use","item":"wand"}',
       '{"t":"use","item":"toString"}',

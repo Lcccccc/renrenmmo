@@ -36,6 +36,7 @@ describe('聊天连接的发送缓冲', () => {
     const conn = createConnection(ws, undefined, undefined, true);
     conn.send({ t: 'firearmState', rounds: 0, reloadUntil: null });
     conn.send({ t: 'hit', from: 1, to: 2, damage: 20, shot: { origin: { x: 0, z: 0 }, target: { x: 8, z: 0 }, interval: 800 } });
+    conn.send({ t: 'attackMiss', id: 1, direction: { x: 1, z: 0 }, shot: { interval: 800 } });
     conn.send({ t: 'reloadPose', id: 1, until: 2000 });
     conn.send({ t: 'firearmState', rounds: 6, reloadUntil: null });
     conn.send({ t: 'reloadPose', id: 1, until: null, completed: true });

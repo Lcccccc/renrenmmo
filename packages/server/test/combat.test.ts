@@ -111,6 +111,16 @@ describe('玩家攻击', () => {
     expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 2);
   });
 
+  it('自动攻击目标时左键可立即尝试出手，松开后仍按冷却持续攻击', () => {
+    const { world, sim, monsterId, playerId } = setup(101.5);
+    expect(world.setTarget(playerId, monsterId, 1)).toBe(true);
+    world.attackInput(playerId, true, sim.now);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
+    world.attackInput(playerId, false, sim.now);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 2);
+  });
+
   it('手动目标不会自行出手；单击一次、按住连续出手，松开立即停止', () => {
     const { world, sim, monsterId, playerId } = setup(101.5);
     expect(world.setTarget(playerId, monsterId, 1, false, true)).toBe(true);
@@ -155,6 +165,21 @@ describe('玩家攻击', () => {
   it('没有选中目标时不会攻击', () => {
     const { world, sim, monsterId } = setup(101.5);
     sim.runMs(2000);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
+  });
+
+  it('未选中目标左键空挥有动作，按住遵守冷却，松开停止且不伤怪物', () => {
+    const { world, sim, monsterId, playerId, conn } = setup(101.5);
+    conn.take();
+    world.attackInput(playerId, true, sim.now, { x: 1, z: 0 });
+    expect(conn.take()).toContainEqual({ t: 'attackMiss', id: playerId, direction: { x: 1, z: 0 } });
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS - TICK_MS);
+    expect(conn.take().filter(msg => msg.t === 'attackMiss')).toHaveLength(0);
+    sim.tick();
+    expect(conn.take().filter(msg => msg.t === 'attackMiss')).toHaveLength(1);
+    world.attackInput(playerId, false, sim.now);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS * 2);
+    expect(conn.take().filter(msg => msg.t === 'attackMiss')).toHaveLength(0);
     expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
   });
 

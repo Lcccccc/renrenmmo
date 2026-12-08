@@ -46,6 +46,34 @@ const armor: Equipment = {
 };
 
 describe('权威手枪战斗', () => {
+  it('未选目标的空射消耗一发子弹并同步枪口动作，不造成伤害', () => {
+    const world = new World(emptyMap(), () => .9);
+    const gunner = player(world), bystander = player(world, {}, { x: 82.5, z: 80.5 }, 'tidebound');
+    world.tick(0);
+    world.tick(PISTOL_RELOAD_MS);
+    gunner.messages.length = 0;
+    bystander.messages.length = 0;
+    world.attackInput(gunner.id, true, PISTOL_RELOAD_MS, { x: 1, z: 0 });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(gunner.messages).toContainEqual({ t: 'attackMiss', id: gunner.id, direction: { x: 1, z: 0 }, shot: { interval: 800 } });
+    expect(bystander.messages).toContainEqual({ t: 'attackMiss', id: gunner.id, direction: { x: 1, z: 0 }, shot: { interval: 800 } });
+    expect(hits(gunner.messages, gunner.id)).toHaveLength(0);
+    expect(world.getPlayer(bystander.id)?.hp).toBe(100);
+  });
+
+  it('安全区内未选目标也播放无声扣扳机动作，不消耗弹药', () => {
+    const world = new World(emptyMap(), () => .9);
+    const gunner = player(world, { mainHand: 'pistol_1' }, { x: 128.5, z: 128.5 });
+    world.tick(0);
+    world.tick(PISTOL_RELOAD_MS);
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    gunner.messages.length = 0;
+    world.attackInput(gunner.id, true, PISTOL_RELOAD_MS, { x: 1, z: 0 });
+    expect(gunner.messages).toContainEqual({ t: 'attackMiss', id: gunner.id, direction: { x: 1, z: 0 },
+      shot: { interval: 800, dry: true } });
+    expect(gunner.messages.filter(message => message.t === 'firearmState')).toHaveLength(0);
+  });
+
   it('六阶和七阶手枪分别使用自身换弹时间', () => {
     for (const [item, duration] of [['pistol_6', 1400], ['pistol_7', 1650]] as const) {
       const world = new World(emptyMap(), () => .9);

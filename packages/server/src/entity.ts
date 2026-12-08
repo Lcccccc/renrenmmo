@@ -89,6 +89,8 @@ export interface Player extends EntityBase {
   /** 手动选敌由鼠标按住出手；手机与自动索敌继续按 tick 自动攻击。 */
   manualAttack: boolean;
   manualAttackUntil: number;
+  /** 客户端提交的空挥方向，只参与动画与弹道表现。 */
+  attackDirection: Point;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */
   pendingTarget: Point | null;
   /** 空中接到的最后一条移动指令，落地时才提交寻路。 */

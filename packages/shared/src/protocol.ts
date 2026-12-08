@@ -189,7 +189,7 @@ export type ClientMsg =
   | { t: 'moveTo'; x: number; z: number }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
   | { t: 'target'; id: number; seq?: number; stopMove?: true; manual?: true }
-  | { t: 'attack'; pressed: boolean }
+  | { t: 'attack'; pressed: boolean; direction?: Point }
   /** 快捷药水键可按种类使用，点击背包时携带选中的格子。 */
   | { t: 'use'; item: ItemId; index?: number }
   | { t: 'equip'; item: ItemId; index: number }
@@ -245,6 +245,8 @@ export type ServerMsg =
   | { t: 'hit'; from: number; to: number; damage: number;
       skillFx?: SkillHitFx;
       shot?: { origin: Point; target: Point; interval: number } }
+  /** 没有目标时的一次空挥或空射；只驱动表现，不表示命中。 */
+  | { t: 'attackMiss'; id: number; direction: Point; shot?: { interval: number; dry?: true } }
   /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number; source?: 'firstAid' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
@@ -371,8 +373,16 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       if (m.manual) target.manual = true;
       return target;
     }
-    case 'attack':
-      return Object.keys(m).length === 2 && typeof m.pressed === 'boolean' ? { t: 'attack', pressed: m.pressed } : null;
+    case 'attack': {
+      if (typeof m.pressed !== 'boolean' || Object.keys(m).length > (m.direction === undefined ? 2 : 3)) return null;
+      if (m.direction === undefined) return { t: 'attack', pressed: m.pressed };
+      const direction = m.direction as Record<string, unknown> | null;
+      if (!m.pressed || !direction || typeof direction !== 'object' || Object.keys(direction).length !== 2 ||
+        typeof direction.x !== 'number' || typeof direction.z !== 'number' ||
+        !Number.isFinite(direction.x + direction.z) || Math.abs(direction.x) > 1 || Math.abs(direction.z) > 1 ||
+        Math.hypot(direction.x, direction.z) < .99 || Math.hypot(direction.x, direction.z) > 1.01) return null;
+      return { t: 'attack', pressed: true, direction: { x: direction.x, z: direction.z } };
+    }
     case 'use':
       if (!isItemId(m.item) || !ITEMS[m.item].usable) return null;
       if (m.index === undefined) return { t: 'use', item: m.item };

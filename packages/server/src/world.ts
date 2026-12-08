@@ -504,6 +504,7 @@ export class World {
       nextAttackAt: 0,
       manualAttack: false,
       manualAttackUntil: 0,
+      attackDirection: { x: 0, z: 1 },
       firearm: { rounds: 0, reloadUntil: null },
       firearmBlockedUntil: 0,
       respawnAt: 0,
@@ -710,19 +711,29 @@ export class World {
     return true;
   }
 
-  /** 鼠标按下只提交出手意图；伤害、冷却、弹药和命中仍沿用 playerAttack。 */
-  attackInput(id: number, pressed: boolean, now: number): void {
+  /** 鼠标按下只提交出手意图；是否空挥、伤害、冷却和弹药都由服务器判定。 */
+  attackInput(id: number, pressed: boolean, now: number, direction?: Point): void {
     const p = this.players.get(id);
     if (!p) return;
     if (!pressed) { p.manualAttackUntil = 0; return; }
-    if (p.dead || p.disconnectedUntil !== null || !p.manualAttack || !p.targetId) return;
+    if (p.dead || p.disconnectedUntil !== null) return;
+    if (direction) p.attackDirection = direction;
+    if (p.targetId && !p.manualAttack) {
+      // 右键选中的目标仍自动攻击；左键只尝试提前出手一次，不改变持续攻击状态。
+      this.cancelFirstAid(p);
+      this.interactions.cancel(p);
+      this.relics.cancel(p);
+      this.playerAttack(p, now);
+      return;
+    }
     const wasHeld = p.manualAttackUntil > now;
     p.manualAttackUntil = now + MANUAL_ATTACK_TIMEOUT_MS;
     if (wasHeld) return;
     this.cancelFirstAid(p);
     this.interactions.cancel(p);
     this.relics.cancel(p);
-    this.playerAttack(p, now);
+    if (p.targetId) this.playerAttack(p, now);
+    else this.playerMissAttack(p, now);
   }
 
   private rejectTarget(p: Player, id: number): void {
@@ -1481,6 +1492,7 @@ export class World {
       if (p.lootWrites === 0 && this.dropCount > 0) this.pickUpNearby(p, now);
       this.updateFirearm(p, now);
       if (p.targetId !== 0 && (!p.manualAttack || p.manualAttackUntil > now)) this.playerAttack(p, now);
+      else if (p.targetId === 0 && p.manualAttackUntil > now) this.playerMissAttack(p, now);
       if (this.tickCount % 10 === p.id % 10) this.checkPatrols(p);
       if (p.hp < p.maxHp && now - p.lastCombatAt >= REGEN_DELAY_MS && now >= p.nextRegenAt) {
         p.hp++;
@@ -1745,6 +1757,24 @@ export class World {
     this.dealDamage(p, target, damage, now, pistol ? {
       origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
     } : undefined, skillFx, pistol ? 'ranged' : 'melee');
+  }
+
+  /** 空挥与命中共用冷却，手枪空射同样消耗弹药，但没有伤害或命中消息。 */
+  private playerMissAttack(p: Player, now: number): void {
+    if (p.motion || p.firstAidUntil || now < p.nextAttackAt) return;
+    const pistol = isPistol(p.publishedEquipment);
+    const dry = pistol && this.inSafeZone(p.x, p.z);
+    if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
+      || (!dry && p.firearm.rounds === 0) || p.firearm.reloadUntil !== null)) return;
+    const interval = p.stats.interval * (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1);
+    p.nextAttackAt = now + interval;
+    if (pistol && !dry) {
+      p.firearm.rounds--;
+      this.stats.pistolShots++;
+      this.sendFirearmState(p);
+    }
+    this.broadcastNear(p.id, { t: 'attackMiss', id: p.id, direction: { ...p.attackDirection },
+      ...(pistol ? { shot: { interval, ...(dry ? { dry: true as const } : {}) } } : {}) });
   }
 
   private attackTarget(p: Player, targetId: number): Character | undefined {
