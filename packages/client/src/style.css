@@ -2806,6 +2806,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .village-tabs, .village-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .village-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; display: grid; gap: 4px; overscroll-behavior: contain; }
 .village-list button, .village-tabs button, .village-transfer button, .shop-header > button { color: var(--cream); background: #283129; border: 1px solid #82704c; border-radius: 3px; padding: 4px 8px; }
+.shop-header > .shop-close { padding: 0; }
 .village-list button { display: flex; align-items: center; gap: 8px; text-align: left; }
 .village-list .item-icon { width: 28px; height: 28px; flex: none; }
 .village-panel [aria-pressed=true] { border-color: #e8c57e; background: #4c4732; }
