@@ -88,6 +88,7 @@ export class Hud {
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
   onReload: (() => void) | null = null;
+  onSelectNearest: (() => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
@@ -132,6 +133,7 @@ export class Hud {
   private readonly actionBar = new ActionBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
+  private readonly nearestButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
@@ -211,6 +213,13 @@ export class Hud {
       });
     });
 
+    this.nearestButton.type = 'button';
+    this.nearestButton.className = 'hud-button hud-nearest';
+    this.nearestButton.title = '选中最近的可攻击目标（Tab 键）';
+    this.nearestButton.setAttribute('aria-keyshortcuts', 'Tab');
+    this.nearestButton.append(uiIcon('target'), keyHint('Tab'), uiText('hud-action-label', '选敌'));
+    this.nearestButton.addEventListener('click', () => this.onSelectNearest?.());
+
     this.bagButton.type = 'button';
     this.bagButton.className = 'hud-button hud-bag';
     this.bagButton.title = '打开或关上背包（B 键）';
@@ -240,7 +249,7 @@ export class Hud {
     );
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
-    actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
+    actions.append(this.nearestButton, this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
     dock.append(weapon, this.actionBar.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;

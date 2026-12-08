@@ -104,12 +104,12 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
     skillReadyAt: vi.fn(() => 0) };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
-    relics: { busy: false, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
+    relics: { busy: false, panel: { mode: null }, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
       setCombatPose: vi.fn(), cancelJumpPreparation: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
     firstAidUntil: 0, moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
-    headingToShop: null, interactions: { busy: false, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, interrupt: vi.fn(), select: vi.fn(() => false) },
+    headingToShop: null, interactions: { busy: false, panel: { hidden: true }, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, dialog: { open: false }, interrupt: vi.fn(), select: vi.fn(() => false) },
     drops: new Map(), merchants: [], remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
     marker: { show: vi.fn(), hide: vi.fn() }, rig: { yawDegrees: 0 },
@@ -122,6 +122,34 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('桌面鼠标战斗指令', () => {
+  it('选敌入口跳过友方、尸体并选择最近的可攻击目标，随后自动追击', () => {
+    const s = gameSetup();
+    s.auto.enabled = false;
+    s.remote.x = s.remote.view.root.position.x = 120.5;
+    const remotes = Reflect.get(s.game, 'remotes') as Map<number, typeof s.remote & { faction?: string }>;
+    remotes.set(8, { ...s.remote, kind: 'player', faction: 'stonewatch', x: 101.5, view: { root: { position: { x: 101.5, z: self.z } } } });
+    remotes.set(9, { ...s.remote, kind: 'player', faction: 'tidebound', x: 112.5, view: { root: { position: { x: 112.5, z: self.z } } } });
+    remotes.set(10, { ...s.remote, dead: true, x: 102.5 });
+    expect(s.call('selectNearestTarget')).toBe(true);
+    expect(s.messages[0]).toMatchObject({ t: 'target', id: 9, manual: undefined });
+    s.call('chaseTarget', 1000);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 112.5, z: self.z });
+    expect(Reflect.get(s.game, 'manualTarget')).toBe(false);
+  });
+
+  it('同距离按编号固定选择，无有效敌人时不清除原目标', () => {
+    const s = gameSetup();
+    const remotes = Reflect.get(s.game, 'remotes') as Map<number, typeof s.remote>;
+    remotes.set(6, { ...s.remote, view: { root: { position: { x: s.remote.x, z: self.z } } } });
+    expect(s.call('selectNearestTarget')).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 6 });
+    s.remote.dead = true;
+    remotes.get(6)!.dead = true;
+    const count = s.messages.length;
+    expect(s.call('selectNearestTarget')).toBe(false);
+    expect(s.messages).toHaveLength(count);
+  });
+
   it('左键选敌后只提交手动目标，射程内才允许出手，不会自行追击', () => {
     const s = gameSetup();
     Object.assign(s.game, { pickAt: () => 7, floating: { spawn: vi.fn() } });

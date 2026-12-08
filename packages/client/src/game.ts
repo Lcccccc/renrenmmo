@@ -338,6 +338,7 @@ export class Game {
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onReload = () => this.reload();
+    this.hud.onSelectNearest = () => this.selectNearestTarget();
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
@@ -1182,6 +1183,12 @@ export class Game {
       this.updateKeyboard(performance.now(), true);
       return;
     }
+    if (ev.code === 'Tab' && !ev.shiftKey && this.keyboardAllowed(ev) && !this.quest?.dialog.open &&
+      !this.relics.panel.mode && this.interactions.panel.hidden !== false &&
+      !(ev.target instanceof Element && ev.target.closest('button, select, summary, a, [tabindex]'))) {
+      // 没有候选目标时交还浏览器的 Tab 导航，键盘用户仍能进入 HUD 控件。
+      if (ev.repeat || this.selectNearestTarget()) { ev.preventDefault(); return; }
+    }
     if (this.quest?.dialog.open || this.relics.panel.mode) return;
     if (this.interactions.panel.hidden === false) {
       if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
@@ -1419,6 +1426,29 @@ export class Game {
     const remote = this.remotes.get(id);
     if (!remote) return false;
     this.selectTarget(id, remote, false);
+    return true;
+  }
+
+  /** Tab 和屏幕按钮共用选敌规则；同距离按实体编号固定选择，避免快照顺序影响结果。 */
+  private selectNearestTarget(): boolean {
+    if (!this.selfView || this.selfDead || this.hud.panelOpen || this.quest?.dialog.open ||
+      this.relics.panel.mode || this.interactions.panel.hidden === false) return false;
+    let nearestId = 0, nearest: Remote | undefined, closest = Infinity;
+    for (const [id, remote] of this.remotes) {
+      if (!this.canAttack(remote) || !Number.isFinite(remote.x) || !Number.isFinite(remote.z)) continue;
+      const distance = Math.max(0, Math.hypot(remote.x - this.local.x, remote.z - this.local.z) - remote.combatRadius);
+      if (distance < closest || (distance === closest && id < nearestId)) {
+        nearestId = id;
+        nearest = remote;
+        closest = distance;
+      }
+    }
+    if (!nearest) return false;
+    this.quest?.interrupt();
+    this.relics.interrupt();
+    this.interactions.close();
+    this.headingToShop = null;
+    this.selectTarget(nearestId, nearest, false);
     return true;
   }
 
