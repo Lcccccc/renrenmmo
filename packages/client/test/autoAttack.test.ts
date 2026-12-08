@@ -186,7 +186,8 @@ describe('桌面鼠标战斗指令', () => {
 
   it('左键选敌后只提交手动目标，射程内才允许出手，不会自行追击', () => {
     const s = gameSetup();
-    Object.assign(s.game, { pickAt: () => 7, floating: { spawn: vi.fn() } });
+    const spawn = vi.fn();
+    Object.assign(s.game, { pickAt: () => 7, floating: { spawn } });
     s.remote.x = s.remote.view.root.position.x = 102.5;
     expect(s.call('onAttackPick', 20, 30)).toBe(true);
     expect(s.messages).toContainEqual({ t: 'target', id: 7, seq: 1, stopMove: undefined, manual: true });
@@ -195,6 +196,7 @@ describe('桌面鼠标战斗指令', () => {
     s.remote.x = s.remote.view.root.position.x = 120.5;
     expect(s.call('onAttackPick', 20, 30)).toBe(false);
     expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(0);
+    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('右键与触摸点敌都追击并交给服务器自动出手', () => {

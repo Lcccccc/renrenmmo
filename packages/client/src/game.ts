@@ -919,6 +919,9 @@ export class Game {
     if (to !== this.selfId && from !== this.selfId && to !== this.selectedId && from !== this.selectedId &&
         !target.inForeground && !attacker?.inForeground) return;
     const { x, z } = target.root.position;
+    const ownDamage = from === this.selfId && to !== this.selfId;
+    // 本人的实际伤害直接随服务器命中显示，不受近战接触回调过期影响。
+    if (ownDamage) this.floating.spawn(x, target.headY + 0.3, z, `-${damage}`, 'damage-text');
     const swing = shot || skillFx?.repel ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
       target: target.root, attacker: attacker?.root, height: target.height,
@@ -928,9 +931,11 @@ export class Game {
         if (from === this.selfId && (skillFx?.armorBreak || skillFx?.repel)) this.combatFeedback?.trigger(performance.now());
         target.flash();
         target.reactToHit();
-        const at = target.root.position;
-        const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
-        this.floating.spawn(at.x, target.headY + 0.3, at.z, `-${damage}`, className);
+        if (!ownDamage) {
+          const at = target.root.position;
+          const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
+          this.floating.spawn(at.x, target.headY + 0.3, at.z, `-${damage}`, className);
+        }
       },
     });
 
@@ -1470,10 +1475,7 @@ export class Game {
       this.selectTarget(id, remote, false, true, false);
     if (!this.canAttack(remote)) return false;
     const distance = Math.hypot(remote.x - this.local.x, remote.z - this.local.z);
-    if (distance > attackProfile(this.equipment).range + remote.combatRadius) {
-      this.floating.spawn(this.local.x, 2.3, this.local.z, '目标不在射程内', 'loot-text');
-      return false;
-    }
+    if (distance > attackProfile(this.equipment).range + remote.combatRadius) return false;
     if (!this.pathfinder.lineOfSight(this.local.x, this.local.z, remote.x, remote.z)) {
       this.floating.spawn(this.local.x, 2.3, this.local.z, '目标被障碍阻挡', 'loot-text');
       return false;

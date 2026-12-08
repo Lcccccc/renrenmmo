@@ -223,16 +223,37 @@ describe('真实消息与攻击接触时机', () => {
     game.handleMessage({ t: 'effects', id: 1, effects: state });
     expect(s.fx.stats.bursts).toBe(1);
     game.handleMessage({ t: 'effects', id: 1, effects: [] });
+    floating.mockClear();
     const impact = vi.spyOn(s.fx, 'impact');
     game.handleMessage({ t: 'hit', from: 1, to: 2, damage: 10, skillFx: { chargedStrike: true }, ...(pistol ? { shot } : {}) });
     if (pistol) expect(tracer.mock.calls[0][1].y).toBeCloseTo(1.2 + .6 * target.height);
+    expect(floating).toHaveBeenCalledOnce();
+    expect(floating).toHaveBeenCalledWith(2, target.root.position.y + target.height + .3, 0, '-10', 'damage-text');
     expect(impact).not.toHaveBeenCalled();
     sparks.update(.01);
     expect(impact).toHaveBeenCalledTimes(pistol ? 1 : 0);
     sparks.update(.18);
     expect(impact).toHaveBeenCalledTimes(1);
     expect(targetView.flash).toHaveBeenCalledTimes(1);
-    expect(floating.mock.calls.at(-1)?.[1]).toBeCloseTo(target.root.position.y + target.height + .3);
+    expect(floating).toHaveBeenCalledOnce();
+    sparks.dispose(); s.fx.dispose();
+  });
+
+  it('本人命中数字不受近战接触回调过期影响', () => {
+    const s = setup(), target = actor(s.scene, 2);
+    let now = 0;
+    const sparks = new HitSparks(s.scene, () => now), floating = vi.fn();
+    const selfView = Object.assign(s.view, { attack: vi.fn(() => true) });
+    const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn() });
+    const game = Object.create(Game.prototype) as Game;
+    Object.assign(game, { selfId: 1, selfView, sparks, floating: { spawn: floating }, playAt: vi.fn(),
+      viewOf: (id: number) => id === 1 ? selfView : targetView });
+    game.handleMessage({ t: 'hit', from: 1, to: 2, damage: 17 });
+    expect(floating).toHaveBeenCalledWith(2, target.headY + .3, 0, '-17', 'damage-text');
+    now = 500;
+    sparks.update(.1);
+    expect(floating).toHaveBeenCalledOnce();
+    expect(targetView.flash).not.toHaveBeenCalled();
     sparks.dispose(); s.fx.dispose();
   });
 
@@ -256,6 +277,7 @@ describe('真实消息与攻击接触时机', () => {
     const hit = { t: 'hit' as const, from: 2, to: 1, damage: 10, skillFx: { chargedStrike: true as const } };
     game.handleMessage(hit);
     game.handleMessage({ ...hit, from: 1, to: 2 });
+    expect(spawn).toHaveBeenCalledOnce();
     game.handleMessage({ t: 'leave', ids: [leavingId] });
     expect(selfView.place).toHaveBeenCalledTimes(leavingId === 1 ? 1 : 0);
     // 本人复活会复用仍在场景内的模型；远端重新进入则创建新模型。
@@ -269,12 +291,12 @@ describe('真实消息与攻击接触时机', () => {
     expect(impact).not.toHaveBeenCalled();
     expect(selfView.flash).not.toHaveBeenCalled();
     expect(remoteView.flash).not.toHaveBeenCalled();
-    expect(spawn).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledOnce();
     expect(s.fx.stats).toMatchObject({ bursts: 0, particles: 0, quads: 0 });
     game.handleMessage(hit);
     now += 200; sparks.update(.2);
     expect(impact).toHaveBeenCalledOnce();
-    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledTimes(2);
     sparks.dispose(); s.fx.dispose();
   });
 });
