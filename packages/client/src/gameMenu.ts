@@ -2,7 +2,7 @@ import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, MODEL_NAMES, PVP_DIS
 import type { CharacterProfile } from '@mmo/shared';
 import type { CameraRig } from './camera';
 import { DEFAULT_SETTINGS } from './settings';
-import type { GameSettings, HudScale, QualityMode } from './settings';
+import type { GameSettings, HudScale, QualityMode, SpaceAction } from './settings';
 import { factionCrest, uiIcon } from './ui';
 import { setPortraitImage } from './portraits';
 import { PasswordForm } from './passwordForm';
@@ -25,6 +25,7 @@ export class GameMenu {
   private readonly autoAttack: HTMLInputElement;
   private readonly quality: NodeListOf<HTMLInputElement>;
   private readonly scales: NodeListOf<HTMLInputElement>;
+  private readonly spaceActions: NodeListOf<HTMLInputElement>;
 
   constructor(readonly element: HTMLDialogElement) {
     this.password = new PasswordForm(element.querySelector<HTMLFormElement>('#password-form')!);
@@ -85,12 +86,14 @@ export class GameMenu {
     this.autoAttack = element.querySelector('input[name="autoAttack"]')!;
     this.quality = element.querySelectorAll('input[name="quality"]');
     this.scales = element.querySelectorAll('input[name="hudScale"]');
+    this.spaceActions = element.querySelectorAll('input[name="spaceAction"]');
     this.muted.onchange = () => this.onChange?.({ muted: this.muted.checked });
     this.volume.oninput = () => this.onChange?.({ volume: this.volume.valueAsNumber });
     this.showStats.onchange = () => this.onChange?.({ showStats: this.showStats.checked });
     this.autoAttack.onchange = () => this.onChange?.({ autoAttack: this.autoAttack.checked });
     for (const radio of this.quality) radio.onchange = () => this.onChange?.({ quality: radio.value as QualityMode });
     for (const radio of this.scales) radio.onchange = () => this.onChange?.({ hudScale: Number(radio.value) as HudScale });
+    for (const radio of this.spaceActions) radio.onchange = () => this.onChange?.({ spaceAction: radio.value as SpaceAction });
     this.button('#camera-left').onclick = () => this.camera?.rotateBy(-CAMERA_STEP, 0);
     this.button('#camera-right').onclick = () => this.camera?.rotateBy(CAMERA_STEP, 0);
     this.button('#camera-up').onclick = () => this.camera?.rotateBy(0, CAMERA_STEP);
@@ -133,6 +136,7 @@ export class GameMenu {
     this.autoAttack.checked = settings.autoAttack;
     for (const radio of this.quality) radio.checked = radio.value === settings.quality;
     for (const radio of this.scales) radio.checked = Number(radio.value) === settings.hudScale;
+    for (const radio of this.spaceActions) radio.checked = radio.value === settings.spaceAction;
   }
 
   show(): void {

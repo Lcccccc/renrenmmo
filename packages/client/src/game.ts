@@ -72,7 +72,7 @@ import type { PickCandidate } from './picking';
 import { RenderQuality } from './renderQuality';
 import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
-import type { QualityMode } from './settings';
+import type { QualityMode, SpaceAction } from './settings';
 import { WorldScene } from './scene';
 import { distanceVolume, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
@@ -155,6 +155,7 @@ export class Game {
   private keyboardLastAt = -Infinity;
   private readonly targeting: Targeting;
   private readonly autoAttack: AutoAttack;
+  private spaceAction: SpaceAction = 'dodge';
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private manualTarget = false;
@@ -1217,7 +1218,7 @@ export class Game {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
     }
     else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
-      ev.preventDefault(); this.useSkill('dodge');
+      ev.preventDefault(); this.useSkill(this.spaceAction);
     }
     else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
       ev.preventDefault();
@@ -1646,6 +1647,8 @@ export class Game {
     this.autoAttack.enabled = enabled;
     this.autoAttack.reset();
   }
+
+  setSpaceAction(action: SpaceAction): void { this.spaceAction = action; }
 
   /**
    * 追击当前的目标：服务端只判定伤害，把角色带到目标旁边是客户端的事。

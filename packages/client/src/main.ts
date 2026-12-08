@@ -78,6 +78,7 @@ function applySettings(next: GameSettings): void {
   game?.setQuality(settings.quality);
   game?.setAutoAttack(settings.autoAttack);
   game?.setCombatFeedback(settings.combatFeedback);
+  game?.setSpaceAction(settings.spaceAction);
 }
 
 window.addEventListener('storage', (event) => {
@@ -224,6 +225,7 @@ function enterWorld(): void {
           msg.selfId, msg.seed, settings.quality);
         game.setAutoAttack(settings.autoAttack);
         game.setCombatFeedback(settings.combatFeedback);
+        game.setSpaceAction(settings.spaceAction);
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;
         net.send({ t: 'syncReady' });

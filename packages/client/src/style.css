@@ -1898,6 +1898,7 @@ button.bag-cell { cursor: pointer; }
 .menu-pref fieldset { position: relative; margin: 0; padding: 8px 0; min-width: 0; border: 0; }
 .menu-pref fieldset legend { float: left; display: flex; align-items: center; height: 32px; font-size: 14px; }
 .menu-segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; width: 66%; margin-left: auto; }
+.menu-segments.space-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .menu-segments label { position: relative; display: grid; place-items: center; min-height: var(--control-height); font-size: var(--control-font-size); }
 .menu-segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .menu-segments label:has(:focus-visible) { outline: 2px solid #ffe8ab; outline-offset: 1px; }
@@ -2020,6 +2021,7 @@ button.bag-cell { cursor: pointer; }
   .password-reveal { min-height: 44px; }
   .menu-pref fieldset legend { height: 44px; }
   .menu-segments { min-width: 138px; grid-template-columns: repeat(3, minmax(44px, 1fr)); }
+  .menu-segments.space-actions { grid-template-columns: repeat(2, minmax(44px, 1fr)); }
   .menu-camera-actions { flex-basis: 232px; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
   .menu-about-links > div { min-height: 44px; }
 }

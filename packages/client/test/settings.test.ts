@@ -15,7 +15,7 @@ describe('本机游戏设置', () => {
     local.setItem('mmo25d.muted', '1');
     local.setItem('mmo25d.session', '登录状态');
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, muted: true });
-    const settings = { combatFeedback: false, muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false } as const;
+    const settings = { combatFeedback: false, muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false, spaceAction: 'jump' } as const;
     saveSettings(settings, local);
     expect(loadSettings(local)).toEqual(settings);
     saveSettings(DEFAULT_SETTINGS, local);
@@ -29,6 +29,17 @@ describe('本机游戏设置', () => {
     saveSettings({ volume: 63 }, local);
     saveSettings({ hudScale: 85 }, local);
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, quality: 'high', volume: 63, hudScale: 85 });
+  });
+
+  it('空格键默认闪避，只接受闪避或跳跃，并能从旧设置读取跳跃偏好', () => {
+    const local = storage();
+    expect(loadSettings(local).spaceAction).toBe('dodge');
+    local.setItem('mmo25d.settings', '{"spaceAction":"jump"}');
+    expect(loadSettings(local).spaceAction).toBe('jump');
+    local.setItem('mmo25d.settings.spaceAction', '"invalid"');
+    expect(loadSettings(local).spaceAction).toBe('dodge');
+    saveSettings({ spaceAction: 'jump' }, local);
+    expect(loadSettings(local).spaceAction).toBe('jump');
   });
 
   it('独立校验每个选项，损坏的设置仍可读取旧音效开关', () => {

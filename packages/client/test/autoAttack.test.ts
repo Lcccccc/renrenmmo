@@ -107,7 +107,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
     relics: { busy: false, panel: { mode: null }, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
       setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn() },
-    selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
+    selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0, spaceAction: 'dodge',
     firstAidUntil: 0, moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
     headingToShop: null, interactions: { busy: false, panel: { hidden: true }, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, dialog: { open: false }, interrupt: vi.fn(), select: vi.fn(() => false) },
     drops: new Map(), merchants: [], remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
@@ -122,7 +122,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('基础技能按键', () => {
-  it('空格触发闪避，数字键 9 仍触发默认跳跃格', () => {
+  it('空格默认闪避，可改成跳跃，数字键 9 仍触发默认跳跃格', () => {
     const s = gameSetup();
     vi.stubGlobal('HTMLInputElement', class {});
     vi.stubGlobal('HTMLTextAreaElement', class {});
@@ -138,6 +138,10 @@ describe('基础技能按键', () => {
     };
     press(' ', 'Space');
     expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'dodge' });
+    s.call('setSpaceAction', 'jump');
+    press(' ', 'Space');
+    expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'jump' });
+    expect(Reflect.get(s.game, 'selfView').startJumpPrediction).toHaveBeenCalledOnce();
     press('9', 'Digit9');
     expect(activateSlot).toHaveBeenCalledWith(8);
   });

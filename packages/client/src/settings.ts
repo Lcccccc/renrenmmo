@@ -1,5 +1,6 @@
 export type QualityMode = 'auto' | 'low' | 'high';
 export type HudScale = 85 | 100 | 115;
+export type SpaceAction = 'dodge' | 'jump';
 
 export interface GameSettings {
   muted: boolean;
@@ -9,10 +10,12 @@ export interface GameSettings {
   showStats: boolean;
   autoAttack: boolean;
   combatFeedback: boolean;
+  spaceAction: SpaceAction;
 }
 
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   muted: false, volume: 100, quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, combatFeedback: true,
+  spaceAction: 'dodge',
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
 const settingNames = Object.keys(DEFAULT_SETTINGS) as (keyof GameSettings)[];
@@ -41,6 +44,7 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
     }
     if (saved.quality === 'auto' || saved.quality === 'low' || saved.quality === 'high') settings.quality = saved.quality;
     if (saved.hudScale === 85 || saved.hudScale === 100 || saved.hudScale === 115) settings.hudScale = saved.hudScale;
+    if (saved.spaceAction === 'dodge' || saved.spaceAction === 'jump') settings.spaceAction = saved.spaceAction;
     if (typeof saved.showStats === 'boolean') settings.showStats = saved.showStats;
     if (typeof saved.autoAttack === 'boolean') settings.autoAttack = saved.autoAttack;
     else {
