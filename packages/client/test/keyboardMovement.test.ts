@@ -53,4 +53,15 @@ describe('屏幕方向键盘移动', () => {
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, turned, 1100, true)).toBe(false);
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, turned, 1150, true)).toBe(true);
   });
+
+  it.each([
+    ['W', { x: 0, z: -1 }], ['A', { x: -1, z: 0 }],
+    ['S', { x: 0, z: 1 }], ['D', { x: 1, z: 0 }],
+    ['W+D', { x: Math.SQRT1_2, z: -Math.SQRT1_2 }],
+  ])('跳跃越过 %s 方向的短目标后刷新续跑路线', (_keys, direction) => {
+    const goal = { x: direction.x * 4, z: direction.z * 4 };
+    const landed = { x: direction.x * 6, z: direction.z * 6 };
+    expect(shouldRefreshKeyboardGoal(goal, direction, 0, landed, direction, 149)).toBe(false);
+    expect(shouldRefreshKeyboardGoal(goal, direction, 0, landed, direction, 150)).toBe(true);
+  });
 });

@@ -267,6 +267,26 @@ describe('键盘移动接入', () => {
     expect(s.local.z).toBeLessThan(self.z - 8);
   });
 
+  it('持续按 W 时跳过四米短目标，落地继续跑向新目标', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    s.serverNow.mockImplementation(() => now);
+    keyboard.press('KeyW'); s.call('beginKeyboard'); s.call('updateKeyboard', now, true);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: self.x, z: self.z - 4 });
+    now = 50; s.local.update(.05, now, Reflect.get(s.game, 'moveGoal'));
+    s.call('useSkill', 'jump');
+    const from = { x: s.local.x, z: s.local.z };
+    const motion = { skill: 'jump' as const, from, to: { x: from.x, z: from.z - 6 },
+      start: now, until: now + SKILLS.jump.durationMs };
+    now = 100; s.call('applyCombatMotion', 1, motion);
+    now = 200; s.call('updateKeyboard', now);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: motion.to.x, z: motion.to.z - 4 });
+    s.local.update(.1, motion.until + 10, Reflect.get(s.game, 'moveGoal'));
+    expect(s.local.z).toBeLessThan(motion.to.z);
+    expect(s.local.moving).toBe(true);
+  });
+
   it.each(['起跳确认前', '腾空中'] as const)('松开方向键后不在落地时续跑：%s', when => {
     const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
     vi.spyOn(performance, 'now').mockReturnValue(1000);

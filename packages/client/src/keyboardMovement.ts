@@ -77,7 +77,7 @@ export function straightMoveGoal(
   return distance >= 0.15 ? at(distance) : null;
 }
 
-/** 直跑只在接近短目标时续行，镜头改向时按 150 毫秒节流。 */
+/** 接近或跳过短目标时续行，镜头改向时按 150 毫秒节流。 */
 export function shouldRefreshKeyboardGoal(
   lastGoal: Point | null, lastDirection: Point | null, lastAt: number,
   from: Point, direction: Point, now: number, keyChanged = false,
@@ -89,5 +89,8 @@ export function shouldRefreshKeyboardGoal(
   );
   if (now - lastAt < RENEW_INTERVAL_MS) return false;
   if (keyChanged && Math.abs(delta) > 1e-3) return true;
-  return Math.abs(delta) >= HEADING_CHANGE || Math.hypot(lastGoal.x - from.x, lastGoal.z - from.z) <= RENEW_DISTANCE;
+  const remainingX = lastGoal.x - from.x, remainingZ = lastGoal.z - from.z;
+  // 跳跃可能越过四米短目标；目标在身后时不能再等“接近目标”才续跑。
+  return Math.abs(delta) >= HEADING_CHANGE || remainingX * direction.x + remainingZ * direction.z <= 0 ||
+    Math.hypot(remainingX, remainingZ) <= RENEW_DISTANCE;
 }
