@@ -442,6 +442,27 @@ button, input, select, summary {
 
 .hud-gold .item-icon { width: 15px; height: 15px; }
 
+@media (min-width: 691px) and (min-height: 521px) {
+  .hud-units { gap: 14px; }
+  .unit-frame { width: 224px; min-height: 64px; gap: 7px; padding: 4px 10px 4px 3px; border-width: 6px; border-image-width: 7px; }
+  .unit-target { width: 196px; margin-top: 7px; }
+  .unit-portrait { width: 52px; height: 52px; }
+  .unit-details { row-gap: 4px; }
+  .unit-name { font-size: 15px; }
+  .unit-health { height: 18px; }
+  .unit-health-value { font-size: 11px; line-height: 16px; }
+  .unit-xp { height: 7px; }
+  .unit-xp-value { right: 0; bottom: 6px; font-size: 9px; }
+  .hud-gold { font-size: 11px; }
+  .hud-gold .item-icon { width: 13px; height: 13px; }
+}
+
+@media (min-width: 691px) and (max-width: 735px) and (min-height: 521px) {
+  .hud-units { gap: 12px; }
+  .unit-frame { width: 210px; }
+  .unit-target { width: 182px; }
+}
+
 /* 小地图本身可点穿，避免地图边缘占掉可走路的区域。 */
 .minimap {
   position: absolute;
@@ -1403,15 +1424,17 @@ button.bag-cell { cursor: pointer; }
   .hud-units {
     flex-direction: column;
     gap: 7px;
-    width: min(230px, calc(100vw - var(--hud-left) - var(--hud-right) - var(--map-size) - 10px));
+    width: min(216px, calc(100vw - var(--hud-left) - var(--hud-right) - var(--map-size) - 10px));
   }
 
-  .unit-frame { gap: 7px; width: 100%; min-height: 57px; padding: 3px 6px 4px 2px; border-width: 5px; border-image-width: 6px; }
-  .unit-target { width: min(100%, 188px); margin: 0; }
-  .unit-portrait { width: 43px; height: 43px; }
-  .unit-name { font-size: 14px; }
-  .unit-health { height: 17px; }
-  .unit-health-value { line-height: 15px; }
+  .unit-frame { gap: 6px; width: 100%; min-height: 54px; padding: 3px 6px 4px 2px; border-width: 5px; border-image-width: 6px; }
+  .unit-target { width: min(100%, 180px); margin: 0; }
+  .unit-portrait { width: 40px; height: 40px; }
+  .unit-details { row-gap: 4px; }
+  .unit-name { font-size: 13px; }
+  .unit-health { height: 16px; }
+  .unit-health-value { font-size: 11px; line-height: 14px; }
+  .unit-xp { height: 7px; }
   .hud-gold { font-size: 11px; }
   .hud-gold .item-icon { width: 13px; height: 13px; }
   .minimap { padding: 6px; }
@@ -1475,12 +1498,16 @@ button.bag-cell { cursor: pointer; }
 @media (orientation: landscape) and (max-height: 520px) {
   #hud { --hud-gap: 11px; --map-size: 101px; --quest-width: 145px; --panel-top: 62px; --panel-bottom: 72px; }
   .hud-units { flex-direction: row; gap: 8px; width: auto; }
-  .unit-frame { width: min(196px, 33vw); min-height: 53px; gap: 6px; padding: 3px 6px 3px 3px; border-width: 5px; border-image-width: 6px; }
-  .unit-target { width: min(172px, 28vw); margin: 0; }
-  .unit-name { font-size: 14px; }
-  .unit-portrait { width: 41px; height: 41px; }
-  .unit-health { height: 17px; }
-  .unit-health-value { line-height: 15px; }
+  .unit-frame { width: min(186px, 33vw); min-height: 50px; gap: 5px; padding: 3px 6px 3px 3px; border-width: 5px; border-image-width: 6px; }
+  .unit-target { width: min(164px, 28vw); margin: 0; }
+  .unit-details { row-gap: 4px; }
+  .unit-name { font-size: 13px; }
+  .unit-portrait { width: 39px; height: 39px; }
+  .unit-health { height: 16px; }
+  .unit-health-value { font-size: 11px; line-height: 14px; }
+  .unit-xp { height: 7px; }
+  .hud-gold { font-size: 11px; }
+  .hud-gold .item-icon { width: 13px; height: 13px; }
   .hud-bottom { grid-template: 'chat dock' auto 'stats dock' auto / minmax(0, 1fr) auto; column-gap: 8px; }
   .hud-dock { justify-self: end; }
   .hud-dock::after, .hud-dock::before { display: none; }
@@ -1965,7 +1992,7 @@ button.bag-cell { cursor: pointer; }
     --dock-border: 4px;
     --dock-padding: 2px;
   }
-  .hud-units { width: min(230px, calc((100vw - var(--hud-left) - var(--hud-right) - 14px) / var(--hud-scale) - var(--map-size))); }
+  .hud-units { width: min(216px, calc((100vw - var(--hud-left) - var(--hud-right) - 14px) / var(--hud-scale) - var(--map-size))); }
   .hud-dock { gap: 4px; }
   .hud-weapon { display: none; }
   .boss-status {
