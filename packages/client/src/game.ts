@@ -339,7 +339,6 @@ export class Game {
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onReload = () => this.reload();
-    this.hud.onSelectNearest = () => this.selectNearestTarget();
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
@@ -1459,7 +1458,7 @@ export class Game {
     return true;
   }
 
-  /** Tab 和屏幕按钮共用选敌规则；同距离按实体编号固定选择，避免快照顺序影响结果。 */
+  /** Tab 选敌时，同距离按实体编号固定选择，避免快照顺序影响结果。 */
   private selectNearestTarget(): boolean {
     if (!this.selfView || this.selfDead || this.hud.panelOpen || this.quest?.dialog.open ||
       this.relics.panel.mode || this.interactions.panel.hidden === false) return false;

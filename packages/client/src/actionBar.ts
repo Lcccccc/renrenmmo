@@ -6,7 +6,8 @@ import { itemIcon, uiIcon, uiText } from './ui';
 
 const keyFor = (i: number) => String((i + 1) % 10);
 const label = (binding: ActionBinding) => binding.kind === 'skill' ? SKILLS[binding.id].name : ITEMS[binding.id].name;
-const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'fist', dodge: 'feet', armorBreak: 'sword', firstAid: 'potion', repel: 'fist', jump: 'feet' } as const;
+const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'sword', firstAid: 'potion', repel: 'fist', jump: 'feet' } as const;
+const bindingIcon = (binding: ActionBinding) => binding.kind === 'item' ? itemIcon(binding.id) : uiIcon(skillIcons[binding.id]);
 export interface ActionAvailability {
   hp: number; maxHp: number; level: number; items: Inventory;
   cooldowns: Partial<Record<SkillId, number>>; potionReadyAt: number;
@@ -82,7 +83,7 @@ export class ActionBar {
     this.cells.forEach(({ button, count, seconds }, i) => {
       const binding = this.bindings[i];
       button.draggable = !!binding;
-      button.replaceChildren(binding ? binding.kind === 'item' ? itemIcon(binding.id) : uiIcon(skillIcons[binding.id]) : uiText('empty-slot', '+'),
+      button.replaceChildren(binding ? bindingIcon(binding) : uiText('empty-slot', '+'),
         uiText('hud-key', keyFor(i)), count, seconds, uiText('hud-action-label', binding ? label(binding) : '设置'));
       button.setAttribute('aria-keyshortcuts', keyFor(i));
     });
@@ -146,7 +147,9 @@ export class ActionBar {
     const header = document.createElement('div'); header.className = 'action-editor-header'; header.append(title, close);
     const slots = document.createElement('div'); slots.className = 'action-editor-slots';
     this.bindings.forEach((binding, i) => {
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = `${keyFor(i)} · ${binding ? label(binding) : '空'}`;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'action-editor-slot';
+      b.append(binding ? bindingIcon(binding) : uiText('action-editor-empty-icon', '+'),
+        uiText('action-editor-slot-label', `${keyFor(i)} · ${binding ? label(binding) : '空'}`));
       b.setAttribute('aria-pressed', String(i === this.selected));
       b.onclick = () => {
         if (this.pending) { this.bindings[i] = this.pending; this.save(); this.render(); this.editor.close(); }
@@ -158,8 +161,11 @@ export class ActionBar {
       const options: (ActionBinding | null)[] = [...SKILL_IDS.map(id => ({ kind: 'skill' as const, id })),
         ...ITEM_IDS.filter(id => ITEMS[id].usable).map(id => ({ kind: 'item' as const, id })), null];
       for (const option of options) {
-        const b = document.createElement('button'); b.type = 'button'; b.textContent = option ? label(option) : '清空此格';
-        if (option?.kind === 'skill') b.append(uiText('action-choice-level', `${SKILLS[option.id].level} 级 · ${SKILLS[option.id].cooldownMs / 1000} 秒冷却`));
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'action-editor-choice';
+        const text = uiText('action-editor-choice-text', '');
+        text.append(uiText('action-editor-choice-name', option ? label(option) : '清空此格'));
+        if (option?.kind === 'skill') text.append(uiText('action-choice-level', `${SKILLS[option.id].level} 级 · ${SKILLS[option.id].cooldownMs / 1000} 秒冷却`));
+        b.append(option ? bindingIcon(option) : uiText('action-editor-empty-icon', '×'), text);
         b.onclick = () => { this.bindings[this.selected] = option; this.save(); this.render(); this.renderEditor(); };
         choices.append(b);
       }

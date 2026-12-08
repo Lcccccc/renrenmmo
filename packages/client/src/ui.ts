@@ -5,7 +5,7 @@ import { weaponEnchantment } from './enchantments';
 import stonewatch from './assets/stonewatch.svg';
 import tidebound from './assets/tidebound.svg';
 
-type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'target' | 'rotate-left' | 'rotate-right';
+type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'dodge' | 'flame' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'target' | 'rotate-left' | 'rotate-right';
 
 export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };
 
