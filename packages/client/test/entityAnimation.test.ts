@@ -32,10 +32,15 @@ function fixture(creature = false) {
     Roll: 2, Fixing_Kneeling: 2, Kick: 2, Jump_Start: 1.3, Jump_Loop: 2, Jump_Land: 1.2,
     Death01: .25, Death02: .25,
   };
-  const animations = Object.entries(poses).map(([name, value]) => new THREE.AnimationClip(name, 1, [
-    new THREE.NumberKeyframeTrack('arm.rotation[z]', [0, 1], [value, value]),
-    new THREE.NumberKeyframeTrack('leg.rotation[z]', [0, 1], [value, value]),
-  ]));
+  const animations = Object.entries(poses).map(([name, value]) => {
+    // 真实 Roll 的最后一段已经站直，保留这一段用于验证动作和位移的收尾时机。
+    const times = name === 'Roll' ? [0, .6, .85, 1] : [0, 1];
+    const values = name === 'Roll' ? [2, 2, 1.1, 1.1] : [value, value];
+    return new THREE.AnimationClip(name, 1, [
+      new THREE.NumberKeyframeTrack('arm.rotation[z]', times, values),
+      new THREE.NumberKeyframeTrack('leg.rotation[z]', times, values),
+    ]);
+  });
   const model = { scene, animations, height: 1.8 }, assets = new CharacterAssets();
   vi.spyOn(assets, 'cached').mockReturnValue({ model, hair: null, anchor: 'male' });
   vi.spyOn(assets, 'cachedCreature').mockReturnValue(model);
@@ -166,6 +171,25 @@ describe('角色单次动作衔接', () => {
     expect(run.getEffectiveWeight()).toBeCloseTo(.5);
     now += 40; view.update(.04);
     expect(run.getEffectiveWeight()).toBeCloseTo(1);
+  });
+
+  it('翻滚在位移末段才站直，结束时可以切回跑步', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, bone, current } = fixture();
+    view.setPose(0, 0, true);
+    view.startDodgePrediction(now);
+    now += SKILLS.dodge.durationMs * .8;
+    view.update(SKILLS.dodge.durationMs * .8 / 1000);
+    expect(current()).toBe('Roll');
+    expect(bone.rotation.z).toBeGreaterThan(1.5);
+    view.setCombatPose('dodge', 1000 + SKILLS.dodge.durationMs, SKILLS.dodge.durationMs);
+    now = 1000 + SKILLS.dodge.durationMs - 10;
+    view.update(.08);
+    expect(bone.rotation.z).toBeLessThan(1.4);
+    now += 10;
+    view.update(.01);
+    expect(current()).toBe('Jog_Fwd_Loop');
   });
 
   it('被拒绝的翻滚当帧接回跑步', () => {

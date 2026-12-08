@@ -74,6 +74,8 @@ const inverseFacing = new THREE.Quaternion();
 const projectedSpeaker = new THREE.Vector3();
 const FADE_SECONDS = 0.15;
 const TURN_SHARPNESS = 14;
+// Roll 素材最后约 20% 是已经站直的收尾；位移仍在继续时播放它会像脚下打滑。
+const DODGE_ROLL_ACTIVE_FRACTION = 0.8;
 const JUMP_TAKEOFF = { clip: 'Jump_Start', start: 0, end: JUMP_AIRBORNE_FROM_MS };
 const JUMP_AIR = { clip: 'Jump_Loop', start: JUMP_AIRBORNE_FROM_MS, end: JUMP_AIRBORNE_UNTIL_MS };
 const JUMP_LANDING = { clip: 'Jump_Land', start: JUMP_AIRBORNE_UNTIL_MS, end: SKILLS.jump.durationMs };
@@ -1372,7 +1374,8 @@ export class EntityView {
         const roll = this.combatActions.get(COMBAT_CLIPS.dodge);
         // 确认到达时延长的是剩余翻滚时间，保留已经播放的帧。
         if (roll && this.current === roll) roll.setEffectiveTimeScale(
-          Math.max(0, roll.getClip().duration - roll.time) / Math.max(.001, (end - now) / 1000));
+          Math.max(0, roll.getClip().duration * DODGE_ROLL_ACTIVE_FRACTION - roll.time) /
+          Math.max(.001, (end - now) / 1000));
       }
       return;
     }
@@ -1651,8 +1654,9 @@ export class EntityView {
     if (!previous) this.updateAnimation(0);
     if (pose) {
       // 模型加载完成时，从权威动作的当前进度接上。
-      pose.setEffectiveTimeScale(pose.getClip().duration / (duration / 1000));
-      pose.time = THREE.MathUtils.clamp(elapsed / duration, 0, 1) * pose.getClip().duration;
+      const activeDuration = pose.getClip().duration * (combat?.skill === 'dodge' ? DODGE_ROLL_ACTIVE_FRACTION : 1);
+      pose.setEffectiveTimeScale(activeDuration / (duration / 1000));
+      pose.time = THREE.MathUtils.clamp(elapsed / duration, 0, 1) * activeDuration;
       this.updateAnimation(0);
     } else if (reloading && (nextOverlay || next)) {
       const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / this.reloadMs));
