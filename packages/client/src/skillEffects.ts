@@ -12,7 +12,7 @@ export interface SkillActor {
   skillAnchor(out: THREE.Vector3): void;
 }
 
-type VisualEffectId = Exclude<SkillEffectId, 'jump'>;
+type VisualEffectId = Exclude<SkillEffectId, 'jump' | 'dodge'>;
 
 interface ActorState {
   actor: SkillActor;
@@ -42,7 +42,7 @@ interface Particle {
   color: number;
 }
 
-const COLORS: Record<VisualEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, dodge: 0x92dcff, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, firstAid: 0x81e6a0, repel: 0xe9d7ab };
+const COLORS: Record<VisualEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, firstAid: 0x81e6a0, repel: 0xe9d7ab };
 const MAX_BURSTS = 32;
 const MAX_PARTICLES = 256;
 const UP = new THREE.Vector3(0, 1, 0);
