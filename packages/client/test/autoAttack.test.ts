@@ -121,6 +121,40 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+describe('基础技能按键', () => {
+  it('空格触发闪避，数字键 9 仍触发默认跳跃格', () => {
+    const s = gameSetup();
+    vi.stubGlobal('HTMLInputElement', class {});
+    vi.stubGlobal('HTMLTextAreaElement', class {});
+    vi.stubGlobal('HTMLElement', class {});
+    const activateSlot = vi.fn();
+    Object.assign(s.hud, { activateSlot });
+    const press = (key: string, code: string) => {
+      const event = Object.assign(new Event('keydown', { cancelable: true }), {
+        key, code, repeat: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false,
+      });
+      s.call('handleKeyDown', event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    press(' ', 'Space');
+    expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'dodge' });
+    press('9', 'Digit9');
+    expect(activateSlot).toHaveBeenCalledWith(8);
+  });
+
+  it('冷却中按空格不会清除目标或发送技能', () => {
+    const s = gameSetup(), feedback = vi.fn();
+    Reflect.set(s.game, 'showSkillError', feedback);
+    const targeting = Reflect.get(s.game, 'targeting') as Targeting;
+    targeting.set(7);
+    s.hud.skillReadyAt.mockReturnValue(Infinity);
+    s.call('useSkill', 'dodge');
+    expect(feedback).toHaveBeenCalledWith('cooldown');
+    expect(targeting.targetId).toBe(7);
+    expect(s.messages).toHaveLength(0);
+  });
+});
+
 describe('桌面鼠标战斗指令', () => {
   it('选敌入口跳过友方、尸体并选择最近的可攻击目标，随后自动追击', () => {
     const s = gameSetup();

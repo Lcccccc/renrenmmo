@@ -30,6 +30,19 @@ function startMotion(s: ReturnType<typeof setup>, skill: 'dodge' | 'repel'): voi
 }
 
 describe('新战技的权威规则', () => {
+  it('1 级角色出生即可翻滚，冷却 1 秒后可再次使用', () => {
+    const world = new World(emptyMap(256), () => .99);
+    const id = world.join('新手闪避', { send: () => {} }, 0, { x: 50, z: 50 }, undefined, {}, null,
+      { characterId: 997, faction: 'stonewatch', appearance: defaultAppearance('male'), xp: 0 });
+    const player = (world as unknown as { players: Map<number, Player> }).players.get(id)!;
+    expect(player.level).toBe(1);
+    expect(SKILLS.dodge.cooldownMs).toBe(1_000);
+    expect(world.useSkill(id, 'dodge', 0, { x: 1, z: 0 })).toBe(true);
+    world.tick(SKILLS.dodge.durationMs);
+    expect(world.useSkill(id, 'dodge', 999, { x: 1, z: 0 })).toBe(false);
+    expect(world.useSkill(id, 'dodge', 1_000, { x: 1, z: 0 })).toBe(true);
+  });
+
   describe.each(['dodge', 'repel'] as const)('%s 期间的选敌', skill => {
     it('允许选敌，位移结束前不能移动或攻击，落地后继续攻击', () => {
       const s = setup(); startMotion(s, skill);
@@ -185,8 +198,8 @@ describe('新战技的权威规则', () => {
     s.advance(2500); expect(s.p.hp).toBe(0); expect(s.p.firstAidUntil).toBeUndefined();
     expect(s.messages.some(m => m.t === 'heal' && m.source === 'firstAid')).toBe(false);
     const locked = setup(); locked.p.level = 1;
-    for (const skill of ['dodge', 'firstAid', 'armorBreak', 'repel'] as const)
-      expect(locked.world.useSkill(locked.id, skill, 0, skill === 'dodge' ? { x: 1, z: 0 } : undefined)).toBe(false);
+    for (const skill of ['firstAid', 'armorBreak', 'repel'] as const)
+      expect(locked.world.useSkill(locked.id, skill, 0)).toBe(false);
     expect(locked.p.skillCooldowns).toEqual({});
   });
   it('巨龙免疫震退位移，但仍受到伤害', () => {

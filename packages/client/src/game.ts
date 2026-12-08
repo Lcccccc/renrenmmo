@@ -1172,7 +1172,9 @@ export class Game {
     }
   };
 
-  private readonly onKeyDown = (ev: KeyboardEvent): void => {
+  private readonly onKeyDown = (ev: KeyboardEvent): void => this.handleKeyDown(ev);
+
+  private handleKeyDown(ev: KeyboardEvent): void {
     if (isMoveKey(ev.code)) {
       if (!this.keyboardAllowed(ev)) return;
       ev.preventDefault();
@@ -1210,7 +1212,7 @@ export class Game {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
     }
     else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
-      ev.preventDefault(); this.useSkill('jump');
+      ev.preventDefault(); this.useSkill('dodge');
     }
     else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
       ev.preventDefault();
@@ -1225,7 +1227,7 @@ export class Game {
       this.headingToShop = null;
       this.hud.closePanels();
     }
-  };
+  }
 
   private viewOf(id: number): EntityView | null {
     return id === this.selfId ? this.selfView : (this.remotes.get(id)?.view ?? null);
@@ -1252,8 +1254,8 @@ export class Game {
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
     const now = performance.now();
-    if (skill === 'jump') {
-      if (this.local.display.awaitingReply) return;
+    if (skill === 'jump' || skill === 'dodge') {
+      if (skill === 'jump' && this.local.display.awaitingReply) return;
       if (this.hud.skillReadyAt(skill) > now) { this.showSkillError('cooldown'); return; }
     }
     if (skill === 'firstAid' || skill === 'dodge') {

@@ -61,7 +61,7 @@ export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
   chargedStrike: { name: '蓄力重击', level: 3, cost: 1, cooldownMs: 8_000, durationMs: 5_000 },
   guard: { name: '坚守', level: 8, cost: 1, cooldownMs: 24_000, durationMs: 5_000 },
   battleFury: { name: '战意爆发', level: 15, cost: 2, cooldownMs: 30_000, durationMs: 6_000 },
-  dodge: { name: '闪避翻滚', level: 5, cost: 0, cooldownMs: 8_000, durationMs: 450 },
+  dodge: { name: '闪避翻滚', level: 1, cost: 0, cooldownMs: 1_000, durationMs: 450 },
   jump: { name: '跳跃', level: 1, cost: 0, cooldownMs: 1_000, durationMs: 800 },
   armorBreak: { name: '破甲打击', level: 10, cost: 1, cooldownMs: 12_000, durationMs: 5_000 },
   firstAid: { name: '战地急救', level: 6, cost: 0, cooldownMs: 30_000, durationMs: 2_500 },
