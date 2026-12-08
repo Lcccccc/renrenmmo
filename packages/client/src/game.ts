@@ -1227,6 +1227,10 @@ export class Game {
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
+      if (this.selectedId || this.targeting.targetId) {
+        const chasing = this.targeting.targetId !== 0 && !this.chaseSuspended && !this.manualTarget && !this.autoAttack.active;
+        this.clearTarget(true, chasing ? 'stop' : 'manual');
+      }
       this.interactions.close();
       this.net.send({t:'cancelInteraction'});
       this.hud.chat.collapse();

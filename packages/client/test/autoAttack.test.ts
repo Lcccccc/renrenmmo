@@ -100,7 +100,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   local.place(self.x, self.z);
   const remote = { ...target, x: 110.4, name: '灰脊狼', monsterKind: 'wolf', hp: 100, maxHp: 100,
     view: { root: { position: { x: 110.4, z: self.z } } } };
-  const messages: ClientMsg[] = [], hud = { setTargetHonor: vi.fn(), showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn(),
+  const messages: ClientMsg[] = [], hud = { setTargetHonor: vi.fn(), showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn(), chat: { collapse: vi.fn() },
     skillReadyAt: vi.fn(() => 0) };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
@@ -156,6 +156,55 @@ describe('基础技能按键', () => {
     expect(feedback).toHaveBeenCalledWith('cooldown');
     expect(targeting.targetId).toBe(7);
     expect(s.messages).toHaveLength(0);
+  });
+});
+
+describe('Esc 取消目标', () => {
+  function escape(s: ReturnType<typeof gameSetup>): void {
+    vi.stubGlobal('HTMLInputElement', class {});
+    vi.stubGlobal('HTMLTextAreaElement', class {});
+    vi.stubGlobal('HTMLElement', class {});
+    s.call('handleKeyDown', Object.assign(new Event('keydown'), {
+      key: 'Escape', code: 'Escape', repeat: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false,
+    }));
+  }
+
+  it('解除锁定并停止追击，重复按键不重复发送取消目标', () => {
+    const s = gameSetup();
+    s.call('selectTarget', 7, s.remote, false);
+    expect(s.local.requestMove(105.5, self.z)).toBe(true);
+    escape(s);
+    expect(s.messages.filter(message => message.t === 'target')).toEqual([
+      { t: 'target', id: 7, seq: 1, stopMove: undefined, manual: undefined },
+      { t: 'target', id: 0, seq: 2, stopMove: true },
+    ]);
+    expect(s.local.hasMovement).toBe(false);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(0);
+    expect((Reflect.get(s.game, 'targeting') as Targeting).targetId).toBe(0);
+    expect(s.hud.hideTarget).toHaveBeenCalledOnce();
+    escape(s);
+    expect(s.messages.filter(message => message.t === 'target')).toHaveLength(2);
+  });
+
+  it('解除手动选中的目标时保留独立移动', () => {
+    const s = gameSetup();
+    s.call('selectTarget', 7, s.remote, false, true, false);
+    expect(s.local.requestMove(105.5, self.z)).toBe(true);
+    escape(s);
+    expect(s.messages.filter(message => message.t === 'target').at(-1)).toEqual({ t: 'target', id: 0, seq: 2, stopMove: undefined });
+    expect(s.local.hasMovement).toBe(true);
+    expect(s.auto.active).toBe(false);
+  });
+
+  it('解除自动选中的目标后不会立即重新锁定', () => {
+    const s = gameSetup();
+    s.call('acquireAutoTarget', 10000);
+    expect(s.auto.active).toBe(true);
+    escape(s);
+    const count = s.messages.length;
+    s.call('acquireAutoTarget', performance.now() + 100);
+    expect(s.messages).toHaveLength(count);
+    expect(s.auto.active).toBe(false);
   });
 });
 
