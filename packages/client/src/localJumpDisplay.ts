@@ -1,4 +1,4 @@
-import { CORRECTION_THRESHOLD, JUMP_DISTANCE, MOVE_SPEED, SKILLS } from '@mmo/shared';
+import { CORRECTION_THRESHOLD, JUMP_DISTANCE, JUMP_REPLY_GRACE_MS, SKILLS, straightMotionDestination } from '@mmo/shared';
 import type { CombatMotion, Pathfinder, Point } from '@mmo/shared';
 
 interface Route { points: Point[]; length: number }
@@ -27,13 +27,15 @@ export class LocalJumpDisplay implements Point {
     this.awaitingReply = false;
   }
 
-  prepare(yaw: number, now: number, waypoint?: Point): void {
+  prepare(yaw: number, now: number, speedFactor = 1): void {
     this.awaitingReply = true;
     this.yaw = yaw;
-    // 等待确认时只沿已经可走的这一段跑，不能预测拐弯或越过障碍。
-    const length = waypoint ? Math.hypot(waypoint.x - this.x, waypoint.z - this.z) : 0;
-    const run = waypoint && length > 0 && this.finder.lineOfSight(this.x, this.z, waypoint.x, waypoint.z)
-      ? { points: [{ x: this.x, z: this.z }, waypoint], length } : undefined;
+    // 只预测画面：与服务端用同一条逐段阻挡规则，真实坐标仍等待权威确认。
+    const from = { x: this.x, z: this.z };
+    const to = straightMotionDestination(from, { x: Math.sin(yaw), z: Math.cos(yaw) }, JUMP_DISTANCE * speedFactor,
+      (x, z, nx, nz) => this.finder.lineOfSight(x, z, nx, nz));
+    const length = Math.hypot(to.x - from.x, to.z - from.z);
+    const run = length > 0 ? { points: [from, to], length } : undefined;
     this.state = { phase: 'prepare', start: now, last: now, until: now + SKILLS.jump.durationMs, run };
   }
 
@@ -58,22 +60,22 @@ export class LocalJumpDisplay implements Point {
     const dx = motion.to.x - motion.from.x, dz = motion.to.z - motion.from.z;
     this.yaw = Math.atan2(dx, dz);
     // 从上一帧实际画出的位置和时间接上，确认到达的那一帧也有前进量。
-    const firstFrame = this.state?.phase === 'prepare' && this.state.run ? this.state.last : undefined;
+    const firstFrame = this.state?.phase === 'prepare' && this.state.run
+      ? (this.state.last === this.state.start ? now : this.state.last) : undefined;
     const limit = Math.max(JUMP_DISTANCE, Math.hypot(dx, dz)) + CORRECTION_THRESHOLD;
     this.state = { phase: 'travel', route: this.routeTo(motion.to, limit), firstFrame, until: motion.until };
   }
 
-  update(simulated: Point, now: number, speedFactor = 1): void {
+  update(simulated: Point, now: number): void {
     const state = this.state;
     if (!state) this.yaw = undefined;
     if (state?.phase === 'prepare') {
       if (state.run) {
-        const distance = MOVE_SPEED * speedFactor * (Math.min(now, state.until) - state.start) / 1000;
-        this.sample(state.run, Math.min(1, distance / state.run.length));
+        this.sample(state.run, Math.max(0, Math.min(1, (now - state.start) / SKILLS.jump.durationMs)));
         state.last = now;
       }
-      // 超时只释放画面。可靠响应仍在途中，避免第二次请求与第一次的应答错配。
-      if (now >= state.until) this.recover(now);
+      // 网络稍慢时先停在预览落点，等确认接上，避免退回普通跑步位置后再次前冲。
+      if (now >= state.until + JUMP_REPLY_GRACE_MS) this.recover(now);
       return;
     }
     if (state?.phase === 'travel' && now < state.until && state.route) {

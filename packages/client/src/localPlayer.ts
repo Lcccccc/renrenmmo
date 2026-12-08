@@ -185,7 +185,7 @@ export class LocalPlayer implements Mover {
     }
     if (!this.path) this.jumpRunPath = null;
     this.recordTrail(now);
-    this.display.update(this, now, this.speedFactor);
+    this.display.update(this, now);
   }
 
   private recordTrail(now: number): void {

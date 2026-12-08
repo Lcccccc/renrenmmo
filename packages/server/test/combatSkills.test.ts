@@ -270,7 +270,7 @@ describe('跑跳和落地续行', () => {
     expect(to.x).toBeLessThan(53);
   });
 
-  it.each([0, 25])('落地帧只走余下的 %i 毫秒，两次连跳不会比正常跑步更快', remainder => {
+  it.each([0, 25])('落地帧只走余下的 %i 毫秒，连跳按 6 米位移且不重复计时', remainder => {
     const s = setup();
     s.world.moveTo(s.id, 80, 50);
     s.advance(100);
@@ -290,7 +290,7 @@ describe('跑跳和落地续行', () => {
       s.advance(1100 + i * 1000, landingTick + 50);
     }
     // 跳跃请求在 tick 之间到达。未到下一步进的时间不能另外再算一次。
-    expect(s.p.x - x).toBeCloseTo(MOVE_SPEED * (2 - 2 * remainder / 1000));
+    expect(s.p.x - x).toBeCloseTo(2 * RUNNING_JUMP_DISTANCE + MOVE_SPEED * (.4 - 2 * remainder / 1000));
   });
 
   it('空中多次改点只执行最后一个合法点，从落点寻路', () => {

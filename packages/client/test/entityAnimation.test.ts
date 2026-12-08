@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { defaultAppearance, JUMP_HEIGHT } from '@mmo/shared';
+import { defaultAppearance, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, SKILLS } from '@mmo/shared';
 import { CharacterAssets, EntityView } from '../src/entities';
 
 class ElementStub {
@@ -124,35 +124,38 @@ describe('角色单次动作衔接', () => {
     expect(current()).toBe('Jog_Fwd_Loop');
   });
 
-  it('按键后先屈膝，等待时脚留在地上，确认后接着播同一段起跳', () => {
+  it('按键当帧起跳，网络确认不重播已经进行的腾空动作', () => {
     let now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const { view, current } = fixture();
-    view.setCombatPose('jumpPreparation', 1800, 800);
+    view.startJumpPrediction(now);
     expect(current()).toBe('Jump_Start');
     for (let i = 0; i < 20; i++) { now += 16; view.update(.016); }
+    expect(current()).toBe('Jump_Loop');
+    expect(view.root.position.y).toBeGreaterThan(0);
     const action = Reflect.get(view, 'current') as THREE.AnimationAction;
-    expect(view.root.position.y).toBe(0);
     const time = action.time;
     view.setCombatPose('jump', now + 710, 800);
-    expect(current()).toBe('Jump_Start');
+    expect(current()).toBe('Jump_Loop');
     expect(action.time).toBe(time);
-    now += 310; view.update(.016);
+    now = 1000 + (JUMP_AIRBORNE_FROM_MS + JUMP_AIRBORNE_UNTIL_MS) / 2; view.update(.016);
     expect(current()).toBe('Jump_Loop');
     expect(view.root.position.y).toBeCloseTo(JUMP_HEIGHT);
   });
 
-  it('被拒绝或超时的预备动作可以直接接回跑步', () => {
+  it('被拒绝的起跳回到跑步，超时后的确认不会让角色二次起跳', () => {
     let now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const { view, current } = fixture();
     view.setPose(1, 0, true);
-    view.setCombatPose('jumpPreparation', 1800, 800); view.cancelJumpPreparation();
+    view.startJumpPrediction(now); view.cancelJumpPrediction();
     expect(current()).toBe('Jog_Fwd_LeanR_Loop');
-    view.setCombatPose('jumpPreparation', 1800, 800);
-    now = 1801; view.update(.016);
+    view.startJumpPrediction(now);
+    now = 2201; view.update(.016);
     expect(current()).toBe('Jog_Fwd_LeanR_Loop');
     expect(view.root.position.y).toBe(0);
+    view.setCombatPose('jump', now + 600, SKILLS.jump.durationMs);
+    expect(current()).toBe('Jog_Fwd_LeanR_Loop');
   });
 
   it('起跳、腾空和落地按权威时间升降，水平快照不能把角色压回地面', () => {
@@ -161,10 +164,14 @@ describe('角色单次动作衔接', () => {
     const { view, bone, current } = fixture();
     const feet = new THREE.Vector3();
     view.setCombatPose('jump', 1800, 800);
+    const air = JUMP_AIRBORNE_UNTIL_MS - JUMP_AIRBORNE_FROM_MS;
     for (const [ms, lift, clip] of [
-      [0, 0, 'Jump_Start'], [179, 0, 'Jump_Start'], [180, 0, 'Jump_Loop'],
-      [290, 1.35, 'Jump_Loop'], [400, 1.8, 'Jump_Loop'], [510, 1.35, 'Jump_Loop'],
-      [620, 0, 'Jump_Land'], [799, 0, 'Jump_Land'], [800, 0, 'run'],
+      [0, 0, 'Jump_Start'], [JUMP_AIRBORNE_FROM_MS - 1, 0, 'Jump_Start'],
+      [JUMP_AIRBORNE_FROM_MS, 0, 'Jump_Loop'],
+      [JUMP_AIRBORNE_FROM_MS + air / 4, JUMP_HEIGHT * .75, 'Jump_Loop'],
+      [JUMP_AIRBORNE_FROM_MS + air / 2, JUMP_HEIGHT, 'Jump_Loop'],
+      [JUMP_AIRBORNE_FROM_MS + air * .75, JUMP_HEIGHT * .75, 'Jump_Loop'],
+      [JUMP_AIRBORNE_UNTIL_MS, 0, 'Jump_Land'], [799, 0, 'Jump_Land'], [800, 0, 'run'],
     ] as const) {
       now = 1000 + ms;
       view.update(1 / 60);
@@ -177,14 +184,14 @@ describe('角色单次动作衔接', () => {
   });
 
   it('旁观者半空进场立即接上高度，倒地和重新放置都能结束旧跳跃', () => {
-    let now = 1400;
+    let now = 1000 + (JUMP_AIRBORNE_FROM_MS + JUMP_AIRBORNE_UNTIL_MS) / 2;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const { view, current } = fixture();
     view.setForeground(false);
     view.setCombatPose('jump', 1800, 800);
     expect(current()).toBe('Jump_Loop');
     expect(view.root.position.y).toBeCloseTo(JUMP_HEIGHT);
-    now = 1510;
+    now = 1000 + JUMP_AIRBORNE_FROM_MS + .75 * (JUMP_AIRBORNE_UNTIL_MS - JUMP_AIRBORNE_FROM_MS);
     view.update(.01);
     expect(view.root.position.y).toBeCloseTo(JUMP_HEIGHT * 0.75);
     view.setDead(true);
@@ -228,7 +235,7 @@ describe('角色单次动作衔接', () => {
     view.setCombatPose('repel', 1300, 300);
     view.setCombatPose('repel', 1300, 300);
     expect(current()).toBe('Jump_Start');
-    now = 1500;
+    now = 1100 + (JUMP_AIRBORNE_FROM_MS + JUMP_AIRBORNE_UNTIL_MS) / 2;
     view.update(.016);
     expect(current()).toBe('Jump_Loop');
     expect(view.root.position.y).toBeCloseTo(JUMP_HEIGHT);

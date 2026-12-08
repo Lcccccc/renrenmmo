@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.15.10';
+export const GAME_VERSION = '0.15.11';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 16;
+export const GAME_PROTOCOL_VERSION = 17;
 
 /** 鼠标按住攻击时低频续报；服务端超时清理失焦或丢失的松开事件。 */
 export const MANUAL_ATTACK_KEEPALIVE_MS = 500;

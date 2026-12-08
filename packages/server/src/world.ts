@@ -2,7 +2,7 @@ import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchan
 import type { VillageAssets, VillageMessage } from '@mmo/shared';
 import { RelicTransport } from './relicTransport';
 import type { RelicChange } from './relicStore';
-import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion } from '@mmo/shared';
+import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion, straightMotionDestination } from '@mmo/shared';
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
@@ -986,19 +986,9 @@ export class World {
   }
 
   private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
-    const length = Math.hypot(direction.x, direction.z);
-    let point = { x: e.x, z: e.z };
-    if (length < .001) return point;
     const finder = e.kind === 'monster' ? this.monsterPathfinder : this.pathfinder;
-    // 分段检查整条路线，不能跨墙、越河或把目标推进安全区。
-    const steps = Math.ceil(distance / .15);
-    for (let i = 1; i <= steps; i++) {
-      const step = Math.min(i * .15, distance);
-      const next = { x: e.x + direction.x / length * step, z: e.z + direction.z / length * step };
-      if (!finder.lineOfSight(e.x, e.z, next.x, next.z) || (repel && this.inSafeZone(next.x, next.z))) break;
-      point = next;
-    }
-    return point;
+    return straightMotionDestination(e, direction, distance, (x, z, nx, nz) => finder.lineOfSight(x, z, nx, nz),
+      repel ? point => this.inSafeZone(point.x, point.z) : undefined);
   }
 
   private startCombatMotion(e: Character, to: Point, skill: CombatMotion['skill'], now: number): void {

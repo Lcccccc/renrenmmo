@@ -22,7 +22,7 @@ describe('本人跑动接跳跃', () => {
       let frame = 0, previousFrame = 0, lastX = origin.x;
       for (let now = 0; now <= motion.until + 100; now++) {
         if (now === 203) local.requestMove(goal.x, goal.z);
-        if (now === pressAt) local.display.prepare(Math.PI / 2, now, local.path![local.pathIndex]);
+        if (now === pressAt) local.display.prepare(Math.PI / 2, now);
         if (now === ackAt) local.setCombatMotion(motion, now);
         const render = now === Math.round(frame * 1000 / fps);
         if (!render && now !== motion.until) continue;
@@ -41,17 +41,33 @@ describe('本人跑动接跳跃', () => {
     }
   });
 
-  it('确认前只跑当前路段，在墙前拐点停住', () => {
+  it('按键后立即预览 6 米跳跃，墙前截断且不改变模拟坐标', () => {
     const map = emptyMap();
     map.blocked[100 * map.size + 102] = 1;
     const local = new LocalPlayer(map);
     local.place(origin.x, origin.z);
-    const corner = { x: 101.5, z: origin.z };
-    local.display.prepare(Math.PI / 2, 0, corner);
-    for (const now of [40, 80, 200, 450]) {
+    local.display.prepare(Math.PI / 2, 0);
+    let previous = origin.x;
+    for (const now of [40, 80, 200, 450, 800]) {
       local.update(.04, now);
-      expect(local.display.x).toBeCloseTo(Math.min(corner.x, origin.x + MOVE_SPEED * now / 1000));
+      expect(local.display.x).toBeGreaterThan(previous);
+      expect(local.display.x).toBeLessThan(102);
+      expect(local.x).toBe(origin.x);
       expect(local.display.z).toBe(origin.z);
+      previous = local.display.x;
+    }
+  });
+
+  it('平地按键后首帧就向前，0.8 秒达到 6 米，护送时距离同比缩短', () => {
+    for (const factor of [1, .85]) {
+      const local = new LocalPlayer(emptyMap());
+      local.place(origin.x, origin.z);
+      local.display.prepare(Math.PI / 2, 1000, factor);
+      local.update(.016, 1016);
+      expect(local.display.x).toBeGreaterThan(origin.x);
+      expect(local.x).toBe(origin.x);
+      local.update(.784, 1800);
+      expect(local.display.x - origin.x).toBeCloseTo(JUMP_DISTANCE * factor);
     }
   });
 
@@ -63,7 +79,7 @@ describe('本人跑动接跳跃', () => {
       if (reason === '拒绝' && now === 200) local.display.reject(now);
       const previous = local.display.x;
       local.update(.02, now);
-      if (now === (reason === '拒绝' ? 200 : 800)) expect(local.display.x).toBe(previous);
+      if (reason === '拒绝' && now === 200) expect(local.display.x).toBe(previous);
     }
     for (let now = 820; now <= 1000; now += 20) local.update(.02, now);
     expect(local.display.x).toBeCloseTo(local.x);
@@ -71,7 +87,7 @@ describe('本人跑动接跳跃', () => {
     if (reason === '超时') {
       const before = local.display.x, motion = jump(before - 1, before + .95, 600);
       local.setCombatMotion(motion, 1000);
-      local.update(.016, 1016); expect(local.display.x).toBe(before);
+      local.update(.016, 1016); expect(local.display.x - before).toBeLessThan(.05);
       local.update(.016, motion.until); expect(local.display.x).toBe(motion.to.x);
       expect(local.display.awaitingReply).toBe(false);
     }
@@ -109,13 +125,13 @@ describe('本人跑动接跳跃', () => {
     }
   });
 
-  it('掉帧使服务器跑在前面时，直线起跳的确认首帧仍留在脚下', () => {
+  it('掉帧使服务器跑在前面时，确认首帧只按已渲染的时间前进', () => {
     const local = new LocalPlayer(emptyMap());
     local.place(origin.x, origin.z); local.display.prepare(Math.PI / 2, 0);
     const motion = jump(origin.x + 6, origin.x + 7.95, 50);
     local.setCombatMotion(motion, 130);
     local.update(.05, 150);
-    expect(local.display.x).toBe(origin.x);
+    expect(local.display.x - origin.x).toBeLessThan(.25);
     local.update(.1, 450);
     expect(local.display.x).toBeGreaterThan(origin.x);
     expect(local.display.x).toBeLessThan(local.x);
@@ -146,7 +162,7 @@ describe('本人跑动接跳跃', () => {
     local.place(origin.x, origin.z); local.display.prepare(Math.PI / 2, 0);
     const motion = jump(origin.x - JUMP_DISTANCE, origin.x - .5, 20);
     local.setCombatMotion(motion, 50);
-    local.update(.016, 60); expect(local.display.x).toBe(origin.x);
+    local.update(.016, 60); expect(origin.x - local.display.x).toBeLessThan(.02);
     local.update(.016, 200);
     expect(local.display.x).toBeLessThan(origin.x);
     expect(local.display.x).toBeGreaterThan(motion.to.x);

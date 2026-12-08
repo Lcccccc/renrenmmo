@@ -4,7 +4,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
   MONSTERS, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES, PISTOL_RELOAD_MS,
-  JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, SKILLS,
+  JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, JUMP_REPLY_GRACE_MS, SKILLS,
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
@@ -78,7 +78,7 @@ const JUMP_TAKEOFF = { clip: 'Jump_Start', start: 0, end: JUMP_AIRBORNE_FROM_MS 
 const JUMP_AIR = { clip: 'Jump_Loop', start: JUMP_AIRBORNE_FROM_MS, end: JUMP_AIRBORNE_UNTIL_MS };
 const JUMP_LANDING = { clip: 'Jump_Land', start: JUMP_AIRBORNE_UNTIL_MS, end: SKILLS.jump.durationMs };
 const COMBAT_CLIPS = { dodge: 'Roll', firstAid: 'Fixing_Kneeling', repel: 'Kick' } as const;
-type CombatPose = keyof typeof COMBAT_CLIPS | 'jump' | 'jumpPreparation';
+type CombatPose = keyof typeof COMBAT_CLIPS | 'jump';
 const COMBAT_ANIMATIONS = [...Object.values(COMBAT_CLIPS), JUMP_TAKEOFF.clip, JUMP_AIR.clip, JUMP_LANDING.clip];
 
 function jumpStage(elapsed: number) {
@@ -421,6 +421,7 @@ export class EntityView {
   private swings: THREE.AnimationAction[] = [];
   private swingsUpper: (THREE.AnimationAction | null)[] = [];
   private combatPose?: { skill: CombatPose; until: number; duration: number };
+  private jumpPrediction = false;
   private combatActions = new Map<string, THREE.AnimationAction>();
   private guard: THREE.AnimationAction | null = null;
   private pistolIdle: THREE.AnimationAction | null = null;
@@ -922,7 +923,8 @@ export class EntityView {
   place(x: number, z: number): void {
     this.motionDistance = 0; this.motionRatio = 1; this.walking = false;
     this.root.position.set(x, 0, z);
-    if (this.combatPose?.skill === 'jump' || this.combatPose?.skill === 'jumpPreparation') {
+    this.jumpPrediction = false;
+    if (this.combatPose?.skill === 'jump') {
       this.combatPose = undefined;
       this.refreshAction();
     }
@@ -933,7 +935,7 @@ export class EntityView {
     const dx = x - this.root.position.x;
     const dz = z - this.root.position.z;
     if (this.monsterKind) this.motionDistance += Math.hypot(dx, dz);
-    const jumping = this.combatPose?.skill === 'jump' || this.combatPose?.skill === 'jumpPreparation';
+    const jumping = this.combatPose?.skill === 'jump';
     if (combatFacing !== undefined && !jumping) this.targetYaw = combatFacing;
     else if (facing !== undefined) this.targetYaw = facing;
     else if (dx * dx + dz * dz > 1e-6) this.targetYaw = Math.atan2(dx, dz);
@@ -1005,6 +1007,7 @@ export class EntityView {
     if (dead) {
       this.reloadDeadline = null;
       this.combatPose = undefined;
+      this.jumpPrediction = false;
     }
     this.resting = this.sittingDown = false;
     this.punching = false;
@@ -1358,10 +1361,20 @@ export class EntityView {
     const now = performance.now();
     if (this.dead || until <= now) return;
     const current = this.combatPose;
+    if (skill === 'jump' && this.jumpPrediction) {
+      this.jumpPrediction = false;
+      // 保留按键当帧的起跳时间；迟到确认只延长落地，不把动作倒回起点。
+      if (!current || current.skill !== 'jump') return;
+      const end = Math.max(current.until, until);
+      this.combatPose = { skill: 'jump', until: end, duration: end - (current.until - current.duration) };
+      this.refreshAction(now);
+      return;
+    }
     // 位移通知之后的状态广播可能仍带着上一招震退。跳跃和翻滚期间由位移动作控制身体。
-    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'jumpPreparation' || current.skill === 'dodge') &&
+    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') &&
         (skill === 'repel' || skill === 'firstAid')) return;
     if (current?.skill === skill && Math.abs(current.until - until) < 50) return;
+    this.jumpPrediction = false;
     this.combatPose = { skill, until, duration };
     this.transient = null; this.punching = false;
     this.refreshAction(now);
@@ -1371,8 +1384,15 @@ export class EntityView {
     if (this.combatPose?.skill === 'firstAid') { this.combatPose = undefined; this.refreshAction(); }
   }
 
-  cancelJumpPreparation(): void {
-    if (this.combatPose?.skill === 'jumpPreparation') { this.combatPose = undefined; this.refreshAction(); }
+  startJumpPrediction(now: number): void {
+    this.setCombatPose('jump', now + SKILLS.jump.durationMs, SKILLS.jump.durationMs);
+    if (this.combatPose?.skill === 'jump') this.jumpPrediction = true;
+  }
+
+  cancelJumpPrediction(): void {
+    if (!this.jumpPrediction) return;
+    this.jumpPrediction = false;
+    if (this.combatPose?.skill === 'jump') { this.combatPose = undefined; this.refreshAction(); }
   }
 
   interact(): void {
@@ -1395,7 +1415,7 @@ export class EntityView {
     this.enchantEffect?.update(dt);
     if (this.combatPose) {
       const now = performance.now();
-      if (this.combatPose.until <= now) {
+      if (this.combatPose.until <= now && !(this.jumpPrediction && now < this.combatPose.until + JUMP_REPLY_GRACE_MS)) {
         this.combatPose = undefined;
         this.refreshAction(now);
       } else if (this.combatPose.skill === 'jump') this.refreshAction(now);
@@ -1557,9 +1577,8 @@ export class EntityView {
     let duration = combat?.duration ?? 0;
     let elapsed = combat ? now - (combat.until - duration) : 0;
     let lift = 0;
-    if (combat?.skill === 'jump' || combat?.skill === 'jumpPreparation') {
-      // 未确认时让起跳片段停在最后一个地面姿势，确认后同一片段继续播放。
-      const stage = combat.skill === 'jumpPreparation' ? JUMP_TAKEOFF : jumpStage(elapsed);
+    if (combat?.skill === 'jump') {
+      const stage = jumpStage(elapsed);
       pose = this.combatActions.get(stage.clip);
       duration = stage.end - stage.start;
       elapsed -= stage.start;

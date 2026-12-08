@@ -106,7 +106,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   Object.assign(game, {
     relics: { busy: false, panel: { mode: null }, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
-      setCombatPose: vi.fn(), cancelJumpPreparation: vi.fn() },
+      setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
     firstAidUntil: 0, moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
     headingToShop: null, interactions: { busy: false, panel: { hidden: true }, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, dialog: { open: false }, interrupt: vi.fn(), select: vi.fn(() => false) },
@@ -384,7 +384,7 @@ describe('手动跳跃与后续操作', () => {
     expect(s.moves().slice(1)).toEqual([{ t: 'moveTo', x: 120, z: self.z }, { t: 'moveTo', ...goal }]);
   });
 
-  it('冷却和发送失败不会进入预备，连续输入只发一次，并且只有跳跃被拒才结束预备', () => {
+  it('发送成功立即起跳，冷却和发送失败不预测，连续输入只发一次', () => {
     const s = gameSetup(), feedback = vi.fn();
     Reflect.set(s.game, 'showSkillError', feedback);
     s.hud.skillReadyAt.mockReturnValue(Infinity);
@@ -396,10 +396,12 @@ describe('手动跳跃与后续操作', () => {
     s.call('useSkill', 'jump'); expect(s.local.display.awaitingReply).toBe(false);
     s.call('useSkill', 'jump'); s.call('useSkill', 'jump');
     expect(send).toHaveBeenCalledTimes(2);
+    expect(Reflect.get(s.game, 'selfView').startJumpPrediction).toHaveBeenCalledTimes(1);
     s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'busy' });
     expect(s.local.display.awaitingReply).toBe(true);
     s.game.handleMessage({ t: 'skillError', skill: 'jump', reason: 'blocked' });
     expect(s.local.display.awaitingReply).toBe(false);
+    expect(Reflect.get(s.game, 'selfView').cancelJumpPrediction).toHaveBeenCalledTimes(1);
   });
 
   it.each(['继续跑', '选敌', '查看队友'] as const)('空中改点替换旧指令，落地执行最后的操作（%s）', action => {

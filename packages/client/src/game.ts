@@ -565,7 +565,7 @@ export class Game {
       case 'skillError':
         if (msg.skill === 'jump' && this.local.display.awaitingReply) {
           this.local.display.reject(performance.now());
-          this.selfView?.cancelJumpPreparation();
+          this.selfView?.cancelJumpPrediction();
           this.releasePendingJumpMove();
           this.jumpInput = 'none';
         }
@@ -1263,8 +1263,8 @@ export class Game {
     const yaw = next ? Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
     if (skill === 'jump' && sent) {
-      this.local.display.prepare(yaw, now, next);
-      this.selfView.setCombatPose('jumpPreparation', now + SKILLS.jump.durationMs, SKILLS.jump.durationMs);
+      this.local.display.prepare(yaw, now, this.local.speedFactor);
+      this.selfView.startJumpPrediction(now);
       if (!this.local.hasMovement || (this.targeting.targetId && !this.keyboard.active)) this.moveGoal = null;
     }
   }
@@ -1299,7 +1299,7 @@ export class Game {
       }
       this.jumpInput = 'none';
       if (this.local.display.awaitingReply && (motion.skill !== 'jump' || motion.until <= serverNow))
-        this.selfView?.cancelJumpPreparation();
+        this.selfView?.cancelJumpPrediction();
       this.local.setCombatMotion({ ...motion, start: motion.start + offset, until: motion.until + offset }, now);
     }
     this.skillEffects?.motion(id, motion, serverNow);
