@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MANUAL_ATTACK_KEEPALIVE_MS } from '@mmo/shared';
 import { PointerGestures } from './gestures';
 
 /** 按住不放时，每隔这么久重新发一次移动目标。 */
@@ -9,7 +10,7 @@ const PITCH_PIXELS_PER_DEGREE = 8;
 const DOUBLE_CLICK_MS = 450;
 const CLICK_SLOP_PX = 6;
 
-interface RightClick {
+interface MiddleClick {
   x: number;
   y: number;
   at: number;
@@ -25,8 +26,8 @@ export interface HoverPoint {
 }
 
 /**
- * 鼠标和触摸输入。按下时先问一下有没有点中怪物（onPick），
- * 没点中才把点击位置换算成地面上的坐标，当作移动处理。两根手指捏合是调镜头远近（onZoom）。
+ * 鼠标右键与触摸按下时先点选实体，没点中才移动；鼠标左键尝试攻击，
+ * 中键旋转镜头，双指捏合调远近。触控笔沿用触摸的点选和移动。
  * 哪些指针事件算“按下”、哪些算“缩放”由 PointerGestures 判断，这里只负责接事件和换算坐标。
  */
 export class Input {
@@ -40,9 +41,11 @@ export class Input {
     x: number;
     y: number;
     locked: boolean;
-    click: (RightClick & { dx: number; dy: number }) | null;
+    click: (MiddleClick & { dx: number; dy: number }) | null;
   } | null = null;
-  private lastRightClick: RightClick | null = null;
+  private lastMiddleClick: MiddleClick | null = null;
+  private attackPointerId: number | null = null;
+  private lastAttackKeepaliveAt = 0;
   private pressed = false;
   private lastFireAt = 0;
   private active = true;
@@ -51,7 +54,7 @@ export class Input {
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
-   * @param onPick 按下时调用，参数是相对画布左上角的像素坐标。返回 true 表示点中了目标，这次按下不再当作移动。
+   * @param onPick 右键或触摸点选实体；返回 true 表示这次按下不再移动。
    * @param onZoom 双指捏合时调用，参数是镜头距离要乘的倍数。角色死亡时也照常调用。
    * @param onHover 鼠标无按键移动时按游戏帧合并调用；离开、按键或旋转时传 null。
    */
@@ -59,15 +62,18 @@ export class Input {
     private readonly dom: HTMLElement,
     private readonly camera: THREE.Camera,
     private readonly onMove: (x: number, z: number) => void,
-    private readonly onPick: (px: number, py: number) => boolean = () => false,
+    private readonly onPick: (px: number, py: number, source: 'mouse' | 'touch') => boolean = () => false,
     onZoom: (factor: number) => void = () => {},
     onRotate: (yawDegrees: number, pitchDegrees: number) => void = () => {},
     private readonly onResetAngles: () => void = () => {},
     private readonly onHover: (point: HoverPoint | null) => void = () => {},
+    private readonly onAttackPick: (px: number, py: number) => boolean = () => false,
+    private readonly onAttackState: (pressed: boolean) => void = () => {},
   ) {
+    let pressSource: 'mouse' | 'touch' = 'touch';
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
-        if (!this.active || this.onPick(px, py)) return;
+        if (!this.active || this.onPick(px, py, pressSource)) return;
         this.pressed = true;
         this.setPointer(px, py);
         this.fire(performance.now());
@@ -88,7 +94,7 @@ export class Input {
         dom.setPointerCapture(id);
         return true;
       } catch (error) {
-        // 连续点右键时，浏览器可能已开始锁定，尚未更新 pointerLockElement。
+        // 连续点中键时，浏览器可能已开始锁定，尚未更新 pointerLockElement。
         if (error instanceof DOMException && error.name === 'InvalidStateError') return false;
         throw error;
       }
@@ -99,28 +105,63 @@ export class Input {
       this.clearHover();
       const captured = capturePointer(ev.pointerId);
       const x = ev.clientX, y = ev.clientY;
-      const click = ev.buttons === 2 && touchSource === 'idle' ? { x, y, at: ev.timeStamp, dx: 0, dy: 0 } : null;
+      const click = ev.buttons === 4 && touchSource === 'idle' ? { x, y, at: ev.timeStamp, dx: 0, dy: 0 } : null;
       this.rotation = { id: ev.pointerId, x, y, locked: false, click };
       dom.classList.add('rotating');
-      // 已经开始的触摸要继续用同一套坐标，等下次右键拖动再锁定。
+      // 已经开始的触摸要继续用同一套坐标，等下次中键拖动再锁定。
       if (!captured || touchSource === 'pointer') return;
       try {
         await dom.requestPointerLock?.();
         if (this.rotation && dom.ownerDocument.pointerLockElement === dom) this.rotation.locked = true;
       } catch {
-        // 内嵌页面可能禁止锁定指针，仍可松开右键后接着拖。
+        // 内嵌页面可能禁止锁定指针，仍可松开中键后接着拖。
       }
+    };
+    const beginAttack = (ev: PointerEvent): void => {
+      if (!this.active || (ev.buttons & 1) === 0 || this.rotation) return;
+      // 同一鼠标指针的多个按键共用编号，新按下的左键接管右键导航。
+      this.gestures.cancel(ev.pointerId);
+      const rect = dom.getBoundingClientRect();
+      const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+      if (this.onAttackPick(px, py)) {
+        capturePointer(ev.pointerId);
+        this.attackPointerId = ev.pointerId;
+        this.lastAttackKeepaliveAt = performance.now();
+        this.onAttackState(true);
+      }
+    };
+    const beginMousePick = (ev: PointerEvent): void => {
+      this.releaseAttack();
+      if (!this.active || this.rotation || (ev.buttons & 2) === 0) return;
+      this.gestures.cancel(ev.pointerId);
+      pressSource = 'mouse';
+      capturePointer(ev.pointerId);
+      const rect = dom.getBoundingClientRect();
+      this.gestures.down(ev.pointerId, false, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
     };
     dom.addEventListener('pointerdown', (ev) => {
       this.clearHover();
-      if (ev.pointerType === 'mouse' && ev.button === 2) {
-        void startRotation(ev);
+      if (ev.pointerType === 'mouse' && ev.button === 1) {
+        ev.preventDefault();
+        this.releaseAttack();
+        this.gestures.cancel(ev.pointerId);
+        if ((ev.buttons & 4) !== 0) void startRotation(ev);
         return;
       }
-      this.lastRightClick = null;
+      this.lastMiddleClick = null;
       if (this.rotation) this.rotation.click = null;
+      if (ev.pointerType === 'mouse' && ev.button === 0) {
+        beginAttack(ev);
+        return;
+      }
+      if (ev.pointerType === 'mouse' && ev.button === 2) {
+        ev.preventDefault();
+        beginMousePick(ev);
+        return;
+      }
       const touch = ev.pointerType === 'touch';
       if (!touch && ev.button !== 0) return;
+      pressSource = 'touch';
       if (touch && 'ontouchstart' in dom) {
         // 锁定会冻结 PointerEvent 的绝对坐标，连不同手指也会报出鼠标的位置。
         if (touchSource === 'idle') {
@@ -140,7 +181,7 @@ export class Input {
       if (drag?.id === ev.pointerId) {
         const locked = dom.ownerDocument.pointerLockElement === dom;
         // 浏览器更新锁定状态后，下一次移动可能先于 pointerlockchange 到达。
-        if ((ev.buttons & 2) === 0 || (drag.locked && !locked)) {
+        if ((ev.buttons & 4) === 0 || (drag.locked && !locked)) {
           this.cancelRotation();
           return;
         }
@@ -152,7 +193,7 @@ export class Input {
           // 锁定后绝对坐标会冻结。先攒下轻微晃动，确认是拖动时把整段位移用于旋转。
           drag.click.dx += dx;
           drag.click.dy += dy;
-          if (ev.buttons === 2 && Math.hypot(drag.click.dx, drag.click.dy) <= CLICK_SLOP_PX) return;
+          if (ev.buttons === 4 && Math.hypot(drag.click.dx, drag.click.dy) <= CLICK_SLOP_PX) return;
           dx = drag.click.dx;
           dy = drag.click.dy;
           drag.click = null;
@@ -160,12 +201,23 @@ export class Input {
         if (dx || dy) onRotate(dx / YAW_PIXELS_PER_DEGREE, -dy / PITCH_PIXELS_PER_DEGREE);
         return;
       }
-      // 按着左键再按右键时只会收到 pointermove。已有捕获可能把 HUD 上的事件也送到画布。
-      if (ev.pointerType === 'mouse' && (ev.buttons & 2) !== 0) {
+      // 组合按键时不把中键旋转误当成地面移动。
+      if (ev.pointerType === 'mouse' && (ev.buttons & 4) !== 0) {
         this.gestures.cancel(ev.pointerId);
-        if (ev.button === 2 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev);
+        this.releaseAttack();
+        if (ev.button === 1 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev);
         return;
       }
+      // 浏览器在已有鼠标键按住时，第二个键常只产生 pointermove；按最新按下的键切换操作。
+      if (ev.pointerType === 'mouse' && (ev.buttons & 3) === 3 && (ev.button === 0 || ev.button === 2)) {
+        if (dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) {
+          if (ev.button === 0) beginAttack(ev);
+          else beginMousePick(ev);
+        }
+        return;
+      }
+      if (ev.pointerType === 'mouse' && this.attackPointerId === ev.pointerId && (ev.buttons & 1) === 0) this.releaseAttack();
+      if (ev.pointerType === 'mouse' && this.gestures.has(ev.pointerId) && (ev.buttons & 2) === 0) this.gestures.up(ev.pointerId);
       if (this.active && ev.buttons === 0 && (ev.pointerType === 'mouse' || ev.pointerType === 'pen')) {
         const rect = dom.getBoundingClientRect();
         this.hoverPending = {
@@ -180,18 +232,22 @@ export class Input {
       this.gestures.move(ev.pointerId, ev.clientX - rect.left, ev.clientY - rect.top);
     });
     dom.addEventListener('pointerup', (ev) => {
-      if (this.rotation?.id === ev.pointerId) this.finishRotation(ev);
-      this.gestures.up(ev.pointerId);
+      if (ev.pointerType === 'mouse') {
+        if (ev.button === 1 && this.rotation?.id === ev.pointerId) this.finishRotation(ev);
+        if (ev.button === 0) this.releaseAttack(ev.pointerId);
+        if (ev.button === 2) this.gestures.up(ev.pointerId);
+      } else this.gestures.up(ev.pointerId);
     });
     const cancel = (ev: PointerEvent) => {
       if (this.rotation?.id === ev.pointerId) this.cancelRotation();
+      this.releaseAttack(ev.pointerId);
       this.gestures.cancel(ev.pointerId);
     };
     dom.addEventListener('pointercancel', cancel);
     // 正常情况下它跟在抬起、打断之后，那时已经没东西可清。这里是兜底：万一抬起的事件没送到，
     // 那根手指会一直被当成按着，之后每次单指点击都会被当成“第二根手指”，再也走不了路。
     dom.addEventListener('lostpointercapture', (ev) => {
-      // 指针锁定会接管事件，即使原来的捕获被释放，右键拖动仍在继续。
+      // 指针锁定会接管事件，即使原来的捕获被释放，中键拖动仍在继续。
       if (this.rotation?.id !== ev.pointerId || dom.ownerDocument.pointerLockElement !== dom) cancel(ev);
     });
     dom.addEventListener('pointerleave', () => this.clearHover());
@@ -203,6 +259,7 @@ export class Input {
         if (touchSource === 'idle') return;
         if (touchSource === 'touch') {
           const rect = dom.getBoundingClientRect();
+          pressSource = 'touch';
           for (const contact of ev.changedTouches) {
             // 触点编号和 PointerEvent 的编号无关，分开以免松开鼠标时结束了手势。
             const id = -1 - contact.identifier;
@@ -220,12 +277,13 @@ export class Input {
       this.clearHover();
       ev.preventDefault();
     });
+    dom.addEventListener('auxclick', (ev) => { if (ev.button === 1) ev.preventDefault(); });
   }
 
   private readonly onPointerLockChange = (): void => {
     const doc = this.dom.ownerDocument;
     if (doc.pointerLockElement === this.dom) {
-      // 锁定是异步的，快速右击可能会先松开再收到锁定通知。
+      // 锁定是异步的，快速中击可能会先松开再收到锁定通知。
       if (this.rotation) this.rotation.locked = true;
       else doc.exitPointerLock();
     } else if (this.rotation?.locked) {
@@ -235,21 +293,21 @@ export class Input {
 
   private finishRotation(ev: PointerEvent): void {
     const click = this.rotation?.click;
-    const previous = this.lastRightClick;
+    const previous = this.lastMiddleClick;
     this.cancelRotation();
-    if (!click || ev.button !== 2 || ev.buttons !== 0 || ev.timeStamp - click.at > DOUBLE_CLICK_MS ||
+    if (!click || ev.button !== 1 || ev.buttons !== 0 || ev.timeStamp - click.at > DOUBLE_CLICK_MS ||
         Math.hypot(ev.clientX - click.x, ev.clientY - click.y) > CLICK_SLOP_PX) return;
 
     if (previous && ev.timeStamp - previous.at <= DOUBLE_CLICK_MS &&
         Math.hypot(click.x - previous.x, click.y - previous.y) <= CLICK_SLOP_PX) {
       this.onResetAngles();
     } else {
-      this.lastRightClick = { x: ev.clientX, y: ev.clientY, at: ev.timeStamp };
+      this.lastMiddleClick = { x: ev.clientX, y: ev.clientY, at: ev.timeStamp };
     }
   }
 
   readonly cancelRotation = (): void => {
-    this.lastRightClick = null;
+    this.lastMiddleClick = null;
     this.clearHover();
     if (!this.rotation) return;
     const { id } = this.rotation;
@@ -260,6 +318,7 @@ export class Input {
   };
 
   dispose(): void {
+    this.releaseAttack();
     this.cancelRotation();
     this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
   }
@@ -273,6 +332,7 @@ export class Input {
     this.active = value;
     if (!value) {
       this.pressed = false;
+      this.releaseAttack();
       this.clearHover();
     }
   }
@@ -287,6 +347,20 @@ export class Input {
     }
     this.gestures.update(now);
     if (this.pressed && now - this.lastFireAt >= HOLD_REPEAT_MS) this.fire(now);
+    if (this.attackPointerId !== null && now - this.lastAttackKeepaliveAt >= MANUAL_ATTACK_KEEPALIVE_MS) {
+      this.lastAttackKeepaliveAt = now;
+      this.onAttackState(true);
+    }
+  }
+
+  cancelAttack(): void { this.releaseAttack(); }
+
+  cancelNavigation(): void { this.pressed = false; this.clearHover(); }
+
+  private releaseAttack(id?: number): void {
+    if (this.attackPointerId === null || (id !== undefined && id !== this.attackPointerId)) return;
+    this.attackPointerId = null;
+    this.onAttackState(false);
   }
 
   /** px、py 是相对画布左上角的像素坐标。 */

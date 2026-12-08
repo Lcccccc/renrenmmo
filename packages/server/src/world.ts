@@ -19,6 +19,7 @@ import {
   AOI_CELL_SIZE,
   ATTACK_RANGE,
   attackProfile, isPistol, GAME_PROTOCOL_VERSION, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
+  MANUAL_ATTACK_TIMEOUT_MS,
   armoredDamage, bagRoom, bagTotals, cloneSlots, combatStats, contractBoardPosition,
   equipFromBag, FIELD_LOOT,
   putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
@@ -501,6 +502,8 @@ export class World {
       dead: false,
       targetId: 0,
       nextAttackAt: 0,
+      manualAttack: false,
+      manualAttackUntil: 0,
       firearm: { rounds: 0, reloadUntil: null },
       firearmBlockedUntil: 0,
       respawnAt: 0,
@@ -595,7 +598,9 @@ export class World {
   }
 
   private setPlayerTarget(p: Player, targetId: number): void {
+    if (targetId === 0) { p.manualAttack = false; p.manualAttackUntil = 0; }
     if (p.targetId === targetId) return;
+    p.manualAttackUntil = 0;
     p.targetId = targetId;
     this.broadcastNear(p.id, { t: 'combatTarget', id: p.id, targetId });
   }
@@ -677,7 +682,7 @@ export class World {
    * 玩家选择攻击目标，targetId 为 0 表示取消。目标必须是活着的怪物或可交战的敌方玩家。
    * 这里只记下目标；能不能打到（距离、视线和冷却）在 tick 里判定。
    */
-  setTarget(id: number, targetId: number, seq?: number, stopMove = false): boolean {
+  setTarget(id: number, targetId: number, seq?: number, stopMove = false, manual = false): boolean {
     const p = this.players.get(id);
     if (!p || p.dead) return false;
     // 指令按发送顺序到达。点选时要求停步，即使已落地或寻路仍在后台也应撤销。
@@ -698,9 +703,26 @@ export class World {
     this.interactions.cancel(p);
     this.relics.cancel(p);
     this.setPlayerTarget(p, targetId);
+    if (p.manualAttack !== manual) p.manualAttackUntil = 0;
+    p.manualAttack = manual;
     const target = this.players.get(targetId);
     if (target) this.pinPlayer(p, target);
     return true;
+  }
+
+  /** 鼠标按下只提交出手意图；伤害、冷却、弹药和命中仍沿用 playerAttack。 */
+  attackInput(id: number, pressed: boolean, now: number): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (!pressed) { p.manualAttackUntil = 0; return; }
+    if (p.dead || p.disconnectedUntil !== null || !p.manualAttack || !p.targetId) return;
+    const wasHeld = p.manualAttackUntil > now;
+    p.manualAttackUntil = now + MANUAL_ATTACK_TIMEOUT_MS;
+    if (wasHeld) return;
+    this.cancelFirstAid(p);
+    this.interactions.cancel(p);
+    this.relics.cancel(p);
+    this.playerAttack(p, now);
   }
 
   private rejectTarget(p: Player, id: number): void {
@@ -1458,7 +1480,7 @@ export class World {
       p.jumpLandedAt = undefined;
       if (p.lootWrites === 0 && this.dropCount > 0) this.pickUpNearby(p, now);
       this.updateFirearm(p, now);
-      if (p.targetId !== 0) this.playerAttack(p, now);
+      if (p.targetId !== 0 && (!p.manualAttack || p.manualAttackUntil > now)) this.playerAttack(p, now);
       if (this.tickCount % 10 === p.id % 10) this.checkPatrols(p);
       if (p.hp < p.maxHp && now - p.lastCombatAt >= REGEN_DELAY_MS && now >= p.nextRegenAt) {
         p.hp++;

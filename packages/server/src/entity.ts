@@ -86,6 +86,9 @@ export interface Player extends EntityBase {
   /** 倒地时保留死因，重连的玩家也能收到 PvP 战败提示。 */
   diedInPvp: boolean;
   targetSeq?: number;
+  /** 手动选敌由鼠标按住出手；手机与自动索敌继续按 tick 自动攻击。 */
+  manualAttack: boolean;
+  manualAttackUntil: number;
   /** 已通过校验、还没寻路的目标。新的 moveTo 会覆盖旧的。 */
   pendingTarget: Point | null;
   /** 空中接到的最后一条移动指令，落地时才提交寻路。 */

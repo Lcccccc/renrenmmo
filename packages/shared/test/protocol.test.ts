@@ -39,6 +39,9 @@ describe('protocol', () => {
       .toEqual({ t: 'sell', item: 'potion', count: 1, index: 7 });
     const appearance = defaultAppearance('female', 'regular');
     expect(decodeClientMsg(encode({ t: 'changeAppearance', appearance }))).toEqual({ t: 'changeAppearance', appearance });
+    expect(decodeClientMsg(encode({ t: 'target', id: 7, manual: true }))).toEqual({ t: 'target', id: 7, manual: true });
+    expect(decodeClientMsg(encode({ t: 'attack', pressed: true }))).toEqual({ t: 'attack', pressed: true });
+    expect(decodeClientMsg(encode({ t: 'attack', pressed: false }))).toEqual({ t: 'attack', pressed: false });
   });
 
   it('服务端能认出没有地图版本的旧客户端', () => {
@@ -80,6 +83,11 @@ describe('protocol', () => {
       '{"t":"target","id":0,"stopMove":1}',
       '{"t":"target","id":0,"stopMove":false}',
       '{"t":"target","id":0,"stopMove":null}',
+      '{"t":"target","id":0,"manual":true}',
+      '{"t":"target","id":1,"manual":false}',
+      '{"t":"attack"}',
+      '{"t":"attack","pressed":1}',
+      '{"t":"attack","pressed":true,"damage":999}',
       '{"t":"use"}',
       '{"t":"use","item":"wand"}',
       '{"t":"use","item":"toString"}',

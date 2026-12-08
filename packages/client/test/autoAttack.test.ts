@@ -104,13 +104,13 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
     skillReadyAt: vi.fn(() => 0) };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
-    relics: { busy: false, interrupt: vi.fn() }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
+    relics: { busy: false, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
       setCombatPose: vi.fn(), cancelJumpPreparation: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0,
     firstAidUntil: 0, moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
-    headingToShop: null, interactions: { busy: false, close: vi.fn() }, quest: { busy: false, interrupt: vi.fn() },
-    remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
+    headingToShop: null, interactions: { busy: false, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, interrupt: vi.fn(), select: vi.fn(() => false) },
+    drops: new Map(), merchants: [], remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
     marker: { show: vi.fn(), hide: vi.fn() }, rig: { yawDegrees: 0 },
     net: { send: (msg: ClientMsg) => { messages.push(msg); return true; }, serverNow },
@@ -120,6 +120,60 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   return { game, map, local, auto, remote, messages, hud, serverNow, call };
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('桌面鼠标战斗指令', () => {
+  it('左键选敌后只提交手动目标，射程内才允许出手，不会自行追击', () => {
+    const s = gameSetup();
+    Object.assign(s.game, { pickAt: () => 7, floating: { spawn: vi.fn() } });
+    s.remote.x = s.remote.view.root.position.x = 102.5;
+    expect(s.call('onAttackPick', 20, 30)).toBe(true);
+    expect(s.messages).toContainEqual({ t: 'target', id: 7, seq: 1, stopMove: undefined, manual: true });
+    s.call('chaseTarget', 1000);
+    expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(0);
+    s.remote.x = s.remote.view.root.position.x = 120.5;
+    expect(s.call('onAttackPick', 20, 30)).toBe(false);
+    expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(0);
+  });
+
+  it('右键点敌只手动追击；触摸点敌保留原有追击与自动出手', () => {
+    const s = gameSetup();
+    Object.assign(s.game, { pickAt: () => 7 });
+    s.remote.x = s.remote.view.root.position.x = 120.5;
+    expect(s.call('onPick', 20, 30, 'mouse')).toBe(true);
+    expect(s.messages[0]).toMatchObject({ t: 'target', id: 7, manual: true });
+    s.call('chaseTarget', 1000);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
+    s.call('clearTarget', true);
+    s.messages.length = 0;
+    expect(s.call('onPick', 20, 30, 'touch')).toBe(true);
+    expect(s.messages[0]).toMatchObject({ t: 'target', id: 7, manual: undefined });
+    s.call('chaseTarget', 2000);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: 120.5, z: self.z });
+  });
+
+  it('右键选中的手动目标在 WASD 接管和停步后仍保持手动模式', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    s.call('selectTarget', 7, s.remote, false, true);
+    keyboard.press('KeyW'); s.call('beginKeyboard'); s.call('updateKeyboard', 1000, true);
+    keyboard.release('KeyW'); s.call('stopKeyboardOrder');
+    const targets = s.messages.filter(message => message.t === 'target');
+    expect(targets).toHaveLength(3);
+    expect(targets.every(message => message.manual === true)).toBe(true);
+    expect(targets.slice(1).every(message => message.stopMove === true)).toBe(true);
+  });
+
+  it('右键追击途中左键攻击同一目标保留移动', () => {
+    const s = gameSetup();
+    Object.assign(s.game, { pickAt: () => 7, floating: { spawn: vi.fn() } });
+    s.call('onPick', 20, 30, 'mouse');
+    expect(s.local.requestMove(105.5, self.z)).toBe(true);
+    expect(s.local.hasMovement).toBe(true);
+    s.remote.x = s.remote.view.root.position.x = 104.5;
+    expect(s.call('onAttackPick', 20, 30)).toBe(true);
+    expect(s.local.hasMovement).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 7, manual: true, stopMove: undefined });
+  });
+});
 
 describe('键盘移动接入', () => {
   it('战斗中按 WASD 立即接管移动并保留目标，松键不自动追击，重选目标才续追', () => {

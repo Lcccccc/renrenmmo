@@ -518,7 +518,10 @@ async function main(): Promise<void> {
           }
           break;
         case 'target':
-          if (client.player) world.setTarget(client.player.playerId, msg.id, msg.seq, msg.stopMove);
+          if (client.player) world.setTarget(client.player.playerId, msg.id, msg.seq, msg.stopMove, msg.manual);
+          break;
+        case 'attack':
+          if (client.player) world.attackInput(client.player.playerId, msg.pressed, now);
           break;
         case 'use':
           if (client.player) world.useItem(client.player.playerId, msg.item, now, msg.index);

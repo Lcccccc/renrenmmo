@@ -105,7 +105,7 @@ export class Hud {
   private readonly targetMenu: TargetMenu;
   private selfName = '';
   private readonly targetFaction = uiText('target-faction', '');
-  private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 点地面取消');
+  private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 地面移动可取消');
   private readonly minimap = new Minimap();
   readonly itemTooltip = new ItemTooltip();
   private readonly bag = new BagPanel(this.itemTooltip);

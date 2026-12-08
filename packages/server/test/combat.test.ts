@@ -5,6 +5,7 @@ import {
   generateMap,
   isWalkable,
   MAX_MONSTER_PATHFINDS_PER_TICK,
+  MANUAL_ATTACK_TIMEOUT_MS,
   MONSTER_ATTACK_DAMAGE,
   MONSTER_CORPSE_MS,
   MONSTER_MAX_HP,
@@ -108,6 +109,47 @@ describe('玩家攻击', () => {
     expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
     sim.tick();
     expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 2);
+  });
+
+  it('手动目标不会自行出手；单击一次、按住连续出手，松开立即停止', () => {
+    const { world, sim, monsterId, playerId } = setup(101.5);
+    expect(world.setTarget(playerId, monsterId, 1, false, true)).toBe(true);
+    sim.runMs(200);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
+    world.attackInput(playerId, true, sim.now);
+    world.attackInput(playerId, false, sim.now + 1);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS * 2);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE);
+
+    world.attackInput(playerId, true, sim.now);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 2);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 3);
+    world.attackInput(playerId, false, sim.now);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE * 3);
+  });
+
+  it('手动按住失去续报后超时，换目标与断线也清除攻击状态', () => {
+    const { world, sim, monsterId, playerId } = setup(101.5);
+    world.setTarget(playerId, monsterId, 1, false, true);
+    world.attackInput(playerId, true, 0);
+    sim.runMs(MANUAL_ATTACK_TIMEOUT_MS + PLAYER_ATTACK_INTERVAL_MS);
+    const hp = world.getMonster(monsterId)!.hp;
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS * 2);
+    expect(world.getMonster(monsterId)!.hp).toBe(hp);
+    world.setTarget(playerId, 0, 2);
+    world.attackInput(playerId, true, sim.now);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS);
+    expect(world.getMonster(monsterId)!.hp).toBe(hp);
+    world.setTarget(playerId, monsterId, 3, false, true);
+    world.attackInput(playerId, true, sim.now);
+    const afterReselect = world.getMonster(monsterId)!.hp;
+    world.disconnect(playerId);
+    world.attackInput(playerId, true, sim.now);
+    sim.runMs(PLAYER_ATTACK_INTERVAL_MS);
+    expect(world.getMonster(monsterId)!.hp).toBe(afterReselect);
   });
 
   it('没有选中目标时不会攻击', () => {

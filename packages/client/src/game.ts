@@ -157,6 +157,7 @@ export class Game {
   private readonly autoAttack: AutoAttack;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
+  private manualTarget = false;
   /** WASD 接管后保留目标，但松键不会把玩家重新送回怪物身边。 */
   private chaseSuspended = false;
   private nextCrowdAt = 0;
@@ -303,7 +304,7 @@ export class Game {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', (ev) => {
       this.hud.chat.collapse();
-      if (ev.pointerType !== 'mouse' || ev.button === 0) this.yieldKeyboard();
+      if (ev.pointerType !== 'mouse' || ev.button === 2) this.yieldKeyboard();
     });
     // 只在进场时读取样式中的默认距离，转屏或回正不能覆盖玩家选好的缩放。
     const cameraDistance = parseFloat(getComputedStyle(container).getPropertyValue('--camera-default-distance'));
@@ -313,11 +314,13 @@ export class Game {
       canvas,
       this.rig.camera,
       (x, z) => this.onMoveInput(x, z),
-      (px, py) => this.onPick(px, py),
+      (px, py, source) => this.onPick(px, py, source),
       (factor) => { if (!this.hud.menuOpen) this.rig.zoomBy(factor); },
       (yaw, pitch) => this.rig.rotateBy(yaw, pitch),
       () => this.rig.smoothResetAngles(),
       (point) => this.onHover(point),
+      (px, py) => this.onAttackPick(px, py),
+      (pressed) => { this.net.send({ t: 'attack', pressed }); },
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -1048,7 +1051,8 @@ export class Game {
     if (this.keyboardGoal) {
       this.local.stopMovement();
       this.chaseSuspended = this.targeting.targetId !== 0;
-      this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true });
+      this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true,
+        manual: this.manualTarget || undefined });
       this.autoAttack.manual(performance.now());
     }
     this.keyboardGoal = this.keyboardDirection = null;
@@ -1069,7 +1073,8 @@ export class Game {
     this.local.stopMovement();
     this.autoAttack.manual(performance.now());
     this.chaseSuspended = this.targeting.targetId !== 0;
-    this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true });
+    this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true,
+      manual: this.manualTarget || undefined });
     this.headingToShop = null;
     this.relics.interrupt();
     this.interactions.close();
@@ -1122,11 +1127,18 @@ export class Game {
 
   private readonly onBlur = (): void => {
     this.input.cancelRotation();
+    this.input.cancelAttack();
+    this.input.cancelNavigation();
     this.cancelKeyboard();
   };
 
   private readonly onVisibilityChange = (): void => {
-    if (document.visibilityState === 'hidden') this.cancelKeyboard();
+    if (document.visibilityState === 'hidden') {
+      this.input.cancelRotation();
+      this.input.cancelAttack();
+      this.input.cancelNavigation();
+      this.cancelKeyboard();
+    }
   };
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
@@ -1351,8 +1363,9 @@ export class Game {
   }
 
   /** 按下时先看有没有点中怪物或地上的物品。px、py 是相对画布左上角的像素坐标。 */
-  private onPick(px: number, py: number): boolean {
+  private onPick(px: number, py: number, source: 'mouse' | 'touch' = 'touch'): boolean {
     if (!this.selfView || this.selfDead) return false;
+    if (source === 'mouse') this.yieldKeyboard();
     const id = this.pickAt(px, py);
     if (id === 0) return false;
     const drop = this.drops.get(id);
@@ -1375,14 +1388,40 @@ export class Game {
     this.headingToShop = null;
     const remote = this.remotes.get(id);
     if (!remote) return false;
-    this.selectTarget(id, remote, false);
+    if (source === 'mouse') this.selectTarget(id, remote, false, true);
+    else this.selectTarget(id, remote, false);
+    return true;
+  }
+
+  /** 左键只选敌和出手；空地沿用已选目标，场景交互仍交给右键。 */
+  private onAttackPick(px: number, py: number): boolean {
+    if (!this.selfView || this.selfDead) return false;
+    const picked = this.pickAt(px, py);
+    const id = picked || this.selectedId;
+    const remote = this.remotes.get(id);
+    if (!remote || (picked && !this.canAttack(remote))) return false;
+    if (picked || !this.manualTarget) this.selectTarget(id, remote, false, true, false);
+    if (!this.canAttack(remote)) return false;
+    const distance = Math.hypot(remote.x - this.local.x, remote.z - this.local.z);
+    if (distance > attackProfile(this.equipment).range + remote.combatRadius) {
+      this.floating.spawn(this.local.x, 2.3, this.local.z, '目标不在射程内', 'loot-text');
+      return false;
+    }
+    if (!this.pathfinder.lineOfSight(this.local.x, this.local.z, remote.x, remote.z)) {
+      this.floating.spawn(this.local.x, 2.3, this.local.z, '目标被障碍阻挡', 'loot-text');
+      return false;
+    }
     return true;
   }
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
-  private selectTarget(id: number, remote: Remote, automatic: boolean): void {
-    this.chaseSuspended = false;
-    const stopMove = this.local.cancelJumpRun();
+  private selectTarget(id: number, remote: Remote, automatic: boolean, manual = false, chase = true): void {
+    this.input?.cancelAttack();
+    this.chaseSuspended = !chase;
+    // 右键已在追这只目标时，左键接上攻击不截断当前路线；换目标才停掉旧路线。
+    const continuingSameMove = !chase && this.targeting.targetId === id && this.local.hasMovement;
+    const stopMove = this.local.cancelJumpRun() || (!chase && !this.keyboard.active && this.local.hasMovement && !continuingSameMove);
+    if (stopMove && !this.keyboard.active) this.local.stopMovement();
     const attackId = this.canAttack(remote) ? id : 0;
     if (stopMove || attackId || this.targeting.targetId) {
       this.moveGoal = null; this.jumpInput = 'none';
@@ -1398,12 +1437,14 @@ export class Game {
       this.floating.spawn(this.local.x, 2.3, this.local.z, '离开安全区后才能射击', 'loot-text');
     const wasAttacking = this.targeting.targetId !== 0;
     this.targeting.set(attackId);
+    this.manualTarget = manual && attackId !== 0;
     if (!attackId) {
       // 转去查看队友时，停下上一次追击已下达的移动。
       this.ring.hide();
       if (wasAttacking && !stopMove) this.stopAutomaticMove();
     }
-    this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq, stopMove: stopMove || undefined });
+    this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq, stopMove: stopMove || undefined,
+      manual: this.manualTarget || undefined });
     const changed = this.selectedId !== id;
     this.selectedId = id;
     this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.kind === 'player' ? {
@@ -1472,6 +1513,8 @@ export class Game {
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
   private clearTarget(notify: boolean, input?: 'manual' | 'stop'): void {
+    this.input?.cancelAttack();
+    this.manualTarget = false;
     this.chaseSuspended = false;
     const sendTarget = notify && (this.targeting.targetId !== 0 || input !== undefined);
     if (input === 'stop') this.local.stopMovement();

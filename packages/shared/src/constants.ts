@@ -1,9 +1,13 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.15.6';
+export const GAME_VERSION = '0.15.7';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 14;
+export const GAME_PROTOCOL_VERSION = 15;
+
+/** 鼠标按住攻击时低频续报；服务端超时清理失焦或丢失的松开事件。 */
+export const MANUAL_ATTACK_KEEPALIVE_MS = 500;
+export const MANUAL_ATTACK_TIMEOUT_MS = 1200;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
 export const MAP_SIZE = 256;

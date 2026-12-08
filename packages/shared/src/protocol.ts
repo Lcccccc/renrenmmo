@@ -188,7 +188,8 @@ export type ClientMsg =
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'moveTo'; x: number; z: number }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
-  | { t: 'target'; id: number; seq?: number; stopMove?: true }
+  | { t: 'target'; id: number; seq?: number; stopMove?: true; manual?: true }
+  | { t: 'attack'; pressed: boolean }
   /** 快捷药水键可按种类使用，点击背包时携带选中的格子。 */
   | { t: 'use'; item: ItemId; index?: number }
   | { t: 'equip'; item: ItemId; index: number }
@@ -363,11 +364,15 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;
       if (m.stopMove !== undefined && m.stopMove !== true) return null;
+      if (m.manual !== undefined && (m.manual !== true || m.id === 0)) return null;
       const target: Extract<ClientMsg, { t: 'target' }> = { t: 'target', id: m.id as number };
       if (m.seq !== undefined) target.seq = m.seq as number;
       if (m.stopMove) target.stopMove = true;
+      if (m.manual) target.manual = true;
       return target;
     }
+    case 'attack':
+      return Object.keys(m).length === 2 && typeof m.pressed === 'boolean' ? { t: 'attack', pressed: m.pressed } : null;
     case 'use':
       if (!isItemId(m.item) || !ITEMS[m.item].usable) return null;
       if (m.index === undefined) return { t: 'use', item: m.item };
