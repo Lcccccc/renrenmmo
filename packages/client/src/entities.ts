@@ -76,6 +76,9 @@ const FADE_SECONDS = 0.15;
 const TURN_SHARPNESS = 14;
 // Roll 素材最后约 20% 是已经站直的收尾；位移仍在继续时播放它会像脚下打滑。
 const DODGE_ROLL_ACTIVE_FRACTION = 0.8;
+// 位移结束后的下一帧才会接回普通跑步；短暂保留翻滚，避免中间插入待机。
+const DODGE_END_HOLD_MS = 40;
+const DODGE_RUN_FADE_SECONDS = 0.04;
 const JUMP_TAKEOFF = { clip: 'Jump_Start', start: 0, end: JUMP_AIRBORNE_FROM_MS };
 const JUMP_AIR = { clip: 'Jump_Loop', start: JUMP_AIRBORNE_FROM_MS, end: JUMP_AIRBORNE_UNTIL_MS };
 const JUMP_LANDING = { clip: 'Jump_Land', start: JUMP_AIRBORNE_UNTIL_MS, end: SKILLS.jump.durationMs };
@@ -1437,8 +1440,11 @@ export class EntityView {
     this.enchantEffect?.update(dt);
     if (this.combatPose) {
       const now = performance.now();
-      if (this.combatPose.until <= now && !(this.motionPrediction === this.combatPose.skill &&
-          now < this.combatPose.until + JUMP_REPLY_GRACE_MS)) {
+      const awaitingMotion = this.motionPrediction === this.combatPose.skill &&
+        now < this.combatPose.until + JUMP_REPLY_GRACE_MS;
+      const awaitingRun = this.combatPose.skill === 'dodge' && this.motionPrediction !== 'dodge' &&
+        !this.moving && now < this.combatPose.until + DODGE_END_HOLD_MS;
+      if (this.combatPose.until <= now && !awaitingMotion && !awaitingRun) {
         this.combatPose = undefined;
         this.refreshAction(now);
       } else if (this.combatPose.skill === 'jump') this.refreshAction(now);
@@ -1623,7 +1629,9 @@ export class EntityView {
     if (next === this.current && nextOverlay === this.overlay) return;
     const previous = this.current, previousOverlay = this.overlay;
     const roll = this.combatActions.get(COMBAT_CLIPS.dodge);
-    const fade = next === roll || previous === roll ||
+    const rollToRun = previous === roll && this.moving && !!run &&
+      (next === run || next === this.lowerRuns.get(run));
+    const fade = rollToRun ? DODGE_RUN_FADE_SECONDS : next === roll || previous === roll ||
       (run && (next === run || next === this.lowerRuns.get(run)) &&
         previous === this.combatActions.get(JUMP_LANDING.clip)) ? .08 : FADE_SECONDS;
     if (previous !== next) {

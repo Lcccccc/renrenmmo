@@ -167,10 +167,51 @@ describe('角色单次动作衔接', () => {
     now = 1600; view.update(0);
     expect(current()).toBe('Jog_Fwd_Loop');
     const run = Reflect.get(view, 'current') as THREE.AnimationAction;
-    now += 40; view.update(.04);
+    now += 20; view.update(.02);
     expect(run.getEffectiveWeight()).toBeCloseTo(.5);
-    now += 40; view.update(.04);
+    now += 20; view.update(.02);
     expect(run.getEffectiveWeight()).toBeCloseTo(1);
+  });
+
+  it('翻滚结束的停步帧不插入待机，下一帧直接衔接跑步', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setPose(0, 0, true);
+    view.startDodgePrediction(now);
+    view.setCombatPose('dodge', now + SKILLS.dodge.durationMs, SKILLS.dodge.durationMs);
+
+    now += SKILLS.dodge.durationMs;
+    view.setPose(3, 0, false);
+    view.update(0);
+    expect(current()).toBe('Roll');
+
+    now += 16;
+    view.setPose(3.096, 0, true);
+    view.update(.016);
+    expect(['Jog_Fwd_Loop', 'Jog_Fwd_LeanL_Loop', 'Jog_Fwd_LeanR_Loop']).toContain(current());
+    const run = Reflect.get(view, 'current') as THREE.AnimationAction;
+    expect(run.getEffectiveWeight()).toBeCloseTo(.4);
+    now += 24;
+    view.update(.024);
+    expect(run.getEffectiveWeight()).toBeCloseTo(1);
+  });
+
+  it('翻滚后没有继续移动时，短暂收尾后恢复待机', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setPose(0, 0, true);
+    view.startDodgePrediction(now);
+    view.setCombatPose('dodge', now + SKILLS.dodge.durationMs, SKILLS.dodge.durationMs);
+
+    now += SKILLS.dodge.durationMs;
+    view.setPose(3, 0, false);
+    view.update(0);
+    expect(current()).toBe('Roll');
+    now += 40;
+    view.update(.04);
+    expect(current()).toBe('Idle_Loop');
   });
 
   it('翻滚在位移末段才站直，结束时可以切回跑步', () => {
