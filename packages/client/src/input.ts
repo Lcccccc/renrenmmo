@@ -334,7 +334,7 @@ export class Input {
 
   private readonly onCameraKeyDown = (ev: KeyboardEvent): void => {
     if (ev.code !== 'AltLeft' && ev.code !== 'AltRight') {
-      // 已按住的 WASD 自动重复不算插入了另一项操作，跑动中也能双击 Alt 回正。
+      // 已按住的移动键自动重复不算插入了另一项操作，跑动中也能双击 Alt 回正。
       if (!ev.repeat && (this.altDownAt !== null || this.lastAltTapAt !== -Infinity)) this.clearAltTap();
       return;
     }

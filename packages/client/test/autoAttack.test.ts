@@ -400,6 +400,26 @@ describe('桌面鼠标战斗指令', () => {
 });
 
 describe('键盘移动接入', () => {
+  it.each([['KeyQ', -1], ['KeyE', 1]] as const)('按 %s 沿屏幕斜前方移动并保留目标', (code, side) => {
+    const s = gameSetup();
+    vi.stubGlobal('HTMLInputElement', class {});
+    vi.stubGlobal('HTMLTextAreaElement', class {});
+    vi.stubGlobal('HTMLElement', class {});
+    s.call('selectTarget', 7, s.remote, false);
+    const event = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: code === 'KeyQ' ? 'q' : 'e', code, repeat: false,
+      ctrlKey: false, metaKey: false, altKey: false, isComposing: false,
+    });
+    s.call('handleKeyDown', event);
+    expect(event.defaultPrevented).toBe(true);
+    const move = s.messages.at(-1);
+    expect(move?.t).toBe('moveTo');
+    if (move?.t !== 'moveTo') return;
+    expect(move.x).toBeCloseTo(self.x + side * 4 * Math.SQRT1_2);
+    expect(move.z).toBeCloseTo(self.z - 4 * Math.SQRT1_2);
+    expect((Reflect.get(s.game, 'targeting') as Targeting).targetId).toBe(7);
+  });
+
   it('战斗中按 WASD 立即接管移动并保留目标，松键不自动追击，重选目标才续追', () => {
     const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
     s.remote.x = s.remote.view.root.position.x = 120.5;

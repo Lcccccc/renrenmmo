@@ -1,13 +1,14 @@
 import type { Point } from '@mmo/shared';
 
-type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD';
+type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'KeyQ' | 'KeyE';
 const LOOK_AHEAD = 4;
 const RENEW_DISTANCE = 1.5;
 const RENEW_INTERVAL_MS = 150;
 const HEADING_CHANGE = 8 * Math.PI / 180;
 
 export function isMoveKey(code: string): code is MoveKey {
-  return code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD';
+  return code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD' ||
+    code === 'KeyQ' || code === 'KeyE';
 }
 
 /** 只保存键盘意图；位置和碰撞仍由现有的 moveTo 路线处理。 */
@@ -43,11 +44,13 @@ export class KeyboardMovement {
     return wasActive;
   }
 
-  /** 镜头水平朝向决定屏幕上下左右；斜向归一化，速度不会增加。 */
+  /** 镜头水平朝向决定屏幕上下左右；Q/E 分别等同于 W+A/W+D，斜向不会加速。 */
   direction(cameraYawDegrees: number): Point | null {
     if (!this.active) return null;
-    const forward = Number(this.held.has('KeyW')) - Number(this.held.has('KeyS'));
-    const right = Number(this.held.has('KeyD')) - Number(this.held.has('KeyA'));
+    const forward = Number(this.held.has('KeyW') || this.held.has('KeyQ') || this.held.has('KeyE')) -
+      Number(this.held.has('KeyS'));
+    const right = Number(this.held.has('KeyD') || this.held.has('KeyE')) -
+      Number(this.held.has('KeyA') || this.held.has('KeyQ'));
     const length = Math.hypot(forward, right);
     if (!length) return null;
     const yaw = cameraYawDegrees * Math.PI / 180;

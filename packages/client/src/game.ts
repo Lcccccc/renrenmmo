@@ -159,7 +159,7 @@ export class Game {
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private manualTarget = false;
-  /** WASD 接管后保留目标，但松键不会把玩家重新送回怪物身边。 */
+  /** 键盘移动接管后保留目标，但松键不会把玩家重新送回怪物身边。 */
   private chaseSuspended = false;
   private nextCrowdAt = 0;
   private foregroundIds = new Set<number>();

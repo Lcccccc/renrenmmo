@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KeyboardMovement, shouldRefreshKeyboardGoal, straightMoveGoal } from '../src/keyboardMovement';
+import { isMoveKey, KeyboardMovement, shouldRefreshKeyboardGoal, straightMoveGoal } from '../src/keyboardMovement';
 
 describe('屏幕方向键盘移动', () => {
   it('镜头旋转后四向仍对应屏幕，斜向速度不叠加', () => {
@@ -16,6 +16,38 @@ describe('屏幕方向键盘移动', () => {
     expect(movement.direction(0)?.x).toBe(1);
     expect(movement.direction(0)?.z).toBeCloseTo(0);
     movement.press('KeyA');
+    expect(movement.direction(0)).toBeNull();
+  });
+
+  it('Q/E 与 W+A/W+D 同向同速，旋转镜头后仍按屏幕方向跑', () => {
+    for (const [key, side] of [['KeyQ', 'KeyA'], ['KeyE', 'KeyD']] as const) {
+      expect(isMoveKey(key)).toBe(true);
+      const shortcut = new KeyboardMovement(), combined = new KeyboardMovement();
+      shortcut.press(key);
+      combined.press('KeyW'); combined.press(side);
+      for (const yaw of [0, 45, 90, 225]) {
+        expect(shortcut.direction(yaw)).toEqual(combined.direction(yaw));
+        const direction = shortcut.direction(yaw)!;
+        expect(Math.hypot(direction.x, direction.z)).toBeCloseTo(1);
+      }
+      shortcut.press('KeyW'); shortcut.press(side);
+      expect(shortcut.direction(0)).toEqual(combined.direction(0));
+      shortcut.release('KeyW'); shortcut.release(side);
+      expect(shortcut.direction(0)).toEqual(combined.direction(0));
+      shortcut.release(key);
+      expect(shortcut.active).toBe(false);
+      expect(shortcut.direction(0)).toBeNull();
+    }
+    expect(isMoveKey('KeyR')).toBe(false);
+  });
+
+  it('Q/E 同时按下向正前方跑，松开其中一个立即恢复另一侧斜跑', () => {
+    const movement = new KeyboardMovement();
+    movement.press('KeyQ'); movement.press('KeyE');
+    expect(movement.direction(0)).toEqual({ x: 0, z: -1 });
+    movement.release('KeyQ');
+    expect(movement.direction(0)?.x).toBeCloseTo(Math.SQRT1_2);
+    movement.release('KeyE');
     expect(movement.direction(0)).toBeNull();
   });
 
