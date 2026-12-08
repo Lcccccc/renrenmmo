@@ -1,14 +1,15 @@
 import { CharacterPreview } from './characterPreview';
 import {
-  availableHairstyles, AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable, defaultAppearance,
+  availableHairstyles, AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable,
   FACTIONS, FACTION_NAMES, MODEL_NAMES, VILLAGE_NAMES,
-  matchingHairstyle, skinToneFor,
+  matchingHairstyle,
 } from '@mmo/shared';
 import type { AvatarModel, CharacterProfile, Faction } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import { factionCrest, uiText } from './ui';
 import { SkinPicker } from './skinPicker';
 import { GameSelect } from './gameSelect';
+import { DEFAULT_CREATION_SKIN_TONE, defaultCreationAppearance } from './characterCreationDefaults';
 
 const OATHS: Record<Faction, string> = {
   stonewatch: '我们守着山口，也守着身后的家园。',
@@ -39,7 +40,7 @@ export class CharacterEditor {
   private readonly skin = new SkinPicker();
   private readonly preview = new CharacterPreview();
   private faction: Faction = 'stonewatch';
-  private appearance = defaultAppearance('male');
+  private appearance = defaultCreationAppearance();
   private name = '';
 
   constructor(private readonly root: HTMLElement, private readonly assets: CharacterAssets) {
@@ -99,8 +100,8 @@ export class CharacterEditor {
   }
 
   open(name: string): void {
+    if (this.name !== name) this.appearance.skinTone = DEFAULT_CREATION_SKIN_TONE;
     this.name = name;
-    this.appearance.skinTone = skinToneFor(name, this.appearance);
     this.skin.setValue(this.appearance.skinTone);
     this.root.hidden = false;
     this.selectFaction(this.faction);
