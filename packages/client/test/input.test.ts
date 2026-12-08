@@ -67,6 +67,27 @@ it('点商人用指针事件触发一次，抬指不再给刚打开的商品补�
   expect(end.defaultPrevented).toBe(true);
 });
 
+it('右键点近处商人打开商店后仍拦截原生菜单，不拦截之后的普通菜单', () => {
+  const canvas = makeCanvas();
+  let input: Input;
+  input = new Input(canvas, new PerspectiveCamera(), () => {}, () => {
+    input.enabled = false; // 商店打开后 HUD 接管指针事件。
+    return true;
+  });
+  mouse(canvas, 'pointerdown', 35, 44, 2, 2, 0, 0, 100);
+  const contextMenu = (at: number, x: number, y: number): Event => {
+    const event = Object.assign(new Event('contextmenu', { cancelable: true }),
+      { button: 2, clientX: x, clientY: y });
+    Object.defineProperty(event, 'timeStamp', { value: at });
+    canvas.ownerDocument.dispatchEvent(event); // 画布之外的 HUD 成了事件目标。
+    return event;
+  };
+  expect(contextMenu(120, 35, 44).defaultPrevented).toBe(true);
+  expect(contextMenu(180, 35, 44).defaultPrevented).toBe(false);
+  input.dispose();
+  expect(contextMenu(200, 35, 44).defaultPrevented).toBe(false);
+});
+
 it('中键可接管右键移动，组合按键不会多发移动', () => {
   const canvas = makeCanvas();
   const rotate = vi.fn(), move = vi.fn();

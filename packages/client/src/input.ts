@@ -57,6 +57,7 @@ export class Input {
   private active = true;
   private hoverPending?: HoverPoint;
   private hoverActive = false;
+  private rightClickOrigin: { x: number; y: number; at: number } | null = null;
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
@@ -108,6 +109,7 @@ export class Input {
     dom.ownerDocument.addEventListener('pointerlockchange', this.onPointerLockChange);
     dom.ownerDocument.addEventListener('keydown', this.onCameraKeyDown);
     dom.ownerDocument.addEventListener('keyup', this.onCameraKeyUp);
+    dom.ownerDocument.addEventListener('contextmenu', this.onContextMenu, true);
     const startRotation = async (ev: PointerEvent, button: 1 | 2) => {
       ev.preventDefault();
       this.clearHover();
@@ -166,6 +168,7 @@ export class Input {
       }
       if (ev.pointerType === 'mouse' && ev.button === 2) {
         ev.preventDefault();
+        this.rightClickOrigin = { x: ev.clientX, y: ev.clientY, at: ev.timeStamp };
         if (this.rotation) return;
         if (ev.altKey) {
           this.releaseAttack();
@@ -299,12 +302,18 @@ export class Input {
         if (ev.targetTouches.length === 0) touchSource = 'idle';
       }, { passive: type !== 'touchend' });
     }
-    dom.addEventListener('contextmenu', (ev) => {
-      this.clearHover();
-      ev.preventDefault();
-    });
     dom.addEventListener('auxclick', (ev) => { if (ev.button === 1) ev.preventDefault(); });
   }
+
+  private readonly onContextMenu = (ev: MouseEvent): void => {
+    const origin = this.rightClickOrigin;
+    this.rightClickOrigin = null;
+    // 点中近处商人会在 pointerdown 中打开商店，随后 contextmenu 的目标变成 HUD。
+    if (ev.target !== this.dom && (!origin || ev.button !== 2 || ev.timeStamp < origin.at ||
+        ev.timeStamp - origin.at > 1500 || Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) > CLICK_SLOP_PX)) return;
+    this.clearHover();
+    ev.preventDefault();
+  };
 
   private readonly onPointerLockChange = (): void => {
     const doc = this.dom.ownerDocument;
@@ -394,6 +403,7 @@ export class Input {
     this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.dom.ownerDocument.removeEventListener('keydown', this.onCameraKeyDown);
     this.dom.ownerDocument.removeEventListener('keyup', this.onCameraKeyUp);
+    this.dom.ownerDocument.removeEventListener('contextmenu', this.onContextMenu, true);
   }
 
   /** 是否接受点击和移动。角色死亡时关掉，缩放不受影响。 */
