@@ -8,6 +8,8 @@ const MARKER_SECONDS = 0.6;
 const YAW_PIXELS_PER_DEGREE = 4;
 const PITCH_PIXELS_PER_DEGREE = 8;
 const DOUBLE_CLICK_MS = 450;
+const DOUBLE_ALT_MS = 450;
+const ALT_TAP_MAX_MS = 300;
 const CLICK_SLOP_PX = 6;
 
 interface MiddleClick {
@@ -27,7 +29,7 @@ export interface HoverPoint {
 
 /**
  * 鼠标右键与触摸按下时先点选实体，没点中才移动；鼠标左键尝试攻击，
- * 中键旋转镜头，双指捏合调远近。触控笔沿用触摸的点选和移动。
+ * 中键或 Alt+右键旋转镜头，双击中键或 Alt 回正，双指捏合调远近。触控笔沿用触摸的点选和移动。
  * 哪些指针事件算“按下”、哪些算“缩放”由 PointerGestures 判断，这里只负责接事件和换算坐标。
  */
 export class Input {
@@ -38,12 +40,16 @@ export class Input {
   private readonly gestures: PointerGestures;
   private rotation: {
     id: number;
+    button: 1 | 2;
     x: number;
     y: number;
     locked: boolean;
     click: (MiddleClick & { dx: number; dy: number }) | null;
   } | null = null;
   private lastMiddleClick: MiddleClick | null = null;
+  private lastAltTapAt = -Infinity;
+  private altDownAt: number | null = null;
+  private altResetThisPress = false;
   private attackPointerId: number | null = null;
   private lastAttackKeepaliveAt = 0;
   private pressed = false;
@@ -100,15 +106,17 @@ export class Input {
       }
     };
     dom.ownerDocument.addEventListener('pointerlockchange', this.onPointerLockChange);
-    const startRotation = async (ev: PointerEvent) => {
+    dom.ownerDocument.addEventListener('keydown', this.onCameraKeyDown);
+    dom.ownerDocument.addEventListener('keyup', this.onCameraKeyUp);
+    const startRotation = async (ev: PointerEvent, button: 1 | 2) => {
       ev.preventDefault();
       this.clearHover();
       const captured = capturePointer(ev.pointerId);
       const x = ev.clientX, y = ev.clientY;
-      const click = ev.buttons === 4 && touchSource === 'idle' ? { x, y, at: ev.timeStamp, dx: 0, dy: 0 } : null;
-      this.rotation = { id: ev.pointerId, x, y, locked: false, click };
+      const click = button === 1 && ev.buttons === 4 && touchSource === 'idle' ? { x, y, at: ev.timeStamp, dx: 0, dy: 0 } : null;
+      this.rotation = { id: ev.pointerId, button, x, y, locked: false, click };
       dom.classList.add('rotating');
-      // 已经开始的触摸要继续用同一套坐标，等下次中键拖动再锁定。
+      // 已经开始的触摸要继续用同一套坐标，等下次鼠标拖动再锁定。
       if (!captured || touchSource === 'pointer') return;
       try {
         await dom.requestPointerLock?.();
@@ -132,7 +140,7 @@ export class Input {
     };
     const beginMousePick = (ev: PointerEvent): void => {
       this.releaseAttack();
-      if (!this.active || this.rotation || (ev.buttons & 2) === 0) return;
+      if (!this.active || this.rotation || ev.altKey || (ev.buttons & 2) === 0) return;
       this.gestures.cancel(ev.pointerId);
       pressSource = 'mouse';
       capturePointer(ev.pointerId);
@@ -141,11 +149,13 @@ export class Input {
     };
     dom.addEventListener('pointerdown', (ev) => {
       this.clearHover();
+      this.clearAltTap();
       if (ev.pointerType === 'mouse' && ev.button === 1) {
         ev.preventDefault();
+        if (this.rotation) return;
         this.releaseAttack();
         this.gestures.cancel(ev.pointerId);
-        if ((ev.buttons & 4) !== 0) void startRotation(ev);
+        if ((ev.buttons & 4) !== 0) void startRotation(ev, 1);
         return;
       }
       this.lastMiddleClick = null;
@@ -156,7 +166,12 @@ export class Input {
       }
       if (ev.pointerType === 'mouse' && ev.button === 2) {
         ev.preventDefault();
-        beginMousePick(ev);
+        if (this.rotation) return;
+        if (ev.altKey) {
+          this.releaseAttack();
+          this.gestures.cancel(ev.pointerId);
+          if ((ev.buttons & 2) !== 0) void startRotation(ev, 2);
+        } else beginMousePick(ev);
         return;
       }
       const touch = ev.pointerType === 'touch';
@@ -181,7 +196,7 @@ export class Input {
       if (drag?.id === ev.pointerId) {
         const locked = dom.ownerDocument.pointerLockElement === dom;
         // 浏览器更新锁定状态后，下一次移动可能先于 pointerlockchange 到达。
-        if ((ev.buttons & 4) === 0 || (drag.locked && !locked)) {
+        if ((ev.buttons & (drag.button === 1 ? 4 : 2)) === 0 || (drag.locked && !locked)) {
           this.cancelRotation();
           return;
         }
@@ -205,7 +220,15 @@ export class Input {
       if (ev.pointerType === 'mouse' && (ev.buttons & 4) !== 0) {
         this.gestures.cancel(ev.pointerId);
         this.releaseAttack();
-        if (ev.button === 1 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev);
+        if (ev.button === 1 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev, 1);
+        return;
+      }
+      if (ev.pointerType === 'mouse' && ev.altKey && (ev.buttons & 2) !== 0 && !this.rotation &&
+          dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) {
+        this.clearAltTap();
+        this.releaseAttack();
+        this.gestures.cancel(ev.pointerId);
+        void startRotation(ev, 2);
         return;
       }
       // 浏览器在已有鼠标键按住时，第二个键常只产生 pointermove；按最新按下的键切换操作。
@@ -233,9 +256,12 @@ export class Input {
     });
     dom.addEventListener('pointerup', (ev) => {
       if (ev.pointerType === 'mouse') {
-        if (ev.button === 1 && this.rotation?.id === ev.pointerId) this.finishRotation(ev);
+        if (ev.button === 1 && this.rotation?.id === ev.pointerId && this.rotation.button === 1) this.finishRotation(ev);
         if (ev.button === 0) this.releaseAttack(ev.pointerId);
-        if (ev.button === 2) this.gestures.up(ev.pointerId);
+        if (ev.button === 2) {
+          if (this.rotation?.id === ev.pointerId && this.rotation.button === 2) this.cancelRotation();
+          else this.gestures.up(ev.pointerId);
+        }
       } else this.gestures.up(ev.pointerId);
     });
     const cancel = (ev: PointerEvent) => {
@@ -291,6 +317,50 @@ export class Input {
     }
   };
 
+  private clearAltTap(): void {
+    this.lastAltTapAt = -Infinity;
+    this.altDownAt = null;
+    this.altResetThisPress = false;
+  }
+
+  private readonly onCameraKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.code !== 'AltLeft' && ev.code !== 'AltRight') {
+      // 已按住的 WASD 自动重复不算插入了另一项操作，跑动中也能双击 Alt 回正。
+      if (!ev.repeat && (this.altDownAt !== null || this.lastAltTapAt !== -Infinity)) this.clearAltTap();
+      return;
+    }
+    if (ev.repeat || this.altDownAt !== null) return;
+    const doc = this.dom.ownerDocument;
+    const focused = doc.activeElement;
+    const interactive = (target: EventTarget | null): boolean =>
+      !!target && typeof (target as Element).closest === 'function' &&
+      !!(target as Element).closest('input, textarea, select, button, a, summary, [tabindex], [contenteditable]');
+    if (!this.active || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.isComposing ||
+        interactive(ev.target) || interactive(focused)) {
+      this.clearAltTap();
+      return;
+    }
+    ev.preventDefault();
+    this.altDownAt = ev.timeStamp;
+    if (ev.timeStamp - this.lastAltTapAt <= DOUBLE_ALT_MS) {
+      this.lastAltTapAt = -Infinity;
+      this.altResetThisPress = true;
+      this.onResetAngles();
+    }
+  };
+
+  private readonly onCameraKeyUp = (ev: KeyboardEvent): void => {
+    if (ev.code !== 'AltLeft' && ev.code !== 'AltRight') return;
+    if (this.rotation?.button === 2) this.cancelRotation();
+    if (this.altDownAt === null) return;
+    const tapped = !this.altResetThisPress && this.active &&
+      ev.timeStamp - this.altDownAt <= ALT_TAP_MAX_MS;
+    this.lastAltTapAt = tapped ? ev.timeStamp : -Infinity;
+    this.altDownAt = null;
+    this.altResetThisPress = false;
+    if (tapped) ev.preventDefault();
+  };
+
   private finishRotation(ev: PointerEvent): void {
     const click = this.rotation?.click;
     const previous = this.lastMiddleClick;
@@ -308,6 +378,7 @@ export class Input {
 
   readonly cancelRotation = (): void => {
     this.lastMiddleClick = null;
+    this.clearAltTap();
     this.clearHover();
     if (!this.rotation) return;
     const { id } = this.rotation;
@@ -321,6 +392,8 @@ export class Input {
     this.releaseAttack();
     this.cancelRotation();
     this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.dom.ownerDocument.removeEventListener('keydown', this.onCameraKeyDown);
+    this.dom.ownerDocument.removeEventListener('keyup', this.onCameraKeyUp);
   }
 
   /** 是否接受点击和移动。角色死亡时关掉，缩放不受影响。 */
@@ -331,6 +404,7 @@ export class Input {
   set enabled(value: boolean) {
     this.active = value;
     if (!value) {
+      this.clearAltTap();
       this.pressed = false;
       this.releaseAttack();
       this.clearHover();

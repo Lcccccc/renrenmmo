@@ -309,7 +309,7 @@ export class Game {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', (ev) => {
       this.hud.chat.collapse();
-      if (ev.pointerType !== 'mouse' || ev.button === 2) this.yieldKeyboard();
+      if (ev.pointerType !== 'mouse' || (ev.button === 2 && !ev.altKey)) this.yieldKeyboard();
     });
     // 只在进场时读取样式中的默认距离，转屏或回正不能覆盖玩家选好的缩放。
     const cameraDistance = parseFloat(getComputedStyle(container).getPropertyValue('--camera-default-distance'));

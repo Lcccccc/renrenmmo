@@ -16,12 +16,21 @@ function makeCanvas(): HTMLElement {
   }) as unknown as HTMLElement;
 }
 
-function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number, movementX = 0, movementY = 0, at?: number): void {
+function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number, movementX = 0, movementY = 0, at?: number, altKey = false): void {
   const event = Object.assign(new Event(type, { cancelable: true }), {
-    pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, button, buttons, movementX, movementY,
+    pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, button, buttons, movementX, movementY, altKey,
   });
   if (at !== undefined) Object.defineProperty(event, 'timeStamp', { value: at });
   canvas.dispatchEvent(event);
+}
+
+function key(canvas: HTMLElement, type: 'keydown' | 'keyup', code: string, at: number, options: Record<string, unknown> = {}): Event {
+  const event = Object.assign(new Event(type, { cancelable: true }), {
+    code, repeat: false, altKey: code === 'AltLeft' || code === 'AltRight', ...options,
+  });
+  Object.defineProperty(event, 'timeStamp', { value: at });
+  canvas.ownerDocument.dispatchEvent(event);
+  return event;
 }
 
 function middleClick(canvas: HTMLElement, x: number, y: number, at: number, duration = 25): void {
@@ -77,6 +86,52 @@ it('中键可接管右键移动，组合按键不会多发移动', () => {
   mouse(canvas, 'pointermove', 70, 42, -1, 4);
   expect(rotate).toHaveBeenCalledTimes(2);
   mouse(canvas, 'pointerup', 70, 42, 1, 0);
+});
+
+it('Alt+右键拖动只旋转镜头，松开后普通右键仍可选敌和移动', () => {
+  const canvas = makeCanvas();
+  const lock = mockPointerLock(canvas);
+  const rotate = vi.fn(), move = vi.fn(), pick = vi.fn(() => false), attack = vi.fn();
+  new Input(canvas, new PerspectiveCamera(), move, pick, undefined, rotate, undefined, undefined, undefined, attack);
+  key(canvas, 'keydown', 'AltLeft', 100);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 120, true);
+  expect(lock.request).toHaveBeenCalledOnce();
+  lock.change(canvas);
+  mouse(canvas, 'pointermove', 50, 50, -1, 2, 80, -16, 140, true);
+  expect(rotate).toHaveBeenCalledWith(20, 2);
+  expect(move).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+  expect(attack).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerup', 50, 50, 2, 0, 0, 0, 160, true);
+  key(canvas, 'keyup', 'AltLeft', 170);
+  expect(lock.exit).toHaveBeenCalledOnce();
+  mouse(canvas, 'pointermove', 70, 50, -1, 0);
+  expect(rotate).toHaveBeenCalledTimes(1);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  expect(pick).toHaveBeenCalledOnce();
+  expect(move).toHaveBeenCalledOnce();
+});
+
+it('右键按住时松开 Alt 即停止旋转，指针事件漏报修饰键也不会误停', () => {
+  const canvas = makeCanvas();
+  const rotate = vi.fn(), move = vi.fn(), pick = vi.fn(() => false);
+  new Input(canvas, new PerspectiveCamera(), move, pick, undefined, rotate);
+  key(canvas, 'keydown', 'AltLeft', 100);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 110, true);
+  mouse(canvas, 'pointermove', 70, 42, -1, 2, 20, -8, 120, true);
+  key(canvas, 'keyup', 'AltLeft', 130);
+  mouse(canvas, 'pointermove', 90, 40, -1, 2, 20, -2, 140);
+  expect(rotate).toHaveBeenCalledOnce();
+  expect(move).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerup', 90, 40, 2, 0);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2, 0, 0, 200, true);
+  mouse(canvas, 'pointermove', 70, 50, -1, 2, 20, 0, 210);
+  expect(rotate).toHaveBeenCalledTimes(2);
+  key(canvas, 'keyup', 'AltLeft', 220);
+  mouse(canvas, 'pointermove', 90, 50, -1, 2, 20, 0, 230);
+  expect(rotate).toHaveBeenCalledTimes(2);
+  expect(move).not.toHaveBeenCalled();
 });
 
 it('左键与右键重叠时由新按下的按键接管，不遗留攻击或移动', () => {
@@ -233,6 +288,51 @@ it('双击中键在第二次松开时触发平滑回正，保留缩放和跟随�
   expect(rotate).not.toHaveBeenCalled();
   expect(move).not.toHaveBeenCalled();
   expect(pick).not.toHaveBeenCalled();
+});
+
+it('快速按两下 Alt 沿用平滑回正，长按、组合键和输入控件不会触发', () => {
+  const canvas = makeCanvas();
+  const rig = new CameraRig(canvas, 1);
+  rig.zoomBy(0.7);
+  for (let i = 0; i < 100; i++) rig.update(11, 23, 0.05);
+  const home = rig.camera.position.clone();
+  rig.rotateBy(100, 12);
+  const turned = rig.camera.position.clone();
+  const reset = vi.fn(() => rig.smoothResetAngles());
+  new Input(canvas, rig.camera, vi.fn(), undefined, undefined, undefined, reset);
+  key(canvas, 'keydown', 'AltLeft', 100);
+  key(canvas, 'keyup', 'AltLeft', 130);
+  key(canvas, 'keydown', 'AltRight', 300);
+  expect(reset).toHaveBeenCalledOnce();
+  expect(rig.camera.position).toEqual(turned);
+  key(canvas, 'keyup', 'AltRight', 330);
+  rig.update(11, 23, 0.225);
+  expect(rig.camera.position).not.toEqual(turned);
+  rig.update(11, 23, 0.225);
+  expect(rig.camera.position.distanceTo(home)).toBeLessThan(1e-9);
+
+  key(canvas, 'keydown', 'AltLeft', 600);
+  key(canvas, 'keyup', 'AltLeft', 620);
+  key(canvas, 'keydown', 'KeyW', 650, { repeat: true, altKey: false });
+  key(canvas, 'keydown', 'AltLeft', 700);
+  expect(reset).toHaveBeenCalledTimes(2);
+  key(canvas, 'keyup', 'AltLeft', 720);
+
+  key(canvas, 'keydown', 'AltLeft', 1000);
+  key(canvas, 'keyup', 'AltLeft', 1400);
+  key(canvas, 'keydown', 'AltLeft', 1500);
+  key(canvas, 'keyup', 'AltLeft', 1520);
+  key(canvas, 'keydown', 'KeyR', 1550, { altKey: false });
+  key(canvas, 'keydown', 'AltLeft', 1600);
+  key(canvas, 'keyup', 'AltLeft', 1620);
+  expect(reset).toHaveBeenCalledTimes(2);
+
+  Object.assign(canvas.ownerDocument, { activeElement: { closest: () => true } });
+  key(canvas, 'keydown', 'AltLeft', 1700);
+  key(canvas, 'keyup', 'AltLeft', 1720);
+  key(canvas, 'keydown', 'AltLeft', 1800);
+  key(canvas, 'keyup', 'AltLeft', 1820);
+  expect(reset).toHaveBeenCalledTimes(2);
 });
 
 it('相隔太久、相距太远或中途长按的中击不会组成双击', () => {
