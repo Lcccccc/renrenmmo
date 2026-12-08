@@ -143,6 +143,41 @@ describe('角色单次动作衔接', () => {
     expect(view.root.position.y).toBeCloseTo(JUMP_HEIGHT);
   });
 
+  it('跑步当帧接翻滚，确认后保留动画进度，结束时快速接回跑步', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { view, current } = fixture();
+    view.setPose(0, 0, true);
+    view.startDodgePrediction(now);
+    expect(current()).toBe('Roll');
+    const roll = Reflect.get(view, 'current') as THREE.AnimationAction;
+    now += 40; view.update(.04);
+    expect(roll.getEffectiveWeight()).toBeCloseTo(.5);
+    now += 100; view.update(.1);
+    const played = roll.time;
+    view.setCombatPose('dodge', 1600, SKILLS.dodge.durationMs);
+    expect(current()).toBe('Roll');
+    expect(roll.time).toBe(played);
+    expect(roll.getEffectiveTimeScale()).toBeLessThan(roll.getClip().duration / (SKILLS.dodge.durationMs / 1000));
+    now = 1600; view.update(0);
+    expect(current()).toBe('Jog_Fwd_Loop');
+    const run = Reflect.get(view, 'current') as THREE.AnimationAction;
+    now += 40; view.update(.04);
+    expect(run.getEffectiveWeight()).toBeCloseTo(.5);
+    now += 40; view.update(.04);
+    expect(run.getEffectiveWeight()).toBeCloseTo(1);
+  });
+
+  it('被拒绝的翻滚当帧接回跑步', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { view, current } = fixture();
+    view.setPose(0, 0, true);
+    view.startDodgePrediction(1000);
+    expect(current()).toBe('Roll');
+    view.cancelDodgePrediction();
+    expect(current()).toBe('Jog_Fwd_Loop');
+  });
+
   it('被拒绝的起跳回到跑步，超时后的确认不会让角色二次起跳', () => {
     let now = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

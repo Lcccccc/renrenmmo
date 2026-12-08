@@ -569,6 +569,9 @@ export class Game {
           this.selfView?.cancelJumpPrediction();
           this.releasePendingJumpMove();
           this.jumpInput = 'none';
+        } else if (msg.skill === 'dodge' && this.local.display.awaitingDodge) {
+          this.local.display.reject(performance.now(), 'dodge');
+          this.selfView?.cancelDodgePrediction();
         }
         this.showSkillError(msg.reason);
         break;
@@ -1126,6 +1129,7 @@ export class Game {
     if (!this.keyboard.active || !this.selfView || this.selfDead) return;
     const direction = this.keyboard.direction(this.rig.yawDegrees);
     if (!direction) { this.stopKeyboardOrder(); return; }
+    if (this.local.display.dodgeInputBlocked) return;
     if (this.local.inCombatMotion && !this.local.jumping) {
       this.keyboardGoal = this.keyboardDirection = null;
       return;
@@ -1265,19 +1269,26 @@ export class Game {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
     const now = performance.now();
     if (skill === 'jump' || skill === 'dodge') {
-      if (skill === 'jump' && this.local.display.awaitingReply) return;
+      if (this.local.display.awaitingMotion) return;
       if (this.hud.skillReadyAt(skill) > now) { this.showSkillError('cooldown'); return; }
     }
+    const direction = skill === 'dodge' ? this.keyboard.direction(this.rig.yawDegrees) : null;
+    const next = skill === 'dodge' ? this.local.path?.[this.local.pathIndex] :
+      skill === 'jump' ? runningJumpWaypoint(this.local) : undefined;
+    const yaw = direction ? Math.atan2(direction.x, direction.z) : next &&
+      Math.hypot(next.x - this.local.x, next.z - this.local.z) > .001 ?
+      Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
     if (skill === 'firstAid' || skill === 'dodge') {
       this.clearTarget(true, 'manual'); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
-    const next = skill === 'jump' ? runningJumpWaypoint(this.local) : undefined;
-    const yaw = next ? Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
     if (skill === 'jump' && sent) {
       this.local.display.prepare(yaw, now, this.local.speedFactor);
       this.selfView.startJumpPrediction(now);
       if (!this.local.hasMovement || (this.targeting.targetId && !this.keyboard.active)) this.moveGoal = null;
+    } else if (skill === 'dodge' && sent) {
+      this.local.display.prepareDodge(yaw, now, this.local.speedFactor);
+      this.selfView.startDodgePrediction(now);
     }
   }
 
@@ -1312,6 +1323,8 @@ export class Game {
       this.jumpInput = 'none';
       if (this.local.display.awaitingReply && (motion.skill !== 'jump' || motion.until <= serverNow))
         this.selfView?.cancelJumpPrediction();
+      if (this.local.display.awaitingDodge && (motion.skill !== 'dodge' || motion.until <= serverNow))
+        this.selfView?.cancelDodgePrediction();
       this.local.setCombatMotion({ ...motion, start: motion.start + offset, until: motion.until + offset }, now);
     }
     this.skillEffects?.motion(id, motion, serverNow);
@@ -1330,7 +1343,8 @@ export class Game {
 
   /** 任务续行复用普通移动，但不能把自己的下一段当作手动取消导航。 */
   private requestMove(x: number, z: number): boolean {
-    if (!this.selfView || this.selfDead) return false;
+    if (!this.selfView || this.selfDead || this.local.display.dodgeInputBlocked ||
+        (this.local.inCombatMotion && !this.local.jumping)) return false;
     this.yieldKeyboard();
     if (!this.moveToward(x, z)) return false;
     this.headingToShop = null;
@@ -1339,7 +1353,7 @@ export class Game {
   }
 
   private moveToward(x: number, z: number): boolean {
-    if (this.local.inCombatMotion && !this.local.jumping) return false;
+    if (this.local.display.dodgeInputBlocked || (this.local.inCombatMotion && !this.local.jumping)) return false;
     const path = this.local.findMovePath(x, z);
     if (!path) return false;
     this.clearTarget(true, 'manual');

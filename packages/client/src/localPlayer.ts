@@ -9,7 +9,7 @@ import {
   stepMover,
 } from '@mmo/shared';
 import type { CombatMotion, GameMap, Mover, Point } from '@mmo/shared';
-import { LocalJumpDisplay } from './localJumpDisplay';
+import { LocalMotionDisplay } from './localMotionDisplay';
 
 interface TrailPoint extends Point {
   time: number;
@@ -68,7 +68,7 @@ export class LocalPlayer implements Mover {
     if (!isValidMoveTarget(this.map, from.x, from.z, x, z, CLIENT_MOVE_DISTANCE)) return null;
     return this.pathfinder.findPath(from.x, from.z, x, z);
   }
-  readonly display: LocalJumpDisplay;
+  readonly display: LocalMotionDisplay;
 
   setCombatMotion(motion: CombatMotion, now = performance.now()): void {
     this.display.accept(motion, now);
@@ -87,7 +87,7 @@ export class LocalPlayer implements Mover {
 
   constructor(private readonly map: GameMap) {
     this.pathfinder = new Pathfinder(map);
-    this.display = new LocalJumpDisplay(this.pathfinder);
+    this.display = new LocalMotionDisplay(this.pathfinder);
   }
 
   /** 刚下达路径或正在跟随服务器纠正时，moving 还可能没在下一帧变成 true。 */

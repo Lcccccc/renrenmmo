@@ -1,21 +1,27 @@
-import { CORRECTION_THRESHOLD, JUMP_DISTANCE, JUMP_REPLY_GRACE_MS, SKILLS, straightMotionDestination } from '@mmo/shared';
+import { CORRECTION_THRESHOLD, DODGE_DISTANCE, JUMP_DISTANCE, JUMP_REPLY_GRACE_MS, SKILLS, straightMotionDestination } from '@mmo/shared';
 import type { CombatMotion, Pathfinder, Point } from '@mmo/shared';
 
 interface Route { points: Point[]; length: number }
-type JumpDisplayState =
-  | { phase: 'prepare'; start: number; last: number; until: number; run?: Route }
+type PredictedSkill = 'jump' | 'dodge';
+type MotionDisplayState =
+  | { phase: 'prepare'; skill: PredictedSkill; start: number; last: number; until: number; run?: Route }
   | { phase: 'travel'; route: Route | null; firstFrame?: number; until: number }
   | { phase: 'recover'; last: number; until: number };
 
 const RECOVERY_MS = 150;
 
 /** 本人脚下实际画出的位置。寻路、快照比较和交互距离始终读取 LocalPlayer 的模拟位置。 */
-export class LocalJumpDisplay implements Point {
+export class LocalMotionDisplay implements Point {
   x = 0;
   z = 0;
   yaw?: number;
-  awaitingReply = false;
-  private state?: JumpDisplayState;
+  private pendingSkill?: PredictedSkill;
+  private state?: MotionDisplayState;
+  /** 跳跃等待期间可以记住新的普通移动目的地。 */
+  get awaitingReply(): boolean { return this.pendingSkill === 'jump'; }
+  get awaitingDodge(): boolean { return this.pendingSkill === 'dodge'; }
+  get dodgeInputBlocked(): boolean { return this.awaitingDodge && this.preparing; }
+  get awaitingMotion(): boolean { return this.pendingSkill !== undefined; }
   get preparing(): boolean { return this.state?.phase === 'prepare'; }
 
   constructor(private readonly finder: Pathfinder) {}
@@ -24,31 +30,41 @@ export class LocalJumpDisplay implements Point {
     this.x = x; this.z = z;
     this.yaw = undefined;
     this.state = undefined;
-    this.awaitingReply = false;
+    this.pendingSkill = undefined;
   }
 
   prepare(yaw: number, now: number, speedFactor = 1): void {
-    this.awaitingReply = true;
+    this.prepareMotion('jump', yaw, now, speedFactor);
+  }
+
+  prepareDodge(yaw: number, now: number, speedFactor = 1): void {
+    this.prepareMotion('dodge', yaw, now, speedFactor);
+  }
+
+  private prepareMotion(skill: PredictedSkill, yaw: number, now: number, speedFactor: number): void {
+    this.pendingSkill = skill;
     this.yaw = yaw;
     // 只预测画面：与服务端用同一条逐段阻挡规则，真实坐标仍等待权威确认。
     const from = { x: this.x, z: this.z };
-    const to = straightMotionDestination(from, { x: Math.sin(yaw), z: Math.cos(yaw) }, JUMP_DISTANCE * speedFactor,
+    const distance = skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE;
+    const to = straightMotionDestination(from, { x: Math.sin(yaw), z: Math.cos(yaw) }, distance * speedFactor,
       (x, z, nx, nz) => this.finder.lineOfSight(x, z, nx, nz));
     const length = Math.hypot(to.x - from.x, to.z - from.z);
     const run = length > 0 ? { points: [from, to], length } : undefined;
-    this.state = { phase: 'prepare', start: now, last: now, until: now + SKILLS.jump.durationMs, run };
+    this.state = { phase: 'prepare', skill, start: now, last: now, until: now + SKILLS[skill].durationMs, run };
   }
 
-  reject(now: number): void {
-    this.awaitingReply = false;
+  reject(now: number, skill: PredictedSkill = 'jump'): void {
+    if (this.pendingSkill !== skill) return;
+    this.pendingSkill = undefined;
     if (this.state?.phase === 'prepare') this.recover(now);
   }
 
   accept(motion: CombatMotion, now: number): void {
-    const requested = this.awaitingReply;
-    // 被震退会抢占预备姿势，之前发出的跳跃仍要等自己的应答。
-    if (motion.skill === 'jump') this.awaitingReply = false;
-    if (motion.skill !== 'jump' || !requested) {
+    const requested = this.pendingSkill === motion.skill;
+    // 被震退会抢占预备姿势，之前发出的跳跃或闪避仍要等自己的应答。
+    if (requested) this.pendingSkill = undefined;
+    if (!requested) {
       this.state = undefined;
       this.yaw = undefined;
       return;
@@ -62,7 +78,7 @@ export class LocalJumpDisplay implements Point {
     // 从上一帧实际画出的位置和时间接上，确认到达的那一帧也有前进量。
     const firstFrame = this.state?.phase === 'prepare' && this.state.run
       ? (this.state.last === this.state.start ? now : this.state.last) : undefined;
-    const limit = Math.max(JUMP_DISTANCE, Math.hypot(dx, dz)) + CORRECTION_THRESHOLD;
+    const limit = Math.max(motion.skill === 'jump' ? JUMP_DISTANCE : DODGE_DISTANCE, Math.hypot(dx, dz)) + CORRECTION_THRESHOLD;
     this.state = { phase: 'travel', route: this.routeTo(motion.to, limit), firstFrame, until: motion.until };
   }
 
@@ -71,7 +87,7 @@ export class LocalJumpDisplay implements Point {
     if (!state) this.yaw = undefined;
     if (state?.phase === 'prepare') {
       if (state.run) {
-        this.sample(state.run, Math.max(0, Math.min(1, (now - state.start) / SKILLS.jump.durationMs)));
+        this.sample(state.run, Math.max(0, Math.min(1, (now - state.start) / SKILLS[state.skill].durationMs)));
         state.last = now;
       }
       // 网络稍慢时先停在预览落点，等确认接上，避免退回普通跑步位置后再次前冲。

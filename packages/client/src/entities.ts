@@ -421,7 +421,7 @@ export class EntityView {
   private swings: THREE.AnimationAction[] = [];
   private swingsUpper: (THREE.AnimationAction | null)[] = [];
   private combatPose?: { skill: CombatPose; until: number; duration: number };
-  private jumpPrediction = false;
+  private motionPrediction: 'jump' | 'dodge' | null = null;
   private combatActions = new Map<string, THREE.AnimationAction>();
   private guard: THREE.AnimationAction | null = null;
   private pistolIdle: THREE.AnimationAction | null = null;
@@ -923,8 +923,8 @@ export class EntityView {
   place(x: number, z: number): void {
     this.motionDistance = 0; this.motionRatio = 1; this.walking = false;
     this.root.position.set(x, 0, z);
-    this.jumpPrediction = false;
-    if (this.combatPose?.skill === 'jump') {
+    this.motionPrediction = null;
+    if (this.combatPose?.skill === 'jump' || this.combatPose?.skill === 'dodge') {
       this.combatPose = undefined;
       this.refreshAction();
     }
@@ -1007,7 +1007,7 @@ export class EntityView {
     if (dead) {
       this.reloadDeadline = null;
       this.combatPose = undefined;
-      this.jumpPrediction = false;
+      this.motionPrediction = null;
     }
     this.resting = this.sittingDown = false;
     this.punching = false;
@@ -1361,20 +1361,26 @@ export class EntityView {
     const now = performance.now();
     if (this.dead || until <= now) return;
     const current = this.combatPose;
-    if (skill === 'jump' && this.jumpPrediction) {
-      this.jumpPrediction = false;
-      // 保留按键当帧的起跳时间；迟到确认只延长落地，不把动作倒回起点。
-      if (!current || current.skill !== 'jump') return;
+    if (skill === this.motionPrediction) {
+      this.motionPrediction = null;
+      // 保留按键当帧的动作进度；迟到确认只延长结束时间，不把动作倒回起点。
+      if (!current || current.skill !== skill) return;
       const end = Math.max(current.until, until);
-      this.combatPose = { skill: 'jump', until: end, duration: end - (current.until - current.duration) };
+      this.combatPose = { skill, until: end, duration: end - (current.until - current.duration) };
       this.refreshAction(now);
+      if (skill === 'dodge') {
+        const roll = this.combatActions.get(COMBAT_CLIPS.dodge);
+        // 确认到达时延长的是剩余翻滚时间，保留已经播放的帧。
+        if (roll && this.current === roll) roll.setEffectiveTimeScale(
+          Math.max(0, roll.getClip().duration - roll.time) / Math.max(.001, (end - now) / 1000));
+      }
       return;
     }
     // 位移通知之后的状态广播可能仍带着上一招震退。跳跃和翻滚期间由位移动作控制身体。
     if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') &&
         (skill === 'repel' || skill === 'firstAid')) return;
     if (current?.skill === skill && Math.abs(current.until - until) < 50) return;
-    this.jumpPrediction = false;
+    this.motionPrediction = null;
     this.combatPose = { skill, until, duration };
     this.transient = null; this.punching = false;
     this.refreshAction(now);
@@ -1386,13 +1392,26 @@ export class EntityView {
 
   startJumpPrediction(now: number): void {
     this.setCombatPose('jump', now + SKILLS.jump.durationMs, SKILLS.jump.durationMs);
-    if (this.combatPose?.skill === 'jump') this.jumpPrediction = true;
+    if (this.combatPose?.skill === 'jump') this.motionPrediction = 'jump';
   }
 
   cancelJumpPrediction(): void {
-    if (!this.jumpPrediction) return;
-    this.jumpPrediction = false;
-    if (this.combatPose?.skill === 'jump') { this.combatPose = undefined; this.refreshAction(); }
+    this.cancelMotionPrediction('jump');
+  }
+
+  startDodgePrediction(now: number): void {
+    this.setCombatPose('dodge', now + SKILLS.dodge.durationMs, SKILLS.dodge.durationMs);
+    if (this.combatPose?.skill === 'dodge') this.motionPrediction = 'dodge';
+  }
+
+  cancelDodgePrediction(): void {
+    this.cancelMotionPrediction('dodge');
+  }
+
+  private cancelMotionPrediction(skill: 'jump' | 'dodge'): void {
+    if (this.motionPrediction !== skill) return;
+    this.motionPrediction = null;
+    if (this.combatPose?.skill === skill) { this.combatPose = undefined; this.refreshAction(); }
   }
 
   interact(): void {
@@ -1415,7 +1434,8 @@ export class EntityView {
     this.enchantEffect?.update(dt);
     if (this.combatPose) {
       const now = performance.now();
-      if (this.combatPose.until <= now && !(this.jumpPrediction && now < this.combatPose.until + JUMP_REPLY_GRACE_MS)) {
+      if (this.combatPose.until <= now && !(this.motionPrediction === this.combatPose.skill &&
+          now < this.combatPose.until + JUMP_REPLY_GRACE_MS)) {
         this.combatPose = undefined;
         this.refreshAction(now);
       } else if (this.combatPose.skill === 'jump') this.refreshAction(now);
@@ -1599,8 +1619,10 @@ export class EntityView {
       this.moving ? (this.walking && this.walk ? this.walk : run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current && nextOverlay === this.overlay) return;
     const previous = this.current, previousOverlay = this.overlay;
-    const fade = run && (next === run || next === this.lowerRuns.get(run)) &&
-      previous === this.combatActions.get(JUMP_LANDING.clip) ? .08 : FADE_SECONDS;
+    const roll = this.combatActions.get(COMBAT_CLIPS.dodge);
+    const fade = next === roll || previous === roll ||
+      (run && (next === run || next === this.lowerRuns.get(run)) &&
+        previous === this.combatActions.get(JUMP_LANDING.clip)) ? .08 : FADE_SECONDS;
     if (previous !== next) {
       previous?.fadeOut(fade);
       next?.reset().fadeIn(previous ? fade : 0).play();

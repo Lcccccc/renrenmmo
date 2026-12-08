@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, decodeClientMsg, defaultAppearance, emptyMap, encode, isWalkable, MOVE_SPEED, Pathfinder, RELIC, SKILLS, TICK_MS, totalXpForLevel } from '@mmo/shared';
+import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, decodeClientMsg, defaultAppearance, DODGE_DISTANCE, emptyMap, encode, isWalkable, JUMP_REPLY_GRACE_MS, MOVE_SPEED, Pathfinder, RELIC, SKILLS, TICK_MS, totalXpForLevel } from '@mmo/shared';
 import type { ClientMsg, Equipment, ServerMsg } from '@mmo/shared';
 import { World } from '../../server/src/world';
 import { AutoAttack } from '../src/autoAttack';
@@ -106,7 +106,8 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   Object.assign(game, {
     relics: { busy: false, panel: { mode: null }, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
-      setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn() },
+      setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn(),
+      startDodgePrediction: vi.fn(), cancelDodgePrediction: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0, spaceAction: 'dodge',
     firstAidUntil: 0, moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
     headingToShop: null, interactions: { busy: false, panel: { hidden: true }, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, dialog: { open: false }, interrupt: vi.fn(), select: vi.fn(() => false) },
@@ -124,6 +125,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('基础技能按键', () => {
   it('空格默认闪避，可改成跳跃，数字键 9 仍触发默认跳跃格', () => {
     const s = gameSetup();
+    Reflect.set(s.game, 'showSkillError', vi.fn());
     vi.stubGlobal('HTMLInputElement', class {});
     vi.stubGlobal('HTMLTextAreaElement', class {});
     vi.stubGlobal('HTMLElement', class {});
@@ -138,6 +140,7 @@ describe('基础技能按键', () => {
     };
     press(' ', 'Space');
     expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'dodge' });
+    s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'busy' });
     s.call('setSpaceAction', 'jump');
     press(' ', 'Space');
     expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'jump' });
@@ -156,6 +159,97 @@ describe('基础技能按键', () => {
     expect(feedback).toHaveBeenCalledWith('cooldown');
     expect(targeting.targetId).toBe(7);
     expect(s.messages).toHaveLength(0);
+  });
+
+  it('跑动中闪避立即沿移动方向翻滚，等待应答时不重发移动，被拒后恢复键盘控制', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    Reflect.set(s.game, 'showSkillError', vi.fn());
+    keyboard.press('KeyD');
+    s.call('updateKeyboard', 100, true);
+    s.local.update(.05, 100);
+    const before = s.local.display.x;
+    const moveCount = s.messages.filter(message => message.t === 'moveTo').length;
+    s.call('useSkill', 'dodge');
+    expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'dodge' });
+    const dodge = s.messages.at(-1);
+    if (dodge?.t !== 'skill') throw new Error('未发送闪避');
+    expect(dodge.direction?.x).toBeCloseTo(1);
+    expect(dodge.direction?.z).toBeCloseTo(0);
+    expect(s.local.display.awaitingDodge).toBe(true);
+    expect(Reflect.get(s.game, 'selfView').startDodgePrediction).toHaveBeenCalledOnce();
+    now = 150;
+    s.local.update(.05, now);
+    expect(s.local.display.x).toBeGreaterThan(before);
+    s.call('updateKeyboard', 150, true);
+    expect(s.call('requestMove', 110, self.z)).toBe(false);
+    expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(moveCount);
+    s.call('useSkill', 'dodge');
+    expect(s.messages.filter(message => message.t === 'skill')).toHaveLength(1);
+    s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'blocked' });
+    expect(s.local.display.awaitingDodge).toBe(false);
+    expect(Reflect.get(s.game, 'selfView').cancelDodgePrediction).toHaveBeenCalledOnce();
+    s.call('updateKeyboard', 200, true);
+    expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(moveCount);
+    const oldX = s.local.x;
+    s.local.update(.05, 200);
+    expect(s.local.x).toBeGreaterThan(oldX);
+  });
+
+  it('刚点好移动路线、身体尚未转向时，闪避沿路线前进', () => {
+    const s = gameSetup();
+    expect(s.local.requestMove(self.x + 4, self.z)).toBe(true);
+    expect(s.local.moving).toBe(false);
+    s.call('useSkill', 'dodge');
+    const dodge = s.messages.at(-1);
+    if (dodge?.t !== 'skill') throw new Error('未发送闪避');
+    expect(dodge.direction?.x).toBeCloseTo(1);
+    expect(dodge.direction?.z).toBeCloseTo(0);
+  });
+
+  it('闪避获确认后继续按住方向键，落点解锁后恢复跑动', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    let now = 50;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    s.serverNow.mockImplementation(() => now);
+    keyboard.press('KeyD');
+    s.call('updateKeyboard', now, true);
+    s.local.update(.05, now);
+    s.call('useSkill', 'dodge');
+    const from = { x: s.local.x, z: s.local.z }, to = { x: from.x + DODGE_DISTANCE, z: from.z };
+    s.call('applyCombatMotion', 1, { skill: 'dodge', from, to, start: now, until: now + SKILLS.dodge.durationMs });
+    expect(s.local.inCombatMotion).toBe(true);
+    expect(s.local.display.awaitingDodge).toBe(false);
+    s.call('updateKeyboard', 100);
+    now += SKILLS.dodge.durationMs;
+    s.local.update(.1, now);
+    expect(s.local.inCombatMotion).toBe(false);
+    s.call('updateKeyboard', now, true);
+    expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(2);
+    s.local.update(.05, now + 50);
+    expect(s.local.x).toBeGreaterThan(to.x);
+  });
+
+  it('闪避回复过慢时恢复移动输入，同时保留迟到回复的处理', () => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    Reflect.set(s.game, 'showSkillError', vi.fn());
+    keyboard.press('KeyD');
+    s.call('updateKeyboard', now, true);
+    s.local.update(.05, now);
+    s.call('useSkill', 'dodge');
+    expect(s.local.display.dodgeInputBlocked).toBe(true);
+    now += SKILLS.dodge.durationMs + JUMP_REPLY_GRACE_MS + 1;
+    s.local.update(.1, now);
+    expect(s.local.display.awaitingDodge).toBe(true);
+    expect(s.local.display.dodgeInputBlocked).toBe(false);
+    Reflect.set(s.game, 'keyboardGoal', null);
+    s.call('updateKeyboard', now, true);
+    expect(s.messages.filter(message => message.t === 'moveTo')).toHaveLength(2);
+    s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'busy' });
+    expect(s.local.display.awaitingDodge).toBe(false);
   });
 });
 
