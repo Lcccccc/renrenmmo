@@ -1415,7 +1415,11 @@ export class Game {
   private onPick(px: number, py: number, source: 'mouse' | 'touch' = 'touch'): boolean {
     if (!this.selfView || this.selfDead) return false;
     if (source === 'mouse') this.yieldKeyboard();
-    const id = this.pickAt(px, py);
+    return this.handleScenePick(this.pickAt(px, py));
+  }
+
+  /** 鼠标右键、触摸和左键点中可交互对象时沿用同一入口。 */
+  private handleScenePick(id: number): boolean {
     if (id === 0) return false;
     const drop = this.drops.get(id);
     if (drop) {
@@ -1468,6 +1472,7 @@ export class Game {
   private onAttackPick(px: number, py: number): boolean {
     if (!this.selfView || this.selfDead) return false;
     const picked = this.pickAt(px, py);
+    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return false;
     const id = picked || this.selectedId;
     const remote = this.remotes.get(id);
     if (!remote) {

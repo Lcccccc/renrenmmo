@@ -131,4 +131,44 @@ describe('手动操作取消旧场景对话框', () => {
     expect(s.prompt.hidden).toBe(false);
     expect(s.move).toHaveBeenLastCalledWith(30, 20);
   });
+
+  it('左键点商人或场景交互点走点选入口，不进入攻击分支', () => {
+    const s = gameSetup(), merchant = { id: -1 };
+    Reflect.set(s.game, 'merchants', [merchant]);
+    s.pickAt.mockReturnValue(-1);
+    expect(s.call('onAttackPick', 100, 100)).toBe(false);
+    expect(s.visitMerchant).toHaveBeenCalledWith(merchant);
+    expect(s.selectTarget).not.toHaveBeenCalled();
+
+    s.pickAt.mockReturnValue(-101);
+    expect(s.call('onAttackPick', 100, 100)).toBe(false);
+    expect(s.move).toHaveBeenLastCalledWith(30, 20);
+    expect(s.selectTarget).not.toHaveBeenCalled();
+  });
+
+  it('左键点地上物品沿用拾取导航，不向原目标空挥', () => {
+    const s = gameSetup(), onMoveInput = vi.fn();
+    Reflect.set(s.game, 'selectedId', 7);
+    Reflect.set(s.game, 'drops', new Map([[8, { x: 50, z: 60 }]]));
+    Reflect.set(s.game, 'onMoveInput', onMoveInput);
+    s.pickAt.mockReturnValue(8);
+    expect(s.call('onAttackPick', 100, 100)).toBe(false);
+    expect(onMoveInput).toHaveBeenCalledWith(50, 60);
+    expect(s.selectTarget).not.toHaveBeenCalled();
+  });
+
+  it('左键点剧情 NPC 或物资箱沿用对应交互入口', () => {
+    const s = gameSetup();
+    const questSelect = vi.fn(() => true), relicSelect = vi.fn(() => true);
+    Reflect.set(s.game, 'quest', { interrupt: vi.fn(), select: questSelect });
+    s.pickAt.mockReturnValue(-301);
+    expect(s.call('onAttackPick', 100, 100)).toBe(false);
+    expect(questSelect).toHaveBeenCalledWith(-301);
+
+    Reflect.set(s.game, 'relics', { interrupt: vi.fn(), select: relicSelect });
+    s.pickAt.mockReturnValue(-302);
+    expect(s.call('onAttackPick', 100, 100)).toBe(false);
+    expect(relicSelect).toHaveBeenCalledWith(-302);
+    expect(s.selectTarget).not.toHaveBeenCalled();
+  });
 });
