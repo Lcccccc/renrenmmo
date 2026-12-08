@@ -993,7 +993,7 @@ export class Game {
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const { x, z } = this.selfView.root.position;
-    this.floating.spawn(x, this.selfView.headY + 1.1, z, text, 'skill-error-text');
+    this.floating.spawn(x, this.selfView.headY + 1.8, z, text, 'skill-error-text');
   }
 
   private updateBossStatus(): void {

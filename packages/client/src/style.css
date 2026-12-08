@@ -741,7 +741,13 @@ button, input, select, summary {
 @media (max-width: 899px) and (orientation: portrait) {
   .boss-status { top: calc(var(--hud-top) + 91px); }
 }
-.skill-error-text { color: #ffd083; font: 800 14px var(--font-display); text-shadow: 0 1px 3px #000; }
+.skill-error-text {
+  /* 手机镜头拉远时仍与头顶名字、血条保持可读的屏幕间距。 */
+  translate: 0 -28px;
+  color: #ffd083;
+  font: 800 13px var(--font-display);
+  text-shadow: 0 1px 3px #000;
+}
 
 .hud-potion-seconds {
   position: absolute;
