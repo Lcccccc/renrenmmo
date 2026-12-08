@@ -1277,8 +1277,10 @@ export class Game {
     const yaw = direction ? Math.atan2(direction.x, direction.z) : next &&
       Math.hypot(next.x - this.local.x, next.z - this.local.z) > .001 ?
       Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
+    if (skill === 'firstAid') this.clearTarget(true, 'manual');
+    if (skill === 'dodge') this.autoAttack.delayAcquire(now);
     if (skill === 'firstAid' || skill === 'dodge') {
-      this.clearTarget(true, 'manual'); this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+      this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
     if (skill === 'jump' && sent) {

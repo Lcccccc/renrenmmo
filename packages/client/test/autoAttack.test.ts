@@ -84,6 +84,16 @@ describe('射程内主动攻击', () => {
     expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS }, enemies(), melee)).toBe(7);
   });
 
+  it('闪避只推迟重新索敌，不解除已经自动选中的目标', () => {
+    const auto = setup();
+    expect(auto.acquire(context, enemies(), melee)).toBe(7);
+    auto.delayAcquire(context.now);
+    expect(auto.active).toBe(true);
+    auto.finish();
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS - 1 }, enemies(), melee)).toBe(0);
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS }, enemies(), melee)).toBe(7);
+  });
+
   it('空闲扫描有限频，怪物进入射程后下次扫描即可选择', () => {
     const auto = setup(), enemy = { ...target, x: 111 }, candidates = enemies(enemy);
     expect(auto.acquire(context, candidates, pistol)).toBe(0);
@@ -159,6 +169,67 @@ describe('基础技能按键', () => {
     expect(feedback).toHaveBeenCalledWith('cooldown');
     expect(targeting.targetId).toBe(7);
     expect(s.messages).toHaveLength(0);
+  });
+
+  it('右键选敌后按空格闪避，保留目标并在位移结束后继续追击', () => {
+    const s = gameSetup(), targeting = Reflect.get(s.game, 'targeting') as Targeting;
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    s.serverNow.mockImplementation(() => now);
+    vi.stubGlobal('HTMLInputElement', class {});
+    vi.stubGlobal('HTMLTextAreaElement', class {});
+    vi.stubGlobal('HTMLElement', class {});
+    s.call('selectTarget', 7, s.remote, false);
+
+    const press = Object.assign(new Event('keydown', { cancelable: true }), {
+      key: ' ', code: 'Space', repeat: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false,
+    });
+    s.call('handleKeyDown', press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'dodge' });
+    expect(s.messages.filter(message => message.t === 'target')).toHaveLength(1);
+    expect(targeting.targetId).toBe(7);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+    expect(s.hud.hideTarget).not.toHaveBeenCalled();
+
+    s.call('applyCombatMotion', 1, { skill: 'dodge', from: self,
+      to: { x: self.x, z: self.z + DODGE_DISTANCE }, start: now, until: now + SKILLS.dodge.durationMs });
+    s.call('chaseTarget', now);
+    expect(s.messages.some(message => message.t === 'moveTo')).toBe(false);
+    now += SKILLS.dodge.durationMs + 1;
+    s.local.update(.05, now);
+    s.call('chaseTarget', now);
+    expect(s.messages.at(-1)).toEqual({ t: 'moveTo', x: s.remote.x, z: s.remote.z });
+    expect(s.messages.filter(message => message.t === 'target')).toHaveLength(1);
+    expect(targeting.targetId).toBe(7);
+  });
+
+  it('左键手动选敌后闪避被拒，仍保留目标和原地出手方式', () => {
+    const s = gameSetup(), targeting = Reflect.get(s.game, 'targeting') as Targeting;
+    Reflect.set(s.game, 'showSkillError', vi.fn());
+    s.call('selectTarget', 7, s.remote, false, true, false);
+    s.call('useSkill', 'dodge');
+    s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'blocked' });
+    expect(targeting.targetId).toBe(7);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+    expect(Reflect.get(s.game, 'manualTarget')).toBe(true);
+    expect(Reflect.get(s.game, 'chaseSuspended')).toBe(true);
+    expect(s.messages.filter(message => message.t === 'target')).toHaveLength(1);
+    expect(s.hud.hideTarget).not.toHaveBeenCalled();
+    s.call('chaseTarget', performance.now());
+    expect(s.messages.some(message => message.t === 'moveTo')).toBe(false);
+  });
+
+  it('自动选中怪物后闪避，不会切换成手动追击', () => {
+    const s = gameSetup(), targeting = Reflect.get(s.game, 'targeting') as Targeting;
+    s.call('acquireAutoTarget', 10000);
+    expect(s.auto.active).toBe(true);
+    s.call('useSkill', 'dodge');
+    expect(s.auto.active).toBe(true);
+    expect(targeting.targetId).toBe(7);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+    expect(s.messages.filter(message => message.t === 'target')).toHaveLength(1);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'skill', skill: 'dodge' });
   });
 
   it('跑动中闪避立即沿移动方向翻滚，等待应答时不重发移动，被拒后恢复键盘控制', () => {

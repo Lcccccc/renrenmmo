@@ -38,7 +38,12 @@ export class AutoAttack {
 
   manual(now: number): void {
     this.reset();
-    this.manualUntil = now + AUTO_ATTACK_MANUAL_GRACE_MS;
+    this.delayAcquire(now);
+  }
+
+  /** 手动位移暂缓下一次自动索敌，但不改变当前已选目标的自动攻击模式。 */
+  delayAcquire(now: number): void {
+    this.manualUntil = Math.max(this.manualUntil, now + AUTO_ATTACK_MANUAL_GRACE_MS);
   }
 
   finish(): void { this.automaticTarget = 0; }
