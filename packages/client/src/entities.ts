@@ -948,8 +948,9 @@ export class EntityView {
     if (!moving || combatFacing === undefined) direction = 'forward';
     else if (dx * dx + dz * dz > 1e-6) {
       const angle = Math.atan2(Math.sin(Math.atan2(dx, dz) - combatFacing), Math.cos(Math.atan2(dx, dz) - combatFacing));
-      direction = Math.abs(angle) > Math.PI * .75 ? 'backward' : angle > Math.PI * .25 ? 'right' :
-        angle < -Math.PI * .25 ? 'left' : 'forward';
+      // 朝 +Z 时角色左侧是 +X；角度为正表示向角色左侧移动。
+      direction = Math.abs(angle) > Math.PI * .75 ? 'backward' : angle > Math.PI * .25 ? 'left' :
+        angle < -Math.PI * .25 ? 'right' : 'forward';
     }
     // 位置快照只描述地面路线；腾空高度由服务端动作时间决定。
     this.root.position.x = x;

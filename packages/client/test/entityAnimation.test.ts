@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { defaultAppearance, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, SKILLS } from '@mmo/shared';
 import { CharacterAssets, EntityView } from '../src/entities';
+import { KeyboardMovement } from '../src/keyboardMovement';
 
 class ElementStub {
   style = {}; classList = { toggle() {} }; parentNode = null;
@@ -70,13 +71,26 @@ describe('角色单次动作衔接', () => {
     const { view, current } = fixture();
     view.setPose(0, 0, true, undefined, 0);
     view.setPose(1, 0, true, undefined, 0);
-    expect(current()).toBe('Jog_Right_Loop');
-    view.setPose(0, 0, true, undefined, 0);
     expect(current()).toBe('Jog_Left_Loop');
+    view.setPose(0, 0, true, undefined, 0);
+    expect(current()).toBe('Jog_Right_Loop');
     view.setPose(0, -1, true, undefined, 0);
     expect(current()).toBe('Jog_Bwd_Loop');
     view.update(.5);
     expect(view.root.rotation.y).toBeCloseTo(0);
+  });
+
+  it('锁定屏幕前方目标时 A 向角色左侧跑、D 向角色右侧跑', () => {
+    const facing = -3 * Math.PI / 4;
+    for (const [key, clip] of [['KeyA', 'Jog_Left_Loop'], ['KeyD', 'Jog_Right_Loop']] as const) {
+      const keyboard = new KeyboardMovement();
+      keyboard.press(key);
+      const direction = keyboard.direction(45)!;
+      const { view, current } = fixture();
+      view.setPose(0, 0, false, undefined, facing);
+      view.setPose(direction.x, direction.z, true, undefined, facing);
+      expect(current()).toBe(clip);
+    }
   });
 
   it('跑动时腿继续侧跑，上身挥击；松键后从同一攻击进度接回全身动作', () => {
@@ -85,7 +99,7 @@ describe('角色单次动作衔接', () => {
     view.setPose(0, 0, true, undefined, 0);
     view.setPose(1, 0, true, undefined, 0);
     expect(view.attack(1, 5)).toBe(true);
-    expect(current()).toBe('Jog_Right_Loop_lower');
+    expect(current()).toBe('Jog_Left_Loop_lower');
     expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Sword_Attack_upper');
     advance(.3);
     expect(bone.rotation.z).toBeCloseTo(2);
@@ -104,7 +118,7 @@ describe('角色单次动作衔接', () => {
     view.setPose(0, 0, true, undefined, 0);
     view.setPose(1, 0, true, undefined, 0);
     view.shoot(1, 5, 1.8, 800);
-    expect(current()).toBe('Jog_Right_Loop_lower');
+    expect(current()).toBe('Jog_Left_Loop_lower');
     expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Pistol_Shoot_upper');
     advance(.3);
     expect(bone.rotation.z).toBeCloseTo(2);
@@ -116,7 +130,7 @@ describe('角色单次动作衔接', () => {
     expect(leg.rotation.z).toBeCloseTo(1.5);
     view.setReload(null, 2000);
     advance(.3);
-    expect(current()).toBe('Jog_Right_Loop');
+    expect(current()).toBe('Jog_Left_Loop');
   });
   it('跑动改向时短暂侧倾，身体跟上后回到普通跑步', () => {
     const { view, current } = fixture();
