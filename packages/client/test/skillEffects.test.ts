@@ -202,7 +202,7 @@ describe('技能贴图容错', () => {
 describe('真实消息与攻击接触时机', () => {
   it.each([false, true])('消耗通知先到仍只在 %s 手枪/近战接触帧触发；失败不播放', pistol => {
     const s = setup(), target = actor(s.scene, 2), sparks = new HitSparks(s.scene);
-    const selfView = Object.assign(s.view, { inForeground: true, cancelFirstAidPose: vi.fn(), setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
+    const selfView = Object.assign(s.view, { inForeground: true, setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
       muzzlePosition: (out: THREE.Vector3) => { s.view.skillAnchor(out); return true; } });
     const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn(), inForeground: true });
     if (pistol) target.root.position.y = 1.2;
@@ -357,14 +357,6 @@ describe('增强战技反馈', () => {
     s.update(350, low); expect(s.fx.stats.quads).toBeGreaterThan(0);
     s.update(551, low); expect(s.fx.stats.quads).toBe(0);
     s.fx.motion(1, motion, 800); s.update(800, low); expect(s.fx.stats.quads).toBe(0);
-    s.fx.dispose();
-  });
-  it('急救只有确认回血才播放完成爆发，离场取消轨迹', () => {
-    const s = setup([{ id: 'firstAid', until: 2500 }]);
-    s.fx.set(1, [], 100); s.update(100); expect(s.fx.stats.bursts).toBe(0);
-    s.fx.completeAid(1, 2500); s.update(2510); expect(s.fx.stats.bursts).toBe(1);
-    s.fx.motion(1, { skill: 'repel', from: { x: 0, z: 0 }, to: { x: 3, z: 0 }, start: 2500, until: 2800 }, 2510);
-    s.fx.remove(1); s.update(2550); expect(s.fx.stats.quads).toBe(0);
     s.fx.dispose();
   });
 });

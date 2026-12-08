@@ -2,7 +2,7 @@ import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchan
 import type { VillageAssets, VillageMessage } from '@mmo/shared';
 import { RelicTransport } from './relicTransport';
 import type { RelicChange } from './relicStore';
-import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, FIRST_AID_RATIO, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion, straightMotionDestination } from '@mmo/shared';
+import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion, straightMotionDestination } from '@mmo/shared';
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
@@ -542,7 +542,6 @@ export class World {
     this.interactions.cancel(p);
     this.relics.cancel(p);
     p.conn = DISCONNECTED;
-    this.cancelFirstAid(p);
     p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
     if (this.relics.hasOrAcquiring(p)) p.disconnectedUntil = Math.max(p.disconnectedUntil, now + PVP_DISCONNECT_MS);
     this.stopPlayer(p);
@@ -655,7 +654,6 @@ export class World {
   moveTo(id: number, x: number, z: number, now = this.clock): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.disconnectedUntil !== null || (p.motion && p.motion.skill !== 'jump')) return false;
-    if (!p.motion) this.cancelFirstAid(p);
     const from = p.motion?.to ?? p;
     if (!isValidMoveTarget(this.map, from.x, from.z, x, z)) {
       this.stats.rejectedMoves++;
@@ -691,7 +689,6 @@ export class World {
       if (p.motion) p.jumpMoveTarget = undefined;
       else this.stopPlayer(p, true);
     }
-    if (targetId) this.cancelFirstAid(p);
     p.targetSeq = seq;
     if (targetId === 0) {
       this.setPlayerTarget(p, 0);
@@ -720,7 +717,6 @@ export class World {
     if (direction) p.attackDirection = direction;
     if (p.targetId && !p.manualAttack) {
       // 右键选中的目标仍自动攻击；左键只尝试提前出手一次，不改变持续攻击状态。
-      this.cancelFirstAid(p);
       this.interactions.cancel(p);
       this.relics.cancel(p);
       this.playerAttack(p, now);
@@ -729,7 +725,6 @@ export class World {
     const wasHeld = p.manualAttackUntil > now;
     p.manualAttackUntil = now + MANUAL_ATTACK_TIMEOUT_MS;
     if (wasHeld) return;
-    this.cancelFirstAid(p);
     this.interactions.cancel(p);
     this.relics.cancel(p);
     if (p.targetId) this.playerAttack(p, now);
@@ -744,7 +739,6 @@ export class World {
   interact(id: number, objectId: string, now: number): boolean {
     const p = this.players.get(id);
     if (p?.motion) return false;
-    if (p) this.cancelFirstAid(p);
     const started = !!p && this.interactions.start(p, objectId, now);
     if (p && started) { this.relics.cancel(p); this.cancelReload(p); }
     return started;
@@ -775,7 +769,7 @@ export class World {
 
   private canHandleFirearm(p: Player, now: number): boolean {
     return !p.dead && p.disconnectedUntil === null && isPistol(p.publishedEquipment)
-      && !p.motion && !p.firstAidUntil && !p.restAt
+      && !p.motion && !p.restAt
       && !this.interactions.busy(p.id) && now >= p.firearmBlockedUntil;
   }
 
@@ -934,10 +928,6 @@ export class World {
       }
       if (Math.hypot(destination.x - p.x, destination.z - p.z) < .3) return reject('blocked');
     }
-    if (skill === 'firstAid') {
-      if (p.hp >= p.maxHp) return reject('fullHealth');
-      if (p.path || p.moving || p.pendingTarget || p.pathJobSeq !== null) return reject('busy');
-    }
     if (skill === 'repel') {
       target = this.attackTarget(p, p.targetId);
       if (!target || this.inSafeZone(p.x, p.z) || target.motion ||
@@ -946,7 +936,6 @@ export class World {
         !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
     }
     if (definition.cost && !takeFromBag(p.bag, 'battle_sigil', definition.cost)) return reject('missingItem');
-    this.cancelFirstAid(p);
     this.interactions.cancel(p);
     this.relics.cancel(p);
     this.cancelReload(p);
@@ -955,10 +944,7 @@ export class World {
     else if (skill === 'guard') p.guardUntil = now + definition.durationMs;
     else if (skill === 'battleFury') p.battleFuryUntil = now + definition.durationMs;
     else if (skill === 'armorBreak') p.armorBreakUntil = now + definition.durationMs;
-    else if (skill === 'firstAid') {
-      this.stopPlayer(p);
-      p.firstAidUntil = now + definition.durationMs;
-    } else if (skill === 'jump') {
+    else if (skill === 'jump') {
       this.startCombatMotion(p, destination!, 'jump', now);
     } else if (skill === 'dodge') {
       p.dodgeUntil = now + DODGE_IMMUNITY_MS;
@@ -978,13 +964,6 @@ export class World {
     return true;
   }
 
-  private cancelFirstAid(p: Player): void {
-    if (!p.firstAidUntil) return;
-    p.firstAidUntil = undefined;
-    this.sendSkillState(p, this.clock);
-    this.broadcastEffects(p, this.clock);
-  }
-
   private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
     const finder = e.kind === 'monster' ? this.monsterPathfinder : this.pathfinder;
     return straightMotionDestination(e, direction, distance, (x, z, nx, nz) => finder.lineOfSight(x, z, nx, nz),
@@ -994,7 +973,7 @@ export class World {
   private startCombatMotion(e: Character, to: Point, skill: CombatMotion['skill'], now: number): void {
     if (e.kind === 'player') {
       // 位移只暂停追击与攻击，保留选敌意图，避免与在途的选敌请求相互覆盖。
-      this.stopPlayer(e, true); this.cancelFirstAid(e); this.cancelReload(e); this.interactions.cancel(e);
+      this.stopPlayer(e, true); this.cancelReload(e); this.interactions.cancel(e);
     } else { e.path = null; e.nextPathAt = now; }
     e.motion = { skill, from: { x: e.x, z: e.z }, to, start: now, until: now + SKILLS[skill].durationMs };
     e.moving = true;
@@ -1085,7 +1064,6 @@ export class World {
       if (!treasure) { p.conn.send({ t: 'useError', item, reason: 'noTreasure' }); return false; }
     }
     if (!takeFromBag(p.bag, item, 1, index)) return false;
-    this.cancelFirstAid(p);
     this.interactions.cancel(p);
     this.relics.cancel(p);
     this.cancelReload(p);
@@ -1118,7 +1096,6 @@ export class World {
   equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, item, index)) return false;
-    this.cancelFirstAid(p);
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1127,7 +1104,6 @@ export class World {
   unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, slot, expected)) return false;
-    this.cancelFirstAid(p);
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1502,15 +1478,6 @@ export class World {
     if (p.repelUntil && p.repelUntil <= now) { p.repelUntil = undefined; changed = true; }
     if (p.brokenArmorUntil && p.brokenArmorUntil <= now) { p.brokenArmorUntil = undefined; changed = true; }
     if (p.armorBreakUntil && p.armorBreakUntil <= now) { p.armorBreakUntil = undefined; changed = true; }
-    if (p.firstAidUntil && p.firstAidUntil <= now) {
-      p.firstAidUntil = undefined; changed = true;
-      if (!p.dead && p.disconnectedUntil === null && !p.motion && !p.path && !p.pendingTarget) {
-        const amount = Math.min(p.maxHp - p.hp, Math.round(p.maxHp * FIRST_AID_RATIO));
-        p.hp += amount;
-        this.broadcastNear(p.id, { t: 'heal', id: p.id, amount, source: 'firstAid' });
-        this.checkpoint(p);
-      }
-    }
     if (p.chargedStrikeUntil && p.chargedStrikeUntil <= now) { p.chargedStrikeUntil = 0; changed = true; }
     if (p.guardUntil && p.guardUntil <= now) { p.guardUntil = 0; changed = true; }
     if (p.battleFuryUntil && p.battleFuryUntil <= now) { p.battleFuryUntil = 0; changed = true; }
@@ -1700,7 +1667,7 @@ export class World {
       this.rejectTarget(p, p.targetId);
       return;
     }
-    if (p.motion || p.firstAidUntil || now < p.nextAttackAt) return;
+    if (p.motion || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null || this.inSafeZone(p.x, p.z))) return;
@@ -1751,7 +1718,7 @@ export class World {
 
   /** 空挥与命中共用冷却，手枪空射同样消耗弹药，但没有伤害或命中消息。 */
   private playerMissAttack(p: Player, now: number): void {
-    if (p.motion || p.firstAidUntil || now < p.nextAttackAt) return;
+    if (p.motion || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     const dry = pistol && this.inSafeZone(p.x, p.z);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
@@ -1791,7 +1758,6 @@ export class World {
     }
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now) amount = Math.round(amount * ARMOR_BREAK_MONSTER_MULTIPLIER);
     if (target.kind === 'player') {
-      this.cancelFirstAid(target);
       this.interactions.cancel(target);
       this.relics.cancel(target, '受到攻击，物资读条已中断。');
       target.rationsUntil = target.nextRationAt = undefined;
@@ -1851,7 +1817,7 @@ export class World {
     e.moving = false;
     if (e.kind === 'player') {
       this.setPlayerTarget(e, 0);
-      this.cancelFirstAid(e); e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
+      e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
       e.rationsUntil = e.nextRationAt = e.fireResistUntil = undefined;
       e.firearm.rounds = 0;
       this.cancelReload(e);

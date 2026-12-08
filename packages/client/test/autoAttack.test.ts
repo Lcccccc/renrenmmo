@@ -119,7 +119,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
       setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn(),
       startDodgePrediction: vi.fn(), cancelDodgePrediction: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0, spaceAction: 'dodge',
-    firstAidUntil: 0, moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
+    moveGoal: null, jumpInput: 'none', lastSelfMotionStart: -Infinity,
     headingToShop: null, interactions: { busy: false, panel: { hidden: true }, close: vi.fn(), select: vi.fn(() => false) }, quest: { busy: false, dialog: { open: false }, interrupt: vi.fn(), select: vi.fn(() => false) },
     drops: new Map(), merchants: [], remotes: new Map([[7, remote]]), targeting: new Targeting((...args) => pathfinder.lineOfSight(...args)),
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },

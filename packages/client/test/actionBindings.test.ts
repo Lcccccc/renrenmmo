@@ -5,9 +5,14 @@ import { emptyMap } from '@mmo/shared';
 
 describe('快捷栏绑定与短距离战技预测', () => {
   it('旧默认快捷栏获得跳跃，玩家自定义的空格保持原样', () => {
-    const oldDefaults = defaultBindings();
+    const oldDefaults: unknown[] = defaultBindings();
+    oldDefaults[6] = { kind: 'skill', id: 'firstAid' };
     oldDefaults[8] = null;
     expect(readBindings(oldDefaults)[8]).toEqual({ kind: 'skill', id: 'jump' });
+    expect(readBindings(oldDefaults)[6]).toBeNull();
+    oldDefaults[6] = null;
+    expect(readBindings(oldDefaults)[8]).toBeNull();
+    oldDefaults[6] = { kind: 'skill', id: 'firstAid' };
     oldDefaults[0] = { kind: 'item', id: 'bandage' };
     expect(readBindings(oldDefaults)[8]).toBeNull();
   });
@@ -16,10 +21,12 @@ describe('快捷栏绑定与短距离战技预测', () => {
     expect(defaults).toHaveLength(10);
     expect(defaults.slice(0, 4).map(b => b?.id)).toEqual(['chargedStrike', 'guard', 'battleFury', 'potion']);
     expect(defaults[4]).toEqual({ kind: 'skill', id: 'dodge' });
+    expect(defaults[6]).toBeNull();
     expect(defaults[8]).toEqual({ kind: 'skill', id: 'jump' });
     for (const id of ['potion', 'greater_potion', 'bandage', 'carrot']) expect(readBinding({ kind: 'item', id })).not.toBeNull();
     for (const id of ['gold', 'sword', 'royal_vase', 'unknown']) expect(readBinding({ kind: 'item', id })).toBeNull();
     expect(readBinding({ kind: 'skill', id: 'unknown' })).toBeNull();
+    expect(readBinding({ kind: 'skill', id: 'firstAid' })).toBeNull();
   });
   it('损坏存储可恢复，清空与换位不会改变绑定数量', () => {
     expect(readBindings({})).toEqual(defaultBindings());

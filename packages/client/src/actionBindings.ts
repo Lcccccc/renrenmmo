@@ -8,7 +8,7 @@ export function defaultBindings(): (ActionBinding | null)[] {
   return [
     { kind: 'skill', id: 'chargedStrike' }, { kind: 'skill', id: 'guard' }, { kind: 'skill', id: 'battleFury' },
     { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' }, { kind: 'skill', id: 'armorBreak' },
-    { kind: 'skill', id: 'firstAid' }, { kind: 'skill', id: 'repel' }, { kind: 'skill', id: 'jump' }, null,
+    null, { kind: 'skill', id: 'repel' }, { kind: 'skill', id: 'jump' }, null,
   ];
 }
 export function readBinding(value: unknown): ActionBinding | null {
@@ -21,8 +21,11 @@ export function readBinding(value: unknown): ActionBinding | null {
 export function readBindings(value: unknown): (ActionBinding | null)[] {
   if (!Array.isArray(value) || value.length !== ACTION_SLOT_COUNT) return defaultBindings();
   const bindings = value.map(readBinding);
+  // 已删除的急救会被 readBinding 转为空格；旧布局迁移仍须区分玩家主动清空的第 7 格。
   const previousDefaults = ['chargedStrike', 'guard', 'battleFury', 'potion', 'dodge', 'armorBreak', 'firstAid', 'repel'];
-  if (previousDefaults.every((id, index) => bindings[index]?.id === id) &&
+  if (previousDefaults.every((id, index) => index === 6
+    ? value[index]?.kind === 'skill' && value[index].id === id
+    : bindings[index]?.id === id) &&
     bindings[8] === null && bindings[9] === null) bindings[8] = { kind: 'skill', id: 'jump' };
   return bindings;
 }

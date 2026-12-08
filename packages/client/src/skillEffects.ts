@@ -42,7 +42,7 @@ interface Particle {
   color: number;
 }
 
-const COLORS: Record<VisualEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, firstAid: 0x81e6a0, repel: 0xe9d7ab };
+const COLORS: Record<VisualEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, repel: 0xe9d7ab };
 const MAX_BURSTS = 32;
 const MAX_PARTICLES = 256;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -93,10 +93,6 @@ export class SkillEffects {
       if (!restore && previous.get(effect.id) !== effect.until)
         this.burst(id, entry.actor, effect.id, false, now);
     }
-    if (previous.has('firstAid') && !next.has('firstAid')) {
-      for (const burst of this.bursts) if (burst.owner === id && burst.skill === 'firstAid' && !burst.hit)
-        burst.duration = Math.min(burst.duration, Math.max(0, now - burst.at) + 120);
-    }
     entry.effects = next;
   }
 
@@ -105,11 +101,6 @@ export class SkillEffects {
     const previous = this.trails.get(id);
     if (previous?.motion.start === motion.start && previous.motion.skill === motion.skill) return;
     this.trails.set(id, { motion, color: COLORS[motion.skill], next: now, points: [] });
-  }
-
-  completeAid(id: number, now: number): void {
-    const actor = this.actors.get(id)?.actor;
-    if (actor?.alive && !this.disposed) this.burst(id, actor, 'firstAid', true, now);
   }
 
   remove(id: number): void {
@@ -301,17 +292,6 @@ export class SkillEffects {
         this.particle('flame_05', this.point, .5 * (1 - phase) + .4, .9 + phase * .45, color,
           fade * Math.sin(phase * Math.PI) * .9, Math.sin(angle) * .2);
       }
-    } else if (skill === 'firstAid') {
-      const progress = Math.max(0, Math.min(1, 1 - (until - now) / SKILLS.firstAid.durationMs));
-      for (let i = 0; i < (this.low ? 3 : 6); i++) {
-        const phase = (time * .6 + i / 6) % 1, angle = i * 2.4 + time;
-        this.point.copy(actor.root.position);
-        this.point.x += Math.sin(angle) * .35; this.point.z += Math.cos(angle) * .35;
-        this.point.y += .2 + phase * actor.height * .7;
-        this.particle('light_01', this.point, .28, .4, color, fade * Math.sin(phase * Math.PI) * (.45 + progress * .55));
-      }
-      this.point.copy(actor.root.position); this.point.y += .12;
-      this.batch.quad('magic_02', this.point, 2 + progress * .5, 2 + progress * .5, color, fade * (.35 + progress * .4), -time * .7, true);
     } else if (skill === 'armorBroken') {
       this.point.copy(actor.root.position); this.point.y += actor.height * .6;
       this.batch.quad('slash_02', this.point, 1.1, 1.3, color, fade * pulse * .55, -.6);
@@ -328,12 +308,7 @@ export class SkillEffects {
     const fade = 1 - t * t;
     const expand = 1 - (1 - t) ** 3;
     this.point.copy(actor.root.position);
-    if (hit && skill === 'firstAid') {
-      this.point.y += .12;
-      this.batch.quad('magic_02', this.point, 1 + expand * 3, 1 + expand * 3, color, fade * .8, t, true);
-      this.point.y += actor.height * .45;
-      this.batch.quad('light_01', this.point, 1.2 + expand, 1.8 + expand, color, fade * .6);
-    } else if (hit) {
+    if (hit) {
       this.point.y += actor.height * .58;
       this.point.addScaledVector(direction, .25);
       if (skill === 'armorBreak' || skill === 'repel') {

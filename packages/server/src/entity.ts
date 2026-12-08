@@ -69,7 +69,6 @@ export interface Player extends EntityBase {
   skillCooldowns: Partial<Record<SkillId, number>>;
   chargedStrikeUntil: number;
   armorBreakUntil?: number;
-  firstAidUntil?: number;
   repelUntil?: number;
   dodgeUntil?: number;
   guardUntil: number;
@@ -188,7 +187,6 @@ export function activeEffects(p: Character, now: number): ActiveEffect[] {
   if (p.kind !== 'player') return effects;
   if ((p.repelUntil ?? 0) > now) effects.push({ id: 'repel', until: p.repelUntil! });
   if ((p.armorBreakUntil ?? 0) > now) effects.push({ id: 'armorBreak', until: p.armorBreakUntil! });
-  if ((p.firstAidUntil ?? 0) > now) effects.push({ id: 'firstAid', until: p.firstAidUntil! });
   if (p.chargedStrikeUntil > now) effects.push({ id: 'chargedStrike', until: p.chargedStrikeUntil });
   if (p.guardUntil > now) effects.push({ id: 'guard', until: p.guardUntil });
   if (p.battleFuryUntil > now) effects.push({ id: 'battleFury', until: p.battleFuryUntil });

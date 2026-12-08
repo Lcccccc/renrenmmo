@@ -247,8 +247,8 @@ export type ServerMsg =
       shot?: { origin: Point; target: Point; interval: number } }
   /** 没有目标时的一次空挥或空射；只驱动表现，不表示命中。 */
   | { t: 'attackMiss'; id: number; direction: Point; shot?: { interval: number; dry?: true } }
-  /** 一次回血（喝药水）。和 hit 一样只用来显示数字，血量以快照为准。 */
-  | { t: 'heal'; id: number; amount: number; source?: 'firstAid' }
+  /** 一次回血。和 hit 一样只用来显示数字，血量以快照为准。 */
+  | { t: 'heal'; id: number; amount: number }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
   | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true; discarded?: DiscardReceipt }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }

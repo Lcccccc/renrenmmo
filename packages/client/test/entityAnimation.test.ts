@@ -30,7 +30,7 @@ function fixture(creature = false) {
     Pistol_Idle_Loop: 1, Pistol_Aim_Down: 1, Pistol_Aim_Neutral: 1, Pistol_Aim_Up: 1,
     Pistol_Shoot: 2, Pistol_Reload: 2,
     GroundSit_Enter: 2, GroundSit_Idle_Loop: 2, GroundSit_Exit: 2, Interact: 2,
-    Roll: 2, Fixing_Kneeling: 2, Kick: 2, Jump_Start: 1.3, Jump_Loop: 2, Jump_Land: 1.2,
+    Roll: 2, Kick: 2, Jump_Start: 1.3, Jump_Loop: 2, Jump_Land: 1.2,
     Death01: .25, Death02: .25,
   };
   const animations = Object.entries(poses).map(([name, value]) => {
@@ -358,11 +358,11 @@ describe('角色单次动作衔接', () => {
     expect(view.root.position.y).toBe(0);
     expect(current()).toBe('Jump_Land');
     now = 1900;
-    view.setCombatPose('firstAid', now + 2500, 2500);
-    expect(current()).toBe('Fixing_Kneeling');
+    view.setCombatPose('repel', now + 300, 300);
+    expect(current()).toBe('Kick');
   });
 
-  it.each([['dodge', 450, 'Roll'], ['firstAid', 2500, 'Fixing_Kneeling'], ['repel', 300, 'Kick']] as const)(
+  it.each([['dodge', 450, 'Roll'], ['repel', 300, 'Kick']] as const)(
     '%s 按权威时长播放，结束后不回到绑定姿势', (skill, duration, clip) => {
       let now = 1000; vi.spyOn(performance, 'now').mockImplementation(() => now);
       const f = fixture(); f.view.setCombatPose(skill, now + duration, duration);
@@ -373,14 +373,6 @@ describe('角色单次动作衔接', () => {
       }
       expect(f.current()).toBe('Idle_Loop');
     });
-  it('急救取消立即退出姿态，重复状态不会重播', () => {
-    vi.spyOn(performance, 'now').mockReturnValue(1000);
-    const f = fixture(); f.view.setCombatPose('firstAid', 3500, 2500); f.advance(.3);
-    const before = Reflect.get(f.view, 'current') as THREE.AnimationAction;
-    const time = before.time;
-    f.view.setCombatPose('firstAid', 3500, 2500); expect(before.time).toBe(time);
-    f.view.cancelFirstAidPose(); f.advance(.3); expect(f.current()).toBe('Idle_Loop');
-  });
   it.each([60, 15])('%i FPS 连续待机小动作结束后不回到绑定姿势', fps => {
     const f = fixture();
     expect(f.bone.rotation.z).toBe(1);

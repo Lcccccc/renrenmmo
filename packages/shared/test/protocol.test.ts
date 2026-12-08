@@ -50,6 +50,10 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"join","token":"abc123"}')).toEqual({ t: 'join', token: 'abc123' });
   });
 
+  it('已删除的战地急救请求会被拒绝', () => {
+    expect(decodeClientMsg('{"t":"skill","skill":"firstAid"}')).toBeNull();
+  });
+
   it('拒绝格式不对的客户端消息', () => {
     for (const raw of [
       'not json',

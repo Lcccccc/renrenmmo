@@ -6,7 +6,7 @@ import { itemIcon, uiIcon, uiText } from './ui';
 
 const keyFor = (i: number) => String((i + 1) % 10);
 const label = (binding: ActionBinding) => binding.kind === 'skill' ? SKILLS[binding.id].name : ITEMS[binding.id].name;
-const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'sword', firstAid: 'potion', repel: 'fist', jump: 'feet' } as const;
+const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'sword', repel: 'fist', jump: 'feet' } as const;
 const bindingIcon = (binding: ActionBinding) => binding.kind === 'item' ? itemIcon(binding.id) : uiIcon(skillIcons[binding.id]);
 export interface ActionAvailability {
   hp: number; maxHp: number; level: number; items: Inventory;
@@ -106,7 +106,6 @@ export class ActionBar {
       if (s.level < skill.level) return `${skill.level} 级解锁`;
       if ((s.cooldowns[binding.id] ?? 0) > now) return '冷却中';
       if ((s.items.battle_sigil ?? 0) < skill.cost) return '战技徽记不足';
-      if (binding.id === 'firstAid' && s.hp >= s.maxHp) return '生命已满';
     } else {
       if (!(s.items[binding.id] ?? 0)) return '背包中已用完';
       if ((ITEMS[binding.id].heal || ITEMS[binding.id].useEffect === 'rations') && s.hp >= s.maxHp) return '生命已满';

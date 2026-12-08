@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { emptyMap, generateMap, JUMP_DISTANCE, MAX_MOVE_DISTANCE, MOVE_SPEED, RUNNING_JUMP_DISTANCE, MAX_TOTAL_XP, SKILLS, defaultAppearance, FIRST_AID_RATIO, decodeClientMsg } from '@mmo/shared';
+import { emptyMap, generateMap, JUMP_DISTANCE, MAX_MOVE_DISTANCE, MOVE_SPEED, RUNNING_JUMP_DISTANCE, MAX_TOTAL_XP, SKILLS, defaultAppearance, decodeClientMsg } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { Player, Character } from '../src/entity';
@@ -128,27 +128,6 @@ describe('新战技的权威规则', () => {
     expect(s.world.useSkill(s.id, 'dodge', 9000, { x: 1, z: 0 })).toBe(false);
     expect(s.p.skillCooldowns.dodge).toBe(SKILLS.dodge.cooldownMs);
   });
-  it('急救完成才恢复生命，不消耗物品，满血不能释放', () => {
-    const s = setup();
-    expect(s.world.useSkill(s.id, 'firstAid', 0)).toBe(true);
-    s.advance(2450); expect(s.p.hp).toBe(50);
-    s.world.tick(2500); expect(s.p.hp).toBe(50 + Math.round(s.p.maxHp * FIRST_AID_RATIO));
-    expect(s.messages).toContainEqual(expect.objectContaining({ t: 'heal', source: 'firstAid' }));
-    expect(s.world.getPlayer(s.id)!.items.battle_sigil).toBe(50);
-    s.p.hp = s.p.maxHp;
-    expect(s.world.useSkill(s.id, 'firstAid', 31000)).toBe(false);
-  });
-  it.each(['move', 'damage', 'target', 'equip', 'disconnect'] as const)('急救被%s中断，冷却仍然保留', action => {
-    const s = setup(); s.world.useSkill(s.id, 'firstAid', 0);
-    if (action === 'move') s.world.moveTo(s.id, 48, 50, 100);
-    if (action === 'damage') s.damage(100);
-    if (action === 'target') s.world.setTarget(s.id, s.other);
-    if (action === 'equip') s.world.equip(s.id, 'blade_2');
-    if (action === 'disconnect') s.world.disconnect(s.id);
-    expect(s.p.firstAidUntil).toBeUndefined();
-    expect(s.p.skillCooldowns.firstAid).toBe(SKILLS.firstAid.cooldownMs);
-    expect(s.messages.some(m => m.t === 'heal' && m.source === 'firstAid')).toBe(false);
-  });
   it('破甲在近战命中后施加给目标，同阵营不能命中，手枪不能激活', () => {
     const s = setup(); s.p.x = 51;
     expect(s.world.useSkill(s.id, 'armorBreak', 0)).toBe(true);
@@ -193,12 +172,9 @@ describe('新战技的权威规则', () => {
     expect(broken.enemy.brokenArmorUntil).toBeUndefined();
     expect(broken.messages.some(m => m.t === 'effects' && m.id === broken.other && m.effects.length === 0)).toBe(true);
   });
-  it('急救中倒地不会在读条结束时恢复生命，低等级不能提前解锁', () => {
-    const s = setup(); s.p.hp = 1; s.world.useSkill(s.id, 'firstAid', 0); s.damage(100);
-    s.advance(2500); expect(s.p.hp).toBe(0); expect(s.p.firstAidUntil).toBeUndefined();
-    expect(s.messages.some(m => m.t === 'heal' && m.source === 'firstAid')).toBe(false);
+  it('低等级不能提前解锁战技', () => {
     const locked = setup(); locked.p.level = 1;
-    for (const skill of ['firstAid', 'armorBreak', 'repel'] as const)
+    for (const skill of ['chargedStrike', 'guard', 'armorBreak', 'repel', 'battleFury'] as const)
       expect(locked.world.useSkill(locked.id, skill, 0)).toBe(false);
     expect(locked.p.skillCooldowns).toEqual({});
   });

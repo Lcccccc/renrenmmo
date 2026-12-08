@@ -515,7 +515,7 @@ export class Game {
         break;
       }
       case 'heal':
-        this.onHeal(msg.id, msg.amount, msg.source);
+        this.onHeal(msg.id, msg.amount);
         break;
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
@@ -983,21 +983,20 @@ export class Game {
     this.sound.play(id, volume, THREE.MathUtils.clamp(onScreen.x, -1, 1) * PAN_WIDTH);
   }
 
-  private onHeal(id: number, amount: number, source?: 'firstAid'): void {
+  private onHeal(id: number, amount: number): void {
     const view = this.viewOf(id);
     if (!view) return;
-    if (source === 'firstAid') this.skillEffects?.completeAid(id, this.net.serverNow());
-    if (!source) view.drink();
+    view.drink();
     const { x, z } = view.root.position;
     this.floating.spawn(x, view.headY + 0.3, z, `+${amount}`, 'heal-text');
     // 自己喝药水的声音跟着背包的变化走（见 onInventory），那个不会丢。
-    if (!source && id !== this.selfId) this.playAt('drink', x, z, false);
+    if (id !== this.selfId) this.playAt('drink', x, z, false);
   }
 
   private showSkillError(reason: SkillErrorReason): void {
     if (!this.selfView) return;
     const text = {
-      busy: '请先站定或结束当前动作', target: '需要近处可攻击的目标', weapon: '此技能需要近战武器或空手', fullHealth: '生命已满', blocked: '前方空间不足',
+      busy: '请先站定或结束当前动作', target: '需要近处可攻击的目标', weapon: '此技能需要近战武器或空手', blocked: '前方空间不足',
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const { x, z } = this.selfView.root.position;
@@ -1258,7 +1257,6 @@ export class Game {
 
   // ---- 输入 ----
 
-  private firstAidUntil = 0;
   private moveGoal: Point | null = null;
   /** 显式改点优先于旧路线。超时后先恢复普通移动，迟到的确认仍能识别这次改点。 */
   private jumpInput: 'none' | 'pending' | 'sent' = 'none';
@@ -1277,9 +1275,8 @@ export class Game {
     const yaw = direction ? Math.atan2(direction.x, direction.z) : next &&
       Math.hypot(next.x - this.local.x, next.z - this.local.z) > .001 ?
       Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
-    if (skill === 'firstAid') this.clearTarget(true, 'manual');
     if (skill === 'dodge') this.autoAttack.delayAcquire(now);
-    if (skill === 'firstAid' || skill === 'dodge') {
+    if (skill === 'dodge') {
       this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
@@ -1294,14 +1291,7 @@ export class Game {
   }
 
   private applySkillPose(id: number, effects: readonly ActiveEffect[]): void {
-    const aid = effects.find(e => e.id === 'firstAid');
-    if (id === this.selfId) {
-      this.firstAidUntil = aid?.until ?? 0;
-      if (aid) this.clearTarget(false);
-    }
     const view = this.viewOf(id);
-    if (aid) view?.setCombatPose('firstAid', performance.now() + aid.until - this.net.serverNow(), SKILLS.firstAid.durationMs);
-    else view?.cancelFirstAidPose();
     const repel = effects.find(e => e.id === 'repel');
     if (repel) view?.setCombatPose('repel', performance.now() + repel.until - this.net.serverNow(), SKILLS.repel.durationMs);
   }
@@ -1658,7 +1648,7 @@ export class Game {
     const id = this.autoAttack.acquire({
       now, self: this.local,
       busy: this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
-        this.firstAidUntil > this.net.serverNow() || this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
+        this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
     }, this.remotes, attackProfile(this.equipment));
@@ -1679,7 +1669,7 @@ export class Game {
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
    */
   private chaseTarget(now: number): void {
-    if (this.local.inCombatMotion || this.local.display.preparing || this.firstAidUntil > this.net.serverNow() || !this.selectedId) return;
+    if (this.local.inCombatMotion || this.local.display.preparing || !this.selectedId) return;
     const remote = this.remotes.get(this.selectedId);
     if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
       // 目标死了、离开视野，或者双方中有人进入了安全区。
