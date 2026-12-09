@@ -1,3 +1,5 @@
+import { isMageSpell } from './classes';
+import type { CharacterClass } from './classes';
 import { PLAYER_MAX_HP } from './constants';
 import type { Point } from './pathfinding';
 
@@ -46,18 +48,24 @@ export function levelDamage(damage: number, level: number): number {
   return Math.max(1, Math.round(damage * levelMultiplier(level)));
 }
 
-export const SKILL_IDS = ['chargedStrike', 'guard', 'battleFury', 'dodge', 'armorBreak', 'repel', 'jump'] as const;
+export const SKILL_IDS = ['chargedStrike', 'guard', 'battleFury', 'dodge', 'armorBreak', 'repel', 'jump', 'fireBolt', 'frostBolt', 'arcaneShield', 'arcaneBurst'] as const;
 export type SkillId = (typeof SKILL_IDS)[number];
 
 export interface SkillDefinition {
   readonly name: string;
   readonly level: number;
   readonly cost: number;
+  readonly manaCost?: number;
+  readonly castMs?: number;
   readonly cooldownMs: number;
   readonly durationMs: number;
 }
 
 export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
+  fireBolt: { name: '灼焰弹', level: 1, cost: 0, manaCost: 15, cooldownMs: 6000, durationMs: 0 },
+  frostBolt: { name: '寒霜弹', level: 5, cost: 0, manaCost: 20, cooldownMs: 10000, durationMs: 0 },
+  arcaneShield: { name: '奥术护盾', level: 8, cost: 0, manaCost: 25, cooldownMs: 24000, durationMs: 5000 },
+  arcaneBurst: { name: '奥术爆破', level: 15, cost: 0, manaCost: 35, castMs: 1200, cooldownMs: 18000, durationMs: 0 },
   chargedStrike: { name: '蓄力重击', level: 3, cost: 1, cooldownMs: 8_000, durationMs: 5_000 },
   guard: { name: '坚守', level: 8, cost: 1, cooldownMs: 24_000, durationMs: 5_000 },
   battleFury: { name: '战意爆发', level: 15, cost: 2, cooldownMs: 30_000, durationMs: 6_000 },
@@ -95,6 +103,10 @@ export function straightMotionDestination(
 }
 
 export const SKILL_DESCRIPTIONS: Record<SkillId, string> = {
+  fireBolt: '10 米内造成 160% 射击伤害，消耗 15 法力，不消耗子弹。',
+  frostBolt: '造成 110% 射击伤害并短暂减速，巨龙免疫减速。消耗 20 法力。',
+  arcaneShield: '吸收相当于最大生命 30% 的伤害，持续 5 秒。消耗 25 法力。',
+  arcaneBurst: '站定读条 1.2 秒，在目标原位置爆破，对 3 米内最多 5 个敌人造成 180% 射击伤害。消耗 35 法力。',
   chargedStrike: '5 秒内的下一击伤害提高 60%。', guard: '5 秒内受到的伤害降低 35%。',
   battleFury: '6 秒内伤害提高 25%，攻击间隔缩短 20%。',
   dodge: '向面朝方向翻滚最多 3 米，前 0.25 秒免疫伤害。',
@@ -110,8 +122,8 @@ export const ARMOR_BREAK_MONSTER_MULTIPLIER = 1.15;
 export const REPEL_RANGE = 2.8;
 export const REPEL_DISTANCE = 3;
 export const REPEL_DAMAGE_MULTIPLIER = 0.6;
-export type SkillEffectId = SkillId | 'armorBroken';
-export type SkillErrorReason = 'locked' | 'cooldown' | 'missingItem' | 'dead' | 'busy' | 'target' | 'weapon' | 'blocked';
+export type SkillEffectId = SkillId | 'armorBroken' | 'frostSlow';
+export type SkillErrorReason = 'locked' | 'cooldown' | 'missingItem' | 'dead' | 'busy' | 'target' | 'weapon' | 'blocked' | 'class' | 'mana' | 'moving';
 
 export interface CombatMotion {
   skill: 'dodge' | 'repel' | 'jump';
@@ -132,11 +144,17 @@ export function isSkillId(value: unknown): value is SkillId {
 }
 
 export interface ActiveEffect {
+  amount?: number;
   id: SkillEffectId;
   until: number;
 }
 
 export interface SkillState {
+  spellReadyAt?: number;
   cooldowns: Partial<Record<SkillId, number>>;
   effects: ActiveEffect[];
+}
+
+export function skillForClass(classId: CharacterClass, skill: SkillId): boolean {
+  return skill === 'jump' || skill === 'dodge' || (classId === 'mage' ? isMageSpell(skill) : !isMageSpell(skill));
 }

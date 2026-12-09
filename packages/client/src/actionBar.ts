@@ -1,14 +1,15 @@
-import { ITEMS, ITEM_IDS, SKILLS, SKILL_IDS, SKILL_DESCRIPTIONS, POTION_COOLDOWN_MS } from '@mmo/shared';
-import type { Inventory, ItemId, SkillId } from '@mmo/shared';
+import { skillForClass, isMageSpell, ITEMS, ITEM_IDS, SKILLS, SKILL_IDS, SKILL_DESCRIPTIONS, POTION_COOLDOWN_MS } from '@mmo/shared';
+import type { Inventory, ItemId, SkillId, CharacterClass } from '@mmo/shared';
 import { ACTION_DRAG_TYPE, ACTION_SLOT_COUNT, defaultBindings, readBinding, readBindings, swapBindings } from './actionBindings';
 import type { ActionBinding } from './actionBindings';
 import { itemIcon, uiIcon, uiText } from './ui';
 
 const keyFor = (i: number) => String((i + 1) % 10);
 const label = (binding: ActionBinding) => binding.kind === 'skill' ? SKILLS[binding.id].name : ITEMS[binding.id].name;
-const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'armor-break', repel: 'fist', jump: 'jump' } as const;
+const skillIcons = { fireBolt: 'flame', frostBolt: 'frost-spell', arcaneShield: 'arcane-shield', arcaneBurst: 'arcane-burst', chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'armor-break', repel: 'fist', jump: 'jump' } as const;
 const bindingIcon = (binding: ActionBinding) => binding.kind === 'item' ? itemIcon(binding.id) : uiIcon(skillIcons[binding.id]);
 export interface ActionAvailability {
+  classId?: CharacterClass; mana?: number; maxMana?: number; spellReadyAt?: number; casting?: boolean;
   hp: number; maxHp: number; level: number; items: Inventory;
   cooldowns: Partial<Record<SkillId, number>>; potionReadyAt: number;
 }
@@ -21,6 +22,7 @@ export class ActionBar {
   onActivate?: (binding: ActionBinding) => void;
   private bindings = defaultBindings();
   private storageKey = '';
+  private classId: CharacterClass = 'adventurer';
   private dragFrom: number | undefined;
   private selected = 0;
   private pending: ActionBinding | undefined;
@@ -57,7 +59,7 @@ export class ActionBar {
         button.classList.remove('drop-target');
         let binding: ActionBinding | null = null;
         try { binding = readBinding(JSON.parse(e.dataTransfer?.getData(ACTION_DRAG_TYPE) ?? 'null')); } catch { /* 外部文本不能改变绑定。 */ }
-        if (!binding) return;
+        if (!binding || binding.kind === 'skill' && !skillForClass(this.classId, binding.id)) return;
         if (this.dragFrom !== undefined) swapBindings(this.bindings, this.dragFrom, i);
         else this.bindings[i] = binding;
         this.dragFrom = undefined; this.save(); this.render();
@@ -67,12 +69,13 @@ export class ActionBar {
     this.render();
   }
 
-  setCharacter(name: string): void {
+  setCharacter(name: string, classId: CharacterClass = 'adventurer'): void {
     const key = `renrenmmo:actionbar:v1:${name.normalize('NFKC').toLowerCase()}`;
-    if (this.storageKey === key) return;
+    if (this.storageKey === key && this.classId === classId) return;
+    this.classId = classId;
     this.storageKey = key;
-    try { this.bindings = readBindings(JSON.parse(localStorage.getItem(key) ?? 'null')); }
-    catch { this.bindings = defaultBindings(); }
+    try { this.bindings = readBindings(JSON.parse(localStorage.getItem(key) ?? 'null'), classId).map(b => b?.kind === 'skill' && !skillForClass(classId, b.id) ? null : b); }
+    catch { this.bindings = defaultBindings(classId); }
     this.render();
   }
   private save(): void {
@@ -103,10 +106,17 @@ export class ActionBar {
     if (s.hp <= 0) return '倒地时不能使用';
     if (binding.kind === 'skill') {
       const skill = SKILLS[binding.id];
+      if (!skillForClass(this.classId, binding.id)) return '当前职业不可使用';
+      if (isMageSpell(binding.id)) {
+        if (s.casting) return '正在施法';
+        if ((s.spellReadyAt ?? 0) > now) return '法术公共冷却中';
+        if ((s.mana ?? 0) < (skill.manaCost ?? 0)) return '法力不足';
+      }
       if (s.level < skill.level) return `${skill.level} 级解锁`;
       if ((s.cooldowns[binding.id] ?? 0) > now) return '冷却中';
       if ((s.items.battle_sigil ?? 0) < skill.cost) return '战技徽记不足';
     } else {
+      if (ITEMS[binding.id].manaRestore && (this.classId !== 'mage' || (s.mana ?? 0) >= (s.maxMana ?? 0))) return this.classId !== 'mage' ? '仅法师使用' : '法力已满';
       if (!(s.items[binding.id] ?? 0)) return '背包中已用完';
       if ((ITEMS[binding.id].heal || ITEMS[binding.id].useEffect === 'rations') && s.hp >= s.maxHp) return '生命已满';
       if (s.potionReadyAt > now) return '恢复用品冷却中';
@@ -118,7 +128,7 @@ export class ActionBar {
     this.cells.forEach(({ button, count, seconds }, i) => {
       const binding = this.bindings[i];
       const reason = binding ? this.unavailable(binding, now) : '';
-      const until = !binding ? 0 : binding.kind === 'skill' ? state.cooldowns[binding.id] ?? 0 : state.potionReadyAt;
+      const until = !binding ? 0 : binding.kind === 'skill' ? Math.max(state.cooldowns[binding.id] ?? 0, isMageSpell(binding.id) ? state.spellReadyAt ?? 0 : 0) : state.potionReadyAt;
       const left = Math.max(0, until - now);
       const duration = binding?.kind === 'skill' ? SKILLS[binding.id].cooldownMs : POTION_COOLDOWN_MS;
       button.classList.toggle('unavailable', !!reason); button.classList.toggle('cooling', left > 0);
@@ -127,7 +137,7 @@ export class ActionBar {
       const countdown = left ? String(Math.ceil(left / 1000)) : '';
       if (count.textContent !== quantity) count.textContent = quantity;
       if (seconds.textContent !== countdown) seconds.textContent = countdown;
-      const description = binding?.kind === 'skill' ? SKILL_DESCRIPTIONS[binding.id] + ` ${SKILLS[binding.id].level} 级解锁，冷却 ${SKILLS[binding.id].cooldownMs / 1000} 秒。${SKILLS[binding.id].cost ? `消耗 ${SKILLS[binding.id].cost} 战技徽记。` : '不消耗物品。'}` : binding?.kind === 'item' ? ITEMS[binding.id].description ?? (binding.id === 'bandage' ? '脱战站定后使用。' : '') : '';
+      const description = binding?.kind === 'skill' ? SKILL_DESCRIPTIONS[binding.id] + (SKILLS[binding.id].manaCost ? ` 消耗 ${SKILLS[binding.id].manaCost} 法力。` : '') + ` ${SKILLS[binding.id].level} 级解锁，冷却 ${SKILLS[binding.id].cooldownMs / 1000} 秒。${SKILLS[binding.id].cost ? `消耗 ${SKILLS[binding.id].cost} 战技徽记。` : '不消耗物品。'}` : binding?.kind === 'item' ? ITEMS[binding.id].description ?? (binding.id === 'bandage' ? '脱战站定后使用。' : '') : '';
       const title = binding ? `${keyFor(i)} · ${label(binding)} ${description} ${reason}` : `${keyFor(i)} · 空快捷格，点击设置`;
       if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
       if (button.getAttribute('aria-disabled') !== String(!!reason)) button.setAttribute('aria-disabled', String(!!reason));
@@ -157,8 +167,8 @@ export class ActionBar {
     });
     const choices = document.createElement('div'); choices.className = 'action-editor-choices';
     if (!this.pending) {
-      const options: (ActionBinding | null)[] = [...SKILL_IDS.map(id => ({ kind: 'skill' as const, id })),
-        ...ITEM_IDS.filter(id => ITEMS[id].usable).map(id => ({ kind: 'item' as const, id })), null];
+      const options: (ActionBinding | null)[] = [...SKILL_IDS.filter(id => skillForClass(this.classId, id)).map(id => ({ kind: 'skill' as const, id })),
+        ...ITEM_IDS.filter(id => ITEMS[id].usable && (this.classId === 'mage' || !ITEMS[id].manaRestore)).map(id => ({ kind: 'item' as const, id })), null];
       for (const option of options) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'action-editor-choice';
         const text = uiText('action-editor-choice-text', '');
@@ -170,7 +180,7 @@ export class ActionBar {
       }
     }
     const current = this.bindings[this.selected];
-    const description = current?.kind === 'skill' ? `${SKILLS[current.id].name}：${SKILL_DESCRIPTIONS[current.id]} ${SKILLS[current.id].cost ? `消耗 ${SKILLS[current.id].cost} 战技徽记。` : '不消耗物品。'}`
+    const description = current?.kind === 'skill' ? `${SKILLS[current.id].name}：${SKILLS[current.id].manaCost ? `消耗 ${SKILLS[current.id].manaCost} 法力。` : ''}${SKILL_DESCRIPTIONS[current.id]} ${SKILLS[current.id].cost ? `消耗 ${SKILLS[current.id].cost} 战技徽记。` : '不消耗物品。'}`
       : current ? `${ITEMS[current.id].name}：${ITEMS[current.id].heal ? `恢复 ${ITEMS[current.id].heal} 生命。` : ITEMS[current.id].description ?? ''}${current.id === 'bandage' ? '需要脱战并站定。' : ''}用完后保留快捷格，补充物品即可继续使用。` : '空快捷格，选择下方的技能或补给用品。';
     body.append(header, uiText('action-editor-help', this.pending ? '只添加使用入口，物品仍在背包中。' : `选中快捷格，再选择技能或补给用品。当前设置第 ${this.selected + 1} 格。电脑可直接拖动换位。`), slots);
     if (!this.pending) body.append(uiText('action-binding-description', description));

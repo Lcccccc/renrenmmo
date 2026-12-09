@@ -1,3 +1,4 @@
+import type { CharacterClass } from './classes';
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
   EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
@@ -27,6 +28,7 @@ export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer'
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
 export type ItemId =
   | DragonLegendary
+  | 'apprentice_pistol' | 'mana_potion' | 'greater_mana_potion'
   | 'gold'
   | 'potion'
   | 'battle_sigil'
@@ -68,7 +70,7 @@ export type ItemId =
   | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
 
 /** PvP 战败时可能损失的普通补给；钥匙、材料和高级药剂不在其中。 */
-export const PVP_LOSS_SUPPLIES = ['potion', 'bandage', 'rations', 'carrot', 'battle_sigil'] as const satisfies readonly ItemId[];
+export const PVP_LOSS_SUPPLIES = ['potion', 'bandage', 'rations', 'carrot', 'battle_sigil', 'mana_potion'] as const satisfies readonly ItemId[];
 
 export interface ItemDef {
   readonly id: ItemId;
@@ -88,6 +90,8 @@ export interface ItemDef {
   readonly armor?: number;
   readonly regen?: number;
   readonly heal?: number;
+  readonly manaRestore?: number;
+  readonly discardable?: boolean;
   readonly useEffect?: 'rations' | 'treasure' | 'fireResist';
   readonly description?: string;
   readonly buyPrice?: number;
@@ -97,7 +101,7 @@ export interface ItemDef {
 function defineItems(): Record<ItemId, ItemDef> {
   const table = {} as Record<ItemId, ItemDef>;
   const add = (id: ItemId, name: string, extra: Partial<ItemDef>) => {
-    const stackSize = extra.stackSize ?? (extra.heal || extra.useEffect ? 20 : 1);
+    const stackSize = extra.stackSize ?? (extra.heal || extra.manaRestore || extra.useEffect ? 20 : 1);
     table[id] = {
       id,
       name,
@@ -105,7 +109,7 @@ function defineItems(): Record<ItemId, ItemDef> {
       quality: 'common',
       stackSize,
       maxCount: BAG_SIZE * stackSize,
-      usable: !!(extra.heal || extra.useEffect),
+      usable: !!(extra.heal || extra.manaRestore || extra.useEffect),
       ...extra,
     };
   };
@@ -123,6 +127,11 @@ function defineItems(): Record<ItemId, ItemDef> {
     buyPrice: 100,
     sellPrice: 25,
   });
+  add('apprentice_pistol', '练习手枪', { slot: 'mainHand', discardable: false,
+    weapon: { kind: 'pistol', damage: 0, interval: 800, range: PISTOL_RANGE, magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: PISTOL_RELOAD_MS },
+    description: '导师授予的魔铳入门武器，仅法师可装备，不能出售、丢弃或打造。' });
+  add('mana_potion', '法力药水', { manaRestore: 40, buyPrice: 20, sellPrice: 6, description: '恢复 40 点法力，仅法师可用；与生命补给共用 5 秒冷却。' });
+  add('greater_mana_potion', '强效法力药水', { quality: 'fine', manaRestore: 80, buyPrice: 45, sellPrice: 14, description: '恢复 80 点法力，仅法师可用；与生命补给共用 5 秒冷却。' });
   add('pistol_1', '工坊手枪', {
     slot: 'mainHand',
     weapon: { kind: 'pistol', damage: 8, interval: 800, range: PISTOL_RANGE,
@@ -288,10 +297,10 @@ export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
 export const FIELD_LOOT = ITEM_IDS.filter(
   (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' &&
     !id.startsWith('pistol_') && !ITEMS[id].craftLevel && !ITEMS[id].slot &&
-    !['rations', 'refined_iron'].includes(id) && ITEMS[id].quality === 'common',
+    !['rations', 'refined_iron', 'mana_potion'].includes(id) && ITEMS[id].quality === 'common',
 );
 export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' &&
-  !ITEMS[id].craftLevel && !ITEMS[id].slot && !['concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
+  !ITEMS[id].craftLevel && !ITEMS[id].slot && !['mana_potion', 'greater_mana_potion', 'concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
     'guard_bone', 'rift_crystal', 'dragon_ember'].includes(id) && (ITEMS[id].quality === 'fine' || ITEMS[id].quality === 'rare'));
 
 /**
@@ -465,4 +474,11 @@ export function carriedItems(items: Inventory, gear: Equipment): Inventory {
   const total = { ...items };
   for (const id of Object.values(gear)) total[id] = (total[id] ?? 0) + 1;
   return total;
+}
+
+/** 拾取与交易不限制职业；所有穿戴和试穿入口共用此判定。 */
+export function canEquipClass(classId: CharacterClass, item: ItemId): boolean {
+  const def = ITEMS[item];
+  if (!def.slot || (item === 'apprentice_pistol' && classId !== 'mage')) return false;
+  return classId !== 'mage' || def.weapon?.kind === 'pistol' || def.material === 'cloth';
 }

@@ -1,3 +1,4 @@
+import { isCharacterClass, maxMana, readMana } from '@mmo/shared';
 import { copyBag } from '@mmo/shared';
 import type { VillageAssets } from '@mmo/shared';
 import { writeRelicChange } from './relicStore';
@@ -12,6 +13,7 @@ import { writeDragonBattle } from './dragonStore';
 
 /** 角色要存档的状态：位置、血量、背包和手里的武器。hp 为 0 表示下线时是死亡状态。 */
 export interface CharacterState {
+  mana?: number;
   x: number;
   z: number;
   hp: number;
@@ -27,10 +29,11 @@ export interface CharacterState {
   xp?: number;
   quests?: QuestState;
 }
-export type Vitals = Pick<CharacterState, 'x' | 'z' | 'hp'>;
+export type Vitals = Pick<CharacterState, 'x' | 'z' | 'hp' | 'mana'>;
 
 /** 从库里读出来的存档。hp 为 null 表示这个角色还没存过血量。 */
 export interface SavedCharacter {
+  mana?: number;
   x: number;
   z: number;
   hp: number | null;
@@ -194,11 +197,11 @@ export class CharacterStore {
   }
 
   /** 两处同时确认也只有第一处能写入，出生位置与造型一起生效。 */
-  async chooseCharacter(characterId: number, { faction, appearance }: CharacterProfile, spawn: Point): Promise<void> {
+  async chooseCharacter(characterId: number, { faction, appearance, classId = 'adventurer' }: CharacterProfile, spawn: Point): Promise<void> {
     await this.db.query(
-      `UPDATE characters SET faction = $2, appearance = $3::jsonb, x = $4, z = $5, hp = NULL, updated_at = now()
+      `UPDATE characters SET faction = $2, appearance = $3::jsonb, x = $4, z = $5, hp = NULL, class_id = $6, mana = $7, updated_at = now()
        WHERE id = $1 AND faction IS NULL AND appearance IS NULL`,
-      [characterId, faction, JSON.stringify(appearance), spawn.x, spawn.z],
+      [characterId, faction, JSON.stringify(appearance), spawn.x, spawn.z, classId, maxMana(classId, 1)],
     );
   }
 
@@ -209,12 +212,13 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, items, weapon, faction, appearance, expedition, bag_slots, equipment, equipment_affixes, xp, quests, warehouse_slots, warehouse_gold, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
+      const res = await this.db.query('SELECT x, z, hp, mana, class_id, items, weapon, faction, appearance, expedition, bag_slots, equipment, equipment_affixes, xp, quests, warehouse_slots, warehouse_gold, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
       const storedAppearance = readAppearance(row?.appearance);
       const pendingAppearance = this.appearances.get(characterId) ?? this.flushingAppearances?.get(characterId);
       const appearance = pendingAppearance ?? storedAppearance;
-      const profile = appearance && isFaction(row?.faction) ? { faction: row.faction, appearance } : undefined;
+      const classId = isCharacterClass(row?.class_id) ? row.class_id : 'adventurer';
+      const profile = appearance && isFaction(row?.faction) ? { faction: row.faction, appearance, classId } : undefined;
       if (row?.appearance != null && !profile) throw new Error('角色阵营或造型存档无效');
       const pending = this.dirty.get(characterId) ?? this.latestLootSave.get(characterId)?.state ?? this.flushing?.get(characterId);
       const moving = this.vitals.get(characterId) ?? (!pending ? this.flushingVitals?.get(characterId) : undefined);
@@ -237,6 +241,7 @@ export class CharacterStore {
       return {
         x: moving?.x ?? row.x,
         z: moving?.z ?? row.z,
+        mana: readMana(moving?.mana ?? row.mana, classId, levelForXp(xp)),
         hp: moving?.hp ?? (typeof row.hp === 'number' ? row.hp : null),
         // 库里存的是 JSON，这里只留下认识的物品和合法的数量。
         items: bagTotals(bag),
@@ -334,9 +339,9 @@ export class CharacterStore {
     this.flushingVitals = batch;
     const rows = [...batch.values()];
     try {
-      await this.db.query(`UPDATE characters c SET x = v.x, z = v.z, hp = v.hp, updated_at = now()
-        FROM unnest($1::int[], $2::real[], $3::real[], $4::int[]) v(id,x,z,hp) WHERE c.id = v.id`,
-        [[...batch.keys()], rows.map(v => v.x), rows.map(v => v.z), rows.map(v => v.hp)]);
+      await this.db.query(`UPDATE characters c SET x = v.x, z = v.z, hp = v.hp, mana = v.mana, updated_at = now()
+        FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::int[]) v(id,x,z,hp,mana) WHERE c.id = v.id`,
+        [[...batch.keys()], rows.map(v => v.x), rows.map(v => v.z), rows.map(v => v.hp), rows.map(v => v.mana ?? 0)]);
       this.flushCount++;
     } catch (err) {
       for (const [id, state] of batch) {
@@ -385,12 +390,12 @@ export class CharacterStore {
         `UPDATE characters AS c
          SET x = v.x, z = v.z, hp = v.hp, items = v.items::jsonb, weapon = v.weapon,
              expedition = v.expedition::jsonb, bag_slots = v.bag::jsonb, equipment = v.gear::jsonb,
-             equipment_affixes = v.affixes::jsonb,
+             equipment_affixes = v.affixes::jsonb, mana = v.mana,
              xp = v.xp, quests = v.quests::jsonb, updated_at = now()
-         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::int[], $11::text[], $12::text[])
-           AS v(id, x, z, hp, items, weapon, expedition, bag, gear, xp, quests, affixes)
+         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::int[], $11::text[], $12::text[], $13::int[])
+           AS v(id, x, z, hp, items, weapon, expedition, bag, gear, xp, quests, affixes, mana)
          WHERE c.id = v.id`,
-        [ids, xs, zs, hps, items, weapons, expeditions, bags, equipment, xps, quests, equipmentAffixes],
+        [ids, xs, zs, hps, items, weapons, expeditions, bags, equipment, xps, quests, equipmentAffixes, [...batch.values()].map(v => v.mana ?? 0)],
       );
       this.flushCount++;
     } catch (err) {

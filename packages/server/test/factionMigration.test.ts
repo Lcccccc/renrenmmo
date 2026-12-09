@@ -37,14 +37,19 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
       await db.query(await readFile(new URL('007_village_factions.sql', migrations), 'utf8'));
 
       const store = new CharacterStore(db);
+      // 007/008 阶段使用当时版本的建角 SQL，019 才引入职业列。
+      const choosePrevious = (id: number, profile: { faction: string; appearance: unknown }, spawn: { x: number; z: number }) => db.query(
+        `UPDATE characters SET faction=$2,appearance=$3::jsonb,x=$4,z=$5,hp=NULL
+         WHERE id=$1 AND faction IS NULL AND appearance IS NULL`,
+        [id, profile.faction, JSON.stringify(profile.appearance), spawn.x, spawn.z]);
       const stone = { faction: 'stonewatch', appearance: { model: 'female', body: 'superhero', hair: 'buns' } } as const;
       const tide = { faction: 'tidebound', appearance: { model: 'male', body: 'superhero', hair: 'long' } } as const;
-      await store.chooseCharacter(2, stone, { x: 128.5, z: 128.5 });
+      await choosePrevious(2, stone, { x: 128.5, z: 128.5 });
       await db.query(await readFile(new URL('008_legacy_character_profiles.sql', migrations), 'utf8'));
-      await store.chooseCharacter(3, tide, { x: 239.5, z: 128.5 });
+      await choosePrevious(3, tide, { x: 239.5, z: 128.5 });
       expect((await chooseLegacy(2, 'female')).rowCount).toBe(0);
       expect((await chooseLegacy(4, 'male')).rowCount).toBe(1);
-      await store.chooseCharacter(4, tide, { x: 239.5, z: 128.5 });
+      await choosePrevious(4, tide, { x: 239.5, z: 128.5 });
       for (const file of files.filter(file => file >= '009')) await db.query(await readFile(new URL(file, migrations), 'utf8'));
 
       const result = await db.query('SELECT appearance FROM characters ORDER BY id');
@@ -65,8 +70,8 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
           active: [],
         },
       });
-      expect((await store.load(2))?.profile).toEqual(stone);
-      expect((await store.load(3))?.profile).toEqual(tide);
+      expect((await store.load(2))?.profile).toEqual({ ...stone, classId: 'adventurer' });
+      expect((await store.load(3))?.profile).toEqual({ ...tide, classId: 'adventurer' });
       expect(await store.load(4)).toMatchObject({ x: 128.5, profile: { faction: 'stonewatch', appearance: { model: 'male' } } });
       expect(await store.load(5)).toBeNull();
     } finally {

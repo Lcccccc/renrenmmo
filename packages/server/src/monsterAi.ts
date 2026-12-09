@@ -1,3 +1,4 @@
+import { frostSpeedFactor } from '@mmo/shared';
 import {
   MONSTER_AMBIENT, AMBIENT_PATH_BUDGET, AMBIENT_PATH_EXPANSIONS, AMBIENT_PATH_TIMEOUT, AMBIENT_CANDIDATES, mulberry32,
   ATTACK_RANGE,
@@ -140,7 +141,7 @@ export class MonsterAi {
       if (m.path) {
         const ambient = m.ai === 'wander' || m.ai === 'patrol';
         const scale = ambient ? MONSTER_AMBIENT[m.monsterKind].speed : 1;
-        m.moving = stepMover(m, m.moveSpeed * scale * DT);
+        m.moving = stepMover(m, m.moveSpeed * scale * frostSpeedFactor(false, m.frostUntil, now) * DT);
         this.host.moved(m);
         if (m.ai === 'chase' && this.host.inSafeZone(m.x, m.z)) this.startReturn(m);
       } else {

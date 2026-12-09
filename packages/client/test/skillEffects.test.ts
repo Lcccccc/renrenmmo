@@ -202,7 +202,7 @@ describe('技能贴图容错', () => {
 describe('真实消息与攻击接触时机', () => {
   it.each([false, true])('消耗通知先到仍只在 %s 手枪/近战接触帧触发；失败不播放', pistol => {
     const s = setup(), target = actor(s.scene, 2), sparks = new HitSparks(s.scene);
-    const selfView = Object.assign(s.view, { inForeground: true, setCombatPose: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
+    const selfView = Object.assign(s.view, { inForeground: true, setCombatPose: vi.fn(), setMageCast: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),
       muzzlePosition: (out: THREE.Vector3) => { s.view.skillAnchor(out); return true; } });
     const targetView = Object.assign(target, { flash: vi.fn(), reactToHit: vi.fn(), inForeground: true });
     if (pistol) target.root.position.y = 1.2;
@@ -210,7 +210,7 @@ describe('真实消息与攻击接触时机', () => {
     const shot = { origin: { x: 0, z: 0 }, target: { x: 2, z: 0 }, interval: 800 };
     const floating = vi.fn(), tracer = vi.fn();
     Object.assign(game, {
-      selfId: 1, selfView, skillEffects: s.fx, sparks, quest: null,
+      selfId: 1, selfView, mageEffects: { set: vi.fn() }, skillEffects: s.fx, sparks, quest: null,
       net: { serverNow: () => 200 }, hud: { setSkillState: vi.fn() },
       floating: { spawn: floating }, playAt: vi.fn(), firearmEffects: { shoot: tracer },
       viewOf: (id: number) => id === 1 ? selfView : targetView,
@@ -262,7 +262,7 @@ describe('真实消息与攻击接触时机', () => {
     let now = 0;
     const sparks = new HitSparks(s.scene, () => now);
     const combatView = (view: ReturnType<typeof actor>) => Object.assign(view, {
-      attack: () => true, flash: vi.fn(), reactToHit: vi.fn(), clearSpeech: vi.fn(), place: vi.fn(),
+      attack: () => true, flash: vi.fn(), reactToHit: vi.fn(), clearSpeech: vi.fn(), place: vi.fn(), setMageCast: vi.fn(),
       dispose: () => view.root.removeFromParent(),
     });
     const selfView = combatView(s.view), remoteView = combatView(actor(s.scene, 2));
@@ -270,7 +270,7 @@ describe('真实消息与攻击接触时机', () => {
     const remotes = new Map([[2, { kind: 'player', view: remoteView }]]);
     const spawn = vi.fn(), game = Object.create(Game.prototype) as Game;
     Object.assign(game, {
-      selfId: 1, selfView, selectedId: 0, remotes, drops: new Map(), skillEffects: s.fx, sparks,
+      selfId: 1, selfView, selectedId: 0, mageEffects: { remove: vi.fn() }, castVersions: new Map(), hud: { setCast: vi.fn() }, remotes, drops: new Map(), skillEffects: s.fx, sparks,
       net: { serverNow: () => now }, floating: { spawn }, playAt: vi.fn(),
       local: { x: 0, z: 0, place: vi.fn() }, autoAttack: { reset: vi.fn() }, clearTarget: vi.fn(), telegraphs: { remove: vi.fn() },
     });

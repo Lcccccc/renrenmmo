@@ -1,3 +1,5 @@
+import type { CharacterClass, MageCast } from '@mmo/shared';
+import { isMageSpell } from '@mmo/shared';
 import { ActionBar } from './actionBar';
 import {
   attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
@@ -85,6 +87,31 @@ class UnitFrame {
 
 /** 状态框、动作栏、小地图和窗口；输入仍由 Game 处理。 */
 export class Hud {
+  private classId: CharacterClass = 'adventurer';
+  get characterClass(): CharacterClass { return this.classId; }
+  private mana = 0; private maxMana = 0; private spellReadyAt = 0;
+  private mageCast: MageCast | null = null;
+  private readonly manaBar = document.createElement('div');
+  private readonly manaFill = document.createElement('span');
+  private readonly manaText = uiText('mage-mana-text', '');
+  private readonly castBar = document.createElement('div');
+  private readonly castFill = document.createElement('span');
+  private readonly castText = uiText('mage-cast-text', '');
+  onCancelCast: (() => void) | null = null;
+  setMana(mana: number, max: number): void {
+    this.mana = mana; this.maxMana = max; this.manaBar.hidden = max <= 0; this.player.element.classList.toggle('mage-unit', max > 0);
+    this.manaFill.style.width = `${max ? mana / max * 100 : 0}%`;
+    this.manaText.textContent = `法力 ${mana} / ${max}`;
+    this.manaBar.setAttribute('aria-label', this.manaText.textContent);
+    this.updateCooldown(performance.now());
+  }
+  setCast(cast: MageCast | null): void { this.mageCast = cast; this.castBar.hidden = !cast; }
+  updateCast(now: number): void {
+    const cast = this.mageCast; if (!cast) return;
+    const left = Math.max(0, cast.until - now);
+    this.castFill.style.width = `${Math.min(100, Math.max(0, (now - cast.start) / (cast.until - cast.start) * 100))}%`;
+    this.castText.textContent = `奥术爆破 · ${(left / 1000).toFixed(1)}秒`;
+  }
   readonly duel: DuelPanel;
   onDuel: ((msg: DuelRequest) => boolean) | null = null;
   duelAvailability: ((id: number) => string | null | undefined) | null = null;
@@ -175,7 +202,13 @@ export class Hud {
     gold.setAttribute('aria-label', ITEMS.gold.name);
     gold.append(itemIcon('gold'), this.gold);
     this.itemTooltip.bind(gold, () => ({ item: 'gold', count: this.goldCount }));
-    this.player.details.append(gold);
+    this.manaBar.className = 'mage-mana'; this.manaBar.hidden = true;
+    this.manaBar.append(this.manaFill, this.manaText);
+    this.player.details.append(this.manaBar, gold);
+    this.castBar.className = 'mage-cast'; this.castBar.hidden = true;
+    const cancelCast = document.createElement('button'); cancelCast.type = 'button';
+    cancelCast.textContent = '取消'; cancelCast.title = '取消施法（Esc）'; cancelCast.onclick = () => this.onCancelCast?.();
+    this.castBar.append(this.castFill, this.castText, cancelCast);
     const xp = document.createElement('div');
     xp.className = 'unit-xp';
     this.xpFill.className = 'unit-xp-fill';
@@ -305,6 +338,7 @@ export class Hud {
     this.quest.hidden = true;
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
+    dock.append(this.castBar);
     bottom.append(this.chat.element, status, dock);
     el.replaceChildren(frames, this.boss, this.duel.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
     new QuestTrackerLayout(el, this.quest);
@@ -349,6 +383,10 @@ export class Hud {
   }
 
   hide(): void {
+    this.classId = 'adventurer';
+    this.spellReadyAt = 0;
+    this.setCast(null);
+    this.setMana(0, 0);
     this.duel.reset();
     this.actionBar.editor.close();
     this.targetMenu.close();
@@ -377,7 +415,7 @@ export class Hud {
 
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
-    this.actionBar.setCharacter(name);
+    this.actionBar.setCharacter(name, this.classId);
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
   }
@@ -411,10 +449,11 @@ export class Hud {
 
   setSkillState(state: SkillState): void {
     this.skillCooldowns = { ...state.cooldowns };
+    this.spellReadyAt = state.spellReadyAt ?? 0;
     this.updateCooldown(performance.now());
   }
 
-  skillReadyAt(skill: SkillId): number { return this.skillCooldowns[skill] ?? 0; }
+  skillReadyAt(skill: SkillId): number { return Math.max(this.skillCooldowns[skill] ?? 0, isMageSpell(skill) ? this.spellReadyAt : 0); }
 
   showTarget(name: string, hp: number, maxHp: number, identity: TargetIdentity, automatic = false): void {
     const player = identity.kind === 'player' ? identity : undefined;
@@ -447,6 +486,9 @@ export class Hud {
   }
 
   setCharacter(name: string, profile: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
+    this.classId = profile.classId ?? 'adventurer';
+    if (this.classId !== 'mage') this.setMana(0, 0);
+    this.actionBar.setCharacter(name, this.classId);
     this.bag.setCharacter(name, profile, assets, items);
     this.menu.setCharacter(name, profile);
   }
@@ -614,8 +656,9 @@ export class Hud {
     const alive = this.currentHp > 0;
     const canHeal = this.currentHp < this.maxHp && now >= this.potionReadyAt;
     const reason = this.currentHp >= this.maxHp ? '生命已满' : now < this.potionReadyAt ? '补给仍在冷却' : '当前无法使用';
-    this.bag.setUsability(alive, canHeal, reason, now >= this.potionReadyAt);
-    this.actionBar.update({ hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
+    this.bag.setUsability(alive, canHeal, reason, now >= this.potionReadyAt,
+      this.classId === 'mage' && this.mana < this.maxMana);
+    this.actionBar.update({ classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt, casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
       cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt }, now);
   }
 

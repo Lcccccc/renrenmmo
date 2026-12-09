@@ -58,7 +58,7 @@ describe('World', () => {
     expect(skills).toEqual({ t: 'skillState', cooldowns: {}, effects: [] });
     expect(enter).toEqual({
       t: 'enter',
-      entities: [{ id, kind: 'player', name: '小明', x: 100, z: 100, state: 0, hp: 100, maxHp: 100, level: 1 }],
+      entities: [{ id, kind: 'player', classId: 'adventurer', name: '小明', x: 100, z: 100, state: 0, hp: 100, maxHp: 100, level: 1 }],
     });
     expect(world.playerCount).toBe(1);
   });

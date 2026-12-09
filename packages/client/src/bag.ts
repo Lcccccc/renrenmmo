@@ -1,3 +1,5 @@
+import { canEquipClass, CLASS_NAMES } from '@mmo/shared';
+import type { CharacterClass } from '@mmo/shared';
 import { ACTION_DRAG_TYPE } from './actionBindings';
 import {
   BAG_SIZE,
@@ -74,6 +76,8 @@ export class BagPanel {
   private readonly forgeReturn = button('armory-action forge-return', '‹ 返回铁匠', () => this.returnToForge?.());
   private returnToForge: (() => void) | null = null;
   private portrait?: Portrait;
+  private classId: CharacterClass = 'adventurer';
+  private canRestoreMana = false;
   private bag: Bag = { gold: 0, slots: [] };
   private gear: Equipment = {};
   private affixes: AffixMap = {};
@@ -130,7 +134,7 @@ export class BagPanel {
       const socket = button('gear-socket', '', () => this.selectSlot(slot));
       socket.dataset.slot = slot;
       socket.addEventListener('contextmenu', ev => this.openEquipmentMenu(ev, slot, socket));
-      this.tooltip.bind(socket, () => equipmentSlotTooltipRequest(slot, this.gear, this.choice?.item, this.affixes));
+      this.tooltip.bind(socket, () => equipmentSlotTooltipRequest(slot, this.gear, this.choice && canEquipClass(this.classId, this.choice.item) ? this.choice.item : undefined, this.affixes));
       this.sockets.set(slot, socket);
       stage.append(socket);
     }
@@ -189,10 +193,11 @@ export class BagPanel {
 
   private readonly honor = uiText('armory-honor', '');
   setHonor(text: string): void { this.honor.textContent = text; this.honor.hidden = !text; }
-  setCharacter(name: string, { faction, appearance }: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
+  setCharacter(name: string, { faction, appearance, classId = 'adventurer' }: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
+    this.classId = classId;
     this.portrait = { name, appearance, assets, items };
     this.name.textContent = name;
-    this.home.replaceChildren(factionCrest(faction), `${FACTION_NAMES[faction]} · ${VILLAGE_NAMES[faction]}`);
+    this.home.replaceChildren(factionCrest(faction), `${CLASS_NAMES[classId]} · ${FACTION_NAMES[faction]} · ${VILLAGE_NAMES[faction]}`);
     if (this.open) this.showPreview();
   }
   show(): void {
@@ -241,17 +246,20 @@ export class BagPanel {
     if (this.choice && this.bag.slots[this.choice.index]?.item !== this.choice.item) this.choice = undefined;
     if (this.open) this.render();
   }
-  setUsability(alive: boolean, canHeal: boolean, reason = '当前无法使用', canUseOther = canHeal): void {
-    if (alive === this.alive && canHeal === this.canHeal && reason === this.canHealReason && canUseOther === this.canUseOther) return;
+  setUsability(alive: boolean, canHeal: boolean, reason = '当前无法使用', canUseOther = canHeal, canRestoreMana = false): void {
+    if (alive === this.alive && canHeal === this.canHeal && reason === this.canHealReason &&
+      canUseOther === this.canUseOther && canRestoreMana === this.canRestoreMana) return;
     this.alive = alive;
     this.canHeal = canHeal;
     this.canUseOther = canUseOther;
+    this.canRestoreMana = canRestoreMana;
     this.canHealReason = reason;
+    // 右键菜单捕获了打开时的可用状态，状态变化后也必须清掉旧操作。
+    this.closeContextMenu();
     if (!alive) {
       this.discardDialog.close();
       this.moveMode = false;
       this.moveFrom = undefined;
-      this.closeContextMenu();
     }
     if (this.open) this.render();
   }
@@ -287,7 +295,7 @@ export class BagPanel {
   private render(): void {
     const selected = this.choice?.item;
     const def = selected && ITEMS[selected];
-    const preview = selected && def?.slot ? equipmentWithItem(this.gear, selected) : this.gear;
+    const preview = selected && def?.slot && canEquipClass(this.classId, selected) ? equipmentWithItem(this.gear, selected) : this.gear;
     this.preview.setEquipment(preview);
     this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
     this.capacity.textContent = `${this.bag.slots.filter(Boolean).length} / ${BAG_SIZE} 格`;
@@ -465,12 +473,13 @@ export class BagPanel {
   private openItemMenu(ev: MouseEvent, item: ItemId, index: number, source: HTMLElement): void {
     if (this.busy) { ev.preventDefault(); return; }
     const actions = itemContextActions({
+      classId: this.classId,
       bag: this.bag,
       gear: this.gear,
       item,
       alive: this.alive,
-      canUse: ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHeal : this.canUseOther,
-      canUseReason: ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHealReason : '补给仍在冷却',
+      canUse: ITEMS[item].manaRestore ? this.canRestoreMana && this.canUseOther : ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHeal : this.canUseOther,
+      canUseReason: ITEMS[item].manaRestore ? this.canRestoreMana ? '补给仍在冷却' : '仅法师在法力未满时使用' : ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHealReason : '补给仍在冷却',
       trading: this.trading,
       moveMode: this.moveMode,
       affixes: this.affixes,
@@ -650,7 +659,7 @@ export class BagPanel {
       return;
     }
     const def = ITEMS[id];
-    const trying = !!choice && !!def.slot && this.gear[def.slot] !== id;
+    const trying = !!choice && canEquipClass(this.classId, id) && !!def.slot && this.gear[def.slot] !== id;
     title.dataset.quality = def.quality;
     title.append(
       uiText('detail-title', (trying ? '试穿 · ' : '') + def.name),
@@ -670,7 +679,9 @@ export class BagPanel {
       );
       const canEquip = !!prepareEquipFromBag(this.bag, this.gear, this.affixes, id, choice.index);
       action.disabled = !this.alive || (def.slot ? !trying || !canEquip : def.heal || def.useEffect === 'rations' ? !this.canHeal : !this.canUseOther);
-      if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';
+      if (def.slot && !canEquipClass(this.classId, id)) { action.disabled = true; action.textContent = '当前职业不可穿戴'; }
+      else if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';
+      if (def.manaRestore && !this.canRestoreMana) { action.disabled = true; action.textContent = this.classId === 'mage' ? '法力已满' : '仅法师使用'; }
       actions.append(
         action,
         button('armory-action', '取消', () => {
@@ -690,7 +701,7 @@ export class BagPanel {
       actions.append(remove);
     }
     if (choice && def.usable) actions.append(button('armory-action', '放入快捷栏', () => this.onShortcut?.(id)));
-    if (choice) {
+    if (choice && def.discardable !== false) {
       const discard = button('armory-action discard-item-action', '丢弃…', () => this.openDiscard(choice.index));
       discard.disabled = !this.alive || this.busy;
       actions.append(discard);

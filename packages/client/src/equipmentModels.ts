@@ -28,7 +28,7 @@ const DRAGON_ART: Partial<Record<ItemId, ItemId>> = {
 } satisfies Record<DragonLegendary, ItemId>;
 
 /** 同一件战利品的背包照片、握点、衣甲分区与地面造型都来自同一套真实素材。 */
-export function equipmentArt(id: ItemId): ItemId { return DRAGON_ART[id] ?? id; }
+export function equipmentArt(id: ItemId): ItemId { return id === 'apprentice_pistol' ? 'pistol_1' : DRAGON_ART[id] ?? id; }
 
 /** NPC 的农夫服仅用于外观，不对应玩家的物品或装备格。 */
 export function npcOutfitRef(model: AvatarModel): WornModelRef {

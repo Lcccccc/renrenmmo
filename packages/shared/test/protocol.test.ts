@@ -143,7 +143,7 @@ describe('protocol', () => {
     for (const model of AVATAR_MODELS) {
       for (const body of BODY_TYPES) {
         for (const hair of Object.keys(AVATAR_HAIRSTYLES)) {
-          const msg = { t: 'chooseCharacter', faction, appearance: { model, body, hair } } as const;
+          const msg = { t: 'chooseCharacter', classId: 'adventurer', faction, appearance: { model, body, hair } } as const;
           const available = AVATAR_BODIES.some(id => id === `${model}-${body}`) && appearanceAvailable(msg.appearance);
           expect(decodeClientMsg(encode(msg))).toEqual(available ? msg : null);
         }
@@ -153,7 +153,7 @@ describe('protocol', () => {
 
   it('建角和换装只接受预设肤色，兼容未携带字段的旧客户端', () => {
     for (const t of ['chooseCharacter', 'changeAppearance']) {
-      const base = { t, ...(t === 'chooseCharacter' ? { faction: 'stonewatch' } : {}) };
+      const base = { t, ...(t === 'chooseCharacter' ? { faction: 'stonewatch', classId: 'adventurer' } : {}) };
       for (const skinTone of [undefined, 'skin-1', 'skin-8']) {
         const msg = { ...base, appearance: { ...defaultAppearance('male'), ...(skinTone ? { skinTone } : {}) } };
         expect(decodeClientMsg(JSON.stringify(msg))).toEqual(msg);

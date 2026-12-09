@@ -180,6 +180,13 @@ export class StoryDialog {
     } else {
       this.action.textContent = '继续冒险'; this.action.onclick = () => this.close();
     }
+    if (this.chapter === 0 && this.mode === 'mentor' && this.hud.characterClass === 'mage') {
+      const guide = node('p', 'mage-tutorial');
+      guide.textContent = state.mageInitiationClaimed
+        ? '魔铳入门：在背包中装备练习手枪，离开安全区选中敌人，使用快捷栏的灼焰弹。法术消耗法力，普通射击消耗弹匣；法力药水可向商人购买。'
+        : '魔铳入门：接令后领取练习手枪，请预留一个背包空格。装备手枪后，可用灼焰弹调查林边异动。';
+      this.paragraphs.append(guide);
+    }
     this.status.textContent = this.pending ? '正在等待确认…' : this.errorText ||
       (this.mode === 'review' ? '已完成的旅程与发现，都记录在这里。' : '阅读可随时关闭，留意周围的动静。');
   }

@@ -1,3 +1,5 @@
+import { MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
+import type { MageSpell } from '@mmo/shared';
 import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchangeMerit } from '@mmo/shared';
 import type { VillageAssets, VillageMessage } from '@mmo/shared';
 import { RelicTransport } from './relicTransport';
@@ -136,6 +138,7 @@ import type { SyncActor, SyncBatch } from './snapshots';
 export type { Connection } from './entity';
 
 export interface WorldStats {
+  spellsStarted: number; spellsCompleted: number; spellsCancelled: number; spellHits: number; shieldAbsorbed: number; manaPotionsUsed: number;
   /** 累计完成的玩家寻路次数。 */
   pathfinds: number;
   /** 因为每 tick 上限或个人间隔而推迟到后面 tick 的次数。 */
@@ -157,6 +160,7 @@ export interface WorldStats {
 }
 
 export interface PlayerState {
+  mana: number;
   assets: VillageAssets;
   name: string;
   x: number;
@@ -175,6 +179,7 @@ export interface PlayerState {
 }
 
 interface PlayerProfile extends CharacterProfile {
+  mana?: number;
   assets?: VillageAssets;
   slots?: BagSlots;
   equipment?: Equipment;
@@ -227,6 +232,7 @@ const DISCONNECTED: Connection = { send() {} };
  * 客户端只能提交移动、战斗、使用、换装、整理和买卖意图，最终状态都由服务器计算。
  */
 export class World {
+  private nextMageCastId = 1;
   private readonly duels: Duels;
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
@@ -254,6 +260,7 @@ export class World {
     pickedUp: 0,
     bought: 0,
     sold: 0,
+    spellsStarted: 0, spellsCompleted: 0, spellsCancelled: 0, spellHits: 0, shieldAbsorbed: 0, manaPotionsUsed: 0,
     pistolShots: 0, reloadsStarted: 0, reloadsCompleted: 0,
   };
   private readonly skillHistory = new Map<number, Partial<Record<SkillId, number>>>();
@@ -403,7 +410,7 @@ export class World {
     const p = this.players.get(id);
     return p
       ? {
-          name: p.name,
+          name: p.name, mana: p.mana,
           assets: { ...p.assets, bank: copyBag(p.assets.bank) },
           x: p.x,
           z: p.z,
@@ -507,6 +514,9 @@ export class World {
       level,
       publishedLevel: level,
       quests,
+      classId: profile?.classId ?? 'adventurer',
+      mana: profile?.mana === undefined ? maxMana(profile?.classId ?? 'adventurer', level) : readMana(profile.mana, profile?.classId ?? 'adventurer', level),
+      nextManaRegenAt: now + 1000, spellReadyAt: 0, shieldUntil: 0, shieldAmount: 0,
       skillCooldowns: { ...this.skillHistory.get(characterId) },
       chargedStrikeUntil: 0,
       guardUntil: 0,
@@ -592,6 +602,7 @@ export class World {
     if (p.disconnectedUntil !== null && now >= p.disconnectedUntil) this.relics.lose(p);
     else this.relics.cancel(p);
     p.conn = conn;
+    p.nextManaRegenAt = now + 1000;
     p.disconnectedUntil = null;
     p.viewRevision++;
     p.lastFrame = 0;
@@ -614,6 +625,7 @@ export class World {
   }
 
   private stopPlayer(p: Player, keepTarget = false): void {
+    this.cancelCast(p.id, this.clock);
     p.moveSeq++;
     p.jumpMoveTarget = undefined;
     p.jumpLandedAt = undefined;
@@ -627,6 +639,7 @@ export class World {
   private setPlayerTarget(p: Player, targetId: number): void {
     if (targetId === 0) { p.manualAttack = false; p.manualAttackUntil = 0; }
     if (p.targetId === targetId) return;
+    this.cancelCast(p.id, this.clock);
     p.manualAttackUntil = 0;
     p.targetId = targetId;
     this.broadcastNear(p.id, { t: 'combatTarget', id: p.id, targetId });
@@ -639,13 +652,13 @@ export class World {
 
   getVitals(id: number) {
     const p = this.players.get(id);
-    return p ? { x: p.x, z: p.z, hp: this.duels.savedHp(p) } : undefined;
+    return p ? { x: p.x, z: p.z, hp: this.duels.savedHp(p), mana: p.mana } : undefined;
   }
 
   /** 存档与实时战斗状态分开，临时切磋伤势不能随物品事务或离线保存落库。 */
   getSaveState(id: number): PlayerState | undefined {
     const state = this.getPlayer(id), p = this.players.get(id);
-    return state && p ? { ...state, hp: this.duels.savedHp(p) } : undefined;
+    return state && p ? { ...state, hp: this.duels.savedHp(p), mana: p.mana } : undefined;
   }
 
   duel(id: number, request: DuelRequest, now = this.clock): void {
@@ -659,6 +672,7 @@ export class World {
       ...(p.conn.chatVersion ? { chatVersion: p.conn.chatVersion } : {}) });
     this.sendInventory(p);
     this.sendFirearmState(p);
+    this.sendMana(p);
     this.sendProgression(p);
     this.sendQuests(p);
     this.sendSkillState(p, now);
@@ -702,6 +716,7 @@ export class World {
       p.jumpMoveTarget = { x, z };
       return true;
     }
+    this.cancelCast(p.id, now);
     this.interactions.cancel(p);
     this.relics.cancel(p);
     p.jumpLandedAt = undefined;
@@ -753,6 +768,7 @@ export class World {
     if (!p) return;
     if (!pressed) { p.manualAttackUntil = 0; return; }
     if (p.dead || p.disconnectedUntil !== null) return;
+    if (p.manualAttackUntil <= now) this.cancelCast(p.id, now);
     if (direction) p.attackDirection = direction;
     if (p.targetId && !p.manualAttack) {
       // 右键选中的目标仍自动攻击；左键只尝试提前出手一次，不改变持续攻击状态。
@@ -779,7 +795,7 @@ export class World {
     const p = this.players.get(id);
     if (p?.motion) return false;
     const started = !!p && this.interactions.start(p, objectId, now);
-    if (p && started) { this.relics.cancel(p); this.cancelReload(p); }
+    if (p && started) { this.cancelCast(p.id, now); this.relics.cancel(p); this.cancelReload(p); }
     return started;
   }
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
@@ -787,6 +803,7 @@ export class World {
     const p = this.players.get(id);
     const started = !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
     if (p && started) {
+      this.cancelCast(p.id, now);
       this.relics.cancel(p);
       this.cancelReload(p);
       const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
@@ -798,7 +815,9 @@ export class World {
   /** 洗练：重洗背包里一件装备的词条。 */
   reforge(id: number, objectId: string, index: number, item: ItemId, now: number): boolean {
     const p = this.players.get(id);
-    return !!p && this.interactions.reforge(p, objectId, index, item, now);
+    const started = !!p && this.interactions.reforge(p, objectId, index, item, now);
+    if (started) this.cancelCast(id, now);
+    return started;
   }
 
   private sendFirearmState(p: Player): void {
@@ -814,7 +833,7 @@ export class World {
 
   private canHandleFirearm(p: Player, now: number): boolean {
     return !p.dead && p.disconnectedUntil === null && isPistol(p.publishedEquipment)
-      && !p.motion && !p.restAt
+      && !p.motion && !p.mageCast && !p.restAt
       && !this.interactions.busy(p.id) && now >= p.firearmBlockedUntil;
   }
 
@@ -864,6 +883,13 @@ export class World {
     if (!storyClue(chapter) || p.quests.storyAccepted) return this.storyError(p, chapter, 'unavailable');
     if (!this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction!))) return this.storyError(p, chapter, 'outOfRange');
     this.interactions.cancel(p); this.cancelReload(p);
+    if (p.classId === 'mage' && chapter === 0 && !p.quests.mageInitiationClaimed) {
+      if (bagRoom(p.bag, 'apprentice_pistol') < 1) return this.storyError(p, chapter, 'bagFull');
+      putInBag(p.bag, 'apprentice_pistol', 1);
+      p.quests.mageInitiationClaimed = true; p.quests.storyAccepted = true;
+      p.questUpdatePending = true; this.commitInventory(p);
+      return true;
+    }
     p.quests.storyAccepted = true;
     this.checkpoint(p); this.sendQuests(p);
     return true;
@@ -956,9 +982,13 @@ export class World {
     const definition = SKILLS[skill];
     const reject = (reason: SkillErrorReason) => { p?.conn.send({ t: 'skillError', skill, reason }); return false; };
     if (!p || p.dead || p.disconnectedUntil !== null) return reject('dead');
+    if (!skillForClass(p.classId, skill)) return reject('class');
     if (!definition || p.level < definition.level) return reject('locked');
     if (p.lootWrites || p.motion) return reject('busy');
+    if (skill === 'dodge' || skill === 'jump') this.cancelCast(p.id, now);
+    if (p.mageCast) return reject('busy');
     if ((p.skillCooldowns[skill] ?? 0) > now) return reject('cooldown');
+    if (isMageSpell(skill)) return this.useMageSpell(p, skill, now);
     if ((skill === 'armorBreak' || skill === 'repel') && isPistol(p.publishedEquipment)) return reject('weapon');
     let target: Character | undefined;
     let destination: Point | undefined;
@@ -1011,6 +1041,120 @@ export class World {
     this.broadcastEffects(p, now);
     if (definition.cost) this.commitInventory(p);
     return true;
+  }
+
+  private sendMana(p: Player): void {
+    if (p.classId === 'mage' && !p.lootWrites) p.conn.send({ t: 'manaState', mana: p.mana, maxMana: maxMana(p.classId, p.level) });
+  }
+
+  cancelCast(id: number, now = this.clock, castId?: number): void {
+    const p = this.players.get(id), cast = p?.mageCast;
+    if (!p || !cast || (castId !== undefined && castId !== cast.id)) return;
+    p.mageCast = undefined;
+    p.spellReadyAt = Math.max(p.spellReadyAt, now + MAGE.cancelRecoveryMs);
+    this.stats.spellsCancelled++;
+    this.broadcastNear(id, { t: 'castState', id, castId: cast.id, cast: null });
+    this.sendSkillState(p, now);
+  }
+
+  private mageTarget(p: Player, id: number, now: number): Character | undefined {
+    const target = this.attackTarget(p, id, now);
+    if (!target || target === p || this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z) || this.evadingMonster(target)) return;
+    return target;
+  }
+
+  private useMageSpell(p: Player, skill: MageSpell, now: number): boolean {
+    const reject = (reason: SkillErrorReason) => { p.conn.send({ t: 'skillError', skill, reason }); return false; };
+    const def = SKILLS[skill];
+    if (now < p.spellReadyAt) return reject('cooldown');
+    if (p.mana < def.manaCost!) return reject('mana');
+    if (now < p.firearmBlockedUntil || this.interactions.busy(p.id)) return reject('busy');
+    let target: Character | undefined;
+    if (skill !== 'arcaneShield') {
+      if (!isPistol(p.publishedEquipment)) return reject('weapon');
+      target = this.mageTarget(p, p.targetId, now);
+      if (!target || Math.hypot(target.x - p.x, target.z - p.z) > MAGE.range + (target.kind === 'monster' ? target.combatRadius : 0) ||
+        !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
+    }
+    if (skill === 'arcaneBurst' && (p.moving || p.path || p.pendingTarget || p.pathJobSeq !== null || p.queued)) return reject('moving');
+    this.interactions.cancel(p); this.relics.cancel(p); this.cancelReload(p);
+    this.stats.spellsStarted++;
+    if (skill === 'arcaneBurst') {
+      p.mageCast = { id: this.nextMageCastId++, skill, start: now, until: now + def.castMs!, center: { x: target!.x, z: target!.z } };
+      p.spellReadyAt = now + MAGE.globalCooldownMs;
+      this.broadcastNear(p.id, { t: 'castState', id: p.id, castId: p.mageCast.id, cast: p.mageCast });
+      this.sendSkillState(p, now);
+    } else this.releaseMageSpell(p, skill, now, target ? { x: target.x, z: target.z } : p, target ? [target] : []);
+    return true;
+  }
+
+  private releaseMageSpell(p: Player, skill: MageSpell, now: number, center: Point, targets: Character[]): void {
+    p.mana -= SKILLS[skill].manaCost!;
+    p.skillCooldowns[skill] = now + SKILLS[skill].cooldownMs;
+    p.spellReadyAt = now + MAGE.globalCooldownMs;
+    p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
+    p.firearmBlockedUntil = Math.max(p.firearmBlockedUntil, p.spellReadyAt);
+    this.stats.spellsCompleted++;
+    this.broadcastNear(p.id, { t: 'spellRelease', id: p.id, skill, from: { x: p.x, z: p.z }, to: { x: center.x, z: center.z } });
+    if (skill === 'arcaneShield') {
+      p.shieldAmount = Math.round(p.maxHp * MAGE.shieldFraction);
+      p.shieldUntil = now + SKILLS.arcaneShield.durationMs;
+      this.broadcastEffects(p, now);
+    } else {
+      p.lastCombatAt = now;
+      p.spellLifestealBudget = Math.floor(p.maxHp * .04);
+      try {
+        for (const target of targets) {
+          // 前一个目标可能结束了切磋，必须逐个重新检查敌对关系。
+          if (!this.mageTarget(p, target.id, now)) continue;
+          const duel = target.kind === 'player' ? this.duels.pair(p.id, target.id, now) : undefined;
+          const multiplier = skill === 'fireBolt' ? MAGE.fireDamage : skill === 'frostBolt' ? MAGE.frostDamage : MAGE.burstDamage;
+          let amount = levelDamage(p.stats.damage, p.level) * multiplier * (target.kind === 'player' ? MAGE.pvpDamage : 1);
+          if (skill !== 'arcaneBurst' && p.moving) amount *= MOVING_PISTOL_DAMAGE_MULTIPLIER;
+          const critical = this.critRandom() < p.stats.critRate;
+          if (critical) amount *= p.stats.critDamage;
+          const landed = this.dealDamage(p, target, Math.max(1, Math.round(amount)), now, undefined,
+            { spell: skill, ...(critical ? { crit: true as const } : {}) }, skill === 'arcaneBurst' ? 'ground' : 'ranged');
+          if (landed) this.stats.spellHits++;
+          if (landed && !target.dead && skill === 'frostBolt' && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
+            (!duel || this.duels.pair(p.id, target.id, now))) {
+            target.frostUntil = now + (target.kind === 'player' ? MAGE.frostPlayerMs : MAGE.frostMonsterMs);
+            this.broadcastEffects(target, now);
+          }
+        }
+      } finally { p.spellLifestealBudget = undefined; }
+    }
+    this.sendMana(p); this.sendSkillState(p, now);
+  }
+
+  private tickMage(p: Player, now: number): void {
+    if (p.frostUntil && p.frostUntil <= now) { p.frostUntil = undefined; this.broadcastEffects(p, now); }
+    if (p.shieldUntil && p.shieldUntil <= now) {
+      p.shieldUntil = p.shieldAmount = 0; this.broadcastEffects(p, now);
+    }
+    if (p.dead || p.disconnectedUntil !== null || p.classId !== 'mage') return;
+    if (!p.lootWrites && now >= p.nextManaRegenAt) {
+      p.nextManaRegenAt = now + 1000;
+      const old = p.mana;
+      p.mana = Math.min(maxMana(p.classId, p.level), p.mana + (now - p.lastCombatAt >= REGEN_DELAY_MS ? MAGE.idleRegen : MAGE.combatRegen));
+      if (p.mana !== old) this.sendMana(p);
+    }
+    const cast = p.mageCast;
+    if (!cast || now < cast.until) return;
+    if (p.lootWrites || p.motion || p.moving || p.path || !isPistol(p.publishedEquipment) ||
+      p.mana < SKILLS.arcaneBurst.manaCost! || this.inSafeZone(p.x, p.z) ||
+      !this.pathfinder.lineOfSight(p.x, p.z, cast.center.x, cast.center.z)) { this.cancelCast(p.id, now); return; }
+    const targets: Character[] = [];
+    for (const cell of this.aoi.neighbors(this.aoi.cellAt(cast.center.x, cast.center.z))) for (const id of this.aoi.idsIn(cell)) {
+      const target = this.mageTarget(p, id, now);
+      if (target && Math.hypot(target.x - cast.center.x, target.z - cast.center.z) <= MAGE.burstRadius + (target.kind === 'monster' ? target.combatRadius : 0) &&
+        this.pathfinder.lineOfSight(cast.center.x, cast.center.z, target.x, target.z) &&
+        this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) targets.push(target);
+    }
+    targets.sort((a, b) => Math.hypot(a.x - cast.center.x, a.z - cast.center.z) - Math.hypot(b.x - cast.center.x, b.z - cast.center.z) || a.id - b.id);
+    p.mageCast = undefined;
+    this.broadcastNear(p.id, { t: 'castState', id: p.id, castId: cast.id, cast: null });
+    this.releaseMageSpell(p, 'arcaneBurst', now, cast.center, targets.slice(0, MAGE.burstTargets));
   }
 
   private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
@@ -1068,6 +1212,7 @@ export class World {
   private sendProgression(p: Player): void {
     if (p.dragonClaims.size) return;
     p.conn.send({ t: 'progression', level: p.level, xp: p.xp });
+    this.sendMana(p);
   }
 
   private sendQuests(p: Player): void {
@@ -1086,7 +1231,7 @@ export class World {
       const until = p.skillCooldowns[skill];
       if (until && until > now) cooldowns[skill] = until;
     }
-    p.conn.send({ t: 'skillState', cooldowns, effects: activeEffects(p, now) });
+    p.conn.send({ t: 'skillState', cooldowns, ...(p.classId === 'mage' ? { spellReadyAt: p.spellReadyAt } : {}), effects: activeEffects(p, now) });
   }
 
   private broadcastEffects(p: Character, now: number): void {
@@ -1101,6 +1246,7 @@ export class World {
     const p = this.players.get(id);
     const def = ITEMS[item];
     if (!p || p.dead || p.lootWrites || !def.usable || now < p.nextPotionAt) return false;
+    if (def.manaRestore && (p.classId !== 'mage' || p.mana >= maxMana(p.classId, p.level))) return false;
     if ((def.heal || def.useEffect === 'rations') && p.hp >= p.maxHp) return false;
     if (item === 'bandage' && (p.path || p.pendingTarget || p.moving || now - p.lastCombatAt < REGEN_DELAY_MS)) return false;
     if (def.useEffect === 'rations' && now - p.lastCombatAt < REGEN_DELAY_MS) return false;
@@ -1113,13 +1259,16 @@ export class World {
       if (!treasure) { p.conn.send({ t: 'useError', item, reason: 'noTreasure' }); return false; }
     }
     if (!takeFromBag(p.bag, item, 1, index)) return false;
+    this.cancelCast(p.id, now);
     this.interactions.cancel(p);
     this.relics.cancel(p);
     this.cancelReload(p);
     const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
     p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
     let healAmount = 0;
-    if (def.heal) {
+    if (def.manaRestore) {
+      p.mana = Math.min(maxMana(p.classId, p.level), p.mana + def.manaRestore); this.stats.manaPotionsUsed++;
+    } else if (def.heal) {
       const amount = Math.min(def.heal, p.maxHp - p.hp);
       p.hp += amount;
       healAmount = amount;
@@ -1144,7 +1293,8 @@ export class World {
 
   equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, p.equipmentAffixes, item, index)) return false;
+    if (!p || p.dead || p.lootWrites || !canEquipClass(p.classId, item) || !equipFromBag(p.bag, p.equipment, p.equipmentAffixes, item, index)) return false;
+    this.cancelCast(p.id);
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1153,6 +1303,7 @@ export class World {
   unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
     if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, p.equipmentAffixes, slot, expected)) return false;
+    this.cancelCast(p.id);
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1250,6 +1401,7 @@ export class World {
   villageAction(id: number, msg: VillageMessage, now = this.clock): void {
     const p = this.players.get(id);
     if (!p?.faction || p.dead || p.disconnectedUntil !== null) return;
+    this.cancelCast(p.id, now);
     if (msg.t === 'relic') {
       this.interactions.cancel(p);
       this.relics.request(p, msg, now);
@@ -1552,6 +1704,7 @@ export class World {
     this.duels.tick(now);
     for (const m of this.monsters) {
       if (!m.dead) this.updateCombatMotion(m, now);
+      if (m.frostUntil && m.frostUntil <= now) { m.frostUntil = undefined; this.broadcastEffects(m, now); }
       if (m.brokenArmorUntil && m.brokenArmorUntil <= now) { m.brokenArmorUntil = undefined; this.broadcastEffects(m, now); }
     }
     for (const p of this.players.values()) if (!p.dead) this.updateCombatMotion(p, now);
@@ -1563,6 +1716,7 @@ export class World {
 
     for (const p of this.players.values()) {
       this.expireEffects(p, now);
+      this.tickMage(p, now);
       if (p.dead) {
         if (now >= p.respawnAt && p.lootWrites === 0) this.respawn(p, now);
         continue;
@@ -1579,7 +1733,7 @@ export class World {
       if (p.path) {
         // 落地可能发生在两个 tick 之间，空中的那部分时间已经算进了跳跃。
         const dt = p.jumpLandedAt === undefined ? DT : Math.min(DT, (now - p.jumpLandedAt) / 1000);
-        p.moving = stepMover(p, MOVE_SPEED * (p.relicId ? RELIC.speed : 1) * dt);
+        p.moving = stepMover(p, MOVE_SPEED * (p.relicId ? RELIC.speed : 1) * frostSpeedFactor(true, p.frostUntil, now) * dt);
         this.afterMove(p);
       }
       p.jumpLandedAt = undefined;
@@ -1819,6 +1973,8 @@ export class World {
    * 移动不阻断普通攻击；目标、距离、视线、冷却和技能硬直仍由服务器判定。
    */
   private playerAttack(p: Player, now: number): void {
+    // 爆破已锁定地点，普通攻击清理失效目标不能取消读条；主动操作仍走各自的取消入口。
+    if (p.mageCast) return;
     const target = this.attackTarget(p, p.targetId, now);
     if (!target) {
       this.rejectTarget(p, p.targetId);
@@ -1884,7 +2040,7 @@ export class World {
 
   /** 空挥与命中共用冷却，手枪空射同样消耗弹药，但没有伤害或命中消息。 */
   private playerMissAttack(p: Player, now: number): void {
-    if (p.motion || now < p.nextAttackAt) return;
+    if (p.motion || p.mageCast || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     const dry = pistol && this.inSafeZone(p.x, p.z);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
@@ -1919,22 +2075,22 @@ export class World {
   private dealDamage(attacker: Character, target: Character, amount: number, now: number,
     shot?: Extract<ServerMsg, { t: 'hit' }>['shot'],
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
-    damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): void {
-    if (target.dead) return;
+    damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): boolean {
+    if (target.dead) return false;
     const duel = this.duels.beforeDamage(attacker, target, now);
     // 失效的友方攻击不能在取消单挑后继续结算。
-    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return;
+    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return false;
     /** 减伤前的伤害，反甲按它结算。 */
     const raw = amount;
     /** 坚守状态要在击杀重置之前读出来，否则濒死一击的反甲会丢掉翻倍。 */
     const guarded = target.kind === 'player' && target.guardUntil > now;
     if (this.jumpAvoids(target, now, damageKind)) {
       if (!duel && attacker.kind === 'player' && target.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
-      return;
+      return false;
     }
     if (target.kind === 'player' && (target.dodgeUntil ?? 0) > now) {
       if (!duel && attacker.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
-      return;
+      return false;
     }
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now) amount = Math.round(amount * ARMOR_BREAK_MONSTER_MULTIPLIER);
     if (target.kind === 'player') {
@@ -1948,6 +2104,12 @@ export class World {
         skillFx.guarded = true;
       }
       amount = armoredDamage(amount, target.stats.armor * ((target.brokenArmorUntil ?? 0) > now ? ARMOR_BREAK_MULTIPLIER : 1));
+    }
+    if (target.kind === 'player' && target.shieldUntil > now && target.shieldAmount > 0) {
+      const absorbed = Math.min(amount, target.shieldAmount);
+      target.shieldAmount -= absorbed; amount -= absorbed; skillFx.absorbed = absorbed;
+      this.stats.shieldAbsorbed += absorbed;
+      this.broadcastEffects(target, now);
     }
     const defeated = duel && amount >= target.hp - 1;
     amount = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
@@ -1986,7 +2148,10 @@ export class World {
     }
     // 吸血：按实际造成的伤害回血，PvP 减半，单次不超过最大生命的 4%。
     if (attacker.kind === 'player' && amount > 0) {
-      const heal = lifestealHeal(amount, attacker.stats.lifesteal, attacker.maxHp, target.kind === 'player');
+      let heal = lifestealHeal(amount, attacker.stats.lifesteal, attacker.maxHp, target.kind === 'player');
+      if (attacker.spellLifestealBudget !== undefined) {
+        heal = Math.min(heal, attacker.spellLifestealBudget); attacker.spellLifestealBudget -= heal;
+      }
       if (heal > 0) {
         attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
         this.broadcastNear(attacker.id, { t: 'heal', id: attacker.id, amount: heal, source: 'lifesteal' });
@@ -2005,6 +2170,7 @@ export class World {
     // 反甲仍属于这次切磋：先结算反弹，再结束单挑，避免获胜一击把反伤变成真实 PvP 伤害。
     if (duel && defeated && attacker.kind === 'player' && target.kind === 'player' &&
         this.duels.pair(attacker.id, target.id, now)) this.duels.defeated(attacker, target, now);
+    return true;
   }
 
   /** 反甲反弹：直接扣血并广播，不走 dealDamage，因此不递归，也不会触发吸血与反甲。 */
@@ -2012,6 +2178,11 @@ export class World {
     if (attacker.dead || amount <= 0) return;
     // 切磋中同样只打到剩 1 点血，由单挑判定胜负而不是真的击杀。
     const duel = attacker.kind === 'player' && this.duels.pair(attacker.id, source.id, now);
+    let absorbed = 0;
+    if (attacker.kind === 'player' && attacker.shieldUntil > now && attacker.shieldAmount > 0) {
+      absorbed = Math.min(amount, attacker.shieldAmount); attacker.shieldAmount -= absorbed; amount -= absorbed;
+      this.stats.shieldAbsorbed += absorbed; this.broadcastEffects(attacker, now);
+    }
     const defeated = duel && amount >= attacker.hp - 1;
     const dealt = Math.min(duel ? Math.max(0, attacker.hp - 1) : attacker.hp, amount);
     attacker.hp = Math.max(0, attacker.hp - dealt);
@@ -2024,7 +2195,7 @@ export class World {
       attacker.attackedAt = now;
       this.pinPlayer(attacker, source);
     }
-    this.broadcastNear(attacker.id, { t: 'hit', from: source.id, to: attacker.id, damage: dealt, skillFx: { thorns: true } });
+    this.broadcastNear(attacker.id, { t: 'hit', from: source.id, to: attacker.id, damage: dealt, skillFx: { thorns: true, ...(absorbed ? { absorbed } : {}) } });
     if (attacker.kind === 'monster') {
       if (attacker === this.boss) {
         this.dragon.hit(source.characterId, dealt, now, onDragonChapter(source));
@@ -2052,6 +2223,8 @@ export class World {
     e.dead = true;
     e.path = null;
     e.moving = false;
+    e.frostUntil = undefined;
+    if (e.kind === 'player') { this.cancelCast(e.id, now); e.shieldUntil = e.shieldAmount = 0; }
     if (e.kind === 'player') {
       this.setPlayerTarget(e, 0);
       e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
@@ -2089,6 +2262,7 @@ export class World {
    * 用“离开再进入”实现：周围的人和玩家自己都按普通的 leave、enter 处理，不需要专门的传送消息。
    */
   private respawn(p: Player, now: number): void {
+    p.mana = maxMana(p.classId, p.level); this.sendMana(p);
     this.removeFromView(p, true);
     const pos = this.randomSpawn(p.faction);
     p.x = pos.x;
@@ -2276,6 +2450,7 @@ export class World {
     // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
     const equipment = equipmentDrop(m.level, this.lootRandom);
     if (equipment) this.scatterDrop(equipment, 1, m, angle + Math.PI / 6, now);
+    if (this.lootRandom() < MAGE.manaDropChance) this.scatterDrop(m.level >= 15 ? 'greater_mana_potion' : 'mana_potion', 1, m, angle + Math.PI / 5, now);
   }
 
   /** 把物品放在尸体旁边 angle 方向上。那里是墙或者被墙隔开时，就放在尸体的位置。 */
@@ -2418,6 +2593,7 @@ export class World {
       ...(Object.keys(p.equipmentAffixes).length ? { equipmentAffixes: { ...p.equipmentAffixes } } : {}),
       ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}) });
     p.discarded = undefined;
+    this.sendMana(p);
   }
 
   private commitInventory(p: Player): void {
@@ -2778,6 +2954,8 @@ function info(e: Entity): EntityInfo {
   const effects = activeEffects(e, 0);
   if (effects.length) out.effects = effects;
   if (e.kind === 'player') {
+    out.classId = e.classId;
+    if (e.mageCast) out.mageCast = e.mageCast;
     if (e.relicId) out.relicUntil = e.relicUntil;
     if (e.publishedHonor) out.honor = e.publishedHonor;
     if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;

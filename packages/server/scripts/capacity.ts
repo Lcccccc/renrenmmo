@@ -4,7 +4,7 @@ import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { DROP_LIFETIME_MS } from '@mmo/shared';
+import { DROP_LIFETIME_MS, totalXpForLevel } from '@mmo/shared';
 import { Pool } from 'pg';
 import { connectRedis, KEY_PREFIX } from '../src/redis';
 import { loadConfig } from '../src/config';
@@ -14,7 +14,7 @@ const { values } = parseArgs({ options: {
   count: { type: 'string', default: '1000' }, duration: { type: 'string', default: '600' },
   scenario: { type: 'string', default: 'mixed' }, suite: { type: 'boolean' },
   'egress-mbps': { type: 'string' }, 'local-cleanup': { type: 'boolean' },
-  pistols: { type: 'boolean' },
+  pistols: { type: 'boolean' }, mages: { type: 'boolean' },
 } });
 const limit = Number(values.count), duration = Number(values.duration), bandwidth = Number(values['egress-mbps']);
 if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(duration) || duration < 1 ||
@@ -28,7 +28,7 @@ const password = randomBytes(24).toString('base64url');
 const created = new Set<string>();
 let db: Pool | undefined;
 let cleanupRedis: string | undefined;
-if (values.pistols && !values['local-cleanup']) throw new Error('手枪装载仅允许配合 --local-cleanup 操作本次新建的开发账号。');
+if ((values.pistols || values.mages) && !values['local-cleanup']) throw new Error('手枪装载仅允许配合 --local-cleanup 操作本次新建的开发账号。');
 if (values['local-cleanup']) {
   const config = loadConfig();
   if (!['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname) || endpoint.port === '5173' ||
@@ -41,6 +41,7 @@ if (values['local-cleanup']) {
 }
 
 interface Stats {
+  spellsStarted: number; spellsCompleted: number; spellsCancelled: number; spellHits: number; shieldAbsorbed: number; manaPotionsUsed: number;
   players: number; drops: number; skippedTicks: number; unsavedCharacters: number;
   histograms: Record<'tick' | 'lag' | 'move', [number, number][]>;
   network: { bytes: number; bytesPerSecond: number; bufferedBytes: number; slowDisconnects: number; skippedSnapshots: number };
@@ -109,7 +110,7 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
     children.push(fork(new URL('./bots.ts', import.meta.url), [
       '--url', values.url, '--prefix', prefix, '--offset', String(offset), '--count', String(Math.min(125, count - offset)),
       '--scenario', scenario, '--duration', String(seconds), '--chat', '--chat-stride', '20',
-      ...(values.pistols ? ['--pistols'] : []),
+      ...(values.pistols ? ['--pistols'] : []), ...(values.mages ? ['--mages'] : []),
     ], { execArgv: ['--import','tsx'], env: { ...process.env, BENCH_PASSWORD: password }, stdio: ['ignore','ignore','inherit','ipc'] }));
   }
   const stop = () => { for (const child of children) if (child.exitCode === null) child.kill('SIGTERM'); };
@@ -119,15 +120,19 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
   process.once('SIGTERM', cancel);
   let startupError: unknown;
   const exits = children.map(child => new Promise<void>((resolve, reject) => {
-    child.on('message', async (m: { ready?: boolean; result?: Result; registered?: string; pistol?: boolean }) => {
+    child.on('message', async (m: { ready?: boolean; result?: Result; registered?: string; pistol?: boolean; mage?: boolean }) => {
       if (m.registered?.startsWith(prefix) && !created.has(m.registered)) {
         created.add(m.registered);
-        if (values.pistols) {
+        if (values.pistols || values.mages) {
           try {
             if (m.pistol) await db!.query(
               `UPDATE dev.characters c SET equipment=$2::jsonb, weapon=$3
                FROM dev.accounts a WHERE c.account_id=a.id AND a.username=$1 AND c.faction IS NULL AND c.x IS NULL`,
               [m.registered, JSON.stringify({ mainHand: 'pistol_1' }), 'pistol_1']);
+            if (m.mage) await db!.query(
+              `UPDATE dev.characters c SET xp=$2,items=$3::jsonb FROM dev.accounts a
+               WHERE c.account_id=a.id AND a.username=$1 AND c.faction IS NULL AND c.x IS NULL`,
+              [m.registered, totalXpForLevel(15), JSON.stringify({ mana_potion: 10 })]);
             if (child.connected) child.send({ fixtureReady: m.registered });
           } catch (err) { startupError = err; stop(); }
         }
@@ -189,12 +194,14 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
       snapshotsPerPlayerSecond: Number((sum('snapshots') / seconds / count).toFixed(2)), chatDeliveries: sum('chat'),
       busySyncFrames: end.sync.busyFrames - baseline.sync.busyFrames, repairedFrames: end.sync.repairedFrames - baseline.sync.repairedFrames,
       coalescedFrames: end.sync.coalescedFrames - baseline.sync.coalescedFrames,
+      ...(values.mages ? { spellsStarted: end.spellsStarted - baseline.spellsStarted, spellsCompleted: end.spellsCompleted - baseline.spellsCompleted, spellsCancelled: end.spellsCancelled - baseline.spellsCancelled, spellHits: end.spellHits - baseline.spellHits, shieldAbsorbed: end.shieldAbsorbed - baseline.shieldAbsorbed, manaPotionsUsed: end.manaPotionsUsed - baseline.manaPotionsUsed } : {}),
       hits: sum('hits'), pvpHits: sum('pvpHits'), pickups: sum('pickups'), atRally: sum('atRally'),
       pistolShots: sum('pistolShots'), reloadsCompleted: sum('reloadsCompleted'),
       peakOthers: Math.max(...results.map(r => r.maxOtherPlayers)) };
     const ok = result.seconds >= seconds && result.online === count && result.tickP95 <= 25 && result.tickP99 <= 40 &&
       result.moveP95 <= 150 && result.skipped === 0 && result.unknown === 0 && result.brokenFrames === 0 &&
       !result.slowDisconnects && !congested && result.peakOthers <= 96 && (!bandwidth || result.peakMbps < bandwidth * .7) &&
+      (!values.mages || scenario === 'village' || (result.spellsCompleted ?? 0) > 0 && (result.spellHits ?? 0) > 0) &&
       (!values.pistols || scenario === 'village' || result.pistolShots > 0 && result.reloadsCompleted > 0) &&
       (scenario === 'mixed' ? result.hits > 0 && result.pickups > 0 :
         result.atRally >= count * .7 && (scenario !== 'battle' || result.pvpHits > 0));

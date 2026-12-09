@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { canEquipClass, decodeClientMsg, defaultAppearance, FIELD_LOOT, ITEMS, maxMana, MAGE_SPELLS, readMana,
+  readQuestState, skillForClass, SKILL_IDS, TREASURE_LOOT } from '../src';
+import { defaultBindings, readBindings } from '../../client/src/actionBindings';
+
+describe('职业、法力与快捷栏规则', () => {
+  it('建角必须明确选择职业，未知值不能越过协议校验', () => {
+    const msg = { t: 'chooseCharacter', faction: 'stonewatch', appearance: defaultAppearance('male') };
+    for (const classId of ['adventurer', 'mage']) expect(decodeClientMsg(JSON.stringify({ ...msg, classId }))).toEqual({ ...msg, classId });
+    for (const classId of [undefined, null, '', 'warrior', '__proto__', 0, {}]) expect(decodeClientMsg(JSON.stringify({ ...msg, classId }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'cancelCast', castId: 12 }))).toEqual({ t: 'cancelCast', castId: 12 });
+    for (const castId of [0, -1, .5, '12', Number.MAX_SAFE_INTEGER + 1]) expect(decodeClientMsg(JSON.stringify({ t: 'cancelCast', castId }))).toBeNull();
+  });
+  it('法力随等级成长并严格清洗，旧职业没有法力', () => {
+    expect(maxMana('mage', 1)).toBe(100); expect(maxMana('mage', 30)).toBe(187);
+    expect(readMana(10000, 'mage', 5)).toBe(112); expect(readMana(2.9, 'mage', 1)).toBe(2);
+    for (const value of [-2, null, {}, '100', NaN, Infinity]) expect(readMana(value, 'mage', 1)).toBe(0);
+    expect(readMana(100, 'adventurer', 30)).toBe(0);
+  });
+  it('法师专用技能与共用位移分开，已有冒险者布局不迁移', () => {
+    expect(SKILL_IDS.filter(s => skillForClass('mage', s)).sort()).toEqual([...MAGE_SPELLS, 'jump', 'dodge'].sort());
+    const old = defaultBindings(); expect(readBindings(old)).toEqual(old);
+    expect(defaultBindings('mage').map(b => b?.id ?? null)).toEqual(['fireBolt', 'frostBolt', 'arcaneShield', 'potion', 'dodge', 'arcaneBurst', 'mana_potion', null, 'jump', null]);
+  });
+  it('布甲与手枪可穿，旧角色装备不受影响，练习枪没有交易和随机掉落入口', () => {
+    for (const item of ['apprentice_pistol', 'pistol_7', 'dragon_pistol', 'cloth_chest_4'] as const) expect(canEquipClass('mage', item)).toBe(true);
+    for (const item of ['sword', 'shield_3', 'plate_chest_4', 'leather_hands_1'] as const) {
+      expect(canEquipClass('mage', item)).toBe(false); expect(canEquipClass('adventurer', item)).toBe(true);
+    }
+    expect(canEquipClass('adventurer', 'apprentice_pistol')).toBe(false);
+    expect(ITEMS.apprentice_pistol.sellPrice).toBeUndefined(); expect(ITEMS.apprentice_pistol.discardable).toBe(false);
+    for (const item of ['apprentice_pistol', 'mana_potion', 'greater_mana_potion']) expect([...FIELD_LOOT, ...TREASURE_LOOT]).not.toContain(item);
+    expect(readQuestState({ mageInitiationClaimed: true }, 1).mageInitiationClaimed).toBe(true);
+  });
+});

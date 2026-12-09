@@ -158,9 +158,9 @@ describe('怪物掉落', () => {
   });
 
   it('怪物重生后再被打死，会再掉一次', () => {
-    // 每次死亡依次读取金币、方向、距离、药水、剑、杂物池、徽记，最后是装备档位；这里两次都设为不掉。
-    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9,
-      0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9));
+    // 每次死亡依次读取金币、方向、距离、药水、剑、杂物池、徽记，最后是装备档位与法力药水；这里两次都设为不掉。
+    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9,
+      0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9));
     expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, MONSTER_RESPAWN_MAX_MS + 1000)).toBe(true);
     const respawned = world.getMonster(monsterId)!;
     world.moveTo(playerId, respawned.x, respawned.z);

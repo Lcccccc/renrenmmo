@@ -1,10 +1,10 @@
 import { CharacterPreview } from './characterPreview';
 import {
-  availableHairstyles, AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable,
+  CHARACTER_CLASSES, CLASS_NAMES, availableHairstyles, AVATAR_HAIRSTYLES, AVATAR_MODELS, BODY_TYPES, BODY_TYPE_NAMES, bodyAvailable,
   FACTIONS, FACTION_NAMES, MODEL_NAMES, VILLAGE_NAMES,
   matchingHairstyle,
 } from '@mmo/shared';
-import type { AvatarModel, CharacterProfile, Faction } from '@mmo/shared';
+import type { AvatarModel, CharacterProfile, Faction, CharacterClass } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import { factionCrest, uiText } from './ui';
 import { SkinPicker } from './skinPicker';
@@ -34,6 +34,7 @@ function labeled(text: string, select: GameSelect): HTMLElement {
 /** 选角和游戏共用同一个模型缓存，预览只绘制当前选择。 */
 export class CharacterEditor {
   private readonly factionButtons = new Map<Faction, HTMLButtonElement>();
+  private readonly profession = new GameSelect('职业');
   private readonly model = new GameSelect('人物模型');
   private readonly body = new GameSelect('体型');
   private readonly hair = new GameSelect('发型');
@@ -62,6 +63,8 @@ export class CharacterEditor {
       this.factionButtons.set(faction, button);
       factions.append(button);
     }
+    this.profession.setOptions(CHARACTER_CLASSES.map(value => ({ value, label: CLASS_NAMES[value] })));
+    this.profession.value = 'adventurer';
     this.model.setOptions(AVATAR_MODELS.filter(model => BODY_TYPES.some(body => bodyAvailable(model, body)))
       .map(value => ({ value, label: MODEL_NAMES[value] })));
     this.model.onChange = () => {
@@ -89,14 +92,14 @@ export class CharacterEditor {
     const options = element('div', 'avatar-options');
     const fields = element('div', 'avatar-fields');
     const note = element('p', 'avatar-note');
-    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。野外战败只损失少量随身金币与普通补给，装备保留。阵营确认后固定，造型可回本村修改。';
-    fields.append(labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair), this.skin.element);
+    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。野外战败只损失少量随身金币与普通补给，装备保留。阵营与职业确认后固定，造型可回本村修改。冒险者沿用战技与全装备；法师以手枪施法、穿戴布甲，向本村导师首次接令领取练习手枪。';
+    fields.append(labeled('职业', this.profession), labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair), this.skin.element);
     options.append(this.preview.surface, fields);
     this.root.append(heading, factions, note, options);
   }
 
   get selection(): CharacterProfile {
-    return { faction: this.faction, appearance: { ...this.appearance } };
+    return { classId: this.profession.value as CharacterClass, faction: this.faction, appearance: { ...this.appearance } };
   }
 
   open(name: string): void {
@@ -109,14 +112,14 @@ export class CharacterEditor {
   }
 
   close(): void {
-    for (const control of [this.model, this.body, this.hair]) control.close();
+    for (const control of [this.profession, this.model, this.body, this.hair]) control.close();
     this.root.hidden = true;
     this.preview.hide();
   }
 
   setBusy(busy: boolean): void {
     for (const button of this.factionButtons.values()) button.disabled = busy;
-    this.model.disabled = this.body.disabled = this.hair.disabled = busy;
+    this.profession.disabled = this.model.disabled = this.body.disabled = this.hair.disabled = busy;
     this.skin.setBusy(busy);
   }
 

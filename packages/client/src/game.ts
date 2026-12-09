@@ -1,3 +1,6 @@
+import { MageEffects } from './mageEffects';
+import { frostSpeedFactor } from '@mmo/shared';
+import type { MageCast, CharacterClass } from '@mmo/shared';
 import { RELIC, honorTitle, mentorPosition, CLIENT_QUEST_INTERACTION_RANGE } from '@mmo/shared';
 import { RelicView } from './relicView';
 import { CombatFeedback } from './combatFeedback';
@@ -178,6 +181,7 @@ export class Game {
   private readonly firearmEffects: FirearmEffects;
   private readonly combatFeedback = new CombatFeedback();
   private readonly skillEffects: SkillEffects;
+  private readonly mageEffects: MageEffects;
   private firearm: FirearmState = { rounds: 0, reloadUntil: null };
   private readonly muzzle = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
@@ -222,6 +226,11 @@ export class Game {
   private equipment: Equipment = {};
   /** 这个时间之前不发喝药水的请求。服务器有自己的冷却判定，这里只是不发注定失败的请求。 */
   private potionReadyAt: number;
+  private selfClass: CharacterClass = 'adventurer';
+  private frostUntil = 0;
+  private mageCast: MageCast | null = null;
+  private castRequestedUntil = 0;
+  private readonly castVersions = new Map<number, number>();
   /** 再过多久响下一声脚步。 */
   private stepIn = FIRST_STEP_SECONDS;
   private lastFrameAt = performance.now();
@@ -259,6 +268,7 @@ export class Game {
     this.sparks = new HitSparks(this.world.scene);
     this.firearmEffects = new FirearmEffects(this.world.scene);
     this.skillEffects = new SkillEffects(this.world.scene);
+    this.mageEffects = new MageEffects(this.world.scene);
     this.telegraphs = new BossTelegraphs(this.world.scene);
     this.appearanceEditor = new AppearanceEditor(assets);
     this.appearanceEditor.onSave = (appearance) => this.net.send({ t: 'changeAppearance', appearance });
@@ -343,6 +353,7 @@ export class Game {
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
+    this.hud.onCancelCast = () => this.cancelMageCast();
     this.hud.onReload = () => this.reload();
     this.hud.onDuel = msg => {
       const sent = this.net.send(msg);
@@ -468,7 +479,14 @@ export class Game {
           const view = this.viewOf(id);
           if (view) this.sparks.cancelFor(view.root);
           this.skillEffects.remove(id);
-          if (id === this.selectedId) this.clearTarget(true);
+          this.mageEffects.remove(id); this.castVersions.delete(id);
+          if (id === this.selfId) { this.mageCast = null; this.hud.setCast(null); this.frostUntil = 0; this.castRequestedUntil = 0; this.selfView?.setMageCast(null, this.net.serverNow()); }
+          if (id === this.selectedId) {
+            if (this.mageCast) {
+              // 先收起已离场的头像和菜单；读条结束后由 chaseTarget 清理选敌，避免发取消施法的 target。
+              this.hud.hideTarget(); this.ring.hide();
+            } else this.clearTarget(true);
+          }
           if (id === this.selfId) {
             this.local.place(this.local.x, this.local.z);
             this.selfView?.place(this.local.x, this.local.z);
@@ -595,15 +613,19 @@ export class Game {
       case 'combatMotion':
         this.applyCombatMotion(msg.id, msg.motion);
         break;
+      case 'manaState': this.hud.setMana(msg.mana, msg.maxMana); break;
+      case 'castState': this.setMageCast(msg.id, msg.cast, msg.castId); break;
+      case 'spellRelease': this.onSpellRelease(msg); break;
       case 'skillState': {
         const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
           [skill, performance.now() + Math.max(0, until - this.net.serverNow())]));
-        this.hud.setSkillState({ cooldowns, effects: msg.effects });
+        this.hud.setSkillState({ cooldowns, effects: msg.effects, spellReadyAt: performance.now() + Math.max(0, (msg.spellReadyAt ?? 0) - this.net.serverNow()) });
         this.applySkillPose(this.selfId, msg.effects);
         this.skillEffects.set(this.selfId, msg.effects, this.net.serverNow());
         break;
       }
       case 'skillError':
+        this.castRequestedUntil = 0;
         if (msg.skill === 'jump' && this.local.display.awaitingReply) {
           this.local.display.reject(performance.now());
           this.selfView?.cancelJumpPrediction();
@@ -726,8 +748,10 @@ export class Game {
     this.sparks.dispose();
     this.firearmEffects.dispose();
     this.skillEffects.dispose();
+    this.mageEffects.dispose();
     this.combatFeedback?.dispose();
     this.hud.onReload = null;
+    this.hud.onCancelCast = null;
     this.hud.onDuel = null;
     this.hud.duelAvailability = null;
     this.telegraphs.dispose();
@@ -749,6 +773,7 @@ export class Game {
       this.selfRestAt = info.restAt ?? null;
       this.selfMaxHp = info.maxHp;
       this.selfFaction = info.faction;
+      this.selfClass = info.classId ?? 'adventurer';
       if (info.appearance) this.selfAppearance = { ...info.appearance };
       this.resetKeyboardState();
       this.local.place(info.x, info.z);
@@ -762,7 +787,7 @@ export class Game {
         this.world.scene.add(this.selfView.root);
         this.hud.setPlayer(info.name, this.selfView.portrait);
         if (info.faction && info.appearance) {
-          this.hud.setCharacter(info.name, { faction: info.faction, appearance: info.appearance }, this.assets, this.itemAssets);
+          this.hud.setCharacter(info.name, { faction: info.faction, appearance: info.appearance, classId: info.classId }, this.assets, this.itemAssets);
           this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
@@ -784,6 +809,8 @@ export class Game {
       this.hud.show();
       this.onSelfState(info.x, info.z, info.state, info.hp, info.respawnAt);
       this.skillEffects.track(info.id, this.selfView, info.effects ?? [], this.net.serverNow());
+      this.mageEffects.track(info.id, this.selfView, info.effects ?? []);
+      if (info.mageCast) this.setMageCast(info.id, info.mageCast, info.mageCast.id, true);
       this.applySkillPose(info.id, info.effects ?? []);
       if (info.motion) this.applyCombatMotion(info.id, info.motion);
       return;
@@ -828,6 +855,8 @@ export class Game {
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
     this.setRemoteDead(remote, info.state === STATE_DEAD, true);
     this.skillEffects.track(info.id, remote.view, info.effects ?? [], this.net.serverNow());
+    this.mageEffects.track(info.id, remote.view, info.effects ?? []);
+    if (info.mageCast) this.setMageCast(info.id, info.mageCast, info.mageCast.id, true);
     this.applySkillPose(info.id, info.effects ?? []);
     if (info.motion) this.applyCombatMotion(info.id, info.motion);
     // 先放一个初始状态，之后的快照会接着它插值。
@@ -837,7 +866,7 @@ export class Game {
   private showCarrier(id: number, until: number): void {
     if (id === this.selfId) {
       this.relics.carriedUntil = until;
-      this.local.speedFactor = until ? RELIC.speed : 1;
+      this.local.speedFactor = (until ? RELIC.speed : 1) * frostSpeedFactor(true, this.frostUntil, this.net.serverNow());
     } else {
       const remote = this.remotes.get(id);
       if (remote) remote.relicUntil = until;
@@ -861,7 +890,7 @@ export class Game {
       this.selfAppearance = { ...appearance };
       if (changed) this.appearanceRetryAt = performance.now() + APPEARANCE_CHANGE_COOLDOWN_MS;
       if (this.selfName && this.selfFaction) {
-        const profile = { faction: this.selfFaction, appearance };
+        const profile = { faction: this.selfFaction, appearance, classId: this.selfClass };
         this.hud.setPlayer(this.selfName, appearance.model);
         this.hud.setCharacter(this.selfName, profile, this.assets, this.itemAssets);
         this.portraits.queue.bind('self', { kind: 'player', name: this.selfName, appearance }, image => this.hud.setPlayerPortrait(image));
@@ -973,7 +1002,7 @@ export class Game {
       this.floating.spawn(x, target.headY + 0.3, z, skillFx?.crit ? `暴击 -${damage}` : `-${damage}`,
         skillFx?.crit ? 'damage-text crit' : 'damage-text');
     }
-    const swing = shot || skillFx?.repel ? false : attacker?.attack(x, z, skillFx) ?? false;
+    const swing = shot || skillFx?.repel || skillFx?.spell ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
       target: target.root, attacker: attacker?.root, height: target.height,
       from: attacker?.root.position, kind: shot ? 'pistol' : skillFx?.repel ? undefined : attacker?.weaponKind, swing,
@@ -996,6 +1025,7 @@ export class Game {
     let cue: SoundId;
     if (to === this.selfId) cue = 'hurt';
     else if (!playerAttack) cue = 'claw';
+    else if (skillFx?.spell) cue = 'spellImpact';
     else if (shot) return;
     else cue = !skillFx?.repel && attacker?.armed ? 'slash' : 'punch';
     this.playAt(cue, x, z, from === this.selfId || to === this.selfId);
@@ -1050,7 +1080,7 @@ export class Game {
   private showSkillError(reason: SkillErrorReason): void {
     if (!this.selfView) return;
     const text = {
-      busy: '请先站定或结束当前动作', target: '需要近处可攻击的目标', weapon: '此技能需要近战武器或空手', blocked: '前方空间不足',
+      class: '当前职业无法使用', mana: '法力不足', moving: '请站定后施放奥术爆破', busy: '请先结束当前动作', target: '需要近处可攻击的目标', weapon: '需要装备适合此技能的武器', blocked: '前方空间不足',
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const { x, z } = this.selfView.root.position;
@@ -1288,6 +1318,7 @@ export class Game {
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
     else if (ev.key === 'Escape') {
+      if (this.mageCast) { ev.preventDefault(); this.cancelMageCast(); return; }
       if (this.selectedId || this.targeting.targetId) {
         const chasing = this.targeting.targetId !== 0 && !this.chaseSuspended && !this.manualTarget && !this.autoAttack.active;
         this.clearTarget(true, chasing ? 'stop' : 'manual');
@@ -1339,18 +1370,43 @@ export class Game {
       this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
     }
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
+    if (skill === 'arcaneBurst' && sent) this.castRequestedUntil = now + 1500;
     if (skill === 'jump' && sent) {
-      this.local.display.prepare(yaw, now, this.local.speedFactor);
+      this.local.display.prepare(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startJumpPrediction(now);
       if (!this.local.hasMovement || (this.targeting.targetId && !this.keyboard.active)) this.moveGoal = null;
     } else if (skill === 'dodge' && sent) {
-      this.local.display.prepareDodge(yaw, now, this.local.speedFactor);
+      this.local.display.prepareDodge(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startDodgePrediction(now);
     }
   }
 
+  private cancelMageCast(): void {
+    if (this.mageCast) this.net.send({ t: 'cancelCast', castId: this.mageCast.id });
+  }
+
+  private setMageCast(id: number, cast: MageCast | null, version: number, restore = false): void {
+    if (version < (this.castVersions.get(id) ?? 0)) return;
+    this.castVersions.set(id, version);
+    this.viewOf(id)?.setMageCast(cast, this.net.serverNow());
+    this.mageEffects.cast(id, cast);
+    if (id === this.selfId) { this.mageCast = cast; this.castRequestedUntil = 0; this.hud.setCast(cast); }
+    if (cast && !restore) {
+      const view = this.viewOf(id);
+      if (view) this.playAt('spellCast', view.root.position.x, view.root.position.z, id === this.selfId);
+    }
+  }
+
+  private onSpellRelease(msg: Extract<ServerMsg, { t: 'spellRelease' }>): void {
+    this.viewOf(msg.id)?.releaseSpell(msg.skill, msg.to.x, msg.to.z);
+    this.mageEffects.release(msg.id, msg.skill, msg.from, msg.to, this.net.serverNow());
+    this.playAt('spellCast', msg.from.x, msg.from.z, msg.id === this.selfId);
+  }
+
   private applySkillPose(id: number, effects: readonly ActiveEffect[]): void {
+    if (id === this.selfId) this.frostUntil = effects.find(e => e.id === 'frostSlow')?.until ?? 0;
     const view = this.viewOf(id);
+    if (this.mageEffects.set(id, effects, this.net.serverNow()) && view?.alive) this.playAt('shieldBreak', view.root.position.x, view.root.position.z, id === this.selfId);
     const repel = effects.find(e => e.id === 'repel');
     if (repel) view?.setCombatPose('repel', performance.now() + repel.until - this.net.serverNow(), SKILLS.repel.durationMs);
   }
@@ -1728,7 +1784,7 @@ export class Game {
   private acquireAutoTarget(now: number): void {
     const id = this.autoAttack.acquire({
       now, self: this.local,
-      busy: this.duelSession.busy || this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
+      busy: !!this.mageCast || this.duelSession.busy || this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
         this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
@@ -1750,7 +1806,7 @@ export class Game {
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
    */
   private chaseTarget(now: number): void {
-    if (this.local.inCombatMotion || this.local.display.preparing || !this.selectedId) return;
+    if (this.mageCast || this.castRequestedUntil > now || this.local.inCombatMotion || this.local.display.preparing || !this.selectedId) return;
     const remote = this.remotes.get(this.selectedId);
     if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
       // 目标死了、离开视野，或者双方中有人进入了安全区。
@@ -1824,6 +1880,8 @@ export class Game {
 
     this.input.update(now);
     this.hud.duel.frame(this.net.serverNow());
+    this.hud.updateCast(this.net.serverNow());
+    this.local.speedFactor = (this.relics.carriedUntil ? RELIC.speed : 1) * frostSpeedFactor(true, this.frostUntil, this.net.serverNow());
 
     if (this.selfDead) {
       const seconds = Math.ceil((this.respawnAt - now) / 1000);
@@ -1907,6 +1965,7 @@ export class Game {
     const appearance = this.appearanceAvailability(now);
     this.hud.setAppearanceAvailability(appearance.available, appearance.note);
 
+    this.mageEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId, this.quality.lowDetail);
     this.renderer.render(this.world.scene, this.rig.camera);
     this.labels.render(this.world.scene, this.rig.camera);
     this.portraits.queue.update();

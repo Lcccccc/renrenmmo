@@ -2878,3 +2878,23 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .duel-status { top: calc(var(--hud-top) + 66px * var(--hud-scale) + 8px); max-width: min(340px, 42vw); }
   .duel-dialog { padding: 14px 20px; }
 }
+
+/* 法师：沿用金边深绿面板，用紧凑蓝条区分法力。 */
+.mage-mana { position:relative; grid-column:1 / -1; grid-row:3; height:13px; border:1px solid #8b805c; background:#111e32; overflow:hidden; }
+.mage-mana > span:first-child { position:absolute; inset:0 auto 0 0; background:linear-gradient(#548fc7,#244d88); transition:width .15s; }
+.mage-mana-text { position:relative; display:block; text-align:center; font-size:10px; line-height:12px; color:#e5f3ff; }
+.mage-cast { pointer-events:auto; position:absolute; left:50%; bottom:calc(100% + var(--firearm-offset) + var(--firearm-row-height) + 2 * var(--firearm-padding) + 10px); transform:translateX(-50%); width:min(280px,100%); height:32px; display:flex; align-items:center; justify-content:space-between; border:1px solid #b49a61; background:#171c29; overflow:hidden; box-shadow:0 2px 10px #0008; }
+.mage-cast > span:first-child { position:absolute; inset:0 auto 0 0; background:linear-gradient(90deg,#3b3974,#7d5fa1); }
+.mage-cast-text { position:relative; padding:0 10px; font-size:12px; color:#ede0ff; }
+.mage-cast button { position:relative; height:100%; padding:2px 10px; font-size:12px; }
+.mage-cast[hidden], .mage-mana[hidden] { display:none; }
+.mage-item-art { width:100%; height:100%; display:block; background:url('/ui/mage-items.webp') no-repeat; background-size:200% 100%; }
+#hud.panel-open .mage-cast { visibility:hidden; }
+@media(pointer:coarse) { .mage-cast { height:calc(44px / var(--hud-scale)); } .mage-cast button { min-height:calc(44px / var(--hud-scale)); } }
+.mage-unit .unit-xp { height:12px; margin-top:0; }
+.mage-unit .unit-xp-value { inset:0; font-size:9px; line-height:10px; text-align:right; padding-right:2px; }
+@media (max-width:690px) and (orientation:portrait) {
+  #hud:has(.mage-unit) .boss-status { top:calc(var(--hud-top) + 92px * var(--hud-scale) + 8px); }
+  #hud:has(.mage-unit):has(.unit-target:not([hidden])) .boss-status,
+  #hud:has(.mage-unit) .duel-status { top:calc(var(--hud-top) + 163px * var(--hud-scale) + 8px); }
+}

@@ -39,7 +39,7 @@ export function validDiscardSelection(value: DiscardSelection & { count: number 
 
 /** 只扣确认时的那一格；同名物品的其他堆叠不能替代已经变化的原格。 */
 export function prepareDiscard(bag: Bag, request: DiscardSelection & { count: number }): Bag | null {
-  if (!validDiscardSelection(request)) return null;
+  if (!validDiscardSelection(request) || ITEMS[request.item].discardable === false) return null;
   const stack = bag.slots[request.index];
   if (stack?.item !== request.item || stack.count !== request.expectedCount) return null;
   const next = { gold: bag.gold, slots: cloneSlots(bag.slots) };

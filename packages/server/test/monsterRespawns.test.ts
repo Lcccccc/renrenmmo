@@ -147,7 +147,8 @@ describe('普通怪物重生调度', () => {
 
 describe('重生与世界状态', () => {
   it.each([20261127, 42, 20261203])('种子 %i 连续三十轮分批击杀后，无人区都能恢复 180 只', seed => {
-    const world = new World(generateMap(seed), () => .9);
+    // 固定词条与暴击：随机击杀时刻会改变后续巡逻轨迹，干扰重生调度的回归检查。
+    const world = new World(generateMap(seed), () => .9, undefined, undefined, () => .9, () => .9, () => .9);
     world.spawnMonsters(MONSTER_COUNT);
     world.spawnWorldBoss();
     const monsters = world['monsters'].filter(m => m.monsterKind !== 'ancientDragon');

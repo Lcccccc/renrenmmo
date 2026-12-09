@@ -87,7 +87,7 @@ export async function writeLootTransfer(
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
          expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb,
-         equipment_affixes = $28::jsonb,
+         equipment_affixes = $28::jsonb, mana = $29,
          xp = $15, quests = $16::jsonb, updated_at = now(),
          warehouse_slots = COALESCE($24::jsonb, warehouse_slots), warehouse_gold = COALESCE($25::int, warehouse_gold),
          merit = COALESCE($26::int, merit), lifetime_merit = COALESCE($27::int, lifetime_merit)
@@ -123,7 +123,7 @@ export async function writeLootTransfer(
       dragon?.worldKey ?? null, dragon?.encounter ?? null,
       transfer.kind === 'relic' ? storedChange(transfer.change) : null,
       assets ? JSON.stringify(assets.bank.slots) : null, assets?.bank.gold ?? null, assets?.merit ?? null, assets?.earned ?? null,
-      JSON.stringify(readAffixMap(state.equipmentAffixes, readEquipment(state.equipment, state.weapon))),
+      JSON.stringify(readAffixMap(state.equipmentAffixes, readEquipment(state.equipment, state.weapon))), state.mana ?? 0,
     ],
   );
   const settledAt = result.rows[0]?.settled_at;

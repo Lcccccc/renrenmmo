@@ -21,7 +21,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const complete = args.includes('--complete');
 const bodiesOnly = args.includes('--bodies-only');
-const [sourceDir, localOut] = args.filter((arg) => arg !== '--complete' && arg !== '--bodies-only');
+const mageOnly = args.includes('--mage-only');
+const [sourceDir, localOut] = args.filter((arg) => arg !== '--complete' && arg !== '--bodies-only' && arg !== '--mage-only');
 const outDir = localOut ?? path.join(here, '../../packages/client/public/models');
 if (!sourceDir) {
   console.error('用法：node build.mjs <素材目录> [输出目录] [--complete] [--bodies-only]');
@@ -446,11 +447,11 @@ function addWeaponSocket(doc) {
  *   人物的旋转 = A · 动作库的旋转 · B
  * A 和 B 是由两边站立姿势算出来的常量。
  */
-function copyAnimations(doc, source) {
+function copyAnimations(doc, source, clips = CLIPS) {
   const buffer = doc.getRoot().listBuffers()[0];
   const targets = nodesByName(doc);
   const globalRest = (node) => (node ? node.getWorldRotation() : [0, 0, 0, 1]);
-  const missing = new Set(CLIPS);
+  const missing = new Set(clips);
   let largestCorrection = 0;
 
   for (const sourceAnimation of source.getRoot().listAnimations()) {
@@ -600,6 +601,32 @@ const bodies = bodySpecs();
 const hairs = hairSpecs();
 if (complete && (bodies.length !== 6 || hairs.length !== 32)) {
   throw new Error(`完整素材应含 6 个体型和 32 款发型，当前找到 ${bodies.length} 个体型和 ${hairs.length} 款发型`);
+}
+if (mageOnly) {
+  const source = await io.read(ANIMATIONS);
+  const clips = source.getRoot().listAnimations().map(a => a.getName()).filter(name => name.startsWith('Spell_'));
+  if (clips.length !== 8) throw new Error('施法动作库必须包含八种 Spell 动作');
+  const assets = [];
+  for (const spec of bodies) {
+    const doc = await readWithoutTextures(spec.file);
+    for (const animation of doc.getRoot().listAnimations()) animation.dispose();
+    copyAnimations(doc, source, clips);
+    for (const node of doc.getRoot().listNodes()) { node.setMesh(null); node.setSkin(null); }
+    await doc.transform(resample(), prune({ keepLeaves: true }), dedup());
+    const bytes = await io.writeBinary(doc), output = `mage/${path.basename(spec.out)}`;
+    if (bytes.byteLength > 512 * 1024) throw new Error(`${output} 超过 512 KiB`);
+    fs.mkdirSync(path.join(outDir, 'mage'), { recursive: true });
+    fs.writeFileSync(path.join(outDir, output), bytes);
+    assets.push({ body: spec.id, output, bytes: bytes.byteLength, clips });
+    console.log(`${output} ${(bytes.byteLength / 1024).toFixed(1)} KiB`);
+  }
+  const { createHash } = await import('node:crypto');
+  const sha = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  fs.writeFileSync(path.join(outDir, 'mage/manifest.json'), JSON.stringify({
+    generatedBy: 'tools/models/build.mjs --complete --mage-only', source: path.relative(sourceDir, ANIMATIONS),
+    sourceSha256: sha(ANIMATIONS), license: 'CC0-1.0', assets,
+  }, null, 2) + '\n');
+  process.exit(0);
 }
 const measurements = {};
 for (const spec of bodies) measurements[spec.id] = headMeasurements(await readWithoutTextures(spec.file));

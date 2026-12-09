@@ -1,3 +1,4 @@
+import type { MageCast, MageSpell } from '@mmo/shared';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -54,6 +55,7 @@ interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
+  classId?: import('@mmo/shared').CharacterClass;
   id: number;
   /** npc 是不会动、不能打的角色（商人、导师）。它不是服务器下发的实体，只在客户端有。 */
   kind: CharacterKind | 'npc';
@@ -216,7 +218,7 @@ const CULLING_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.2);
 async function loadModel(loader: GLTFLoader, file: string): Promise<CharacterModel> {
   const gltf = await loadModelSource(loader, file);
   gltf.scene.updateMatrixWorld(true);
-  const height = new THREE.Box3().setFromObject(gltf.scene).max.y;
+  const height = file.startsWith('mage/') && gltf.animations.length ? 1.8 : new THREE.Box3().setFromObject(gltf.scene).max.y;
   if (!(height > 0)) throw new Error(`${file} 没有高度`);
   gltf.scene.traverse((child) => {
     const mesh = child as THREE.SkinnedMesh;
@@ -231,6 +233,10 @@ export class CharacterAssets {
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
   private readonly watchedFiles = new ModelSubscriptions<string, CharacterModel>(file => this.loadFile(file));
+
+  loadMage(appearance: Appearance): Promise<CharacterModel | null> {
+    return this.loadFile(this.files(appearance).body.replace('characters-v2/', 'mage/'));
+  }
 
   cached(appearance: Appearance, bald = false): Outfit | null {
     const { body, hair, anchor } = this.files(appearance);
@@ -402,6 +408,11 @@ export class EntityView {
   private readonly ownedMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; emissive: THREE.Color }[] = [];
   /** 没有模型时用的胶囊体，倒地时整体放平。 */
   private fallback: THREE.Group | null = null;
+  private mage = false;
+  private mageDeadline = 0;
+  private magePose: 'simple' | 'double' | null = null;
+  private readonly mageActions = new Map<string, THREE.AnimationAction>();
+  private readonly mageUpper = new Map<string, THREE.AnimationAction>();
   private mixer: THREE.AnimationMixer | null = null;
   private idle: THREE.AnimationAction | null = null;
   private idleVariants: THREE.AnimationAction[] = [];
@@ -501,6 +512,7 @@ export class EntityView {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
     this.player = info.kind === 'player';
+    this.mage = info.kind === 'player' && info.classId === 'mage';
     this.remotePlayer = this.player && !isSelf;
     this.npc = isNpc;
     const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance);
@@ -815,6 +827,7 @@ export class EntityView {
       this.restLoop = clip('GroundSit_Idle_Loop');
       this.restExit = clip('GroundSit_Exit');
       this.interactAction = clip('Interact');
+      this.mageActions.clear(); this.mageUpper.clear();
       this.combatActions.clear();
       for (const name of COMBAT_ANIMATIONS) {
         const action = clip(name);
@@ -855,6 +868,15 @@ export class EntityView {
         const upper = split.upper.get('Pistol_Shoot');
         if (upper) this.pistolShotsUpper = [mixer.clipAction(upper), alternateAction(upper)];
       }
+      if (this.mage) void this.assets.loadMage(this.appearance).then(addon => {
+        if (!addon || this.disposed || this.model !== model || this.mixer !== mixer) return;
+        const upper = splitMotionClips(addon).upper;
+        for (const animation of addon.animations) {
+          this.mageActions.set(animation.name, mixer.clipAction(animation));
+          const part = upper.get(animation.name); if (part) this.mageUpper.set(animation.name, mixer.clipAction(part));
+        }
+        this.refreshAction();
+      });
       this.pistolReload = clip('Pistol_Reload');
       this.pistolReloadUpper = upperClip('Pistol_Reload');
       if (this.pistolReload) {
@@ -1416,6 +1438,20 @@ export class EntityView {
     if (this.combatPose?.skill === skill) { this.combatPose = undefined; this.refreshAction(); }
   }
 
+  setMageCast(cast: MageCast | null, now: number): void {
+    this.magePose = cast ? 'double' : null;
+    this.mageDeadline = cast ? performance.now() + Math.max(0, cast.until - now) : 0;
+    if (cast) { this.transient = null; this.punching = false; this.setReload(null, now); this.turnTo(cast.center.x, cast.center.z); }
+    this.refreshAction();
+  }
+
+  releaseSpell(skill: MageSpell, x: number, z: number): void {
+    if (this.dead) return;
+    if (skill === 'fireBolt' || skill === 'frostBolt') { this.shoot(x, z, 1.1, 800); return; }
+    this.magePose = 'simple'; this.mageDeadline = performance.now() + 450;
+    this.transient = null; this.punching = false; this.refreshAction();
+  }
+
   interact(): void {
     if (this.dead || this.moving || this.punching || !this.interactAction) return;
     this.playTransient(this.interactAction);
@@ -1434,6 +1470,10 @@ export class EntityView {
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
     this.enchantEffect?.update(dt);
+    if (this.magePose && (this.dead || performance.now() >= this.mageDeadline || this.combatPose)) {
+      this.magePose = null; this.refreshAction();
+    }
+    if (this.weaponObject) this.weaponObject.visible = !this.magePose;
     if (this.combatPose) {
       const now = performance.now();
       const awaitingMotion = this.motionPrediction === this.combatPose.skill &&
@@ -1561,6 +1601,7 @@ export class EntityView {
       this.mixer.stopAllAction();
       this.mixer.uncacheRoot(this.mixer.getRoot());
     }
+    this.mageActions.clear(); this.mageUpper.clear();
     this.combatActions.clear();
     this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
@@ -1617,10 +1658,12 @@ export class EntityView {
     const run = this.runDirection === 'backward' ? this.runBackward ?? this.run :
       this.runDirection === 'left' ? this.runLeft ?? this.run : this.runDirection === 'right' ? this.runRight ?? this.run :
         this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : this.run;
-    const upper = reloading ? this.pistolReloadUpper : this.punching ? this.punchUpper : null;
+    const mageClip = this.magePose === 'double' ? 'Spell_Double_Idle_Loop' : 'Spell_Simple_Shoot';
+    const mageAction = this.magePose && now < this.mageDeadline ? this.mageActions.get(mageClip) : undefined;
+    const upper = mageAction ? this.mageUpper.get(mageClip) ?? null : reloading ? this.pistolReloadUpper : this.punching ? this.punchUpper : null;
     const nextOverlay = !this.dead && !pose && this.moving && run && this.lowerRuns.has(run) ? upper : null;
     const next = this.dead ? this.death : pose ? pose : nextOverlay ? this.lowerRuns.get(run!)! :
-      reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
+      mageAction ? mageAction : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current && nextOverlay === this.overlay) return;
     const previous = this.current, previousOverlay = this.overlay;

@@ -8,6 +8,7 @@ interface Duel {
   until: number;
   /** 接受时才记录开局血量；邀请本身不能提供治疗。 */
   startHp?: [number, number];
+  frostBefore?: [number | undefined, number | undefined];
   armorBefore?: [number | undefined, number | undefined];
 }
 
@@ -57,6 +58,7 @@ export class Duels {
         return this.error(p, problem);
       }
       duel.startHp = [a.hp, b.hp];
+      duel.frostBefore = [a.frostUntil, b.frostUntil];
       duel.armorBefore = [a.brokenArmorUntil, b.brokenArmorUntil];
       duel.until = now + DUEL_DURATION_MS;
       this.host.start(a, b); this.host.start(b, a);
@@ -147,6 +149,7 @@ export class Duels {
     for (const [i, p] of duel.players.entries()) {
       const other = this.other(duel, p);
       if (duel.startHp) {
+        p.frostUntil = (duel.frostBefore?.[i] ?? 0) > now ? duel.frostBefore![i] : undefined;
         p.brokenArmorUntil = (duel.armorBefore?.[i] ?? 0) > now ? duel.armorBefore![i] : undefined;
         this.host.finish(p, other, now);
       }

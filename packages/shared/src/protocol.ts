@@ -1,3 +1,5 @@
+import { isCharacterClass } from './classes';
+import type { CharacterClass, MageCast, MageSpell } from './classes';
 import { MERIT_OFFERS, validWarehouse } from './relics';
 import type { VillageMessage, WarehouseRequest, CarrierMarker, RelicStatus, RelicChannel } from './relics';
 import type { Bag } from './bag';
@@ -49,10 +51,14 @@ export interface SkillHitFx {
   /** 暴击命中；反甲反弹的伤害也用它标记。 */
   crit?: true;
   thorns?: true;
+  spell?: MageSpell;
+  absorbed?: number;
 }
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
 export interface CharacterInfo {
+  classId?: CharacterClass;
+  mageCast?: MageCast;
   relicUntil?: number;
   honor?: string;
   motion?: CombatMotion;
@@ -194,6 +200,7 @@ export type ClientMsg =
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
   | { t: 'skill'; skill: SkillId; direction?: Point }
+  | { t: 'cancelCast'; castId: number }
   | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'moveTo'; x: number; z: number }
@@ -234,6 +241,9 @@ export type ServerMsg =
   | { t: 'interactionError'; reason: InteractionError }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
+  | { t: 'manaState'; mana: number; maxMana: number }
+  | { t: 'castState'; id: number; castId: number; cast: MageCast | null }
+  | { t: 'spellRelease'; id: number; skill: MageSpell; from: Point; to: Point }
   | { t: 'createCharacter' }
   | { t: 'creationError' }
   | { t: 'progression'; level: number; xp: number }
@@ -327,6 +337,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t: 'join', token: m.token, mapVersion: m.mapVersion,
         ...(m.protocolVersion !== undefined ? { protocolVersion: m.protocolVersion as number } : {}),
         ...(m.chatVersion === CHAT_VERSION ? { chatVersion: CHAT_VERSION } : {}) };
+    case 'cancelCast':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.castId) && (m.castId as number) > 0
+        ? { t: 'cancelCast', castId: m.castId as number } : null;
     case 'reload':
       return Object.keys(m).length === 1 ? { t: 'reload' } : null;
     case 'chatSend': {
@@ -346,8 +359,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t: 'syncReady' };
     case 'chooseCharacter': {
       const appearance = readAppearance(m.appearance);
-      return isFaction(m.faction) && appearance && appearanceAvailable(appearance)
-        ? { t: 'chooseCharacter', faction: m.faction, appearance }
+      return isFaction(m.faction) && isCharacterClass(m.classId) && appearance && appearanceAvailable(appearance)
+        ? { t: 'chooseCharacter', faction: m.faction, appearance, classId: m.classId }
         : null;
     }
     case 'changeAppearance': {

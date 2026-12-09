@@ -5,7 +5,7 @@ import { weaponEnchantment } from './enchantments';
 import stonewatch from './assets/stonewatch.svg';
 import tidebound from './assets/tidebound.svg';
 
-type UiIcon = ItemId | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'dodge' | 'jump' | 'flame' | 'armor-break' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'target' | 'rotate-left' | 'rotate-right';
+type UiIcon = ItemId | 'frost-spell' | 'arcane-shield' | 'arcane-burst' | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet' | 'dodge' | 'jump' | 'flame' | 'armor-break' | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'target' | 'rotate-left' | 'rotate-right';
 
 export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };
 
@@ -68,6 +68,10 @@ export function itemIcon(item: ItemId): HTMLElement {
     icon.append(art);
     return icon;
   }
+  if (item === 'mana_potion' || item === 'greater_mana_potion') {
+    const art = document.createElement('span'); art.className = 'mage-item-art';
+    art.style.backgroundPosition = item === 'mana_potion' ? '0 0' : '100% 0'; icon.append(art); return icon;
+  }
   const advanced = ADVANCED_ITEM_ICONS.indexOf(item);
   if (advanced >= 0) {
     const art = document.createElement('span');
@@ -115,6 +119,7 @@ export function itemNote(item: ItemId): string {
     def.weapon?.range && `射程 ${def.weapon.range} 米`,
     def.weapon?.magazineSize && `弹匣 ${def.weapon.magazineSize} 发`,
     def.weapon?.reloadMs && `换弹 ${def.weapon.reloadMs / 1000} 秒`,
+    def.manaRestore && `恢复 ${def.manaRestore} 点法力 · 仅法师`,
     def.heal && `${item === 'bandage' ? '脱战站定后' : ''}恢复 ${def.heal} 点生命`,
     def.armor && `护甲 +${def.armor}`,
     def.regen && `脱战回复 +${def.regen}/秒`,

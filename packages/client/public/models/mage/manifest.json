@@ -1,0 +1,98 @@
+{
+  "generatedBy": "tools/models/build.mjs --complete --mage-only",
+  "source": "Universal Animation Library[Pro]/Unreal-Godot/UAL1.glb",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "license": "CC0-1.0",
+  "assets": [
+    {
+      "body": "male-superhero",
+      "output": "mage/human_male.glb",
+      "bytes": 203700,
+      "clips": [
+        "Spell_Double_Enter",
+        "Spell_Double_Exit",
+        "Spell_Double_Idle_Loop",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Simple_Enter",
+        "Spell_Simple_Exit",
+        "Spell_Simple_Idle_Loop",
+        "Spell_Simple_Shoot"
+      ]
+    },
+    {
+      "body": "male-regular",
+      "output": "mage/human_male_regular.glb",
+      "bytes": 203576,
+      "clips": [
+        "Spell_Double_Enter",
+        "Spell_Double_Exit",
+        "Spell_Double_Idle_Loop",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Simple_Enter",
+        "Spell_Simple_Exit",
+        "Spell_Simple_Idle_Loop",
+        "Spell_Simple_Shoot"
+      ]
+    },
+    {
+      "body": "male-teen",
+      "output": "mage/human_male_teen.glb",
+      "bytes": 203884,
+      "clips": [
+        "Spell_Double_Enter",
+        "Spell_Double_Exit",
+        "Spell_Double_Idle_Loop",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Simple_Enter",
+        "Spell_Simple_Exit",
+        "Spell_Simple_Idle_Loop",
+        "Spell_Simple_Shoot"
+      ]
+    },
+    {
+      "body": "female-superhero",
+      "output": "mage/human_female.glb",
+      "bytes": 203776,
+      "clips": [
+        "Spell_Double_Enter",
+        "Spell_Double_Exit",
+        "Spell_Double_Idle_Loop",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Simple_Enter",
+        "Spell_Simple_Exit",
+        "Spell_Simple_Idle_Loop",
+        "Spell_Simple_Shoot"
+      ]
+    },
+    {
+      "body": "female-regular",
+      "output": "mage/human_female_regular.glb",
+      "bytes": 203796,
+      "clips": [
+        "Spell_Double_Enter",
+        "Spell_Double_Exit",
+        "Spell_Double_Idle_Loop",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Simple_Enter",
+        "Spell_Simple_Exit",
+        "Spell_Simple_Idle_Loop",
+        "Spell_Simple_Shoot"
+      ]
+    },
+    {
+      "body": "female-teen",
+      "output": "mage/human_female_teen.glb",
+      "bytes": 203656,
+      "clips": [
+        "Spell_Double_Enter",
+        "Spell_Double_Exit",
+        "Spell_Double_Idle_Loop",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Simple_Enter",
+        "Spell_Simple_Exit",
+        "Spell_Simple_Idle_Loop",
+        "Spell_Simple_Shoot"
+      ]
+    }
+  ]
+}

@@ -12,7 +12,7 @@ export interface SkillActor {
   skillAnchor(out: THREE.Vector3): void;
 }
 
-type VisualEffectId = Exclude<SkillEffectId, 'jump' | 'dodge'>;
+type VisualEffectId = Exclude<SkillEffectId, 'jump' | 'dodge' | 'fireBolt' | 'frostBolt' | 'arcaneShield' | 'arcaneBurst' | 'frostSlow'>;
 
 interface ActorState {
   actor: SkillActor;

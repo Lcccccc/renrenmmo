@@ -124,6 +124,7 @@ export function buildItemTooltip(
   }
   if (def.armor) stats.push({ label: '护甲', value: `+${def.armor}` });
   if (def.regen) stats.push({ label: '脱战回复', value: `+${number(def.regen)}/秒` });
+  if (def.manaRestore) stats.push({ label: '使用效果', value: `恢复 ${def.manaRestore} 点法力 · 仅法师` });
   if (def.heal) {
     stats.push({
       label: '使用效果',

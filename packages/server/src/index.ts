@@ -88,9 +88,9 @@ interface OnlinePlayer {
 }
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
-function toSave(state: PlayerState): CharacterState {
-  const { x, z, items, weapon, slots, equipment, xp, quests } = state;
-  return { x, z, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, xp, quests };
+function toSave(state: PlayerState): CharacterState & { mana: number } {
+  const { x, z, mana, items, weapon, slots, equipment, xp, quests } = state;
+  return { x, z, mana, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, xp, quests };
 }
 
 async function main(): Promise<void> {
@@ -238,7 +238,7 @@ async function main(): Promise<void> {
     for (const player of saveBuckets[nextBucket]) {
       const state = world.getVitals(player.playerId);
       const last = player.lastMarked;
-      if (!state || (last && state.x === last.x && state.z === last.z && state.hp === last.hp)) continue;
+      if (!state || (last && state.x === last.x && state.z === last.z && state.hp === last.hp && state.mana === last.mana)) continue;
       player.lastMarked = state;
       characters.markVitals(player.characterId, state);
     }
@@ -370,7 +370,7 @@ async function main(): Promise<void> {
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
       { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment,
-        equipmentAffixes: saved.equipmentAffixes, xp: saved.xp, quests: saved.quests });
+        mana: saved.hp !== null && saved.hp <= 0 ? undefined : saved.mana, equipmentAffixes: saved.equipmentAffixes, xp: saved.xp, quests: saved.quests });
     const player: OnlinePlayer = {
       client,
       playerId,
@@ -500,6 +500,9 @@ async function main(): Promise<void> {
           break;
         case 'reforge':
           if (client.player) world.reforge(client.player.playerId, msg.id, msg.index, msg.item, now);
+          break;
+        case 'cancelCast':
+          if (client.player) world.cancelCast(client.player.playerId, now, msg.castId);
           break;
         case 'skill':
           if (client.player) world.useSkill(client.player.playerId, msg.skill, now, msg.direction);

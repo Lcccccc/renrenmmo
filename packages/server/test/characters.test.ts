@@ -89,7 +89,7 @@ class FakeDb implements Queryable {
 }
 
 function state(x: number, z: number, hp: number, items: Inventory = {}, weapon: ItemId | null = null): CharacterState {
-  return { x, z, hp, items, weapon };
+  return { x, z, hp, items, weapon, mana: 0 };
 }
 
 function saved(
@@ -99,7 +99,7 @@ function saved(
   items: Inventory = {},
   weapon: ItemId | null = null,
 ): SavedCharacter {
-  return { x, z, hp, items, weapon, xp: 0, quests: readQuestState(undefined, 1) };
+  return { x, z, hp, items, weapon, mana: 0, xp: 0, quests: readQuestState(undefined, 1) };
 }
 
 function setup() {

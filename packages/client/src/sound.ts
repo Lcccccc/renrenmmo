@@ -14,6 +14,7 @@ const MIN_REPEAT_MS = 45;
 
 /** 每种声音播放时的音量，以及每次播放时音高随机浮动的幅度（让连续的几下听起来不完全一样）。 */
 const MIX: Record<SoundId, { gain: number; jitter: number }> = {
+  spellCast: { gain: .32, jitter: .025 }, spellImpact: { gain: .4, jitter: .03 }, shieldBreak: { gain: .28, jitter: .015 },
   gunshot: { gain: .58, jitter: .018 },
   reloadStart: { gain: .3, jitter: .012 },
   reloadEnd: { gain: .34, jitter: .012 },
@@ -71,7 +72,7 @@ export function inventorySound(
     if (id === 'gold') continue;
     // 手里的那一件也算进去，这样把武器拿起来、收回去不算多了或者少了一件。
     const delta = (next[id] ?? 0) - (previous[id] ?? 0);
-    if (delta < 0 && (ITEMS[id].heal || ITEMS[id].useEffect === 'rations' || ITEMS[id].useEffect === 'fireResist')) consumed = true;
+    if (delta < 0 && (ITEMS[id].heal || ITEMS[id].manaRestore || ITEMS[id].useEffect === 'rations' || ITEMS[id].useEffect === 'fireResist')) consumed = true;
     if (delta > 0) gained = true;
     else if (delta < 0) lost = true;
   }

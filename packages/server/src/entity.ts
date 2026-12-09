@@ -1,3 +1,4 @@
+import type { CharacterClass, MageCast } from '@mmo/shared';
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
@@ -20,6 +21,7 @@ export interface Connection {
 interface EntityBase extends Mover {
   motion?: CombatMotion;
   brokenArmorUntil?: number;
+  frostUntil?: number;
   readonly id: number;
   readonly name: string;
   maxHp: number;
@@ -34,6 +36,14 @@ interface EntityBase extends Mover {
 }
 
 export interface Player extends EntityBase {
+  readonly classId: CharacterClass;
+  mana: number;
+  nextManaRegenAt: number;
+  spellReadyAt: number;
+  mageCast?: MageCast;
+  shieldUntil: number;
+  shieldAmount: number;
+  spellLifestealBudget?: number;
   assets: import('@mmo/shared').VillageAssets;
   publishedHonor: string;
   publishedMerit: { balance: number; earned: number };
@@ -189,9 +199,11 @@ export type Entity = Character | Drop;
 
 export function activeEffects(p: Character, now: number): ActiveEffect[] {
   const effects: ActiveEffect[] = [];
+  if ((p.frostUntil ?? 0) > now) effects.push({ id: 'frostSlow', until: p.frostUntil! });
   if ((p.brokenArmorUntil ?? 0) > now) effects.push({ id: 'armorBroken', until: p.brokenArmorUntil! });
   if ((p.motion?.skill === 'dodge' || p.motion?.skill === 'jump') && p.motion.until > now) effects.push({ id: p.motion.skill, until: p.motion.until });
   if (p.kind !== 'player') return effects;
+  if (p.shieldUntil > now && p.shieldAmount > 0) effects.push({ id: 'arcaneShield', until: p.shieldUntil, amount: p.shieldAmount });
   if ((p.repelUntil ?? 0) > now) effects.push({ id: 'repel', until: p.repelUntil! });
   if ((p.armorBreakUntil ?? 0) > now) effects.push({ id: 'armorBreak', until: p.armorBreakUntil! });
   if (p.chargedStrikeUntil > now) effects.push({ id: 'chargedStrike', until: p.chargedStrikeUntil });

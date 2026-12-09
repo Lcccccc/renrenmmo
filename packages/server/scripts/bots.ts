@@ -12,7 +12,7 @@
 import { parseArgs } from 'node:util';
 import { WebSocket } from 'ws';
 import {
-  API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS, GAME_PROTOCOL_VERSION, attackProfile, villageAt, villagePositions,
+  SKILLS, canEquipClass, API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS, GAME_PROTOCOL_VERSION, attackProfile, villageAt, villagePositions,
   CLIENT_MOVE_DISTANCE,
   CLIENT_SHOP_RANGE,
   CLOSE_MAP_MISMATCH,
@@ -36,7 +36,7 @@ import {
   WS_PATH,
 } from '@mmo/shared';
 import type {
-  ApiError,
+  MageSpell, ApiError,
   AuthRequest,
   AuthSuccess, BagSlots,
   CharacterKind,
@@ -62,6 +62,7 @@ const { values } = parseArgs({
     peaceful: { type: 'boolean', default: false },
     chat: { type: 'boolean', default: false },
     pistols: { type: 'boolean', default: false },
+    mages: { type: 'boolean', default: false },
   },
   allowPositionals: true,
 });
@@ -77,7 +78,7 @@ if (PASSWORD === 'local-bots-only' && !['localhost', '127.0.0.1', '[::1]'].inclu
   throw new Error('默认测试密码只用于本机。');
 }
 const FIGHT = !values.peaceful;
-if (values.pistols && !process.send) throw new Error('手枪测试装备用 capacity --pistols --local-cleanup 创建。');
+if ((values.pistols || values.mages) && !process.send) throw new Error('手枪测试装备用 capacity --pistols --local-cleanup 创建。');
 const fixtureWaiters = new Map<string, () => void>();
 process.on('message', (message: { fixtureReady?: string }) => {
   if (message?.fixtureReady) fixtureWaiters.get(message.fixtureReady)?.();
@@ -131,13 +132,13 @@ async function obtainToken(index: number): Promise<string> {
   const body: AuthRequest = { username: `${values.prefix}${index}`, password: PASSWORD };
   let res = await postAuth('register', body);
   if (res.status === 200) {
-    const prepared = values.pistols ? new Promise<void>((resolve, reject) => {
+    const prepared = values.pistols || values.mages ? new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('开发测试装备准备超时')), 30_000);
       fixtureWaiters.set(body.username, () => {
         clearTimeout(timeout); fixtureWaiters.delete(body.username); resolve();
       });
     }) : Promise.resolve();
-    process.send?.({ registered: body.username, pistol: Math.floor(index / 2) % 2 === 0 });
+    process.send?.({ registered: body.username, pistol: values.mages ? index % 2 === 0 : Math.floor(index / 2) % 2 === 0, mage: values.mages && index % 2 === 0 });
     await prepared;
   }
   if (res.status === 409) res = await postAuth('login', body);
@@ -206,6 +207,12 @@ class Bot {
   pvpHits = 0;
   private lastFrame = 0;
   private faction: Faction;
+  private mana = 0;
+  private casting = false;
+  private nextSpellAt = 0;
+  private spellIndex = 0;
+  private readonly spellCooldowns = new Map<MageSpell, number>();
+  private get mage(): boolean { return !!values.mages && this.index % 2 === 0; }
   private readonly random: () => number;
   bytes = 0;
   /** 快照里出现、但没有先收到 enter 的实体数。应该一直是 0。 */
@@ -300,7 +307,7 @@ class Bot {
   private onMessage(msg: ServerMsg): void {
     switch (msg.t) {
       case 'createCharacter':
-        this.send({ t: 'chooseCharacter', faction: this.faction, appearance: defaultAppearance(this.index % 3 ? 'male' : 'female') });
+        this.send({ t: 'chooseCharacter', classId: this.mage ? 'mage' : 'adventurer', faction: this.faction, appearance: defaultAppearance(this.index % 3 ? 'male' : 'female') });
         break;
       case 'welcome':
         if (msg.mapVersion !== MAP_LAYOUT_VERSION || msg.protocolVersion !== GAME_PROTOCOL_VERSION) {
@@ -383,6 +390,8 @@ class Bot {
         this.slots = msg.slots;
         this.onInventory(bagTotals(msg), msg.equipment.mainHand ?? null);
         break;
+      case 'manaState': this.mana = msg.mana; break;
+      case 'castState': if (msg.id === this.selfId) this.casting = !!msg.cast; break;
       case 'equipment':
       case 'creationError':
       case 'progression':
@@ -467,6 +476,7 @@ class Bot {
     }
     if (this.dead) return;
     this.drink(now);
+    if (this.casting) return;
     this.arm(now);
     if (SCENARIO !== 'mixed') {
       if (SCENARIO === 'battle' && rally && Math.hypot(this.x - rally.x, this.z - rally.z) < 14) {
@@ -483,6 +493,9 @@ class Bot {
   }
 
   private drink(now: number): void {
+    if (this.mage && this.mana <= 65 && now >= this.nextPotionAt && (this.inventory?.mana_potion ?? 0)) {
+      this.nextPotionAt = now + POTION_COOLDOWN_MS; this.send({ t: 'use', item: 'mana_potion' }); return;
+    }
     if (now < this.nextPotionAt || this.hp > PLAYER_MAX_HP * DRINK_BELOW) return;
     if ((this.inventory?.potion ?? 0) < 1) return;
     // 先按一秒算，等服务器确认喝掉了再按真正的冷却时间算。
@@ -493,7 +506,7 @@ class Bot {
   /** 空着手、背包里有武器时，把它拿到手里。 */
   private arm(now: number): void {
     if (this.weapon || !this.inventory || now < this.nextEquipAt) return;
-    const index = this.slots.findIndex(stack => stack && !!ITEMS[stack.item].weapon);
+    const index = this.slots.findIndex(stack => stack && !!ITEMS[stack.item].weapon && canEquipClass(this.mage ? 'mage' : 'adventurer', stack.item));
     const item = this.slots[index]?.item;
     if (!item) return;
     this.nextEquipAt = now + 1000;
@@ -619,12 +632,20 @@ class Bot {
       this.send({ t: 'target', id: 0 });
       return false;
     }
-    if (pistol && this.reloading && !this.moving) return true;
+    if (!this.mage && pistol && this.reloading && !this.moving) return true;
     const profile = attackProfile(this.weapon ? { mainHand: this.weapon } : {});
     if (finder?.lineOfSight(this.x, this.z, target.x, target.z) &&
       Math.hypot(target.x - this.x, target.z - this.z) <= (this.moving ? profile.stopRange : profile.holdRange)) {
       // 够近了：还在走就停下，服务端只在站定时结算攻击。
       this.chaseTo = null;
+      if (this.mage && !this.moving && now >= this.nextSpellAt) {
+        const choices: MageSpell[] = ['fireBolt', 'frostBolt', 'arcaneShield', 'arcaneBurst'];
+        const skill = choices[this.spellIndex++ % choices.length];
+        this.nextSpellAt = now + 1000;
+        if (now >= (this.spellCooldowns.get(skill) ?? 0) && this.mana >= SKILLS[skill].manaCost!) {
+          this.send({ t: 'skill', skill }); this.spellCooldowns.set(skill, now + SKILLS[skill].cooldownMs);
+        }
+      }
       if (this.moving) {
         this.nextChaseAt = now + CHASE_EVERY_MS;
         this.send({ t: 'moveTo', x: this.x, z: this.z });

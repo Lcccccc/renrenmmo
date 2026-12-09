@@ -215,3 +215,13 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - `packages/client/public/models/` 里的生成文件不要手工改。人物由 `tools/models/build.mjs` 生成到 `characters-v2/`，旧路径的六个身体文件保留兼容旧客户端。客户端按名字找材质（`Skin`、`Hands`、`Shirt`、`UpperSleeves`、`LowerSleeves`、`Pants`、`Boots`、`Hair`、`Eyes`）、节点（`Hair`、`Weapon_R`）和动作（`Idle_Loop`、`Jog_Fwd_Loop`、`Punch_Jab`、`Punch_Cross`、`Sword_Idle`、`Sword_Attack`、`Death01`），改脚本里的名字要同时改 `packages/client/src/entities.ts`。身体最后的袖子和手掌分区必须放在量化之后，只重分索引，不能重新量化共享蒙皮属性。普通道具、武器和蒙皮服装分别由 `build-items.mjs`、`build-weapons.mjs` 和 `build-outfits.mjs` 生成；客户端按 `item_<物品名>.glb` 或 `outfits-v2/<造型>_<套装>.glb` 加载，旧 `outfits/` 保留兼容旧页面。重新生成的步骤和素材来源、授权见 README 的“素材”。
 - 存档只在角色进过世界之后才读：`CharacterStore.load` 对位置为空的角色返回 `null`，这时 `items` 列也不会被读。测试时想预先给角色放物品或装备，要把 `x`、`z` 一起填上。
 - `packages/client/vite.config.ts` 的 `allowedHosts` 里放行了一个远程预览域名，换预览环境时要在这里加新的域名。
+
+
+## 法师职业（v0.19.0）
+
+- 职业定义和法力规则在 `shared/src/classes.ts`。019 迁移新增 `class_id`、`mana`，旧角色默认 `adventurer`；建角协议必须显式选择职业，一经创建不支持切换。冒险者不能释放法术，法师只可用四个法术和跳跃／翻滚；穿戴与试穿统一检查 `canEquipClass`。
+- 法力是私有权威状态，`manaState` 可靠同步，同时进入 vitals、完整存档和背包事务。法力药水未确认时不能发背包／法力，不允许借重连或切磋回满。导师首次发练习枪与 `mageInitiationClaimed`、接令状态同一笔背包事务确认，满包整笔拒绝。
+- 读条 `castState` 带递增场次号，入场 `mageCast` 恢复表现；`cancelCast` 必须匹配当前编号，旧取消不能影响新读条。普通受击不中断，主动移动／攻击／选敌／交互等中断；完成才扣法力和完整冷却。爆破开始后与原目标生命周期分离，死亡、离场和脱战返家不能经自动清理选敌取消读条；普通攻击须先检查施法状态，客户端离场时立即隐藏头像菜单，读条结束后再同步清理选敌。法术伤害仍走 `dealDamage`，不能让粒子或命中消息决定血量。
+- 寒霜仅影响两端共享的普通移动速度因子，不能改变跳跃、翻滚和震退路线。护盾在护甲后吸收，吸血只算实际生命伤害，范围法术合计上限 4%。AOE 逐个复查敌对与安全区，切磋结束不再伤害原对手。
+- 施法动画用 `build.mjs --complete --mage-only` 从 UAL Pro 原素材重定向，输出六份动画包到 `models/mage/`；保持原身体包不变，按职业延迟加载，并检查异步结果的模型身份。法力药水用 `build-advanced-items.mjs ... --mage-only` 导出，不使用程序化替代模型。
+- 专项压测 `pnpm capacity --count 50 --duration 60 --mages --local-cleanup`，只对开发服本次新建账号准备法师装备，结束自动清理。必须检查法术完成／命中大于 0、未知实体和 skippedTicks 为 0。

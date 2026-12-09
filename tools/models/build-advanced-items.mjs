@@ -18,7 +18,8 @@ const out = process.argv[3] ?? path.join(here, '../../packages/client/public/mod
 const pack = path.join(root, 'Ultimate RPG Items Pack');
 const license = path.join(pack, 'License.txt');
 if (!fs.readFileSync(license, 'utf8').includes('CC0 1.0 Universal')) throw new Error('物品包授权与预期不符');
-const specs = [
+const mageOnly = process.argv.includes('--mage-only');
+const specs = mageOnly ? [['mana_potion', 'Potion2_Filled'], ['greater_mana_potion', 'Potion8_Filled']] : [
   ['rations', 'ChickenLeg'], ['concentrated_potion', 'Potion4_Filled'],
   ['treasure_scroll', 'Scroll'], ['fire_resist_potion', 'Potion9_Filled'],
   ['refined_iron', 'Mineral'], ['guard_bone', 'Bone'],
@@ -65,7 +66,7 @@ for (const [id, source] of specs) {
       const name = sourceMaterials[group.materialIndex]?.name ?? 'Default';
       if (!materials.has(name)) {
         const metal = /metal|iron|gold|silver/i.test(name);
-        const raw = color.get(name) ?? [.35, .35, .35];
+        const raw = mageOnly && /potion|liquid|red|green|purple/i.test(name) ? [.05, .28, .5] : color.get(name) ?? [.35, .35, .35];
         materials.set(name, doc.createMaterial(name)
           .setBaseColorFactor([...raw.map(value => Math.min(1, value * 2)), 1])
           .setMetallicFactor(metal ? .75 : 0).setRoughnessFactor(metal ? .3 : .65));
@@ -87,10 +88,10 @@ for (const [id, source] of specs) {
     mtlSha256: sha(mtlFile), license: 'CC0-1.0', triangles, bytes: bytes.byteLength });
   console.log(`${output} ${(bytes.byteLength / 1024).toFixed(1)} KiB`);
 }
-await sharp({ create: { width: 8 * 64, height: 64, channels: 4, background: '#00000000' } })
+await sharp({ create: { width: specs.length * 64, height: 64, channels: 4, background: '#00000000' } })
   .composite(icons.map((input, i) => ({ input, left: i * 64, top: 0 })))
-  .webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(out, '../ui/advanced-items.webp'));
-fs.writeFileSync(path.join(out, 'advanced-items-manifest.json'), JSON.stringify({
+  .webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(out, mageOnly ? '../ui/mage-items.webp' : '../ui/advanced-items.webp'));
+fs.writeFileSync(path.join(out, mageOnly ? 'mage-items-manifest.json' : 'advanced-items-manifest.json'), JSON.stringify({
   generatedBy: 'tools/models/build-advanced-items.mjs', builderSha256: sha(fileURLToPath(import.meta.url)),
   sourcePack: 'Ultimate RPG Items Pack', sourcePage: 'https://quaternius.com/packs/ultimaterpg.html',
   license: 'CC0-1.0', licenseSha256: sha(license), assets,

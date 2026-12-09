@@ -73,6 +73,7 @@ export interface ContractProgress {
 }
 
 export interface QuestState {
+  mageInitiationClaimed?: boolean;
   storyChapter: number;
   storyCount: number;
   storyVersion: 1;
@@ -128,7 +129,7 @@ export function readQuestState(value: unknown, level: number): QuestState {
       active.push({ offerId: expected, slot, count: safeInt(p.count, 0, 1_000_000, 0), ...(visited ? { visited } : {}) });
     }
   }
-  return { storyChapter, storyCount, storyVersion: 1, storyAccepted, storyClues, contractRevisions, contractLevels, contractVariants, active };
+  return { ...(input.mageInitiationClaimed === true ? { mageInitiationClaimed: true } : {}), storyChapter, storyCount, storyVersion: 1, storyAccepted, storyClues, contractRevisions, contractLevels, contractVariants, active };
 }
 
 export function storyReady(state: QuestState): boolean {

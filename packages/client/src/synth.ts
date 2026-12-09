@@ -22,7 +22,7 @@ export const SOUND_IDS = [
   'step',
   'click',
   'chestUnlock', 'chestOpen', 'forge', 'campfire',
-  'gunshot', 'reloadStart', 'reloadEnd',
+  'gunshot', 'reloadStart', 'reloadEnd', 'spellCast', 'spellImpact', 'shieldBreak',
 ] as const;
 
 export type SoundId = (typeof SOUND_IDS)[number];
@@ -120,6 +120,18 @@ function mechanismClick(at: number, hz: number, gain: number): Layer[] {
 }
 
 const RECIPES: Record<SoundId, Layer[]> = {
+  spellCast: [
+    { type: 'sine', from: 420, to: 890, duration: .283, attack: .018, decay: .095, gain: .65 },
+    { type: 'noise', pass: 'band', from: 1700, to: 3100, duration: .243, attack: .025, decay: .07, gain: .3 },
+  ],
+  spellImpact: [
+    { type: 'noise', pass: 'low', from: 1700, to: 450, duration: .337, attack: .003, decay: .065, gain: .7 },
+    { type: 'sine', from: 310, to: 120, duration: .211, decay: .05, gain: .4 },
+  ],
+  shieldBreak: [
+    { type: 'sine', from: 1300, to: 600, duration: .397, attack: .001, decay: .085, gain: .4 },
+    { type: 'noise', pass: 'high', from: 2100, duration: .177, decay: .04, gain: .45 },
+  ],
   // 宽频爆破提供主体，短低频只补冲击；中频让手机扬声器也能保留枪声的轮廓。
   // 尾音使用衰减的噪声，避免低频滑音拖成鼓点或科幻武器声。
   gunshot: [

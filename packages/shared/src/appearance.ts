@@ -1,3 +1,4 @@
+import type { CharacterClass } from './classes';
 import {
   AVATAR_BODIES,
   AVATAR_HAIRSTYLES,
@@ -64,6 +65,7 @@ export function sameAppearance(a: Appearance | undefined, b: Appearance): boolea
 }
 
 export interface CharacterProfile {
+  classId?: CharacterClass;
   faction: Faction;
   appearance: Appearance;
 }

@@ -1,0 +1,30 @@
+{
+  "generatedBy": "tools/models/build-advanced-items.mjs",
+  "builderSha256": "34b543a2f02d30bc82099bde05eda0e19dc3563e01fe2af40f52c25a754e3a5f",
+  "sourcePack": "Ultimate RPG Items Pack",
+  "sourcePage": "https://quaternius.com/packs/ultimaterpg.html",
+  "license": "CC0-1.0",
+  "licenseSha256": "83d8959f9fc56353ed571fbe2dc52e4bcd64508e2399501cd45ac2ce3df0bf8c",
+  "assets": [
+    {
+      "id": "mana_potion",
+      "output": "item_mana_potion.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Potion2_Filled.obj",
+      "objSha256": "45f032b7b432a2b7a3935c9dcde6d66aa25eba3693a0e1dad5f65f0a896a5d79",
+      "mtlSha256": "5c9e660cf683432e7d4644a0820bfdad4c456389d0dad8d37443fde8ec1b2319",
+      "license": "CC0-1.0",
+      "triangles": 1822,
+      "bytes": 117500
+    },
+    {
+      "id": "greater_mana_potion",
+      "output": "item_greater_mana_potion.glb",
+      "source": "Ultimate RPG Items Pack/OBJ/Potion8_Filled.obj",
+      "objSha256": "77bdd4257cc782211710466cf05fb525e00bf57d143d34fc901b3a6941f85471",
+      "mtlSha256": "078bc06ea0b236b1ef4b983576fa9f104083331bcaa7e9643be3dbdbf4ad3ca6",
+      "license": "CC0-1.0",
+      "triangles": 1662,
+      "bytes": 113492
+    }
+  ]
+}

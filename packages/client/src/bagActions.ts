@@ -1,5 +1,5 @@
-import { bagRoom, bagTotals, ITEMS, prepareEquipFromBag, sellProblem } from '@mmo/shared';
-import type { AffixMap, Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
+import { canEquipClass, bagRoom, bagTotals, ITEMS, prepareEquipFromBag, sellProblem } from '@mmo/shared';
+import type { CharacterClass, AffixMap, Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
 
 export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard' | 'shortcut';
 export interface BagAction {
@@ -14,6 +14,7 @@ function action(id: BagActionId, label: string, enabled = true, reason?: string)
 }
 
 export function itemContextActions(options: {
+  classId?: CharacterClass;
   bag: Bag;
   gear: Equipment;
   item: ItemId;
@@ -28,10 +29,11 @@ export function itemContextActions(options: {
   const def = ITEMS[item];
   const actions: BagAction[] = [];
   if (def.slot) {
+    const allowed = canEquipClass(options.classId ?? 'adventurer', item);
     const same = gear[def.slot] === item;
     const room = !!prepareEquipFromBag(bag, gear, affixes, item);
-    actions.push(action('equip', '穿戴', alive && !same && room,
-      !alive ? '倒地时不能换装' : same ? '已装备同款' : '背包空间不足，无法收回互斥装备'));
+    actions.push(action('equip', '穿戴', alive && allowed && !same && room,
+      !allowed ? '当前职业不可穿戴' : !alive ? '倒地时不能换装' : same ? '已装备同款' : '背包空间不足，无法收回互斥装备'));
   } else if (def.usable) {
     actions.push(action('use', '使用', alive && canUse, !alive ? '倒地时不能使用' : canUseReason ?? '当前无法使用'));
   }
@@ -43,7 +45,7 @@ export function itemContextActions(options: {
   }
   actions.push(action('detail', '查看详情'));
   actions.push(action('move', '调整位置', alive, '倒地时不能整理'));
-  if (item !== 'gold') actions.push(action('discard', '丢弃…', alive && !moveMode,
+  if (item !== 'gold' && def.discardable !== false) actions.push(action('discard', '丢弃…', alive && !moveMode,
     !alive ? '倒地时不能丢弃' : '请先完成位置调整'));
   return actions;
 }

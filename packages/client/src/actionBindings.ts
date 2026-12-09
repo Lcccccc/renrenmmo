@@ -1,10 +1,15 @@
 import { ITEMS, isItemId, isSkillId } from '@mmo/shared';
-import type { ItemId, SkillId } from '@mmo/shared';
+import type { ItemId, SkillId, CharacterClass } from '@mmo/shared';
 
 export type ActionBinding = { kind: 'skill'; id: SkillId } | { kind: 'item'; id: ItemId };
 export const ACTION_SLOT_COUNT = 10;
 export const ACTION_DRAG_TYPE = 'application/x-renrenmmo-action';
-export function defaultBindings(): (ActionBinding | null)[] {
+export function defaultBindings(classId: CharacterClass = 'adventurer'): (ActionBinding | null)[] {
+  if (classId === 'mage') return [
+    { kind: 'skill', id: 'fireBolt' }, { kind: 'skill', id: 'frostBolt' }, { kind: 'skill', id: 'arcaneShield' },
+    { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' }, { kind: 'skill', id: 'arcaneBurst' },
+    { kind: 'item', id: 'mana_potion' }, null, { kind: 'skill', id: 'jump' }, null,
+  ];
   return [
     { kind: 'skill', id: 'chargedStrike' }, { kind: 'skill', id: 'guard' }, { kind: 'skill', id: 'battleFury' },
     { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' }, { kind: 'skill', id: 'armorBreak' },
@@ -18,8 +23,8 @@ export function readBinding(value: unknown): ActionBinding | null {
   if (v.kind === 'item' && isItemId(v.id) && ITEMS[v.id].usable) return { kind: 'item', id: v.id };
   return null;
 }
-export function readBindings(value: unknown): (ActionBinding | null)[] {
-  if (!Array.isArray(value) || value.length !== ACTION_SLOT_COUNT) return defaultBindings();
+export function readBindings(value: unknown, classId: CharacterClass = 'adventurer'): (ActionBinding | null)[] {
+  if (!Array.isArray(value) || value.length !== ACTION_SLOT_COUNT) return defaultBindings(classId);
   const bindings = value.map(readBinding);
   // 已删除的急救会被 readBinding 转为空格；旧布局迁移仍须区分玩家主动清空的第 7 格。
   const previousDefaults = ['chargedStrike', 'guard', 'battleFury', 'potion', 'dodge', 'armorBreak', 'firstAid', 'repel'];
