@@ -71,9 +71,9 @@ pnpm bots --count 30 --duration 60 --url ws://[::1]:8080/ws --prefix setbot
 | --- | --- |
 | `pnpm typecheck` | 三个包全部通过 |
 | `pnpm build` | 通过，客户端产物正常生成 |
-| `pnpm test` | 1367 passed、12 failed、18 skipped |
+| `pnpm test` | 1368 passed、12 failed、18 skipped |
 
-12 个失败与套装无关，均为当前 Windows 环境既有问题：符号链接 `EPERM`、Unix 套接字 `EACCES`、`bash` 路径被反斜杠吞掉、资源哈希与生成清单不一致。套装专项测试共 20 项全部通过：共享规则 7、服务器 10、客户端发光 3。
+12 个失败与套装无关，均为当前 Windows 环境既有问题：符号链接 `EPERM`、Unix 套接字 `EACCES`、`bash` 路径被反斜杠吞掉、资源哈希与生成清单不一致。套装专项测试共 21 项全部通过：共享规则 8、服务器 10、客户端发光 3。
 
 ## 5. 已知限制
 
