@@ -164,6 +164,8 @@ export class Game {
   private manualTarget = false;
   /** 键盘移动接管后保留目标，但松键不会把玩家重新送回怪物身边。 */
   private chaseSuspended = false;
+  /** 只在追击下达的移动尚未被其他输入接管时，目标被拒绝才需要停步。 */
+  private chaseMoveActive = false;
   private nextCrowdAt = 0;
   private foregroundIds = new Set<number>();
   private attackerId = 0;
@@ -515,7 +517,15 @@ export class Game {
         }
         break;
       case 'targetCleared':
-        if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) this.clearTarget(false);
+        if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) {
+          if (this.chaseMoveActive && this.local.hasMovement && !this.keyboard.active && !this.local.inCombatMotion)
+            this.stopAutomaticMove();
+          if (msg.reason === 'evading') {
+            this.autoAttack.reject(msg.id, performance.now());
+            this.floating.spawn(this.local.x, 2.3, this.local.z, '怪物已越过活动边界，正在回位', 'loot-text');
+          }
+          this.clearTarget(false);
+        }
         break;
       case 'combatTarget': {
         const remote = this.remotes.get(msg.id);
@@ -1144,6 +1154,7 @@ export class Game {
 
   private beginKeyboard(): void {
     this.local.stopMovement();
+    this.chaseMoveActive = false;
     this.autoAttack.manual(performance.now());
     this.chaseSuspended = this.targeting.targetId !== 0;
     this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true,
@@ -1673,6 +1684,7 @@ export class Game {
     this.input?.cancelAttack();
     this.manualTarget = false;
     this.chaseSuspended = false;
+    this.chaseMoveActive = false;
     const sendTarget = notify && (this.targeting.targetId !== 0 || input !== undefined);
     if (input === 'stop') this.local.stopMovement();
     const stopMove = sendTarget && (input === 'stop' || this.local.cancelJumpRun());
@@ -1694,7 +1706,10 @@ export class Game {
 
   private stopAutomaticMove(): void {
     const { x, z } = this.local;
-    if (this.local.hasMovement && this.local.requestMove(x, z)) this.net.send({ t: 'moveTo', x, z });
+    if (this.local.hasMovement && this.local.requestMove(x, z)) {
+      this.local.stopMovement();
+      this.net.send({ t: 'moveTo', x, z });
+    }
   }
 
   private acquireAutoTarget(now: number): void {
@@ -1742,7 +1757,10 @@ export class Game {
     if (this.autoAttack.active) return;
     const order = this.targeting.update(now, { x: this.local.x, z: this.local.z, moving: this.local.hasMovement }, remote, profile);
     if (order) {
-      if (this.local.requestMove(order.x, order.z)) this.net.send({ t: 'moveTo', x: order.x, z: order.z });
+      if (this.local.requestMove(order.x, order.z)) {
+        this.chaseMoveActive = order.x !== this.local.x || order.z !== this.local.z;
+        this.net.send({ t: 'moveTo', x: order.x, z: order.z });
+      }
     }
   }
 

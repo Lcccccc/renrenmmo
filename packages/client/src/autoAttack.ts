@@ -1,4 +1,4 @@
-import { AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS } from '@mmo/shared';
+import { AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, MONSTER_EVADE_RETRY_MS } from '@mmo/shared';
 import type { attackProfile, Point } from '@mmo/shared';
 
 type Profile = ReturnType<typeof attackProfile>;
@@ -22,6 +22,7 @@ export class AutoAttack {
   private automaticTarget = 0;
   private nextScanAt = -Infinity;
   private manualUntil = -Infinity;
+  private readonly rejectedUntil = new Map<number, number>();
 
   constructor(
     private readonly lineOfSight: (ax: number, az: number, bx: number, bz: number) => boolean,
@@ -48,6 +49,12 @@ export class AutoAttack {
 
   finish(): void { this.automaticTarget = 0; }
 
+  /** 服务端拒绝硬脱战怪后，不要每次扫描都重新选它。 */
+  reject(id: number, now: number): void {
+    this.rejectedUntil.set(id, now + MONSTER_EVADE_RETRY_MS);
+    if (this.automaticTarget === id) this.automaticTarget = 0;
+  }
+
   acquire(context: AutoAttackContext, candidates: Iterable<readonly [number, AutoAttackTarget]>, profile: Profile): number {
     const { now, self, busy, alive, foreground, selectedId } = context;
     if (!this.enabled || this.active || !alive || busy || !foreground || selectedId ||
@@ -55,6 +62,8 @@ export class AutoAttack {
     this.nextScanAt = now + AUTO_ATTACK_SCAN_MS;
     let chosen = 0, closest = Infinity;
     for (const [id, target] of candidates) {
+      if ((this.rejectedUntil.get(id) ?? 0) > now) continue;
+      this.rejectedUntil.delete(id);
       if (!Number.isSafeInteger(id) || id <= 0 || !this.inRange(self, target, profile)) continue;
       const distance = Math.max(0, Math.hypot(target.x - self.x, target.z - self.z) - target.combatRadius);
       // 同距离按编号固定选择，快照顺序改变时也不会来回切换。

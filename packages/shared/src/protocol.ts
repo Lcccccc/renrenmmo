@@ -242,7 +242,7 @@ export type ServerMsg =
   | { t: 'leave'; ids: number[] }
   | { t: 'snap'; time: number; entities: SnapEntity[] }
   /** 所选目标被拒绝或失效。客户端只清除对应这次点选的目标。 */
-  | { t: 'targetCleared'; id: number; seq: number }
+  | { t: 'targetCleared'; id: number; seq: number; reason?: 'evading' }
   /** 仅给受击者的可靠反击提示；客户端仍须用 target / moveTo 提交意图。 */
   | { t: 'retaliationHint'; from: number; time: number; targetSeq: number }
   /** 一次命中。只用来播放动作和显示伤害数字，血量以快照为准。 */

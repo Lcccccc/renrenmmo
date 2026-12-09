@@ -42,6 +42,7 @@ import {
   MAX_PATHFINDS_PER_TICK,
   MONSTERS,
   MONSTER_AGGRO_RADIUS,
+  MONSTER_LEASH_RADIUS,
   MONSTER_ATTACK_INTERVAL_MS,
   MONSTER_CONTRIBUTION_WINDOW_MS,
   MONSTER_QUEST_CREDIT_RATIO,
@@ -762,9 +763,9 @@ export class World {
     else this.playerMissAttack(p, now);
   }
 
-  private rejectTarget(p: Player, id: number): void {
+  private rejectTarget(p: Player, id: number, reason?: 'evading'): void {
     this.setPlayerTarget(p, 0);
-    if (p.targetSeq !== undefined) p.conn.send({ t: 'targetCleared', id, seq: p.targetSeq });
+    if (p.targetSeq !== undefined) p.conn.send({ t: 'targetCleared', id, seq: p.targetSeq, ...(reason ? { reason } : {}) });
   }
 
   interact(id: number, objectId: string, now: number): boolean {
@@ -961,8 +962,12 @@ export class World {
     }
     if (skill === 'repel') {
       target = this.attackTarget(p, p.targetId, now);
+      if (target && this.evadingMonster(target)) {
+        this.rejectTarget(p, target.id, 'evading');
+        return false;
+      }
       if (!target || this.inSafeZone(p.x, p.z) || target.motion ||
-        (target.kind === 'monster' && target.ai === 'return') || p.path || p.pendingTarget || p.pathJobSeq !== null ||
+        p.path || p.pendingTarget || p.pathJobSeq !== null ||
         Math.hypot(target.x - p.x, target.z - p.z) > REPEL_RANGE + (target.kind === 'monster' ? target.combatRadius : 0) ||
         !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
     }
@@ -1700,12 +1705,14 @@ export class World {
       this.rejectTarget(p, p.targetId);
       return;
     }
+    if (this.evadingMonster(target)) {
+      this.rejectTarget(p, target.id, 'evading');
+      return;
+    }
     if (p.motion || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null || this.inSafeZone(p.x, p.z))) return;
-    // 脱战回家的怪物不受伤害。
-    if (target.kind === 'monster' && target.ai === 'return') return;
     const reach = attackProfile(p.publishedEquipment).range + (target.kind === 'monster' ? target.combatRadius : 0);
     if (Math.hypot(target.x - p.x, target.z - p.z) > reach) return;
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
@@ -1777,6 +1784,12 @@ export class World {
     if (p.faction === target.faction && !this.duels.pair(p.id, target.id, now)) return undefined;
     if (this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z)) return undefined;
     return target;
+  }
+
+  /** 越过硬边界的怪物继续回家；边界内的返家怪可以受击并重新追敌。 */
+  private evadingMonster(e: Entity | undefined): boolean {
+    return e?.kind === 'monster' && e.ai === 'return' &&
+      Math.hypot(e.x - e.homeX, e.z - e.homeZ) > MONSTER_LEASH_RADIUS;
   }
 
   private dealDamage(attacker: Character, target: Character, amount: number, now: number,

@@ -120,7 +120,7 @@ export interface Player extends EntityBase {
  * - idle：停留并等待下次日常活动，同时索敌；
  * - wander / patrol：在驻点附近闲逛或沿短路线巡逻，无人时沿日常路线归位；
  * - chase：追击并攻击 targetId 指向的玩家；
- * - return：放弃追击走回出生位置，途中不受伤害。
+ * - return：放弃追击并回满血；返回途中仍在活动边界内时可以受击。
  */
 export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 

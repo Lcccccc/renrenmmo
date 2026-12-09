@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.16.0';
+export const GAME_VERSION = '0.16.1';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 19;
+export const GAME_PROTOCOL_VERSION = 20;
 
 /** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
 export const DUEL_INVITE_RANGE = 12;
@@ -119,8 +119,10 @@ export const MONSTER_SPEED = 3.5;
 export const MONSTER_AGGRO_RADIUS = 8;
 /** 目标离怪物超过这个距离，怪物放弃追击。 */
 export const MONSTER_LOSE_RADIUS = 16;
-/** 怪物离出生位置超过这个距离就放弃追击回家。回家途中不受伤害，到家回满血。 */
+/** 怪物离本轮驻点超过这个距离就放弃追击；边界外返家期间拒绝攻击。 */
 export const MONSTER_LEASH_RADIUS = 24;
+/** 自动索敌被硬脱战怪拒绝后，暂缓重复选中同一只怪。 */
+export const MONSTER_EVADE_RETRY_MS = 3000;
 /** 怪物追到离目标这么近就站住。 */
 export const MONSTER_STOP_DISTANCE = 1.2;
 /** 怪物死后尸体保留的时间。 */

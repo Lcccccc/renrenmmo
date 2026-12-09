@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { emptyMap, generateMap, JUMP_DISTANCE, MAX_MOVE_DISTANCE, MOVE_SPEED, RUNNING_JUMP_DISTANCE, MAX_TOTAL_XP, SKILLS, defaultAppearance, decodeClientMsg } from '@mmo/shared';
+import { emptyMap, generateMap, JUMP_DISTANCE, MAX_MOVE_DISTANCE, MONSTER_LEASH_RADIUS, MOVE_SPEED, RUNNING_JUMP_DISTANCE, MAX_TOTAL_XP, SKILLS, defaultAppearance, decodeClientMsg } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
-import type { Player, Character } from '../src/entity';
+import type { Player, Character, Monster } from '../src/entity';
 
 function setup(map = emptyMap(256)) {
   const world = new World(map, () => .99), messages: ServerMsg[] = [];
@@ -148,6 +148,29 @@ describe('新战技的权威规则', () => {
     s.advance(300); expect(s.enemy.x).toBeCloseTo(55);
     s.p.x = 128; s.p.z = 128;
     expect(s.world.useSkill(s.id, 'repel', 19000)).toBe(false);
+  });
+  it('边界内返家怪可被震退重新拉入战斗，越界时拒绝且不消耗资源', () => {
+    const inside = setup();
+    const insideId = inside.world.spawnMonster(51, 50);
+    const insideMonster = (inside.world as unknown as { monstersById: Map<number, Monster> }).monstersById.get(insideId)!;
+    insideMonster.ai = 'return';
+    insideMonster.homeX = insideMonster.x + MONSTER_LEASH_RADIUS;
+    inside.world.setTarget(inside.id, insideId, 1);
+    expect(inside.world.useSkill(inside.id, 'repel', 0)).toBe(true);
+    expect(insideMonster.hp).toBeLessThan(insideMonster.maxHp);
+    expect(insideMonster.ai).toBe('chase');
+
+    const outside = setup();
+    const outsideId = outside.world.spawnMonster(51, 50);
+    const outsideMonster = (outside.world as unknown as { monstersById: Map<number, Monster> }).monstersById.get(outsideId)!;
+    outsideMonster.ai = 'return';
+    outsideMonster.homeX = outsideMonster.x + MONSTER_LEASH_RADIUS + 1;
+    outside.world.setTarget(outside.id, outsideId, 1);
+    expect(outside.world.useSkill(outside.id, 'repel', 0)).toBe(false);
+    expect(outsideMonster.hp).toBe(outsideMonster.maxHp);
+    expect(outside.world.getPlayer(outside.id)!.items.battle_sigil).toBe(50);
+    expect(outside.p.skillCooldowns.repel).toBeUndefined();
+    expect(outside.messages).toContainEqual({ t: 'targetCleared', id: outsideId, seq: 1, reason: 'evading' });
   });
   it('隔墙震退不扣徽记、不开始冷却，击退路线不进入安全区', () => {
     const map = emptyMap(256); map.blocked[50 * 256 + 51] = 1;

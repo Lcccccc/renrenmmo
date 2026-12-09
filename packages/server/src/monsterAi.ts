@@ -92,7 +92,7 @@ export class MonsterAi {
       const state = this.activity(m, now), config = MONSTER_AMBIENT[m.monsterKind];
       if (now < state.next) continue;
       if (budget <= 0) { this.cursor = i; return; }
-      // 沿用日常路线的速度、寻路额度和可受击状态，避免引入脱战返回的回血与免伤。
+      // 沿用日常路线的速度、寻路额度和可受击状态，避免引入脱战返回的立即回满血。
       let target: Point | undefined = observed ? undefined : { x: m.homeX, z: m.homeZ };
       if (observed && config.mode === 'patrol' && state.points.length >= 2 && !(state.points.length === 2 && state.index % 2 === 0)) target = state.points[state.index % state.points.length];
       for (let attempt = 0; !target && attempt < AMBIENT_CANDIDATES; attempt++) {
@@ -157,9 +157,10 @@ export class MonsterAi {
     this.separation.update(monsters, this.host);
   }
 
-  /** 怪物被玩家打了：闲着的话就去追打它的人。 */
+  /** 返家途中也能被重新拉入战斗；追击仍受出生点边界约束。 */
   onDamaged(m: Monster, attacker: Player): void {
-    if (m.dead || (m.ai !== 'idle' && m.ai !== 'wander' && m.ai !== 'patrol')) return;
+    if (m.dead || (m.ai !== 'idle' && m.ai !== 'wander' && m.ai !== 'patrol' && m.ai !== 'return') ||
+      (m.ai === 'return' && distance(m.x, m.z, m.homeX, m.homeZ) > MONSTER_LEASH_RADIUS)) return;
     m.path = null; m.moving = false; m.nextPathAt = 0;
     m.ai = 'chase';
     m.targetId = attacker.id;
@@ -254,11 +255,13 @@ export class MonsterAi {
     );
   }
 
-  /** 放弃追击。回家途中不受伤害，并且马上回满血，免得被人反复拉出来磨血。 */
+  /** 放弃追击时回满血，清除旧战斗贡献；边界内返家时可重新交战。 */
   private startReturn(m: Monster): void {
     m.ai = 'return';
     m.targetId = 0;
     m.hp = m.maxHp;
+    // 重新拉入战斗算新的一轮；上一轮的伤害不能跨回血继续领取击杀奖励。
+    m.contributions.clear();
     m.path = null;
     this.pathHome(m);
   }

@@ -8,6 +8,7 @@ import {
   MANUAL_ATTACK_TIMEOUT_MS,
   MONSTER_ATTACK_DAMAGE,
   MONSTER_CORPSE_MS,
+  MONSTER_LEASH_RADIUS,
   MONSTER_MAX_HP,
   MONSTER_RESPAWN_MIN_MS,
   MONSTER_RESPAWN_MAX_MS,
@@ -319,7 +320,7 @@ describe('怪物 AI', () => {
     expect(world.monsterPathfinds).toBe(0);
   });
 
-  it('目标跑远后放弃追击，回满血走回出生位置；回家途中不受伤害', () => {
+  it('脱战回满血，活动边界内的返家怪受击后重新追击，再次脱战仍重置血量', () => {
     const world = new World(emptyMap(256));
     const sim = new Sim(world);
     const monsterId = world.spawnMonster(100.5, 100.5);
@@ -336,19 +337,35 @@ describe('怪物 AI', () => {
     const leftHome = world.getMonster(monsterId)!;
     expect(leftHome.hp).toBe(MONSTER_MAX_HP);
     expect(leftHome.x).toBeGreaterThan(105);
+    expect(Math.hypot(leftHome.x - leftHome.homeX, leftHome.z - leftHome.homeZ)).toBeLessThanOrEqual(MONSTER_LEASH_RADIUS);
+    const mob = (world as unknown as { monstersById: Map<number, { contributions: Map<number, unknown> }> }).monstersById.get(monsterId)!;
+    expect(mob.contributions.size).toBe(0);
 
-    // 玩家追回来打它：怪物到家之前打不掉血。
-    sim.runUntil(() => !world.getPlayer(playerId)!.moving, 15000);
-    world.setTarget(playerId, monsterId);
-    world.moveTo(playerId, 101.5, 100.5);
-    let damagedWhileReturning = false;
-    const hitAfterHome = sim.runUntil(() => {
-      const m = world.getMonster(monsterId)!;
-      if (m.ai === 'return' && m.hp < MONSTER_MAX_HP) damagedWhileReturning = true;
-      return m.ai !== 'return' && m.hp < MONSTER_MAX_HP;
-    }, 30000);
-    expect(damagedWhileReturning).toBe(false);
-    expect(hitAfterHome).toBe(true);
+    const challenger = new FakeConn();
+    const challengerId = world.join('b', challenger, sim.now, { x: leftHome.x + 1, z: leftHome.z });
+    expect(world.setTarget(challengerId, monsterId, 1)).toBe(true);
+    world.attackInput(challengerId, true, sim.now);
+    expect(challenger.hits()).toContainEqual({ t: 'hit', from: challengerId, to: monsterId, damage: PLAYER_ATTACK_DAMAGE });
+    expect(world.getMonster(monsterId)).toMatchObject({ ai: 'chase', hp: MONSTER_MAX_HP - PLAYER_ATTACK_DAMAGE });
+    expect(mob.contributions.has(challengerId)).toBe(true);
+    world.attackInput(challengerId, false, sim.now);
+    world.setTarget(challengerId, 0);
+    world.moveTo(challengerId, 141.5, 100.5);
+    expect(sim.runUntil(() => world.getMonster(monsterId)!.ai === 'return', 15000)).toBe(true);
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
+  });
+
+  it('越过硬边界的返家怪可选中但拒绝攻击并返回原因', () => {
+    const world = new World(emptyMap(256));
+    const monsterId = world.spawnMonster(100.5, 100.5);
+    const conn = new FakeConn();
+    const playerId = world.join('a', conn, 0, { x: 101.5, z: 100.5 });
+    const m = (world as unknown as { monstersById: Map<number, { ai: string; homeX: number }> }).monstersById.get(monsterId)!;
+    m.ai = 'return'; m.homeX = 100.5 - MONSTER_LEASH_RADIUS - 1;
+    expect(world.setTarget(playerId, monsterId, 1)).toBe(true);
+    world.attackInput(playerId, true, 0);
+    expect(conn.messages).toContainEqual({ t: 'targetCleared', id: monsterId, seq: 1, reason: 'evading' });
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
   });
 
   it('不追进安全区，也不攻击安全区里的玩家', () => {

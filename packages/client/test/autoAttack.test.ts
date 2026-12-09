@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, decodeClientMsg, defaultAppearance, DODGE_DISTANCE, emptyMap, encode, isWalkable, JUMP_REPLY_GRACE_MS, MOVE_SPEED, Pathfinder, RELIC, SKILLS, TICK_MS, totalXpForLevel } from '@mmo/shared';
+import { attackProfile, AUTO_ATTACK_MANUAL_GRACE_MS, AUTO_ATTACK_SCAN_MS, decodeClientMsg, defaultAppearance, DODGE_DISTANCE, emptyMap, encode, isWalkable, JUMP_REPLY_GRACE_MS, MONSTER_EVADE_RETRY_MS, MOVE_SPEED, Pathfinder, RELIC, SKILLS, TICK_MS, totalXpForLevel } from '@mmo/shared';
 import type { ClientMsg, Equipment, ServerMsg } from '@mmo/shared';
 import { World } from '../../server/src/world';
 import { AutoAttack } from '../src/autoAttack';
@@ -93,6 +93,18 @@ describe('射程内主动攻击', () => {
     auto.finish();
     expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS - 1 }, enemies(), melee)).toBe(0);
     expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_MANUAL_GRACE_MS }, enemies(), melee)).toBe(7);
+  });
+
+  it('硬脱战怪被拒绝后跳过它，仍可选择其他怪物，到期再允许重试', () => {
+    const auto = setup();
+    expect(auto.acquire(context, enemies(), melee)).toBe(7);
+    auto.reject(7, context.now);
+    expect(auto.active).toBe(false);
+    const candidates = new Map([[7, target], [8, { ...target, x: 102.2 }]]);
+    expect(auto.acquire({ ...context, now: context.now + AUTO_ATTACK_SCAN_MS }, candidates, melee)).toBe(8);
+    auto.finish();
+    expect(auto.acquire({ ...context, now: context.now + MONSTER_EVADE_RETRY_MS - 1 }, enemies(), melee)).toBe(0);
+    expect(auto.acquire({ ...context, now: context.now + MONSTER_EVADE_RETRY_MS + AUTO_ATTACK_SCAN_MS - 1 }, enemies(), melee)).toBe(7);
   });
 
   it('空闲扫描有限频，怪物进入射程后下次扫描即可选择', () => {
@@ -1029,4 +1041,42 @@ describe('单挑接入现有选敌', () => {
     s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'ended', reason: 'interrupted', result: 'cancelled' } });
     expect(Reflect.get(s.game, 'targeting').targetId).toBe(7);
   });
+});
+
+it('服务端拒绝硬脱战怪后，当前目标清除、显示原因且自动索敌暂不重选它', () => {
+  vi.spyOn(performance, 'now').mockReturnValue(10_000);
+  const s = gameSetup();
+  const spawn = vi.fn(); Reflect.set(s.game, 'floating', { spawn });
+  s.call('selectTarget', 7, s.remote, false);
+  const sent = s.messages.at(-1);
+  if (sent?.t !== 'target') throw new Error('没有提交选敌');
+  s.game.handleMessage({ t: 'targetCleared', id: 7, seq: sent.seq!, reason: 'evading' });
+  expect(Reflect.get(s.game, 'targeting').targetId).toBe(0);
+  expect(spawn).toHaveBeenCalledWith(self.x, 2.3, self.z, '怪物已越过活动边界，正在回位', 'loot-text');
+  expect(s.auto.acquire({ ...context, now: 12_000 }, enemies(), pistol)).toBe(0);
+  expect(s.auto.acquire({ ...context, now: 10_000 + MONSTER_EVADE_RETRY_MS + AUTO_ATTACK_SCAN_MS }, enemies(), pistol)).toBe(7);
+});
+
+it('追击目标被拒绝后停下追击路线，不中断此前的手动移动', () => {
+  const chasing = gameSetup();
+  Reflect.set(chasing.game, 'floating', { spawn: vi.fn() });
+  chasing.call('selectTarget', 7, chasing.remote, false);
+  const chaseSeq = (chasing.messages.at(-1) as Extract<ClientMsg, { t: 'target' }>).seq!;
+  chasing.call('chaseTarget', 10_000);
+  expect(chasing.messages.at(-1)).toMatchObject({ t: 'moveTo', x: chasing.remote.x, z: chasing.remote.z });
+  expect(chasing.local.hasMovement).toBe(true);
+  chasing.game.handleMessage({ t: 'targetCleared', id: 7, seq: chaseSeq, reason: 'evading' });
+  expect(chasing.messages.at(-1)).toEqual({ t: 'moveTo', x: self.x, z: self.z });
+  expect(chasing.local.path).toBeNull();
+  chasing.local.update(.05, 10_001);
+  expect(chasing.local.hasMovement).toBe(false);
+
+  const manual = gameSetup();
+  Reflect.set(manual.game, 'floating', { spawn: vi.fn() });
+  expect(manual.local.requestMove(self.x + 4, self.z)).toBe(true);
+  manual.call('selectTarget', 7, manual.remote, false);
+  const manualSeq = (manual.messages.at(-1) as Extract<ClientMsg, { t: 'target' }>).seq!;
+  manual.game.handleMessage({ t: 'targetCleared', id: 7, seq: manualSeq, reason: 'evading' });
+  expect(manual.messages).toHaveLength(1);
+  expect(manual.local.hasMovement).toBe(true);
 });
