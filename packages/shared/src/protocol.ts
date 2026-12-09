@@ -19,7 +19,7 @@ import type { Affix } from './affixes';
 import { isSkillId } from './progression';
 import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
-import { MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
+import { BOUNTY_MILESTONES, DAILY_SLOTS, MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
 import type { QuestSnapshot } from './quests';
 import { storyClue } from './story';
 import type { StoryRequest, StoryErrorReason } from './story';
@@ -203,6 +203,8 @@ export type ClientMsg =
   | { t: 'cancelCast'; castId: number }
   | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
+  | { t: 'daily'; slot: number }
+  | { t: 'bounty'; milestone: number }
   | { t: 'moveTo'; x: number; z: number }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
   | { t: 'target'; id: number; seq?: number; stopMove?: true; manual?: true }
@@ -397,6 +399,12 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_CONTRACT_OFFER_ID
         ? { t: 'contract', action: m.action, offerId: m.offerId as number }
         : null;
+    case 'daily':
+      return Number.isSafeInteger(m.slot) && (m.slot as number) >= 0 && (m.slot as number) < DAILY_SLOTS
+        ? { t: 'daily', slot: m.slot as number } : null;
+    case 'bounty':
+      return Number.isSafeInteger(m.milestone) && (m.milestone as number) >= 0 && (m.milestone as number) < BOUNTY_MILESTONES.length
+        ? { t: 'bounty', milestone: m.milestone as number } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;

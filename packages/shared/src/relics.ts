@@ -1,6 +1,7 @@
 import { bagRoom, cloneSlots, putInBag, takeFromBag } from './bag';
 import type { Bag } from './bag';
 import { BAG_SIZE, ITEM_IDS, ITEMS, isItemId, rollAffixes } from './items';
+import { SCAVENGER_ITEMS } from './sets';
 import type { ItemId } from './items';
 import type { Point } from './pathfinding';
 import type { Faction } from './villages';
@@ -47,6 +48,8 @@ for (const item of ITEM_IDS) {
     item === 'shield_3' ? 60 : item === 'shield_2' || (d.material && d.tier === 2) ? 30 : undefined;
   if (cost) MERIT_OFFERS.push({ id: item, cost, items: [{ item, count: 1 }] });
 }
+// 套装件不进自动档位表：逐件 70 功勋，和 25 级打造形成两条独立路线。
+for (const item of SCAVENGER_ITEMS) MERIT_OFFERS.push({ id: item, cost: 70, items: [{ item, count: 1 }] });
 MERIT_OFFERS.sort((a, b) => a.cost - b.cost);
 
 export function exchangeMerit(bag: Bag, merit: number, id: string,

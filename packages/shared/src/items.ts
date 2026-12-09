@@ -24,6 +24,8 @@ export type MeleeWeaponKind = 'blade' | 'axe' | 'hammer';
 export type WeaponKind = MeleeWeaponKind | 'pistol';
 export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
+export const SET_IDS = ['scavenger'] as const;
+export type SetId = (typeof SET_IDS)[number];
 export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate'] as const;
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
 export type ItemId =
@@ -66,6 +68,7 @@ export type ItemId =
   | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`
   | 'cloth_hands_3' | 'leather_feet_3' | 'plate_head_3'
   | 'cloth_chest_4' | 'leather_chest_4' | 'plate_chest_4'
+  | 'scavenger_head' | 'scavenger_chest' | 'scavenger_hands' | 'scavenger_legs' | 'scavenger_feet'
   | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
   | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
 
@@ -84,6 +87,8 @@ export interface ItemDef {
   readonly usable: boolean;
   readonly slot?: EquipSlot;
   readonly material?: ArmorMaterial;
+  /** 属于哪一套；套装件数只按实际穿在身上的物品统计。 */
+  readonly set?: SetId;
   readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number;
     readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number;
     readonly brokenMonsterBonus?: number };
@@ -220,6 +225,21 @@ function defineItems(): Record<ItemId, ItemDef> {
   for (const [id, name, material, slot, craftLevel, quality, armor, regen] of advancedArmor) {
     add(id, name, { tier: craftLevel === 25 ? 3 : 4, craftLevel, quality,
       slot, material, armor, regen, sellPrice: craftLevel * 2 });
+  }
+  // 布皮混搭的套装：五个部位按材质分别取布/皮模型，不需要新素材。
+  const scavenger = [
+    ['scavenger_head', '拾荒者布帽', 'cloth', 'head', 7, 3],
+    ['scavenger_chest', '拾荒者皮甲', 'leather', 'chest', 18, 1.5],
+    ['scavenger_hands', '拾荒者布腕', 'cloth', 'hands', 4, 3],
+    ['scavenger_legs', '拾荒者皮裤', 'leather', 'legs', 11, 1.5],
+    ['scavenger_feet', '拾荒者布靴', 'cloth', 'feet', 6, 3],
+  ] as const;
+  for (const [id, name, material, slot, armor, regen] of scavenger) {
+    add(id, name, {
+      tier: 3, craftLevel: 25, quality: 'fine', slot, material, armor, regen, sellPrice: 50,
+      set: 'scavenger',
+      description: '拾荒者套装：3 件拾取半径 +2 米；5 件每拾取 6 次掉落获得 1 枚战技徽记和 5 金币。',
+    });
   }
   add('bandage', '亚麻绷带', { heal: 20, buyPrice: 6, sellPrice: 2 });
   add('greater_potion', '强效治疗药水', { tier: 2, quality: 'fine', heal: 65, sellPrice: 14 });

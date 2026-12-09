@@ -62,6 +62,11 @@ import {
   merchantPosition,
   Pathfinder,
   PICKUP_RADIUS,
+  pickupRadiusFor,
+  creditScavengerPickup,
+  SCAVENGER_ITEMS,
+  SCAVENGER_REWARD_GOLD,
+  SCAVENGER_REWARD_SIGILS,
   playerMaxHp,
   PLAYER_RESPAWN_MS,
   POTION_COOLDOWN_MS,
@@ -70,6 +75,8 @@ import {
   PVP_LOOT_EXCLUSIVE_MS,
   questSnapshot,
   readQuestState,
+  refreshDailyState, refreshBountyState, dailyBonusXp, DAILY_BONUS_GOLD, DAILY_BONUS_SIGILS,
+  DAILY_BONUS_MERIT, BOUNTY_MILESTONES, BOUNTY_POINTS_PER_TASK, BOUNTY_POINTS_PER_CLEAR,
   contractObjective, refreshContractBoard,
   storyClue, storyReady, placeStorySites, chestWorldKey,
   REGEN_DELAY_MS,
@@ -104,6 +111,8 @@ import type {
   EntityState,
   ContractOffer,
   ContractProgress,
+  DailyTaskKind,
+  PatrolSiteId,
   Faction,
   GameMap,
   Inventory,
@@ -382,6 +391,7 @@ export class World {
       transfer: (p, change, now, done) => this.transferLoot(p, change, now, done),
       drops: (stacks, id, at) => { stacks.forEach((stack, index) => this.restoreLoot({ ...stack, key: lootKey(id, stack.item, index),
         settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! })); },
+      chestOpened: (p) => this.chestOpened(p),
     }, interactionRandom, affixRandom);
 
   }
@@ -973,8 +983,69 @@ export class World {
       p.quests.contractLevels[offer.slot] = p.level;
       refreshContractBoard(p.quests, p.characterId, [offer.slot]);
     }
+    this.creditDaily(p, 'contract');
     this.sendQuests(p);
     this.commitInventory(p);
+    return true;
+  }
+
+  private chestOpened(p: Player): void {
+    if (this.creditDaily(p, 'chest')) {
+      this.sendQuests(p);
+      this.checkpoint(p);
+    }
+  }
+
+  /** 冒险日志直接领取；三条全清时同一笔发放额外奖励。 */
+  daily(id: number, slot: number): boolean {
+    const p = this.players.get(id);
+    if (!p || p.dead || p.lootWrites) return false;
+    refreshDailyState(p.quests, p.level);
+    refreshBountyState(p.quests);
+    const index = Math.floor(slot);
+    if (index < 0 || index >= p.quests.daily.tasks.length) return false;
+    const daily = p.quests.daily;
+    const task = daily.tasks[index]!;
+    if (daily.claimed[index] || daily.counts[index] < task.required) return false;
+    const all = daily.claimed.every((claimed, entry) => claimed || entry === index);
+    const bonus = all && !daily.bonusClaimed;
+    const rewardBag = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots) };
+    const sigils = task.sigils + (bonus ? DAILY_BONUS_SIGILS : 0);
+    if (bagRoom(rewardBag, 'battle_sigil') < sigils) return false;
+    rewardBag.gold += task.gold + (bonus ? DAILY_BONUS_GOLD : 0);
+    putInBag(rewardBag, 'battle_sigil', sigils);
+    p.bag = rewardBag;
+    daily.claimed[index] = true;
+    if (bonus) daily.bonusClaimed = true;
+    const xp = task.xp + (bonus ? dailyBonusXp(p.level) : 0);
+    this.addXp(p, xp);
+    const merit = task.merit + (bonus ? DAILY_BONUS_MERIT : 0);
+    if (merit > 0) {
+      p.assets = { ...p.assets, merit: p.assets.merit + merit, earned: p.assets.earned + merit };
+    }
+    p.quests.bounty.points += BOUNTY_POINTS_PER_TASK + (bonus ? BOUNTY_POINTS_PER_CLEAR : 0);
+    p.questUpdatePending = true;
+    // 功勋与任务、经验和背包一起确认；确认前不能显示可花费的奖励。
+    this.transferLoot(p, { kind: 'village', assets: p.assets }, this.clock, () => {
+      if (merit > 0) this.publishMerit(p);
+      this.publishLevel(p);
+      this.sendProgression(p);
+    });
+    return true;
+  }
+
+  /** 周悬赏里程碑；奖励直接进功勋，可在导师处换装备和套装件。 */
+  bounty(id: number, milestone: number): boolean {
+    const p = this.players.get(id);
+    if (!p || p.dead || p.lootWrites) return false;
+    refreshBountyState(p.quests);
+    const index = Math.floor(milestone);
+    const reward = BOUNTY_MILESTONES[index];
+    if (!reward || p.quests.bounty.claimed[index] || p.quests.bounty.points < reward.points) return false;
+    p.quests.bounty.claimed[index] = true;
+    p.assets = { ...p.assets, merit: p.assets.merit + reward.merit, earned: p.assets.earned + reward.merit };
+    p.questUpdatePending = true;
+    this.transferLoot(p, { kind: 'village', assets: p.assets }, this.clock, () => this.publishMerit(p));
     return true;
   }
 
@@ -1040,6 +1111,10 @@ export class World {
     }
     this.sendSkillState(p, now);
     this.broadcastEffects(p, now);
+    if (this.creditDaily(p, 'skill')) {
+      this.sendQuests(p);
+      this.checkpoint(p);
+    }
     if (definition.cost) this.commitInventory(p);
     return true;
   }
@@ -1224,6 +1299,8 @@ export class World {
   }
 
   private sendQuests(p: Player): void {
+    refreshDailyState(p.quests, p.level);
+    refreshBountyState(p.quests);
     if (p.lootWrites) {
       p.questUpdatePending = true;
       return;
@@ -1460,7 +1537,8 @@ export class World {
    * 在 (x, z) 的地上放一堆物品，返回它的 id。
    * 过一小会儿才能捡，没人捡的话到时间自己消失。
    */
-  spawnDrop(item: ItemId, count: number, x: number, z: number, now: number, affixes?: readonly Affix[]): number {
+  spawnDrop(item: ItemId, count: number, x: number, z: number, now: number,
+    affixes?: readonly Affix[], noCredit = false): number {
     const drop: Drop = {
       kind: 'drop',
       id: this.nextId++,
@@ -1471,6 +1549,7 @@ export class World {
       ...(affixes?.length ? { affixes: [...affixes] } : {}),
       pickableAt: now + DROP_PICKUP_DELAY_MS,
       expireAt: now + DROP_LIFETIME_MS,
+      ...(noCredit ? { noCredit: true } : {}),
     };
     this.addDrop(drop);
     return drop.id;
@@ -1761,6 +1840,17 @@ export class World {
     this.relics.tick(now);
     this.interactions.tick(now);
     this.expireDrops(now);
+    if (this.tickCount % 60 === 0) {
+      const wallNow = Date.now();
+      for (const p of this.players.values()) {
+        const dailyChanged = refreshDailyState(p.quests, p.level, wallNow);
+        const bountyChanged = refreshBountyState(p.quests, wallNow);
+        if (p.lootWrites === 0 && (dailyChanged || bountyChanged)) {
+          this.sendQuests(p);
+          this.checkpoint(p);
+        }
+      }
+    }
     if (this.tickCount % SNAPSHOT_EVERY_TICKS === 0) this.sendSnapshots(now);
   }
 
@@ -1792,6 +1882,7 @@ export class World {
           progress.visited.push(site);
           progress.count = progress.visited.length;
           changed = true;
+          if (this.creditDaily(p, 'patrol', { site })) changed = true;
         }
       }
     }
@@ -2389,10 +2480,33 @@ export class World {
         changed = true;
       }
     }
-    if (changed) {
+    const dailyChanged = kind === 'ancientDragon' ? false : this.creditDaily(p, 'hunt', { target: kind });
+    if (changed || dailyChanged) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
+  }
+
+  private creditDaily(p: Player, kind: DailyTaskKind, options: { target?: RegularMonsterKind; site?: PatrolSiteId; amount?: number } = {}): boolean {
+    const daily = p.quests.daily;
+    let changed = false;
+    for (let slot = 0; slot < daily.tasks.length; slot++) {
+      const task = daily.tasks[slot]!;
+      if (daily.claimed[slot] || task.kind !== kind) continue;
+      if (kind === 'hunt' && task.target !== options.target) continue;
+      if (kind === 'patrol') {
+        const site = options.site;
+        if (!site || !task.sites?.includes(site) || daily.visited.includes(site)) continue;
+        daily.visited.push(site);
+        daily.counts[slot] = Math.min(task.required, daily.counts[slot] + 1);
+        changed = true;
+        continue;
+      }
+      const before = daily.counts[slot];
+      daily.counts[slot] = Math.min(task.required, before + (options.amount ?? 1));
+      if (daily.counts[slot] !== before) changed = true;
+    }
+    return changed;
   }
 
   private addXp(p: Player, amount: number): boolean {
@@ -2468,6 +2582,11 @@ export class World {
     const equipment = equipmentDrop(m.level, this.lootRandom);
     if (equipment) this.scatterDrop(equipment, 1, m, angle + Math.PI / 6, now);
     if (this.lootRandom() < MAGE.manaDropChance) this.scatterDrop(m.level >= 15 ? 'greater_mana_potion' : 'mana_potion', 1, m, angle + Math.PI / 5, now);
+    // 新奖池只放在原有掉落之后，不改变已有随机数读取顺序。
+    if (m.elite && m.level === 25 && this.lootRandom() < 0.015) {
+      this.scatterDrop(SCAVENGER_ITEMS[Math.floor(this.lootRandom() * SCAVENGER_ITEMS.length)]!, 1,
+        m, angle + Math.PI / 3, now);
+    }
   }
 
   /** 把物品放在尸体旁边 angle 方向上。那里是墙或者被墙隔开时，就放在尸体的位置。 */
@@ -2543,25 +2662,44 @@ export class World {
    * 这种物品带满了就留在地上；隔着墙也捡不到。
    */
   private pickUpNearby(p: Player, now: number): void {
-    const near = this.dropGrid.near(p.x, p.z, PICKUP_RADIUS, p.characterId, this.nearbyDrops);
+    // 3 件套把拾取半径从 1.2 米扩到 3.2 米；仍然逐堆检查视线，不能隔墙吸。
+    const radius = pickupRadiusFor(p.publishedEquipment);
+    const near = this.dropGrid.near(p.x, p.z, radius, p.characterId, this.nearbyDrops);
     let changed = false;
+    let dailyChanged = false;
     for (const drop of near) {
       if (now < drop.pickableAt || now >= drop.expireAt || drop.persistent?.reserved) continue;
       const dx = drop.x - p.x, dz = drop.z - p.z;
-      if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS) continue;
+      if (dx * dx + dz * dz > radius * radius) continue;
       const room = bagRoom(p.bag, drop.item);
       if (room <= 0) continue;
       if (!this.pathfinder.lineOfSight(p.x, p.z, drop.x, drop.z)) continue;
       if (drop.persistent) {
         this.pickUpPersistent(p, drop, Math.min(room, drop.count), now);
         // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
+        if (drop.item !== 'gold' && this.creditDaily(p, 'collect')) this.sendQuests(p);
         return;
       }
       this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count, drop.affixes));
       this.stats.pickedUp++;
       changed = true;
+      if (drop.item !== 'gold' && this.creditDaily(p, 'collect')) dailyChanged = true;
+      // 奖励落在脚边的那一份不再计数，避免“捡奖励又触发下一次奖励”。
+      if (!drop.noCredit) this.scavengerPickup(p, now);
     }
+    if (dailyChanged) this.sendQuests(p);
     if (changed) this.commitInventory(p);
+  }
+
+  /** 5 件套每 6 次普通拾取发一次奖励；背包放不下时落在脚边，不丢奖励。 */
+  private scavengerPickup(p: Player, now: number): void {
+    const credit = creditScavengerPickup(p.publishedEquipment, p.scavengerPicks ?? 0);
+    p.scavengerPicks = credit.count;
+    if (!credit.reward) return;
+    if (putInBag(p.bag, 'battle_sigil', SCAVENGER_REWARD_SIGILS) < SCAVENGER_REWARD_SIGILS)
+      this.spawnDrop('battle_sigil', SCAVENGER_REWARD_SIGILS, p.x, p.z, now, undefined, true);
+    if (putInBag(p.bag, 'gold', SCAVENGER_REWARD_GOLD) < SCAVENGER_REWARD_GOLD)
+      this.spawnDrop('gold', SCAVENGER_REWARD_GOLD, p.x, p.z, now, undefined, true);
   }
 
   private pickUpPersistent(p: Player, drop: Drop, count: number, now: number): void {

@@ -600,6 +600,29 @@ button, input, select, summary {
   cursor: pointer; pointer-events: auto;
 }
 .quest-row button:disabled, .quest-story-action:disabled { opacity: .48; cursor: default; }
+.quest-daily { margin-top: 6px; padding-top: 5px; border-top: 1px solid #b1936144; }
+.quest-daily-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.quest-daily-head span { color: #b9b9a1; font-size: 9px; }
+.quest-daily-rows { display: grid; gap: 4px; margin-top: 4px; }
+.quest-row.daily { align-items: start; }
+.quest-row.daily.claimed { opacity: .68; }
+.quest-daily-body { display: grid; gap: 1px; min-width: 0; }
+.quest-row .quest-daily-title { color: #efd49a; font-weight: 600; }
+.quest-row .quest-daily-detail { color: #bfc4ad; font-size: 9px; }
+.quest-row .quest-daily-reward { color: #d9b978; font-size: 9px; }
+.quest-daily-bonus { margin: 4px 0 0; color: #cdbc8f; font-size: 9px; line-height: 1.4; }
+.quest-bounty { margin-top: 7px; padding-top: 5px; border-top: 1px solid #b1936144; }
+.quest-bounty-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.quest-bounty-head strong { color: #e8ca8a; font-size: 11px; }
+.quest-bounty-head span { color: #b9b9a1; font-size: 9px; }
+.quest-bounty-bar { height: 3px; margin-top: 3px; background: #3c3728; border-radius: 2px; overflow: hidden; }
+.quest-bounty-fill { display: block; height: 100%; background: linear-gradient(90deg, #8d6b35, #e0bd72); }
+.quest-bounty-rows { display: grid; gap: 2px; margin-top: 3px; }
+.quest-bounty-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+.quest-bounty-row span { color: #cfc6a8; font-size: 9px; }
+.quest-bounty-row button { min-height: 19px; padding: 1px 4px; border: 1px solid #947342; border-radius: 2px; background: linear-gradient(#584326, #2b281c); color: #ffe2a4; font-size: 9px; cursor: pointer; }
+.quest-bounty-row button:disabled { opacity: .48; cursor: default; }
+.quest-bounty-hint { margin: 3px 0 0; color: #9f9d89; font-size: 9px; line-height: 1.4; }
 .quest-instruction { margin: 3px 0 0; color: #c6c9af; }
 
 #hud.panel-open .quest-tracker { visibility: hidden; }
@@ -1692,6 +1715,7 @@ button.bag-cell { cursor: pointer; }
 .item-detail-name { display: grid; gap: 3px; min-width: 0; }
 .detail-title { color: var(--item-name,#ebd8ab); font: 600 15px var(--font-display); }
 .detail-note { color: #c0bfac; font-size: 12px; }
+.detail-set { color: #d9c18c; font-size: 12px; }
 .armory-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .armory-action { white-space: nowrap; font-size: var(--control-font-size); }
 .armory-action.primary { background: linear-gradient(#765a32,#49391f); border-color: #b99a62; color: #ffebbb; }
@@ -1768,6 +1792,12 @@ button.bag-cell { cursor: pointer; }
 .item-tooltip-facts dd { margin: 0; color: #eee2bf; text-align: right; }
 .item-tooltip-facts [data-tone="muted"] dd { color: #d4bd84; }
 .item-tooltip-description { display: block; margin-top: 8px; color: #d0c8ad; font-style: italic; line-height: 1.45; }
+.item-tooltip-set { margin-top: 8px; padding-top: 7px; border-top: 1px solid #c6ad7638; }
+.item-tooltip-set h4 { margin: 0 0 4px; color: #d9c18c; font-size: 11px; font-weight: 650; }
+.item-tooltip-set > div { display: grid; gap: 2px; padding-block: 2px; opacity: .58; }
+.item-tooltip-set > div[data-active="true"] { opacity: 1; }
+.item-tooltip-set-label { color: #e0cb9a; font-size: 11px; font-weight: 600; }
+.item-tooltip-set-desc { color: #b8b7a0; font-size: 11px; line-height: 1.4; }
 .item-tooltip-comparison, .item-tooltip-prices { margin-top: 8px; padding-top: 7px; border-top: 1px solid #c6ad7638; }
 .item-tooltip-comparison h4 { margin: 0 0 4px; color: #d9c18c; font-size: 11px; font-weight: 650; }
 .item-tooltip-comparison > div {
@@ -1780,6 +1810,20 @@ button.bag-cell { cursor: pointer; }
 .item-tooltip [data-tone="good"] .item-tooltip-compare-delta { color: #91df8a; }
 .item-tooltip [data-tone="bad"] .item-tooltip-compare-delta { color: #ee9b88; }
 .item-tooltip-prices { display: flex; flex-wrap: wrap; gap: 3px 12px; color: #edcb82; font-size: 11px; }
+
+/* 横屏手机高度只有 390，套装提示比普通提示多一段效果，压紧行距并省掉重复的描述。 */
+@media (max-height: 500px) {
+  .item-tooltip { padding: 8px 9px; }
+  .item-tooltip header { gap: 7px; padding-bottom: 5px; }
+  .item-tooltip header > .item-icon { width: 30px; height: 30px; padding: 3px; }
+  .item-tooltip-name { font-size: 14px; }
+  .item-tooltip-facts { margin-top: 5px; gap: 2px; }
+  .item-tooltip-description { margin-top: 5px; font-size: 11px; line-height: 1.3; }
+  .item-tooltip-set, .item-tooltip-comparison, .item-tooltip-prices { margin-top: 5px; padding-top: 5px; }
+  .item-tooltip-set > div { padding-block: 1px; }
+  .item-tooltip-set-desc { line-height: 1.3; }
+  .item-tooltip[data-set] .item-tooltip-description { display: none; }
+}
 
 @media (pointer: coarse) {
   .armory :is(.panel-close,.armory-action,.pack-filter,.armory-tab,.avatar-rotate) { min-width: 44px; min-height: 44px; }

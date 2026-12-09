@@ -23,7 +23,7 @@ describe('个人仓库与战团功勋', () => {
     const bag = readBag({}, Array.from({ length: 39 }, () => ({ item: 'sword', count: 1 })));
     expect(exchangeMerit(bag, 10, 'supplies')).toBeNull();
     expect(bag.slots).toHaveLength(39);
-    expect([...new Set(MERIT_OFFERS.map(o => o.cost))].sort((a,b)=>a-b)).toEqual([10,30,60,120]);
+    expect([...new Set(MERIT_OFFERS.map(o => o.cost))].sort((a,b)=>a-b)).toEqual([10,30,60,70,120]);
     expect(MERIT_OFFERS.filter(o => o.cost === 30)).toHaveLength(19);
     expect(MERIT_OFFERS.filter(o => o.cost === 60)).toHaveLength(4);
     expect(MERIT_OFFERS.filter(o => o.cost === 120)).toHaveLength(3);

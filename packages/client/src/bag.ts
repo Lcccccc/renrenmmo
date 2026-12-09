@@ -11,6 +11,7 @@ import {
   FACTION_NAMES,
   ITEMS,
   QUALITY_NAMES,
+  setInfoFor,
   SLOT_NAMES,
   VILLAGE_NAMES,
 } from '@mmo/shared';
@@ -668,6 +669,16 @@ export class BagPanel {
         [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : def.usable ? '补给' : '战利品', itemNote(id)].join(' · '),
       ),
     );
+    if (def.set) {
+      const previewGear = def.slot && this.gear[def.slot] !== id ? equipmentWithItem(this.gear, id) : this.gear;
+      const setInfo = setInfoFor(id, previewGear);
+      if (setInfo) {
+        const active = setInfo.bonuses.filter(bonus => bonus.active)
+          .map(bonus => `${bonus.pieces} 件 ${bonus.name}`).join('、');
+        title.append(uiText('detail-set',
+          `${setInfo.name}套装 ${setInfo.pieces}/${setInfo.total}${active ? ` · 已生效 ${active}` : ''}`));
+      }
+    }
     if (choice && (def.slot || def.usable)) {
       const action = button(
         'armory-action primary',

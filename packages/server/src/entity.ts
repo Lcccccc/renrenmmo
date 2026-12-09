@@ -128,6 +128,8 @@ export interface Player extends EntityBase {
   rationsUntil?: number;
   nextRationAt?: number;
   fireResistUntil?: number;
+  /** 拾荒者 5 件的拾取计数；不足 5 件时不累计，重新登录后从零开始。 */
+  scavengerPicks?: number;
 }
 
 /**
@@ -186,6 +188,8 @@ export interface Drop {
   persistent?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly: boolean };
   /** 旧进程升级期间的兼容别名；新代码统一写 persistent。 */
   pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly?: boolean };
+  /** 套装奖励落在脚边的那一份，不再计入下一次拾取计数。 */
+  noCredit?: boolean;
   /** 这个时间之前捡不起来，让客户端来得及把它显示出来。 */
   readonly pickableAt: number;
   /** 到这个时间还没人捡就消失。 */
