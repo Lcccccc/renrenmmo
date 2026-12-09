@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     },
     relic(change, confirm) { characters.queueRelic(change, confirm); scheduleSave(0); },
     settleDragon(battle, confirm) {
-      characters.queueDragonBattle(battle, readyAt => confirm(readyAt - performance.timeOrigin));
+      characters.queueDragonBattle(battle, confirm);
       scheduleSave(0);
     },
   }, compute);
@@ -148,7 +148,8 @@ async function main(): Promise<void> {
   if (map.bridges.length) world.relics.restore(await loadRelics(pool, relicWorldKey(map.seed)));
   const cycle = await loadDragonCycle(pool, dragonWorldKey(map.seed));
   world.restoreDragonRewards(await loadDragonRewards(pool));
-  const boss = world.spawnWorldBoss({ defeats: cycle.defeats, readyAt: cycle.readyAt - performance.timeOrigin }, performance.now());
+  const boss = world.spawnWorldBoss(cycle, performance.now());
+  world.scheduleDragonByClock();
   for (const stack of await loadLootStacks(pool, Date.now())) {
     const point = relocateLoot(map, stack.x, stack.z);
     if (point.x !== stack.x || point.z !== stack.z) {

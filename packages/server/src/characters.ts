@@ -79,7 +79,7 @@ interface QueuedLoot {
 interface QueuedBattle {
   id: string;
   battle: DragonBattle;
-  confirm: (readyAt: number) => void;
+  confirm: () => void;
 }
 
 function copyState(state: CharacterState): CharacterState {
@@ -270,9 +270,9 @@ export class CharacterStore {
         continue;
       }
       if ('battle' in action) {
-        const readyAt = await writeDragonBattle(this.db, action.id, action.battle);
+        await writeDragonBattle(this.db, action.id, action.battle);
         this.lootQueue.shift();
-        action.confirm(readyAt);
+        action.confirm();
         continue;
       }
       const { id, characterId, state, transfer, confirm } = action;

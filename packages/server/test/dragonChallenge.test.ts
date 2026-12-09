@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ANCIENT_DRAGON, defaultAppearance, DRAGON_LEGENDARIES, dragonStage, dragonStats, emptyMap, ITEMS, MAX_TOTAL_XP,
-  questSnapshot, readQuestState, totalXpForLevel,
+  ANCIENT_DRAGON, defaultAppearance, DRAGON_LEGENDARIES, dragonLevelFor, dragonStats, dragonWindowStart, emptyMap,
+  ITEMS, MAX_TOTAL_XP, nextDragonSpawnAt, questSnapshot, readQuestState, totalXpForLevel,
 } from '@mmo/shared';
 import type { ItemId, ServerMsg } from '@mmo/shared';
 import { DragonChallenge } from '../src/dragonChallenge';
@@ -12,6 +12,8 @@ import type { WorldPersistence } from '../src/world';
 const now = 80_000;
 const bridge = { x: 176, z: 125, w: 8, d: 6 };
 const map = { ...emptyMap(256), bridges: [bridge, bridge] };
+/** 固定墙钟：本地时间 03:30，下一个刷新钟点是 04:00。 */
+const wall = new Date(2026, 0, 15, 3, 30).getTime();
 const profile = (characterId: number, xp = 0) => ({
   characterId, xp, faction: 'stonewatch' as const, appearance: defaultAppearance('female'),
   quests: { ...readQuestState(undefined, 1), storyChapter: 7 },
@@ -20,11 +22,12 @@ function connection() {
   const messages: ServerMsg[] = [];
   return { messages, send(msg: ServerMsg) { messages.push(msg); } };
 }
+const scheduled = () => new World(map, () => 0, undefined, undefined, Math.random, () => wall);
 
 function worldWithPendingTransfers() {
   const writes: Parameters<WorldPersistence['transfer']>[] = [];
   const world = new World(map, () => 0, {
-    save() {}, settleDragon(_battle, confirm) { confirm(now + ANCIENT_DRAGON.respawnMs); },
+    save() {}, settleDragon(_battle, confirm) { confirm(); },
     transfer(...args) { writes.push(args); },
   });
   const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
@@ -32,30 +35,47 @@ function worldWithPendingTransfers() {
 }
 
 describe('中桥巨龙挑战', () => {
-  it('每轮 11 次击败，停机经过多轮冷却也只唤醒下一条龙', () => {
-    for (let kills = 0; kills < 33; kills++) {
-      const round = Math.floor(kills / 11) + 1, level = 20 + kills % 11;
-      expect(dragonStage(kills)).toEqual({ round, level });
-      const dragon = new DragonChallenge('test');
-      dragon.restore({ defeats: kills, readyAt: 5000 }, 4000);
-      expect(dragon.status).toEqual({ round, level, phase: 'cooldown', respawnAt: 5000 });
-      dragon.restore({ defeats: kills, readyAt: 5000 }, 10_000_000);
-      expect(dragon.status).toEqual({ round, level, phase: 'alive' });
-    }
-    expect(dragonStats(20)).toEqual({ maxHp: 18_000, damage: 32, breath: 28, slam: 36, xp: 1200, goldMin: 100, goldMax: 160 });
-    expect(dragonStats(30)).toEqual({ maxHp: 42_000, damage: 52, breath: 48, slam: 56, xp: 2200, goldMin: 200, goldMax: 260 });
+  it('世界难度取在线玩家前五名平均并夹到 20-30，数值按等级查表', () => {
+    expect(dragonLevelFor([])).toBe(20);
+    expect(dragonLevelFor([1, 5, 9])).toBe(20);
+    expect(dragonLevelFor([22, 24, 21, 23, 20, 10, 3])).toBe(22);
+    expect(dragonLevelFor([30, 30, 30, 30, 30, 30])).toBe(30);
+    expect(dragonLevelFor([35, 40])).toBe(30);
+    expect(dragonStats(20)).toEqual({ maxHp: 78_000, damage: 40, breath: 55, slam: 60, xp: 1200, goldMin: 100, goldMax: 160 });
+    expect(dragonStats(30)).toEqual({ maxHp: 110_000, damage: 50, breath: 65, slam: 70, xp: 2200, goldMin: 200, goldMax: 260 });
+    expect(ANCIENT_DRAGON.reward.materials).toEqual([
+      { item: 'refined_iron', count: 2 }, { item: 'rift_crystal', count: 3 }, { item: 'guard_bone', count: 3 },
+    ]);
   });
 
-  it('按角色累计全场，最后 60 秒和 1% 都包含端点，权重边界属于下一位', () => {
+  it('固定钟点：下一个刷新整点与当前窗口起点', () => {
+    expect(new Date(dragonWindowStart(wall)).getHours()).toBe(0);
+    expect(new Date(nextDragonSpawnAt(wall)).getHours()).toBe(4);
+    const late = new Date(2026, 0, 15, 23, 59).getTime();
+    expect(new Date(nextDragonSpawnAt(late)).getHours()).toBe(0);
+    expect(new Date(nextDragonSpawnAt(late)).getDate()).toBe(16);
+    expect(nextDragonSpawnAt(dragonWindowStart(wall))).toBe(nextDragonSpawnAt(wall));
+  });
+
+  it('贡献窗口和 1% 门槛都包含端点', () => {
+    const dragon = new DragonChallenge('test');
+    dragon.awaken(20);
+    dragon.hit(1, 780, now - 60_000, false);
+    dragon.hit(2, 779, now, false);
+    dragon.hit(3, 5000, now - 60_001, false);
+    const { rewards } = dragon.finish(now, () => .5, () => false, wall);
+    expect(rewards.map(r => r.characterId)).toEqual([1]);
+    expect(rewards[0]!.items).toEqual(ANCIENT_DRAGON.reward.materials);
+  });
+
+  it('按伤害加权抽装备，权重边界属于下一位', () => {
     for (const [roll, winner] of [[.249999, 11], [.25, 22]]) {
       const dragon = new DragonChallenge('test');
-      dragon.hit(11, 179, 0, false);
-      dragon.hit(11, 1, now - 60_000, false);
-      dragon.hit(22, 540, now, true);
-      dragon.hit(33, 900, now - 60_001, true);
-      dragon.hit(44, 179, now, true);
+      dragon.awaken(20);
+      dragon.hit(11, 1000, now, false);
+      dragon.hit(22, 3000, now, true);
       const rolls = [roll, .99, 0, .9999];
-      const { rewards } = dragon.finish(now, () => rolls.shift()!, id => id === 11 ? true : undefined);
+      const { rewards } = dragon.finish(now, () => rolls.shift()!, id => id === 11 ? true : undefined, wall);
       expect(rewards.map(r => [r.characterId, r.xp, r.gold, r.story])).toEqual([
         [11, 1200, 100, true], [22, 1200, 160, true],
       ]);
@@ -65,10 +85,11 @@ describe('中桥巨龙挑战', () => {
 
   it('101 人的伤害都不足 1% 时仍掉一件装备，失效贡献者不能获选', () => {
     const dragon = new DragonChallenge('test');
+    dragon.awaken(20);
     dragon.hit(999, 1000, now - 60_001, true);
-    for (let id = 0; id < 101; id++) dragon.hit(id + 1, 178, now, true);
-    const { rewards } = dragon.finish(now, () => .5, () => true);
-    expect(rewards).toMatchObject([{ characterId: 51, xp: 0, gold: 0, sigils: 0, embers: 0, story: false, equipment: 'hammer_5' }]);
+    for (let id = 0; id < 101; id++) dragon.hit(id + 1, 700, now, true);
+    const { rewards } = dragon.finish(now, () => .5, () => true, wall);
+    expect(rewards).toMatchObject([{ characterId: 51, xp: 0, gold: 0, sigils: 0, embers: 0, items: [], story: false, equipment: 'hammer_5' }]);
   });
 
   it('逐级检查完整装备池及每个等宽抽奖区间', () => {
@@ -77,10 +98,10 @@ describe('中桥巨龙挑战', () => {
       const rare = ['blade', 'axe', 'hammer', 'pistol'].map(type => type + (level < 25 ? '_5' : '_6'));
       const check = (roll: number, item: string, quality: string) => {
         const dragon = new DragonChallenge('test');
-        dragon.restore({ defeats: level - 20, readyAt: 0 }, now);
+        dragon.awaken(level);
         dragon.hit(1, dragonStats(level).maxHp, now, false);
         const rolls = [0, roll, .99];
-        const battle = dragon.finish(now, () => rolls.shift()!, () => false);
+        const battle = dragon.finish(now, () => rolls.shift()!, () => false, wall);
         expect(battle.rewards).toMatchObject([{ equipment: item }]);
         expect(ITEMS[item as ItemId].quality).toBe(quality);
       };
@@ -93,16 +114,17 @@ describe('中桥巨龙挑战', () => {
     }
   });
 
-  it('30 级龙等整场确认才开始 30 分钟冷却，个人确认后才发布奖励，期间 PvP 只损失少量财物', () => {
-    let settle!: (readyAt: number) => void;
+  it('整场确认后才进入等待刷新，期间 PvP 只损失少量财物，到点移除旧龙并按世界难度刷新', () => {
+    let settle!: () => void;
     const order: string[] = [];
     const writes: Parameters<WorldPersistence['transfer']>[] = [];
     const world = new World(map, () => 0, {
       save() {},
-      settleDragon(battle, confirmed) { order.push('battle'); expect(battle.encounter).toBe(11); settle = confirmed; },
+      settleDragon(battle, confirmed) { order.push('battle'); expect(battle.encounter).toBe(1); settle = confirmed; },
       transfer(...args) { order.push(args[2].kind); writes.push(args); },
-    });
-    const id = world.spawnWorldBoss({ defeats: 10, readyAt: 0 })!;
+    }, undefined, Math.random, () => wall);
+    const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
+    const nextSpawnAt = world.scheduleDragonByClock();
     const boss = world['monstersById'].get(id)!;
     const conn = connection();
     const playerId = world.join('挑战者', conn, 0, boss, undefined, {}, null, profile(4));
@@ -120,79 +142,164 @@ describe('中桥巨龙挑战', () => {
     expect(order).toEqual(['battle', 'dragon', 'death']);
     const death = writes[1][2];
     expect(death).toMatchObject({ kind: 'death', stacks: [
-      { item: 'gold', count: 20 }, { item: 'battle_sigil', count: 1 },
+      { item: 'gold', count: 10 }, { item: 'battle_sigil', count: 1 },
     ] });
     const rewardItems = writes[0][1].items;
     const keptItems = writes[1][1].items;
-    expect(keptItems.dragon_blade).toBe(rewardItems.dragon_blade);
+    expect(keptItems.blade_5).toBe(rewardItems.blade_5);
     expect(keptItems.dragon_ember).toBe(rewardItems.dragon_ember);
-    expect(keptItems.gold).toBe((rewardItems.gold ?? 0) - 20);
+    expect(keptItems.refined_iron).toBe(rewardItems.refined_iron);
+    expect(keptItems.gold).toBe((rewardItems.gold ?? 0) - 10);
     expect(keptItems.battle_sigil).toBe((rewardItems.battle_sigil ?? 0) - 1);
-    expect(writes[0][1]).toMatchObject({ xp: 2200, quests: { storyCount: 1 } });
+    expect(writes[0][1]).toMatchObject({ xp: 1200, quests: { storyCount: 1 } });
     expect(conn.messages.some(m => m.t === 'inv' || m.t === 'progression' || m.t === 'quests')).toBe(false);
-    expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { round: 1, level: 30, phase: 'settling' } });
-    world.tick(now + ANCIENT_DRAGON.respawnMs);
+    expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { level: 20, defeats: 0, phase: 'settling' } });
+    world.tick(nextSpawnAt - 1);
     expect(boss.dead).toBe(true);
-    const until = now + 2 * ANCIENT_DRAGON.respawnMs;
-    settle(until);
-    expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { round: 2, level: 20, phase: 'cooldown', respawnAt: until } });
-    writes[0][3]('reward', now + ANCIENT_DRAGON.respawnMs);
-    expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'progression', xp: 2200 }));
-    writes[1][3]('death', now + ANCIENT_DRAGON.respawnMs + 1);
+    settle();
+    expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { level: 20, defeats: 1, phase: 'cooldown', nextSpawnAt } });
+    writes[0][3]('reward', now + 2);
+    expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'progression', xp: 1200 }));
+    writes[1][3]('death', now + 3);
     expect(world.getPlayer(playerId)!.items).toEqual(keptItems);
-    world.tick(until - 1);
-    expect(boss.dead).toBe(true);
-    world.tick(until);
-    expect(boss).toMatchObject({ level: 20, dead: false, hp: 18_000, attackDamage: 32 });
-    expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'bossStatus', status: { round: 2, level: 20, phase: 'alive' } }));
+
+    world.tick(nextSpawnAt);
+    expect(world['monstersById'].get(id)).toBeUndefined();
+    expect(world['monstersById'].get(world['boss']!.id)).toMatchObject({ level: 20, dead: false, hp: 78_000, attackDamage: 40 });
+    expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'bossStatus', status: { level: 20, defeats: 1, phase: 'alive' } }));
   });
 
-  it('击败后满 30 分钟才在全地图公告一次，进场和重连只同步当前首领状态', () => {
-    const world = new World(map, () => 0);
-    const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
+  it('旧场次结算跨过刷新钟点时，确认前不覆盖巨龙，确认后才补开新场', () => {
+    let wallNow = wall;
+    let battle!: DragonBattle;
+    let confirm!: () => void;
+    const world = new World(map, () => 0, {
+      save() {},
+      settleDragon(value, done) { battle = value; confirm = done; },
+      transfer(_id, _state, _change, done) { done('reward', now); },
+    }, undefined, Math.random, () => wallNow);
+    const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
+    const nextSpawnAt = world.scheduleDragonByClock();
+    const boss = world['monstersById'].get(id)!;
+    const playerId = world.join('挑战者', connection(), 0, boss, undefined, {}, null, profile(12));
+    world['dealDamage'](world['players'].get(playerId)!, boss, boss.hp, now);
+    expect(battle.defeatedAt).toBe(wall);
+
+    wallNow = nextDragonSpawnAt(wall) + 1_000;
+    world.tick(nextSpawnAt + 1_000);
+    expect(world['boss']?.id).toBe(id);
+    expect(world['dragon'].status.phase).toBe('settling');
+
+    confirm();
+    expect(world['dragon'].status).toMatchObject({ phase: 'cooldown', defeats: 1 });
+    world.tick(nextSpawnAt + 1_050);
+    expect(world['boss']?.id).not.toBe(id);
+    expect(world['dragon'].status).toMatchObject({ phase: 'alive', defeats: 1 });
+  });
+
+  it('到点刷新时全图公告一次，进场和重连只同步当前首领状态', () => {
+    const world = scheduled();
+    const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
+    const nextSpawnAt = world.scheduleDragonByClock();
+    const boss = world['monstersById'].get(id)!;
     const fighter = connection(), west = connection(), east = connection(), offline = connection();
-    const id = world.join('挑战者', fighter, 0, boss, undefined, {}, null, profile(1));
+    const playerId = world.join('挑战者', fighter, 0, boss, undefined, {}, null, profile(1));
     const westPos = { x: 8, z: 8 }, eastPos = { x: 248, z: 248 };
     const westId = world.join('西岸守望者', west, 0, westPos, undefined, {}, null, profile(2));
     const offlineId = world.join('离线者', offline, 0, westPos, undefined, {}, null, profile(3));
     world.disconnect(offlineId);
-    world['dealDamage'](world['players'].get(id)!, boss, boss.hp, now);
-    const until = now + 30 * 60_000;
-    const cooldown = { t: 'bossStatus', status: { round: 1, level: 21, phase: 'cooldown', respawnAt: until } };
+    world['dealDamage'](world['players'].get(playerId)!, boss, boss.hp, now);
+    const cooldown = { t: 'bossStatus', status: { level: 20, defeats: 1, phase: 'cooldown', nextSpawnAt } };
     expect(west.messages).toContainEqual(cooldown);
-    world.tick(now + 10 * 60_000);
-    expect(boss.dead).toBe(true);
-    world.join('东岸同盟者', east, until - 2, eastPos, undefined, {}, null, { ...profile(4), faction: 'tidebound' });
+    world.join('东岸同盟者', east, nextSpawnAt - 2, eastPos, undefined, {}, null, { ...profile(4), faction: 'tidebound' });
     expect(east.messages).toContainEqual(cooldown);
     const notices = (conn: ReturnType<typeof connection>) =>
       conn.messages.flatMap(m => m.t === 'bossStatus' && m.notice ? [m.notice] : []);
-    world.tick(until - 1);
+    world.tick(nextSpawnAt - 1);
     for (const conn of [fighter, west, east]) expect(notices(conn)).toEqual([]);
+    expect(fighter.messages).toContainEqual(expect.objectContaining({ t: 'systemNotice', text: '远古巨龙将在 5 分钟后刷新。' }));
 
-    world.tick(until);
-    world.tick(until + 50);
+    world.tick(nextSpawnAt);
+    world.tick(nextSpawnAt + 50);
     const [notice] = notices(fighter);
-    expect(notice).toMatchObject({ t: 'systemNotice', channel: 'system', text: '远古巨龙已在中桥重生（第 1 轮 · 21 级）。' });
+    expect(notice).toMatchObject({ t: 'systemNotice', channel: 'system', text: '远古巨龙已在中桥刷新（20 级）。' });
     for (const conn of [fighter, west, east]) expect(notices(conn)).toEqual([notice]);
     expect(notices(offline)).toEqual([]);
     for (const conn of [west, east]) {
-      expect(conn.messages.some(m => m.t === 'enter' && m.entities.some(e => e.id === boss.id))).toBe(false);
+      expect(conn.messages.some(m => m.t === 'enter' && m.entities.some(e => e.id === id))).toBe(false);
     }
     const reconnected = connection();
-    world.reconnect(westId, reconnected, until + 100);
-    expect(reconnected.messages).toContainEqual({ t: 'bossStatus', status: { round: 1, level: 21, phase: 'alive' } });
+    world.reconnect(westId, reconnected, nextSpawnAt + 100);
+    expect(reconnected.messages).toContainEqual({ t: 'bossStatus', status: { level: 20, defeats: 1, phase: 'alive' } });
     expect(notices(reconnected)).toEqual([]);
+  });
+
+  it('到点刷新会移除没打完的旧龙，并按当前世界难度给新龙定级', () => {
+    const world = scheduled();
+    const id = world.spawnWorldBoss({ defeats: 3, defeatedAt: null }, 0, 20)!;
+    const nextSpawnAt = world.scheduleDragonByClock();
+    const boss = world['monstersById'].get(id)!;
+    const playerId = world.join('挑战者', connection(), 0, boss, undefined, {}, null, profile(1, totalXpForLevel(26)));
+    world['dealDamage'](world['players'].get(playerId)!, boss, 1000, now);
+    world.tick(nextSpawnAt);
+    expect(world['monstersById'].get(id)).toBeUndefined();
+    expect(world.getMonster(world['boss']!.id)).toMatchObject({ level: 26, hp: 97_000, dead: false });
+  });
+
+  it('本窗口已经被击败过就睡到下一个钟点，重启不会提前刷新', () => {
+    const world = scheduled();
+    const id = world.spawnWorldBoss({ defeats: 4, defeatedAt: new Date(2026, 0, 15, 3, 30).getTime() }, 0)!;
+    expect(world.getMonster(id)).toMatchObject({ dead: true, inWorld: false });
+    expect(world['dragon'].status).toMatchObject({ phase: 'cooldown', defeats: 4 });
+
+    const fresh = scheduled();
+    const freshId = fresh.spawnWorldBoss({ defeats: 4, defeatedAt: new Date(2026, 0, 14, 23, 30).getTime() }, 0)!;
+    expect(fresh.getMonster(freshId)).toMatchObject({ dead: false, inWorld: true, hp: 78_000 });
+  });
+
+  it('脱战 10 秒后回满血并清空本场贡献，狂暴计时重新开始', () => {
+    const world = new World(map, () => 0);
+    const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;
+    const playerId = world.join('挑战者', connection(), 0, boss, undefined, {}, null, profile(1));
+    world['dealDamage'](world['players'].get(playerId)!, boss, 50_000, now);
+    expect(boss.hp).toBe(28_000);
+    world.tick(now + 1);
+    expect(boss.hp).toBe(28_000);
+    world.leave(playerId);
+    world.tick(now + ANCIENT_DRAGON.resetMs);
+    expect(boss.hp).toBe(28_000);
+    world.tick(now + 1 + ANCIENT_DRAGON.resetMs);
+    expect(boss.hp).toBe(boss.maxHp);
+    expect(world['dragonEnraged'](now + 1 + ANCIENT_DRAGON.resetMs + ANCIENT_DRAGON.enrageMs)).toBe(false);
+  });
+
+  it('开战 6 分钟后伤害翻倍', () => {
+    const world = new World(map, () => 0);
+    const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;
+    const at = { x: boss.x + 2, z: boss.z };
+    const firstId = world.join('先锋', connection(), 0, at, undefined, {}, null, profile(1));
+    world['dealDamage'](world['players'].get(firstId)!, boss, 1000, now);
+    boss.nextBossSkillAt = Infinity;
+    boss.nextAttackAt = 0;
+    world.tick(now + 1);
+    expect(world.getPlayer(firstId)!.hp).toBe(60);
+    world.leave(firstId);
+
+    const secondId = world.join('后来者', connection(), 0, at, undefined, {}, null, profile(2));
+    boss.nextAttackAt = 0;
+    world.tick(now + ANCIENT_DRAGON.enrageMs + 1);
+    expect(world.getPlayer(secondId)!.hp).toBe(20);
   });
 
   it('重登换实体仍接续有效伤害，离线达标者重启后领取一次，重伤溢出不算贡献', () => {
     let saved!: DragonBattle;
     const world = new World(map, () => 0, {
-      save() {}, settleDragon(b, confirm) { saved = b; confirm(now + ANCIENT_DRAGON.respawnMs); },
+      save() {}, settleDragon(b, confirm) { saved = b; confirm(); },
       transfer(_id, _state, _change, confirm) { confirm('online', now); },
     });
     const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;
-    boss.hp = 181;
-    for (const damage of [100, 80]) {
+    boss.hp = 2001;
+    for (const damage of [1000, 900]) {
       const p = world.join('先行者', connection(), 0, boss, undefined, {}, null, profile(101));
       world['dealDamage'](world['players'].get(p)!, boss, damage, now - 1000);
       world.leave(p);
@@ -202,10 +309,11 @@ describe('中桥巨龙挑战', () => {
     expect(saved.rewards).toMatchObject([{ characterId: 101, story: true, xp: 1200, equipment: 'blade_5' }]);
     const restored = new World(map);
     restored.restoreDragonRewards(saved.rewards);
-    const fresh = restored.spawnWorldBoss({ defeats: 1, readyAt: 0 })!;
-    expect(restored.getMonster(fresh)).toMatchObject({ hp: 20_400, level: 21 });
+    const fresh = restored.spawnWorldBoss({ defeats: 1, defeatedAt: null })!;
+    expect(restored.getMonster(fresh)).toMatchObject({ hp: 78_000, level: 20 });
     const player = restored.join('先行者', connection(), now, undefined, undefined, {}, null, profile(101, MAX_TOTAL_XP));
-    expect(restored.getPlayer(player)).toMatchObject({ xp: MAX_TOTAL_XP, items: { battle_sigil: 6, dragon_ember: 1, blade_5: 1 },
+    expect(restored.getPlayer(player)).toMatchObject({ xp: MAX_TOTAL_XP,
+      items: { battle_sigil: 6, dragon_ember: 1, refined_iron: 2, rift_crystal: 3, guard_bone: 3, blade_5: 1 },
       quests: { storyCount: 1 } });
     restored.reconnect(player, connection(), now + 1);
     expect(restored.getPlayer(player)!.items.battle_sigil).toBe(6);
@@ -218,8 +326,8 @@ describe('中桥巨龙挑战', () => {
     let id = world.join('先行者', connection(), 0, boss, undefined, stock, null, profile(101));
     const player = world['players'].get(id)!;
     const other = world.join('队友', connection(), 0, boss, undefined, {}, null, profile(102));
-    boss.hp = 181;
-    world['dealDamage'](player, boss, 180, now - 2);
+    boss.hp = 1901;
+    world['dealDamage'](player, boss, 1900, now - 2);
     world['dealDamage'](boss, player, player.hp, now - 1);
     world.disconnect(id);
     expect(world.canLeave(id, now)).toBe(false);
@@ -251,11 +359,12 @@ describe('中桥巨龙挑战', () => {
     const settledAt = loginAt + 10;
     writes[0][3]('reward', settledAt);
     const drops = conn.messages.flatMap(m => m.t === 'enter' ? m.entities.filter(e => e.kind === 'drop') : []);
-    expect(drops).toMatchObject(['battle_sigil', 'dragon_ember', 'blade_5'].map(item => ({ item, ownerOnly: true })));
+    expect(drops).toMatchObject(['battle_sigil', 'dragon_ember', 'refined_iron', 'rift_crystal', 'guard_bone', 'blade_5']
+      .map(item => ({ item, ownerOnly: true })));
     world.reconnect(id, connection(), settledAt + 1);
     expect(writes).toHaveLength(1);
     world.tick(settledAt + lifetime - 1);
-    expect(world.dropCount).toBe(3);
+    expect(world.dropCount).toBe(6);
     world.tick(settledAt + lifetime);
     expect(world.dropCount).toBe(0);
   });
@@ -263,7 +372,7 @@ describe('中桥巨龙挑战', () => {
   it('多场奖励一起补领，部分写库后重连，每场仍只到账一次', () => {
     const { world, writes } = worldWithPendingTransfers();
     const reward = { worldKey: world['dragon'].worldKey, characterId: 101, encounter: 1,
-      xp: 1200, gold: 100, sigils: 6, embers: 1, equipment: 'blade_5' as const, story: true };
+      xp: 1200, gold: 100, sigils: 6, embers: 1, items: [], equipment: 'blade_5' as const, story: true };
     world.restoreDragonRewards([reward, { ...reward, encounter: 2 }]);
     const id = world.join('归来的队员', connection(), now, undefined, undefined, {}, null, profile(101));
     expect(writes.map(([, , change]) => change.kind === 'dragon' && change.encounter)).toEqual([1, 2]);
@@ -306,8 +415,8 @@ describe('中桥巨龙挑战', () => {
     ]);
   });
 
-  it('最高级吐息覆盖手枪极限射位，离开扇形和及时翻滚能躲过，震地按 4 米判定', () => {
-    const world = new World(map), id = world.spawnWorldBoss({ defeats: 10, readyAt: 0 })!;
+  it('吐息覆盖手枪极限射位，离开扇形和及时翻滚能躲过，震地按 4 米判定', () => {
+    const world = new World(map), id = world.spawnWorldBoss({ defeats: 10, defeatedAt: null }, 0, 20)!;
     const boss = world['monstersById'].get(id)!;
     const enter = (who: number, dx: number, dz: number) =>
       world.join('队员' + who, connection(), 0, { x: boss.x + dx, z: boss.z + dz }, undefined, {}, null, profile(who, totalXpForLevel(30)));
@@ -319,11 +428,11 @@ describe('中桥巨龙挑战', () => {
     expect(world.useSkill(dodge, 'dodge', 11_100, { x: -1, z: 0 })).toBe(true);
     const full = world.getPlayer(inRange)!.hp;
     world.tick(11_200);
-    expect([inRange, edge, far, side, dodge].map(p => world.getPlayer(p)!.hp)).toEqual([full - 48, full - 48, full, full, full]);
+    expect([inRange, edge, far, side, dodge].map(p => world.getPlayer(p)!.hp)).toEqual([full - 55, full - 55, full, full, full]);
     const inner = enter(14, 0, 4), outer = enter(15, 0, -4.01);
     world.tick(21_200);
     expect(boss.bossCast).toMatchObject({ skill: 'slam', resolvesAt: 22_700 });
     world.tick(22_700);
-    expect([inner, outer].map(p => world.getPlayer(p)!.hp)).toEqual([full - 56, full]);
+    expect([inner, outer].map(p => world.getPlayer(p)!.hp)).toEqual([full - 60, full]);
   });
 });

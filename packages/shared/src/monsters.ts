@@ -48,13 +48,26 @@ export const STARTER_DISTANCE_BAND = 8;
 export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
 export const MONSTER_QUEST_CREDIT_RATIO = 0.2;
 export const ANCIENT_DRAGON = {
-  name: '远古巨龙', level: 20, lastLevel: 30, maxHp: 18_000, damage: 32, attackIntervalMs: 1_600,
-  combatRadius: 1.8, aggroRadius: 18, respawnMs: 30 * 60_000, skillIntervalMs: 10_000,
-  breath: { warningMs: 1_200, range: 12, halfAngle: Math.PI / 6, damage: 28 },
-  slam: { warningMs: 1_500, radius: 4, damage: 36 },
+  name: '远古巨龙', level: 20, lastLevel: 30,
+  /** 固定钟点刷新：每天 0、4、8、12、16、20 点整各一只，到点移除旧龙。 */
+  spawnIntervalMs: 4 * 60 * 60_000,
+  /** 刷新前这么久在全图预告一次，避免打断进行中的战斗。 */
+  warnMs: 5 * 60_000,
+  /** 世界难度取在线玩家等级前几名的平均。 */
+  worldDifficultyPlayers: 5,
+  attackIntervalMs: 1_600,
+  combatRadius: 1.8, aggroRadius: 18, skillIntervalMs: 10_000,
+  /** 开战这么久之后所有伤害翻倍，并每秒回复这么多比例的最大生命：3 人以下再也打不死。 */
+  enrageMs: 6 * 60_000, enrageMultiplier: 2, enrageRegenPerSecond: 0.01,
+  /** 仇恨范围内连续这么久没有玩家就回满血并清空本场贡献，防止单人风筝磨死。 */
+  resetMs: 10_000,
+  breath: { warningMs: 1_200, range: 12, halfAngle: Math.PI / 6 },
+  slam: { warningMs: 1_500, radius: 4 },
   reward: {
     contributionRatio: 0.01, xp: 1_200, goldMin: 100, goldMax: 160, sigils: 6,
     embers: 1, privateDropMs: 120_000,
+    /** 达标者每人一份的锻造材料，缓解精铁矿等材料的瓶颈。 */
+    materials: [{ item: 'refined_iron', count: 2 }, { item: 'rift_crystal', count: 3 }, { item: 'guard_bone', count: 3 }],
   },
 } as const;
 
@@ -83,16 +96,35 @@ export interface BossCast {
   resolvesAt: number;
 }
 
-export type BossStatus = { round: number; level: number } & (
+export type BossStatus = { level: number; defeats: number } & (
   | { phase: 'alive' }
   | { phase: 'settling' }
-  | { phase: 'cooldown'; respawnAt: number }
+  | { phase: 'cooldown'; nextSpawnAt: number }
 );
 
-/** 冷却中使用已确认的击败次数，直接推算下一只龙，停机不会跳过等级。 */
-export function dragonStage(defeats: number): { round: number; level: number } {
-  const length = ANCIENT_DRAGON.lastLevel - ANCIENT_DRAGON.level + 1;
-  return { round: 1 + Math.floor(defeats / length), level: ANCIENT_DRAGON.level + defeats % length };
+/** 世界难度：在线玩家等级前几名的平均，夹到巨龙的等级区间；没有玩家时取最低等级。 */
+export function dragonLevelFor(levels: readonly number[]): number {
+  const ranked = levels.filter((level) => Number.isFinite(level)).sort((a, b) => b - a)
+    .slice(0, ANCIENT_DRAGON.worldDifficultyPlayers);
+  if (!ranked.length) return ANCIENT_DRAGON.level;
+  const average = ranked.reduce((sum, level) => sum + level, 0) / ranked.length;
+  return Math.max(ANCIENT_DRAGON.level, Math.min(ANCIENT_DRAGON.lastLevel, Math.round(average)));
+}
+
+/** 固定钟点刷新：返回不早于 now 的下一个刷新整点（服务器本地时区的 0/4/8/12/16/20 点）。 */
+export function nextDragonSpawnAt(now: number): number {
+  const hours = ANCIENT_DRAGON.spawnIntervalMs / 3_600_000;
+  const at = new Date(now);
+  at.setHours(Math.floor(at.getHours() / hours) * hours + hours, 0, 0, 0);
+  return at.getTime();
+}
+
+/** 当前窗口的起点：最近一个已经过去的刷新整点。 */
+export function dragonWindowStart(now: number): number {
+  const hours = ANCIENT_DRAGON.spawnIntervalMs / 3_600_000;
+  const at = new Date(now);
+  at.setHours(Math.floor(at.getHours() / hours) * hours, 0, 0, 0);
+  return at.getTime();
 }
 
 /** 每场只抽一件装备。这里的百分比是品质概率，独立于个人的贡献抽奖权重。 */
@@ -101,13 +133,30 @@ export function dragonLegendaryPercent(level: number): number {
   return level >= 25 ? 10 + (level - 25) * 5 : 0;
 }
 
+/**
+ * 20–30 级各档的生命与伤害，按「4-5 名该等级标准装备玩家约 5 分钟击杀、3 人撑不到狂暴」实测校准。
+ * 25 级和 30 级对应玩家换装的档位，所以生命在这两级上一个台阶。
+ */
+export const DRAGON_LEVEL_STATS = [
+  { maxHp: 78_000, damage: 40, breath: 55, slam: 60 },
+  { maxHp: 79_000, damage: 41, breath: 56, slam: 61 },
+  { maxHp: 80_000, damage: 42, breath: 57, slam: 62 },
+  { maxHp: 81_000, damage: 43, breath: 58, slam: 63 },
+  { maxHp: 82_000, damage: 44, breath: 59, slam: 64 },
+  { maxHp: 96_000, damage: 45, breath: 60, slam: 65 },
+  { maxHp: 97_000, damage: 46, breath: 61, slam: 66 },
+  { maxHp: 98_000, damage: 47, breath: 62, slam: 67 },
+  { maxHp: 99_000, damage: 48, breath: 63, slam: 68 },
+  { maxHp: 100_000, damage: 49, breath: 64, slam: 69 },
+  { maxHp: 110_000, damage: 50, breath: 65, slam: 70 },
+] as const;
+
 export function dragonStats(level: number) {
-  const step = level - ANCIENT_DRAGON.level;
+  const step = Math.round(level) - ANCIENT_DRAGON.level;
+  const index = Math.max(0, Math.min(DRAGON_LEVEL_STATS.length - 1, step));
+  const { maxHp, damage, breath, slam } = DRAGON_LEVEL_STATS[index]!;
   return {
-    maxHp: ANCIENT_DRAGON.maxHp + step * 2400,
-    damage: ANCIENT_DRAGON.damage + step * 2,
-    breath: ANCIENT_DRAGON.breath.damage + step * 2,
-    slam: ANCIENT_DRAGON.slam.damage + step * 2,
+    maxHp, damage, breath, slam,
     xp: ANCIENT_DRAGON.reward.xp + step * 100,
     goldMin: ANCIENT_DRAGON.reward.goldMin + step * 10,
     goldMax: ANCIENT_DRAGON.reward.goldMax + step * 10,

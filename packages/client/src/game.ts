@@ -1051,7 +1051,7 @@ export class Game {
   private updateBossStatus(): void {
     const status = this.bossStatus;
     if (!status) return;
-    const title = `远古巨龙 · 第 ${status.round} 轮`;
+    const title = `远古巨龙 · 已击败 ${status.defeats} 场`;
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
       const reward = percent === 100 ? '必出传奇' : percent ? `传奇 ${percent}%` : '贡献 1% 有奖';
@@ -1062,11 +1062,14 @@ export class Game {
       this.hud.setBossStatus(`${status.level} 级已击败 · 战利品结算中`, title);
       return;
     }
-    const seconds = Math.max(0, Math.ceil((status.respawnAt - this.net.serverNow()) / 1000));
+    const seconds = Math.max(0, Math.ceil((status.nextSpawnAt - this.net.serverNow()) / 1000));
     if (seconds === this.bossCountdownSeconds) return;
     this.bossCountdownSeconds = seconds;
-    const remaining = seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后重生` : '即将重生';
-    this.hud.setBossStatus(`下次 ${status.level} 级 · ${remaining}`, title);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const remaining = seconds
+      ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)} 后刷新`
+      : '即将刷新';
+    this.hud.setBossStatus(`下次刷新 · ${remaining}`, title);
   }
 
   /**

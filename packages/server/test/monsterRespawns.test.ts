@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  ANCIENT_DRAGON, defaultAppearance, emptyMap, generateMap, MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_COUNT,
+  defaultAppearance, emptyMap, generateMap, MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_COUNT,
   MONSTER_AMBIENT, MONSTER_CORPSE_MS, MONSTER_RESPAWN_CANDIDATES, MONSTER_RESPAWN_MIN_MS,
   MONSTER_RESPAWN_MAX_MS, MONSTER_RESPAWN_RETRY_MS, mulberry32, Pathfinder, TICK_MS, totalXpForLevel, villagePositions,
 } from '@mmo/shared';
@@ -131,21 +131,17 @@ describe('普通怪物重生调度', () => {
     expect(m.respawnAt).toBe(other.respawnAt);
   });
 
-  it('巨龙在整场结算确认后按截止时间原地重生，不占普通怪候选预算', () => {
+  it('巨龙不再由怪物 AI 重生：固定钟点刷新由世界调度，尸体照常隐藏', () => {
     const m: Monster = { ...monster(), monsterKind: 'ancientDragon', habitat: null };
     const h = host(), ai = new MonsterAi(h);
     h.canRespawn = vi.fn(() => false);
     ai.onDeath(m, 1000);
     expect(m.respawnAt).toBe(Infinity);
+    m.respawnAt = 0;
     ai.update([m], 700_000);
     expect(m.dead).toBe(true);
-    m.respawnAt = 700_000 + ANCIENT_DRAGON.respawnMs;
-    ai.update([m], m.respawnAt - 1);
-    expect(m.dead).toBe(true);
-    ai.update([m], m.respawnAt);
-    expect(m).toMatchObject({ dead: false, x: 40.5, z: 40.5, nextBossSkill: 'breath', bossCast: null });
     expect(h.canRespawn).not.toHaveBeenCalled();
-    expect(h.show).toHaveBeenCalledTimes(1);
+    expect(h.show).not.toHaveBeenCalled();
   });
 });
 

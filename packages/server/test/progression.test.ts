@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ANCIENT_DRAGON, contractBoardPosition, defaultAppearance, DROP_PICKUP_DELAY_MS, emptyMap, generateMap, ITEMS, levelDamage,
+  contractBoardPosition, defaultAppearance, DROP_PICKUP_DELAY_MS, dragonStats, emptyMap, generateMap, ITEMS, levelDamage,
   mentorPosition, monsterDamage, monsterXp, MONSTERS, PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS,
   playerMaxHp, questSnapshot, readQuestState, REGULAR_MONSTER_KINDS, STORY_CHAPTERS, TICK_MS,
   totalXpForLevel,
@@ -230,15 +230,17 @@ describe('生态、贡献和世界首领', () => {
     expect(cast).toMatchObject({ t: 'bossCast', id: bossId, cast: { resolvesAt: 11_200 } });
     expect(world.getPlayer(player)!.hp).toBe(100);
     sim.runMs(1_200);
-    expect(world.getPlayer(player)!.hp).toBe(72);
+    expect(world.getPlayer(player)!.hp).toBe(45);
   });
 
   it('首领贡献达到 1% 才发奖励，满背包溢出为仅本人可见的 120 秒持久掉落', () => {
     const map = generateMap(20261203);
-    const world = new World(map, () => .5);
-    const bossId = world.spawnWorldBoss()!;
+    const wall = new Date(2026, 0, 15, 3, 30).getTime();
+    const world = new World(map, () => .5, undefined, undefined, Math.random, () => wall);
+    const bossId = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
+    const nextSpawnAt = world.scheduleDragonByClock();
     const bossState = world.getMonster(bossId)!;
-    expect(bossState).toMatchObject({ monsterKind: 'ancientDragon', level: 20, maxHp: ANCIENT_DRAGON.maxHp });
+    expect(bossState).toMatchObject({ monsterKind: 'ancientDragon', level: 20, maxHp: dragonStats(20).maxHp });
     expect(bossState.x).toBe(map.bridges[1].x + map.bridges[1].w / 2);
     expect(bossState.z).toBe(map.bridges[1].z + map.bridges[1].d / 2);
 
@@ -253,7 +255,7 @@ describe('生态、贡献和世界首领', () => {
     ownerConn.messages.length = observerConn.messages.length = 0;
 
     const mutable = world['monstersById'].get(bossId)!;
-    mutable.hp = ANCIENT_DRAGON.maxHp * .01;
+    mutable.hp = dragonStats(20).maxHp * .01;
     world['dealDamage'](world['players'].get(owner)!, mutable, mutable.hp - PLAYER_ATTACK_DAMAGE, 0);
     world.setTarget(owner, bossId);
     const sim = new Sim(world);
@@ -261,18 +263,21 @@ describe('生态、贡献和世界首领', () => {
 
     expect(world.getMonster(bossId)!.dead).toBe(true);
     expect(world.getPlayer(owner)).toMatchObject({ xp: 1_200, items: { gold: 130 } });
-    expect(world.dropCount).toBe(3);
+    expect(world.dropCount).toBe(6);
     const ownerDrops = ownerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
       .filter((entity) => entity.kind === 'drop');
     expect(ownerDrops).toMatchObject([
       { item: 'battle_sigil', count: 6, ownerOnly: true },
       { item: 'dragon_ember', count: 1, ownerOnly: true },
+      { item: 'refined_iron', count: 2, ownerOnly: true },
+      { item: 'rift_crystal', count: 3, ownerOnly: true },
+      { item: 'guard_bone', count: 3, ownerOnly: true },
       { item: 'hammer_5', count: 1, ownerOnly: true },
     ]);
     expect(observerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
       .filter((entity) => entity.kind === 'drop')).toEqual([]);
     expect(ownerConn.messages).toContainEqual({
-      t: 'bossStatus', status: { phase: 'cooldown', round: 1, level: 21, respawnAt: TICK_MS + ANCIENT_DRAGON.respawnMs },
+      t: 'bossStatus', status: { phase: 'cooldown', level: 20, defeats: 1, nextSpawnAt },
     });
 
     sim.runMs(120_000);

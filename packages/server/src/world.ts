@@ -11,7 +11,8 @@ import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
 import type { MonsterHabitat } from './monsterSpawns';
 import {
-  ANCIENT_DRAGON, dragonStats, APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
+  ANCIENT_DRAGON, dragonLevelFor, dragonStats, dragonWindowStart, nextDragonSpawnAt,
+  APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
   BATTLE_FURY_DAMAGE_MULTIPLIER, BATTLE_FURY_INTERVAL_MULTIPLIER, BATTLE_SIGIL_DROP_CHANCE,
   CHARGED_STRIKE_DAMAGE_MULTIPLIER, GUARD_DAMAGE_MULTIPLIER,
   CHESTS,
@@ -184,7 +185,7 @@ interface PlayerProfile extends CharacterProfile {
 export interface WorldPersistence {
   relic?(change: RelicChange, confirm: () => void): void;
   save(characterId: number, state: CharacterState): void;
-  settleDragon?(battle: DragonBattle, confirm: (readyAt: number) => void): void;
+  settleDragon?(battle: DragonBattle, confirm: () => void): void;
   appearance?(characterId: number, appearance: Appearance): void;
   transfer(
     characterId: number,
@@ -227,6 +228,16 @@ export class World {
   private readonly duels: Duels;
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
+  /** 下一次固定钟点刷新的世界时间；到点移除旧龙并刷新。 */
+  private dragonNextSpawnAt = 0;
+  /** 本场开战时间（首次受伤），0 表示还没开打；超过狂暴时间后伤害翻倍。 */
+  private dragonFightStartAt = 0;
+  /** 最近一次有玩家在仇恨范围内的时间；超过脱战时间就回满血。 */
+  private dragonLastEngagedAt = 0;
+  /** 狂暴后的下一次回血时间。 */
+  private dragonRegenAt = 0;
+  /** 本轮刷新是否已经预告过。 */
+  private dragonWarned = false;
   readonly interactions: WorldInteractions;
   readonly relics: RelicTransport;
   private relicGuard?: Monster;
@@ -283,7 +294,8 @@ export class World {
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
   constructor(map: GameMap, lootRandom: () => number = Math.random, private readonly persistence?: WorldPersistence,
-    private readonly compute?: WorldCompute, interactionRandom: () => number = Math.random) {
+    private readonly compute?: WorldCompute, interactionRandom: () => number = Math.random,
+    private readonly wallClock: () => number = () => performance.timeOrigin + performance.now()) {
     this.map = map;
     this.dragon = new DragonChallenge(dragonWorldKey(map.seed));
     this.lootRandom = lootRandom;
@@ -342,19 +354,7 @@ export class World {
       show: (m) => {
         this.monsterHomes.move(m.id, m.homeX, m.homeZ);
         m.inWorld = true;
-        if (m === this.boss) {
-          this.dragon.awaken();
-          m.level = this.dragon.status.level;
-          const stats = dragonStats(m.level);
-          m.hp = m.maxHp = stats.maxHp;
-          m.attackDamage = stats.damage;
-        }
         this.addToView(m);
-        if (m === this.boss) {
-          const status = this.dragon.status;
-          const notice = this.chat.systemNotice(`${m.name}已在中桥重生（第 ${status.round} 轮 · ${status.level} 级）。`);
-          this.broadcastAll({ t: 'bossStatus', status, notice });
-        }
       },
     };
     this.ai = new MonsterAi(host, map.seed);
@@ -1390,14 +1390,39 @@ export class World {
   }
 
   /** 远古巨龙固定守在中桥，不参与普通怪物配额。 */
-  spawnWorldBoss(cycle: DragonCycle = { defeats: 0, readyAt: 0 }, now = this.clock): number | undefined {
+  spawnWorldBoss(cycle: DragonCycle = { defeats: 0, defeatedAt: null }, now = this.clock,
+    level = this.dragonLevelForSpawn()): number | undefined {
     if (this.boss) return this.boss.id;
-    const bridge = this.map.bridges[1];
-    if (!bridge) return undefined;
-    this.dragon.restore(cycle, now);
-    const { level, phase } = this.dragon.status;
+    if (!this.map.bridges[1]) return undefined;
+    this.dragon.restore(cycle);
+    const wall = this.wallClock();
+    // 本窗口已经被击败过就等到下一个钟点；否则（包括重启打断的战斗）直接开一场新的。
+    const sleeping = cycle.defeatedAt !== null && cycle.defeatedAt >= dragonWindowStart(wall);
+    this.dragon.awaken(level);
+    if (sleeping) this.dragon.sleep(this.toWorldTime(nextDragonSpawnAt(wall)));
+    return this.createDragon(now, level, sleeping);
+  }
+
+  /** 按墙钟推导下一个刷新钟点并开启调度。启动入口调用；测试不调用就不会触发刷新。 */
+  scheduleDragonByClock(): number {
+    this.dragonNextSpawnAt = this.toWorldTime(nextDragonSpawnAt(this.wallClock()));
+    return this.dragonNextSpawnAt;
+  }
+
+  /** 世界难度：在线玩家等级前几名的平均；没有玩家在线时沿用上一场的等级。 */
+  private dragonLevelForSpawn(): number {
+    const levels = [...this.players.values()].map((p) => p.level);
+    return levels.length ? dragonLevelFor(levels) : this.dragon.status.level;
+  }
+
+  /** 墙钟时间换算成世界时间，两边都以毫秒计。 */
+  private toWorldTime(wall: number): number {
+    return wall - this.wallClock() + this.clock;
+  }
+
+  private createDragon(now: number, level: number, sleeping: boolean): number {
+    const bridge = this.map.bridges[1]!;
     const stats = dragonStats(level);
-    const sleeping = phase === 'cooldown';
     const id = this.nextId++;
     const x = bridge.x + bridge.w / 2;
     const z = bridge.z + bridge.d / 2;
@@ -1410,7 +1435,7 @@ export class World {
       combatRadius: ANCIENT_DRAGON.combatRadius, separationRadius: 1.4, habitat: null,
       contributions: new Map(), bossCast: null,
       nextBossSkillAt: now + ANCIENT_DRAGON.skillIntervalMs, nextBossSkill: 'breath',
-      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, respawnAt: sleeping ? cycle.readyAt : 0,
+      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, respawnAt: 0,
       ai: 'idle', inWorld: !sleeping, nextThinkAt: Infinity, nextPathAt: Infinity,
       chaseX: x, chaseZ: z, hideAt: 0,
     };
@@ -1421,6 +1446,52 @@ export class World {
     this.monsterHomes.add(id, x, z);
     if (!sleeping) this.addToView(monster);
     return id;
+  }
+
+  /** 到点刷新：移除旧龙（包括没打完的那场），按当前世界难度生成新的一只并全图公告。 */
+  private updateDragonSchedule(now: number): void {
+    if (!(this.dragonNextSpawnAt > 0) || !this.map.bridges[1]) return;
+    if (now < this.dragonNextSpawnAt) {
+      if (!this.dragonWarned && now >= this.dragonNextSpawnAt - ANCIENT_DRAGON.warnMs) {
+        this.dragonWarned = true;
+        this.broadcastAll(this.chat.systemNotice(`${ANCIENT_DRAGON.name}将在 5 分钟后刷新。`));
+      }
+      return;
+    }
+    // 旧场次还在等数据库确认时不能覆盖状态或贡献；确认后再补开当前窗口。
+    if (this.dragon.status.phase === 'settling') return;
+    this.dragonWarned = false;
+    this.dragonNextSpawnAt = this.toWorldTime(nextDragonSpawnAt(this.wallClock()));
+    this.removeDragon();
+    const level = this.dragonLevelForSpawn();
+    this.dragon.awaken(level);
+    this.createDragon(now, level, false);
+    const status = this.dragon.status;
+    this.broadcastAll({ t: 'bossStatus', status, notice: this.chat.systemNotice(`${ANCIENT_DRAGON.name}已在中桥刷新（${level} 级）。`) });
+  }
+
+  private removeDragon(): void {
+    const boss = this.boss;
+    if (!boss) return;
+    if (boss.bossCast) this.broadcastNear(boss.id, { t: 'bossCast', id: boss.id, cast: null });
+    if (boss.inWorld) this.removeFromView(boss, false);
+    this.monsterHomes.remove(boss.id);
+    this.entities.delete(boss.id);
+    this.monstersById.delete(boss.id);
+    this.monsters.splice(this.monsters.indexOf(boss), 1);
+    this.boss = undefined;
+    this.dragon.reset();
+    this.dragonFightStartAt = this.dragonLastEngagedAt = this.dragonRegenAt = 0;
+  }
+
+  /** 脱战回满血：本场贡献作废，狂暴计时重新开始。 */
+  private resetDragonFight(boss: Monster): void {
+    const amount = boss.maxHp - boss.hp;
+    boss.hp = boss.maxHp;
+    boss.targetId = 0;
+    this.dragon.reset();
+    this.dragonFightStartAt = this.dragonLastEngagedAt = this.dragonRegenAt = 0;
+    if (amount > 0) this.broadcastNear(boss.id, { t: 'heal', id: boss.id, amount });
   }
 
   restoreDragonRewards(rewards: readonly DragonReward[]): void {
@@ -1466,6 +1537,7 @@ export class World {
     }
     for (const p of this.players.values()) if (!p.dead) this.updateCombatMotion(p, now);
     this.processPathQueue(now);
+    this.updateDragonSchedule(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
     this.dropGrid.publishDue(now);
@@ -1630,8 +1702,18 @@ export class World {
   private updateBosses(now: number): void {
     const boss = this.boss;
     if (!boss || boss.dead || !boss.inWorld) return;
+    const scale = this.dragonEnraged(now) ? ANCIENT_DRAGON.enrageMultiplier : 1;
+    if (scale > 1 && now >= this.dragonRegenAt) {
+      // 狂暴后每秒回血：伤害翻倍只是压人，真正封死击杀的是回复。
+      this.dragonRegenAt = now + 1000;
+      const amount = Math.min(boss.maxHp - boss.hp, Math.round(boss.maxHp * ANCIENT_DRAGON.enrageRegenPerSecond));
+      if (amount > 0) {
+        boss.hp += amount;
+        this.broadcastNear(boss.id, { t: 'heal', id: boss.id, amount });
+      }
+    }
     if (boss.bossCast && now >= boss.bossCast.resolvesAt) {
-      this.resolveBossCast(boss, boss.bossCast, now);
+      this.resolveBossCast(boss, boss.bossCast, now, scale);
       boss.bossCast = null;
       boss.nextBossSkillAt = now + ANCIENT_DRAGON.skillIntervalMs;
       this.broadcastNear(boss.id, { t: 'bossCast', id: boss.id, cast: null });
@@ -1642,7 +1724,14 @@ export class World {
       target = this.nearestBossTarget(boss);
       boss.targetId = target?.id ?? 0;
     }
-    if (!target) return;
+    if (!target) {
+      // 脱战：仇恨范围内连续一段时间没有玩家就回满血，单人不能靠风筝磨死。
+      if (this.dragonLastEngagedAt > 0 && now - this.dragonLastEngagedAt >= ANCIENT_DRAGON.resetMs) {
+        this.resetDragonFight(boss);
+      }
+      return;
+    }
+    this.dragonLastEngagedAt = now;
     if (!boss.bossCast && now >= boss.nextBossSkillAt) {
       const yaw = Math.atan2(target.x - boss.x, target.z - boss.z);
       const delay = boss.nextBossSkill === 'breath'
@@ -1657,7 +1746,18 @@ export class World {
       Math.hypot(target.x - boss.x, target.z - boss.z) > boss.stopDistance ||
       !this.pathfinder.lineOfSight(boss.x, boss.z, target.x, target.z)) return;
     boss.nextAttackAt = now + boss.attackIntervalMs;
-    this.dealDamage(boss, target, boss.attackDamage, now);
+    this.dealDamage(boss, target, Math.round(boss.attackDamage * scale), now);
+  }
+
+  /** 开战超过狂暴时间后伤害翻倍。 */
+  private dragonEnraged(now: number): boolean {
+    return this.dragonFightStartAt > 0 && now - this.dragonFightStartAt >= ANCIENT_DRAGON.enrageMs;
+  }
+
+  /** 巨龙挨打或出手都算交战：第一次交战开始狂暴计时。 */
+  private engageDragon(now: number): void {
+    if (this.dragonFightStartAt === 0) this.dragonFightStartAt = now;
+    this.dragonLastEngagedAt = now;
   }
 
   private nearestBossTarget(boss: Monster): Player | undefined {
@@ -1673,8 +1773,8 @@ export class World {
     return best;
   }
 
-  private resolveBossCast(boss: Monster, cast: NonNullable<Monster['bossCast']>, now: number): void {
-    const damage = dragonStats(boss.level)[cast.skill];
+  private resolveBossCast(boss: Monster, cast: NonNullable<Monster['bossCast']>, now: number, scale = 1): void {
+    const damage = Math.round(dragonStats(boss.level)[cast.skill] * scale);
     for (const p of this.playersNear(boss)) {
       if (p.dead || this.inSafeZone(p.x, p.z)) continue;
       const dx = p.x - cast.x, dz = p.z - cast.z;
@@ -1826,6 +1926,7 @@ export class World {
     target.hp = Math.max(0, target.hp - amount);
     this.stats.hits++;
     if (attacker.kind === 'player') attacker.lastCombatAt = now;
+    if (attacker === this.boss) this.engageDragon(now);
     if (target.kind === 'player') target.lastCombatAt = now;
     if (attacker.kind === 'player' && target.kind === 'player') {
       if (!duel) attacker.lastPvpAt = target.lastPvpAt = now;
@@ -1846,6 +1947,7 @@ export class World {
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
       if (target === this.boss) {
+        this.engageDragon(now);
         this.dragon.hit(attacker.characterId, amount, now, onDragonChapter(attacker));
         target.targetId ||= attacker.id;
       } else {
@@ -1940,18 +2042,21 @@ export class World {
     const battle = this.dragon.finish(now, this.lootRandom, characterId => {
       const p = this.characters.get(characterId);
       return p && onDragonChapter(p);
-    });
+    }, this.wallClock());
     this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     this.dragon.remember(battle.rewards);
-    const confirm = (readyAt: number): void => {
-      boss.respawnAt = readyAt;
-      this.dragon.confirm(battle.encounter, readyAt);
+    // 固定钟点刷新：击败后不再单独计时，等下一个刷新钟点。
+    boss.respawnAt = Infinity;
+    const confirm = (): void => {
+      const nextSpawnAt = this.dragonNextSpawnAt > 0
+        ? this.dragonNextSpawnAt : this.toWorldTime(nextDragonSpawnAt(this.wallClock()));
+      this.dragon.confirm(battle.encounter, nextSpawnAt);
       this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     };
     if (this.persistence) {
       if (!this.persistence.settleDragon) throw new Error('存档缺少巨龙结算接口');
       this.persistence.settleDragon(battle, confirm);
-    } else confirm(now + ANCIENT_DRAGON.respawnMs);
+    } else confirm();
 
     // 整场记录已在队首。随后的 PvP 死亡从更新后的背包扣除，发送与存档都遵循同一顺序。
     for (const reward of battle.rewards) {
@@ -1979,6 +2084,7 @@ export class World {
     give('gold', reward.gold);
     give('battle_sigil', reward.sigils);
     give('dragon_ember', reward.embers);
+    for (const { item, count } of reward.items) give(item, count);
     if (reward.story && onDragonChapter(p)) p.quests.storyCount++;
     if (reward.equipment) give(reward.equipment, 1);
     this.transferLoot(p, { kind: 'dragon', worldKey: reward.worldKey, encounter: reward.encounter, stacks: overflow },
