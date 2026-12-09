@@ -360,6 +360,18 @@ export class Hud {
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
     dock.append(this.castBar);
+    // 动作栏不参与 Tab 导航。等浏览器处理完按下再释放焦点，避免打断原生拖拽的初始化。
+    for (const control of dock.querySelectorAll<HTMLElement>('button, [tabindex]')) control.tabIndex = -1;
+    dock.addEventListener('focusin', event => {
+      const control = event.target;
+      if (control instanceof HTMLElement) setTimeout(() => control.blur(), 0);
+    });
+    const releaseDockFocus = (): void => {
+      const control = document.activeElement;
+      if (control instanceof HTMLElement && dock.contains(control)) control.blur();
+    };
+    // 在打开窗口前释放入口焦点，防止 dialog 关闭时将它恢复到动作栏。
+    for (const type of ['click', 'contextmenu']) dock.addEventListener(type, releaseDockFocus, true);
     bottom.append(this.chat.element, status, dock);
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
     new PartyLayout(el, this.party.element);
@@ -584,10 +596,8 @@ export class Hud {
 
   closeBag(): void {
     if (!this.bag.open) return;
-    const hadFocus = this.bag.element.contains(document.activeElement);
     this.bag.hide();
     this.syncPanels();
-    if (hadFocus) this.bagButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }
 
@@ -629,7 +639,6 @@ export class Hud {
   private closeMenu(): void {
     this.menu.hide();
     this.syncPanels();
-    this.menuButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }
 
@@ -639,11 +648,9 @@ export class Hud {
       return;
     }
     if (!this.bag.open && !this.shop.open) return;
-    const hadFocus = this.bag.element.contains(document.activeElement) || this.shop.element.contains(document.activeElement);
     this.bag.hide();
     this.shop.hide();
     this.syncPanels();
-    if (hadFocus) this.bagButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }
 
