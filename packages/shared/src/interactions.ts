@@ -4,6 +4,7 @@ import { BAG_SIZE, ITEMS, rollAffixes } from './items';
 import type { ItemId } from './items';
 import type { Affix } from './affixes';
 import { EQUIPMENT_SETS, SET_PIECE_SLOTS } from './sets';
+import { SET_DROP_MULTIPLIER } from './constants';
 
 export const INTERACTION_RANGE = 3;
 export const CLIENT_INTERACTION_RANGE = 2.5;
@@ -58,11 +59,16 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
   ];
   if (random() < 0.05) rewards.push({ item: 'pistol_3', count: 1 });
   if (random() < 0.3) rewards.push({ item: 'concentrated_potion', count: 1 });
-  // 珍藏箱只低概率给中阶套装件；铁锁箱保持原奖励，避免低等级箱子直接出高阶套装。
-  if (random() < 0.08) {
-    const set = random() < 0.5 ? 'garrison' : 'windstalker';
-    const slot = SET_PIECE_SLOTS[Math.floor(random() * SET_PIECE_SLOTS.length)]!;
-    rewards.push({ item: EQUIPMENT_SETS[set].items[slot], count: 1 });
+  // 珍藏箱只低概率给中阶套装件；按套装掉率倍率放大后平均每箱 1.6 件，
+  // 超过 100% 的部分用第二件补足，而不是简单截断成必出一件。
+  let setRolls = 0.08 * SET_DROP_MULTIPLIER;
+  while (setRolls > 0) {
+    if (random() < Math.min(1, setRolls)) {
+      const set = random() < 0.5 ? 'garrison' : 'windstalker';
+      const slot = SET_PIECE_SLOTS[Math.floor(random() * SET_PIECE_SLOTS.length)]!;
+      rewards.push({ item: EQUIPMENT_SETS[set].items[slot], count: 1 });
+    }
+    setRolls -= 1;
   }
   return rewards;
 }

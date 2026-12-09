@@ -98,7 +98,7 @@ describe('按人物阶级的套装', () => {
     expect(readAffixes(input, 'dragonspawn_head')).toEqual([{ kind: 'critRate', tier: 1 }]);
   });
 
-  it('普通掉落命中后可以用独立随机源替换成同级套装件', () => {
+  it('套装使用独立随机源，按当前怪物等级段选部位', () => {
     const level = 12;
     const plain = equipmentDrop(level, () => 0, () => 1);
     expect(plain).not.toBeNull();
@@ -108,5 +108,21 @@ describe('按人物阶级的套装', () => {
     expect(setItem).toBe('windstalker_head');
     const noSet = equipmentDrop(31, () => 0, () => 0);
     expect(noSet).toBeNull();
+  });
+
+  it('套装最终掉率按 20 倍放大，等级边界使用对应档位的总装备概率', () => {
+    const seq = (...values: number[]) => {
+      let index = 0;
+      return () => values[Math.min(index++, values.length - 1)]!;
+    };
+    // 12 级：2 阶 3% + 3 阶 1% = 4%，20 倍后套装判定为 16%。
+    expect(equipmentDrop(12, () => 0.99, seq(0.159, 0))).toBe('windstalker_head');
+    expect(equipmentDrop(12, () => 0.99, seq(0.161, 0))).toBeNull();
+    // 20 级：4 阶 0.2% + 5 阶 0.08% = 0.28%，20 倍后为 1.12%。
+    expect(equipmentDrop(20, () => 0.99, seq(0.0111, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(20, () => 0.99, seq(0.0113, 0))).toBeNull();
+    // 30 级：5 阶 0.08% + 6 阶 0.02% + 7 阶 0.02% = 0.12%，20 倍后为 0.48%。
+    expect(equipmentDrop(30, () => 0.99, seq(0.0047, 0))).toBe('dragonspawn_head');
+    expect(equipmentDrop(30, () => 0.99, seq(0.0049, 0))).toBeNull();
   });
 });
