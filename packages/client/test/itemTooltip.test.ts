@@ -68,6 +68,21 @@ describe('物品属性提示数据', () => {
     });
   });
 
+  it('套装提示按试穿后的件数点亮 3 件和 5 件效果', () => {
+    const three = buildItemTooltip({ item: 'scavenger_chest' },
+      { head: 'scavenger_head', hands: 'scavenger_hands', feet: 'scavenger_feet' });
+    expect(three.set).toMatchObject({ name: '拾荒者', pieces: 4, total: 5 });
+    expect(three.set!.bonuses.map(bonus => [bonus.pieces, bonus.active])).toEqual([[3, true], [5, false]]);
+
+    const full = buildItemTooltip({ item: 'scavenger_chest' }, {
+      head: 'scavenger_head', chest: 'scavenger_chest', hands: 'scavenger_hands',
+      legs: 'scavenger_legs', feet: 'scavenger_feet',
+    });
+    expect(full.set).toMatchObject({ pieces: 5 });
+    expect(full.set!.bonuses.every(bonus => bonus.active)).toBe(true);
+    expect(buildItemTooltip({ item: 'cloth_feet_2' }).set).toBeUndefined();
+  });
+
   it('装备槽浮层跟随试穿候选，并且不把候选误标为已装备', () => {
     const equipment = { chest: 'plate_chest_1', mainHand: 'sword' } as const;
     expect(equipmentSlotTooltipRequest('chest', equipment, 'cloth_chest_1')).toEqual({

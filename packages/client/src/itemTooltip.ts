@@ -6,6 +6,7 @@ import {
   ITEMS,
   levelDamage,
   QUALITY_NAMES,
+  setInfoFor,
   SLOT_NAMES,
 } from '@mmo/shared';
 import type { Affix, AffixMap, Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
@@ -42,6 +43,12 @@ export interface ItemTooltipModel {
   status?: string;
   stats: ItemTooltipStat[];
   description?: string;
+  set?: {
+    name: string;
+    pieces: number;
+    total: number;
+    bonuses: readonly { pieces: number; name: string; description: string; active: boolean }[];
+  };
   comparisons: ItemTooltipComparison[];
   buyPrice?: string;
   sellPrice?: string;
@@ -109,6 +116,11 @@ export function buildItemTooltip(
 ): ItemTooltipModel {
   const { item } = request;
   const def = ITEMS[item];
+  // 背包里的试穿候选按“穿上以后”的件数显示；已装备同款按当前状态显示。
+  const setGear = def.slot && !request.equipped && equipment[def.slot] !== item
+    ? equipmentWithItem(equipment, item)
+    : equipment;
+  const setInfo = setInfoFor(item, setGear);
   const stats: ItemTooltipStat[] = [];
   for (const affix of request.affixes ?? []) {
     stats.push({ label: AFFIX_LABELS[affix.kind], value: `+${Math.round(affixValue(affix) * 100)}%` });
@@ -197,6 +209,19 @@ export function buildItemTooltip(
     ...(status ? { status } : {}),
     stats,
     ...(def.description ? { description: def.description } : {}),
+    ...(setInfo ? {
+      set: {
+        name: setInfo.name,
+        pieces: setInfo.pieces,
+        total: setInfo.total,
+        bonuses: setInfo.bonuses.map(bonus => ({
+          pieces: bonus.pieces,
+          name: bonus.name,
+          description: bonus.description,
+          active: bonus.active,
+        })),
+      },
+    } : {}),
     comparisons,
     ...(def.buyPrice === undefined ? {} : { buyPrice: `${def.buyPrice.toLocaleString('zh-CN')} 金币` }),
     ...(def.sellPrice === undefined ? {} : { sellPrice: `${def.sellPrice.toLocaleString('zh-CN')} 金币` }),
@@ -337,6 +362,8 @@ export class ItemTooltip {
 
   private render(model: ItemTooltipModel): void {
     this.element.dataset.quality = model.quality;
+    if (model.set) this.element.dataset.set = 'true';
+    else delete this.element.dataset.set;
     const header = document.createElement('header');
     const heading = document.createElement('div');
     heading.className = 'item-tooltip-heading';
@@ -363,6 +390,23 @@ export class ItemTooltip {
     const content: Node[] = [header];
     if (facts.childElementCount) content.push(facts);
     if (model.description) content.push(uiText('item-tooltip-description', model.description));
+    if (model.set) {
+      const section = document.createElement('section');
+      section.className = 'item-tooltip-set';
+      const title = document.createElement('h4');
+      title.textContent = `${model.set.name}套装 · ${model.set.pieces}/${model.set.total}`;
+      section.append(title);
+      for (const bonus of model.set.bonuses) {
+        const row = document.createElement('div');
+        row.dataset.active = bonus.active ? 'true' : 'false';
+        row.append(
+          uiText('item-tooltip-set-label', `${bonus.pieces} 件 · ${bonus.name}`),
+          uiText('item-tooltip-set-desc', bonus.description),
+        );
+        section.append(row);
+      }
+      content.push(section);
+    }
     if (model.comparisons.length) {
       const section = document.createElement('section');
       section.className = 'item-tooltip-comparison';

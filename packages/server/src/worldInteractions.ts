@@ -32,6 +32,7 @@ export interface InteractionHost {
   transfer(p: Player, change: LootTransfer, now: number, done: (id: string, at: number) => void): void;
   drops(stacks: LootStack[], id: string, at: number): void;
   rest(p: Player, object: WorldObject | null): void;
+  chestOpened?(p: Player): void;
 }
 interface Action {
   p: Player;
@@ -236,6 +237,7 @@ export class WorldInteractions {
           this.actions.delete(p.id);
           this.publish(chest);
           this.host.drops(stacks, id, at);
+          this.host.chestOpened?.(p);
           p.conn.send({ t: 'interaction', state: null });
         },
       );

@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
-  ANCIENT_DRAGON, CLIENT_QUEST_INTERACTION_RANGE, contractBoardPosition, ITEMS, MAX_ACTIVE_CONTRACTS, mentorPosition,
-  MONSTERS, patrolSites, STORY_CHAPTERS, STORY_CONTENT, storyClue, storyReady, placeStorySites,
+  ANCIENT_DRAGON, BOUNTY_MILESTONES, CLIENT_QUEST_INTERACTION_RANGE, contractBoardPosition, DAILY_BONUS_GOLD,
+  DAILY_BONUS_MERIT, DAILY_BONUS_SIGILS, DAILY_BONUS_XP_RATIO, ITEMS, MAX_ACTIVE_CONTRACTS, mentorPosition,
+  MONSTERS, patrolSites, STORY_CHAPTERS,
+  STORY_CONTENT, storyClue, storyReady, placeStorySites,
 } from '@mmo/shared';
 import type { ContractOffer, Faction, GameMap, Pathfinder, Point, QuestSnapshot, StoryRequest, StorySite } from '@mmo/shared';
 import type { Hud } from './hud';
@@ -70,6 +72,7 @@ export class QuestView {
   private readonly reviewButton = document.createElement('button');
   private readonly clueDetails = document.createElement('details');
   private readonly clueText = document.createElement('p');
+  private readonly daily = document.createElement('div');
   private readonly active = document.createElement('div');
   private readonly offers = document.createElement('div');
   private readonly hint = document.createElement('p');
@@ -92,7 +95,7 @@ export class QuestView {
     assets: CharacterAssets,
     items: ItemAssets,
     reflections: WorldReflections | undefined,
-    private readonly send: (message: StoryRequest | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }) => void,
+    private readonly send: (message: StoryRequest | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number } | { t: 'daily'; slot: number } | { t: 'bounty'; milestone: number }) => void,
     private readonly pathfinder: Pick<Pathfinder, 'findPath' | 'lineOfSight'>,
     private readonly move: (x: number, z: number) => boolean,
     interact: () => void,
@@ -189,6 +192,7 @@ export class QuestView {
     this.clueDetails.className = 'quest-clue';
     const clueSummary = document.createElement('summary'); clueSummary.textContent = '已发现线索';
     this.clueDetails.append(clueSummary, this.clueText);
+    this.daily.className = 'quest-daily';
     this.active.className = 'quest-active';
     this.offers.className = 'quest-offers';
     this.hint.className = 'quest-instruction';
@@ -196,7 +200,7 @@ export class QuestView {
     const summary = document.createElement('summary');
     summary.textContent = '冒险者委托';
     offerDetails.append(summary, this.offers);
-    this.content.append(this.story, storyActions, this.navigationNotice, this.clueDetails, this.active, offerDetails, this.hint);
+    this.content.append(this.story, storyActions, this.navigationNotice, this.clueDetails, this.daily, this.active, offerDetails, this.hint);
     this.hud.quest.replaceChildren(this.toggle, this.content);
     let collapsed = false;
     try { collapsed = localStorage.getItem(COLLAPSED_KEY) === '1'; }
@@ -296,6 +300,7 @@ export class QuestView {
       this.story.textContent = '正在读取主线任务…';
       this.storyButton.hidden = true;
       this.inspectButton.hidden = this.reviewButton.hidden = this.clueDetails.hidden = true;
+      this.daily.replaceChildren();
       this.active.replaceChildren();
       this.offers.replaceChildren();
       return;
@@ -312,6 +317,7 @@ export class QuestView {
     this.reviewButton.hidden = false;
     for (const site of this.landmarks) if (site.site) site.mesh.visible = state.storyAccepted && site.site.clue === clue?.id;
 
+    this.renderDaily(state);
     this.active.replaceChildren();
     if (!state.active.length) this.active.textContent = '当前没有进行中的委托';
     for (const progress of state.active) {
@@ -356,6 +362,97 @@ export class QuestView {
     this.updateMarkers();
   }
 
+  private renderDaily(state: QuestSnapshot): void {
+    const daily = state.daily;
+    if (!daily) { this.daily.replaceChildren(); return; }
+    const head = document.createElement('div');
+    head.className = 'quest-daily-head';
+    const title = document.createElement('strong');
+    title.textContent = '今日悬赏';
+    const date = document.createElement('span');
+    const month = Number(daily.day.slice(5, 7)), day = Number(daily.day.slice(8, 10));
+    date.textContent = `${month} 月 ${day} 日 · 每日 0 点（北京时间）刷新`;
+    head.append(title, date);
+    const rows = document.createElement('div');
+    rows.className = 'quest-daily-rows';
+    const kindLabel = { hunt: '战斗', patrol: '探索', chest: '探索', skill: '杂项', collect: '杂项', contract: '杂项' } as const;
+    daily.tasks.forEach((task, slot) => {
+      const row = document.createElement('div');
+      row.className = `quest-row daily ${daily.claimed[slot] ? 'claimed' : ''}`;
+      const body = document.createElement('div');
+      body.className = 'quest-daily-body';
+      const name = document.createElement('span');
+      name.className = 'quest-daily-title';
+      name.textContent = `${kindLabel[task.kind]} · ${task.title} ${Math.min(daily.counts[slot], task.required)}/${task.required}`;
+      const detail = document.createElement('span');
+      detail.className = 'quest-daily-detail';
+      detail.textContent = task.detail;
+      const reward = document.createElement('span');
+      reward.className = 'quest-daily-reward';
+      reward.textContent = `+${task.xp} 经验 · +${task.gold} 金 · +${task.sigils} 徽记 · +${task.merit} 功勋`;
+      body.append(name, detail, reward);
+      const claim = document.createElement('button');
+      claim.type = 'button';
+      claim.dataset.dailySlot = String(slot);
+      claim.textContent = daily.claimed[slot] ? '已领取' : daily.counts[slot] >= task.required ? '领取' : '进行中';
+      claim.disabled = daily.claimed[slot] || daily.counts[slot] < task.required;
+      claim.onclick = () => this.send({ t: 'daily', slot });
+      row.append(body, claim);
+      rows.append(row);
+    });
+    const bonus = document.createElement('p');
+    bonus.className = 'quest-daily-bonus';
+    const allDone = daily.tasks.every((task, slot) => daily.claimed[slot] || daily.counts[slot] >= task.required);
+    bonus.textContent = daily.bonusClaimed ? '今日全清奖励已领取。'
+      : allDone ? `三条全部完成：最后一条领取时额外发放 ${DAILY_BONUS_GOLD} 金 · ${DAILY_BONUS_SIGILS} 徽记 · ${DAILY_BONUS_MERIT} 功勋 · ${Math.round(DAILY_BONUS_XP_RATIO * 100)}% 经验。`
+      : `三条全清额外奖励：${DAILY_BONUS_GOLD} 金 · ${DAILY_BONUS_SIGILS} 徽记 · ${DAILY_BONUS_MERIT} 功勋 · ${Math.round(DAILY_BONUS_XP_RATIO * 100)}% 经验。`;
+    const bounty = this.renderBounty(state);
+    this.daily.replaceChildren(head, rows, bonus, bounty);
+  }
+
+  private renderBounty(state: QuestSnapshot): HTMLElement {
+    const bounty = state.bounty;
+    const section = document.createElement('div');
+    section.className = 'quest-bounty';
+    if (!bounty) return section;
+    const max = BOUNTY_MILESTONES.at(-1)!.points;
+    const points = Math.min(bounty.points, max);
+    const head = document.createElement('div');
+    head.className = 'quest-bounty-head';
+    const title = document.createElement('strong');
+    title.textContent = '本周悬赏';
+    const score = document.createElement('span');
+    score.textContent = `${points}/${max} 分`;
+    head.append(title, score);
+    const bar = document.createElement('div');
+    bar.className = 'quest-bounty-bar';
+    const fill = document.createElement('i');
+    fill.className = 'quest-bounty-fill';
+    fill.style.width = `${Math.min(100, points / max * 100)}%`;
+    bar.append(fill);
+    const rows = document.createElement('div');
+    rows.className = 'quest-bounty-rows';
+    BOUNTY_MILESTONES.forEach((milestone, index) => {
+      const row = document.createElement('div');
+      row.className = 'quest-bounty-row';
+      const label = document.createElement('span');
+      label.textContent = `${milestone.points} 分 · +${milestone.merit} 功勋`;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.bountyMilestone = String(index);
+      button.textContent = bounty.claimed[index] ? '已领取' : bounty.points >= milestone.points ? '领取' : '未达成';
+      button.disabled = bounty.claimed[index] || bounty.points < milestone.points;
+      button.onclick = () => this.send({ t: 'bounty', milestone: index });
+      row.append(label, button);
+      rows.append(row);
+    });
+    const hint = document.createElement('p');
+    hint.className = 'quest-bounty-hint';
+    hint.textContent = '每周一 0 点（北京时间）刷新；功勋可在导师处兑换装备与套装件。';
+    section.append(head, bar, rows, hint);
+    return section;
+  }
+
   private renderActions(): void {
     const state = this.state;
     const chapter = state && STORY_CHAPTERS[state.storyChapter];
@@ -370,6 +467,20 @@ export class QuestView {
       const offer = state?.offers[index];
       const accepted = offer ? state?.active.some((entry) => entry.offerId === offer.id) : false;
       button.disabled = !this.nearBoard || !offer || accepted || (state?.active.length ?? 0) >= MAX_ACTIVE_CONTRACTS;
+    });
+    this.daily.querySelectorAll<HTMLButtonElement>('button[data-daily-slot]').forEach((button) => {
+      const slot = Number(button.dataset.dailySlot);
+      const task = state?.daily?.tasks[slot];
+      const claimed = state?.daily?.claimed[slot] ?? true;
+      const count = state?.daily?.counts[slot] ?? 0;
+      button.disabled = !task || claimed || count < task.required;
+    });
+    this.daily.querySelectorAll<HTMLButtonElement>('button[data-bounty-milestone]').forEach((button) => {
+      const index = Number(button.dataset.bountyMilestone);
+      const milestone = BOUNTY_MILESTONES[index];
+      const points = state?.bounty?.points ?? 0;
+      const claimed = state?.bounty?.claimed[index] ?? true;
+      button.disabled = !milestone || claimed || points < milestone.points;
     });
     const activeRows = this.active.querySelectorAll<HTMLElement>('.quest-row');
     activeRows.forEach((row, index) => {
@@ -392,6 +503,11 @@ export class QuestView {
       const offer = this.state.offers[progress.slot];
       if (offer?.kind !== 'patrol') continue;
       for (const site of offer.sites ?? []) if (!progress.visited?.includes(site)) markers.push(this.sites[site]);
+    }
+    const daily = this.state?.daily;
+    if (daily) for (const task of daily.tasks) {
+      if (task.kind !== 'patrol' || daily.claimed[task.slot]) continue;
+      for (const site of task.sites ?? []) if (!daily.visited.includes(site)) markers.push(this.sites[site]);
     }
     this.hud.setQuestMarkers(markers);
   }

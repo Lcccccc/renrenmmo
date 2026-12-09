@@ -148,11 +148,23 @@ const FORGE_BASE_RECIPES: readonly ForgeRecipe[] = [
       ? [{ item: 'refined_iron' as const, count: 2 }, { item: 'guard_bone' as const, count: 1 }]
       : [{ item: 'guard_bone' as const, count: 3 }, { item: 'rift_crystal' as const, count: 3 }],
   })),
+  // 拾荒者用同部位的布/皮精制品换，一件旧套件换一件新套件，不额外占格。
+  ...([
+    ['cloth_head_2', 'scavenger_head'],
+    ['leather_chest_2', 'scavenger_chest'],
+    ['cloth_hands_2', 'scavenger_hands'],
+    ['leather_legs_2', 'scavenger_legs'],
+    ['cloth_feet_2', 'scavenger_feet'],
+  ] as const).map(([input, output]) => ({
+    id: output, input, output, level: 25, gold: 340,
+    materials: [{ item: 'refined_iron' as const, count: 3 }, { item: 'guard_bone' as const, count: 1 }],
+  })),
 ];
 export const FORGE_RECIPES: readonly ForgeRecipe[] = [
   ...FORGE_BASE_RECIPES,
   ...(['blade_6', 'axe_6', 'hammer_6', 'pistol_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3',
-    'blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'] as const)
+    'blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4',
+    'scavenger_head', 'scavenger_chest', 'scavenger_hands', 'scavenger_legs', 'scavenger_feet'] as const)
     .map((output) => {
       const base = FORGE_BASE_RECIPES.find((recipe) => recipe.output === output)!;
       return { id: `${output}_ember`, input: base.input, output, level: base.level, gold: base.gold,

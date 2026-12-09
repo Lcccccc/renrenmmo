@@ -516,6 +516,12 @@ async function main(): Promise<void> {
         case 'contract':
           if (client.player) world.contract(client.player.playerId, msg.action, msg.offerId);
           break;
+        case 'daily':
+          if (client.player) world.daily(client.player.playerId, msg.slot);
+          break;
+        case 'bounty':
+          if (client.player) world.bounty(client.player.playerId, msg.milestone);
+          break;
         case 'chatSend':
           if (client.player) void world.chat.send(client.player.playerId, client.player.accountId, msg, now, findChatCharacter);
           break;
