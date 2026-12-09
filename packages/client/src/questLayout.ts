@@ -68,7 +68,7 @@ export class QuestTrackerLayout {
 
   constructor(private readonly hud: HTMLElement, private readonly tracker: HTMLElement) {
     this.obstacles = [...hud.querySelectorAll<HTMLElement>(
-      '.unit-frame, .minimap, .boss-status, .duel-status, .hud-dock, .hud-firearm, .chat-panel, .hud-status',
+      '.unit-frame, .minimap, .boss-status, .duel-status, .hud-dock, .hud-firearm, .chat-panel, .hud-status, .party-panel, .set-status',
     )];
     this.minimap = hud.querySelector<HTMLElement>('.minimap')!;
     this.units = hud.querySelector<HTMLElement>('.hud-units')!;
@@ -81,6 +81,9 @@ export class QuestTrackerLayout {
     }
     for (const element of [tracker, ...this.obstacles]) {
       attributes.observe(element, { attributes: true, attributeFilter: ['class', 'hidden'] });
+    }
+    for (const element of hud.querySelectorAll('.party-panel, .set-status')) {
+      attributes.observe(element, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
     }
     window.addEventListener('resize', this.schedule);
     window.visualViewport?.addEventListener('resize', this.schedule);

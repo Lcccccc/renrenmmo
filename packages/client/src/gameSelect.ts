@@ -257,7 +257,9 @@ export class GameSelect {
     if (ev.target !== document.body && ev.target !== this.element && !this.layer.contains(ev.target as Node)) this.close();
   };
   private readonly scrolled = (ev: Event): void => {
-    if (!(ev.target instanceof Node) || !this.popup.contains(ev.target)) this.close();
+    // 只在锚点随祖先/页面滚动时关闭。输入框光标滚动、聊天新消息和列表自身滚动
+    // 不会挪动锚点，不能因此吞掉刚打开的招募选项。
+    if (!(ev.target instanceof Node) || ev.target.contains(this.element)) this.close();
   };
   private readonly viewportChanged = (): void => this.schedulePlace(true);
 
