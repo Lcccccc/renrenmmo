@@ -77,6 +77,10 @@ export interface Player extends EntityBase {
   /** 背包写入期间的任务通知合并到最后一笔确认，重连也走同一顺序。 */
   questUpdatePending: boolean;
   lootWrites: number;
+  /** 当前队伍编号；无队伍时省略。 */
+  partyId?: number;
+  /** 当前试炼会话编号；开放世界时省略。 */
+  trialId?: number;
   /** 已进入当前角色背包快照、正在等待存档确认的巨龙奖励。 */
   readonly dragonClaims: Set<DragonReward>;
   publishedLevel: number;
@@ -133,6 +137,8 @@ export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
+  /** 试炼场怪物所属的独立会话；开放世界怪物省略。 */
+  trialId?: number;
   readonly elite?: true;
   readonly relicGuard?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
@@ -184,6 +190,9 @@ export interface Drop {
   readonly pickableAt: number;
   /** 到这个时间还没人捡就消失。 */
   readonly expireAt: number;
+  /** 击杀者队伍在 partyPublicAt 之前优先拾取；公开后任何人可捡。 */
+  partyId?: number;
+  partyPublicAt?: number;
 }
 
 /** 会走会打的实体。 */

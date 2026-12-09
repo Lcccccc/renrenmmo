@@ -13,6 +13,7 @@ export * from './map';
 export * from './monsters';
 export * from './movement';
 export * from './pathfinding';
+export * from './party';
 export * from './progression';
 export * from './protocol';
 export * from './quests';

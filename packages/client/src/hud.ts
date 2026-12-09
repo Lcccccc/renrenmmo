@@ -5,6 +5,7 @@ import {
 } from '@mmo/shared';
 import type {
   AffixMap, AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
+  PartyRecruitApplicant, PartyRecruitPost, PartyState,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -12,6 +13,8 @@ import { BagPanel } from './bag';
 import { ChatPanel } from './chatPanel';
 import { TargetMenu } from './targetMenu';
 import { DuelPanel } from './duelPanel';
+import { PartyPanel } from './partyPanel';
+import type { PartyRequest } from './partyPanel';
 import type { DuelRequest } from '@mmo/shared';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
@@ -89,6 +92,10 @@ export class Hud {
   onDuel: ((msg: DuelRequest) => boolean) | null = null;
   duelAvailability: ((id: number) => string | null | undefined) | null = null;
   readonly chat = new ChatPanel();
+  readonly party = new PartyPanel();
+  onPartyAction: ((msg: PartyRequest) => void) | null = null;
+  onPartySync: (() => void) | null = null;
+  partyAvailability: ((id: number) => string | null | undefined) | null = null;
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
@@ -137,6 +144,7 @@ export class Hud {
   private readonly actionBar = new ActionBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
+  private readonly partyButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
@@ -167,9 +175,14 @@ export class Hud {
       (name, mode) => { this.chat.openWhisper(name, mode); }, {
         availability: id => !this.el.hidden && !this.panelOpen ? this.duelAvailability?.(id) : undefined,
         invite: targetId => this.onDuel?.({ t: 'duelInvite', targetId }),
+      }, {
+        availability: id => !this.el.hidden && !this.panelOpen ? this.partyAvailability?.(id) : undefined,
+        invite: targetId => this.onPartyAction?.({ t: 'partyInvite', targetId }),
       });
     this.duel = new DuelPanel(msg => this.onDuel?.(msg) ?? false,
       () => !this.el.hidden && !this.panelOpen && !this.editingActions, open => this.setExternalPanel(open));
+    this.party.onOpen = () => { this.setExternalPanel(true); this.onPartySync?.(); };
+    this.party.onClose = () => this.setExternalPanel(false);
     const gold = document.createElement('div');
     gold.className = 'hud-gold';
     gold.setAttribute('aria-label', ITEMS.gold.name);
@@ -229,6 +242,13 @@ export class Hud {
     this.bagButton.append(uiIcon('bag'), keyHint('B'), uiText('hud-action-label', '背包'));
     this.bagButton.addEventListener('click', () => this.toggleBag());
 
+    this.partyButton.type = 'button';
+    this.partyButton.className = 'hud-button hud-party';
+    this.partyButton.title = '打开或关上队伍面板';
+    this.partyButton.setAttribute('aria-controls', 'party-panel');
+    this.partyButton.append(uiIcon('crest'), uiText('hud-action-label', '队伍'));
+    this.partyButton.onclick = () => this.toggleParty();
+
     this.menuButton.type = 'button';
     this.menuButton.className = 'hud-button hud-menu';
     this.menuButton.title = '打开游戏菜单';
@@ -250,7 +270,7 @@ export class Hud {
     );
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
-    actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
+    actions.append(this.bagButton, this.partyButton, this.menuButton, this.soundButton, this.actionBar.edit);
     dock.append(weapon, this.actionBar.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;
@@ -295,7 +315,7 @@ export class Hud {
     panelLayer.className = 'hud-panel-layer';
     const panels = document.createElement('div');
     panels.className = 'hud-panels';
-    panels.append(this.shop.element, this.bag.element);
+    panels.append(this.shop.element, this.bag.element, this.party.element);
     panelLayer.append(panels);
 
     this.banner.setAttribute('role', 'status');
@@ -329,7 +349,7 @@ export class Hud {
   }
 
   get panelOpen(): boolean {
-    return this.bag.open || this.shop.open || this.menuOpen || this.externalPanel;
+    return this.bag.open || this.shop.open || this.menuOpen || this.party.open || this.externalPanel;
   }
 
   /** 由独立 dialog（例如修改造型）接入统一的输入拦截。 */
@@ -350,6 +370,7 @@ export class Hud {
 
   hide(): void {
     this.duel.reset();
+    this.party.hide();
     this.actionBar.editor.close();
     this.targetMenu.close();
     this.itemTooltip.hide();
@@ -377,6 +398,7 @@ export class Hud {
 
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
+    this.party.selfName = name;
     this.actionBar.setCharacter(name);
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
@@ -476,6 +498,21 @@ export class Hud {
     this.syncPanels();
     this.updateCooldown(performance.now());
   }
+
+  toggleParty(): void {
+    if (this.menuOpen) return;
+    if (this.party.open) { this.party.hide(); return; }
+    this.onBeforePanelOpen?.();
+    this.party.show();
+    this.syncPanels();
+    this.onPanelSound?.();
+  }
+
+  setPartyState(state: PartyState | null): void { this.party.setState(state); }
+  setPartyRecruit(posts: PartyRecruitPost[]): void { this.party.setRecruit(posts); }
+  setPartyApplications(postId: number, applicants: PartyRecruitApplicant[]): void { this.party.setApplications(postId, applicants); }
+  setPartyInvite(invitation: import('@mmo/shared').PartyInvitation): void { this.party.showInvitation(invitation); }
+  partyChat(from: string, text: string): void { this.party.appendChat(from, text); }
 
   toggleBag(): void {
     if (this.menuOpen) return;

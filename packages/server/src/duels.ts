@@ -13,6 +13,7 @@ interface Duel {
 
 interface DuelHost {
   player(id: number): Player | undefined;
+  sameParty(a: Player, b: Player): boolean;
   safe(p: Player): boolean;
   visible(a: Player, b: Player): boolean;
   start(p: Player, other: Player): void;
@@ -121,6 +122,7 @@ export class Duels {
 
   private problem(a: Player, b: Player | undefined): DuelErrorReason | null {
     if (!b || b.disconnectedUntil !== null) return 'unavailable';
+    if (this.host.sameParty(a, b)) return 'blocked';
     const reason = duelInvitationProblem({ ...a, safe: this.host.safe(a) }, { ...b, safe: this.host.safe(b) });
     if (reason) return reason;
     return this.host.visible(a, b) ? null : 'blocked';

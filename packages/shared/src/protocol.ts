@@ -14,7 +14,7 @@ import type { Faction } from './villages';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
 import type { AffixMap, Equipment, EquipSlot, ItemId } from './items';
 import type { Affix } from './affixes';
-import { isSkillId } from './progression';
+import { isSkillId, MAX_LEVEL } from './progression';
 import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
 import { BOUNTY_MILESTONES, DAILY_SLOTS, MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
@@ -27,6 +27,8 @@ import type { FirearmState } from './firearms';
 import { readDiscardRequestId, validDiscardSelection } from './discard';
 import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './discard';
 import type { DuelRequest, DuelState, DuelErrorReason } from './duel';
+import { PARTY_ACTIVITIES } from './party';
+import type { PartyActivity, PartyErrorReason, PartyInvitation, PartyRecruitApplicant, PartyRecruitPost, PartyState } from './party';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -191,6 +193,18 @@ export type ClientMsg =
   | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION; protocolVersion?: number }
   | { t: 'syncReady' }
   | ChatSend
+  | { t: 'partySync' }
+  | { t: 'partyInvite'; targetId: number }
+  | { t: 'partyReply'; inviteId: number; accept: boolean }
+  | { t: 'partyLeave' }
+  | { t: 'partyKick'; characterId: number }
+  | { t: 'partyTransfer'; characterId: number }
+  | { t: 'partyChat'; requestId: number; text: string }
+  | { t: 'partyRecruitCreate'; activity: PartyActivity; missing: number; minLevel: number; note: string; open: boolean }
+  | { t: 'partyRecruitCancel' }
+  | { t: 'partyRecruitApply'; postId: number }
+  | { t: 'partyRecruitJoin'; postId: number }
+  | { t: 'partyRecruitDecide'; postId: number; applicantId: number; accept: boolean }
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
   | { t: 'skill'; skill: SkillId; direction?: Point }
@@ -236,6 +250,13 @@ export type ServerMsg =
   | { t: 'interactionError'; reason: InteractionError }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
+  | { t: 'partyState'; state: PartyState | null }
+  | { t: 'partyInvite'; invitation: PartyInvitation }
+  | { t: 'partyNotice'; text: string }
+  | { t: 'partyError'; reason: PartyErrorReason }
+  | { t: 'partyChat'; id: number; time: number; from: string; text: string }
+  | { t: 'partyRecruit'; posts: PartyRecruitPost[] }
+  | { t: 'partyApplications'; postId: number; applicants: PartyRecruitApplicant[] }
   | { t: 'createCharacter' }
   | { t: 'creationError' }
   | { t: 'progression'; level: number; xp: number }
@@ -331,6 +352,44 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         ...(m.chatVersion === CHAT_VERSION ? { chatVersion: CHAT_VERSION } : {}) };
     case 'reload':
       return Object.keys(m).length === 1 ? { t: 'reload' } : null;
+    case 'partySync':
+      return Object.keys(m).length === 1 ? { t: 'partySync' } : null;
+    case 'partyInvite':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0
+        ? { t: 'partyInvite', targetId: m.targetId as number } : null;
+    case 'partyReply':
+      return Object.keys(m).length === 3 && Number.isSafeInteger(m.inviteId) && (m.inviteId as number) > 0 && typeof m.accept === 'boolean'
+        ? { t: 'partyReply', inviteId: m.inviteId as number, accept: m.accept } : null;
+    case 'partyLeave':
+      return Object.keys(m).length === 1 ? { t: 'partyLeave' } : null;
+    case 'partyKick':
+    case 'partyTransfer':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0
+        ? { t: m.t, characterId: m.characterId as number } : null;
+    case 'partyChat': {
+      const text = readChatText(m.text);
+      const requestId = m.requestId;
+      if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
+      return Object.keys(m).length === 3 ? { t: 'partyChat', requestId, text } : null;
+    }
+    case 'partyRecruitCreate': {
+      if (Object.keys(m).length !== 6 || !PARTY_ACTIVITIES.includes(m.activity as PartyActivity)) return null;
+      if (!Number.isSafeInteger(m.missing) || (m.missing as number) < 1 || (m.missing as number) > 3) return null;
+      if (!Number.isSafeInteger(m.minLevel) || (m.minLevel as number) < 1 || (m.minLevel as number) > MAX_LEVEL) return null;
+      if (typeof m.note !== 'string' || typeof m.open !== 'boolean') return null;
+      return { t: 'partyRecruitCreate', activity: m.activity as PartyActivity, missing: m.missing as number,
+        minLevel: m.minLevel as number, note: m.note, open: m.open };
+    }
+    case 'partyRecruitCancel':
+      return Object.keys(m).length === 1 ? { t: 'partyRecruitCancel' } : null;
+    case 'partyRecruitApply':
+    case 'partyRecruitJoin':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.postId) && (m.postId as number) > 0
+        ? { t: m.t, postId: m.postId as number } : null;
+    case 'partyRecruitDecide':
+      return Object.keys(m).length === 4 && Number.isSafeInteger(m.postId) && (m.postId as number) > 0
+        && Number.isSafeInteger(m.applicantId) && (m.applicantId as number) > 0 && typeof m.accept === 'boolean'
+        ? { t: 'partyRecruitDecide', postId: m.postId as number, applicantId: m.applicantId as number, accept: m.accept } : null;
     case 'chatSend': {
       const text = readChatText(m.text);
       const requestId = m.requestId;

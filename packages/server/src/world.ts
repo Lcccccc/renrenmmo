@@ -67,6 +67,10 @@ import {
   SCAVENGER_REWARD_SIGILS,
   playerMaxHp,
   PLAYER_RESPAWN_MS,
+  PARTY_LOOT_PRIORITY_MS,
+  PARTY_SHARE_RADIUS,
+  PARTY_XP_BONUS,
+  PARTY_XP_BONUS_MAX,
   POTION_COOLDOWN_MS,
   POTION_DROP_CHANCE,
   PVP_DISCONNECT_MS,
@@ -102,7 +106,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, CharacterProfile, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason, Affix, AffixMap,
+  Appearance, CharacterProfile, ClientMsg, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason, Affix, AffixMap,
   CharacterInfo,
   EntityInfo,
   EntityState,
@@ -137,6 +141,7 @@ import type { LootStack, LootTransfer, SavedLootStack } from './pvpLoot';
 import { planPvpLoss } from './pvpLoss';
 import type { WorldCompute, PathJob, PathResult } from './compute';
 import { Durations } from './metrics';
+import { Parties } from './parties';
 import { SnapshotPlanner } from './snapshots';
 import { Duels } from './duels';
 import type { DuelRequest } from '@mmo/shared';
@@ -237,6 +242,7 @@ const DISCONNECTED: Connection = { send() {} };
  */
 export class World {
   private readonly duels: Duels;
+  private readonly parties: Parties;
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
   /** 下一次固定钟点刷新的世界时间；到点移除旧龙并刷新。 */
@@ -322,8 +328,14 @@ export class World {
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.monsterHomes = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.chat = new WorldChat(this.players, this.aoi);
+    this.parties = new Parties({
+      player: id => this.players.get(id),
+      playerByCharacter: characterId => this.characters.get(characterId),
+      players: () => this.players.values(),
+    });
     this.duels = new Duels({
       player: id => this.players.get(id),
+      sameParty: (a, b) => this.parties.sameParty(a.characterId, b.characterId),
       safe: p => this.inSafeZone(p.x, p.z),
       visible: (a, b) => this.pathfinder.lineOfSight(a.x, a.z, b.x, b.z),
       start: (p, other) => {
@@ -565,6 +577,7 @@ export class World {
     this.entities.set(id, player);
     this.sendWelcome(player, now);
     this.addToView(player);
+    this.parties.online(player, now);
     this.grantPendingDragonRewards(player, now);
     if (repairedBoard) this.checkpoint(player);
     return id;
@@ -577,6 +590,7 @@ export class World {
     this.cancelReload(p);
     this.interactions.cancel(p);
     this.relics.cancel(p);
+    this.parties.offline(p, now);
     p.conn = DISCONNECTED;
     p.disconnectedUntil = p.dead ? p.respawnAt : p.lastPvpAt + PVP_DISCONNECT_MS;
     if (this.relics.hasOrAcquiring(p)) p.disconnectedUntil = Math.max(p.disconnectedUntil, now + PVP_DISCONNECT_MS);
@@ -603,6 +617,7 @@ export class World {
     else this.relics.cancel(p);
     p.conn = conn;
     p.disconnectedUntil = null;
+    this.parties.online(p, now);
     p.viewRevision++;
     p.lastFrame = 0;
     this.stopPlayer(p);
@@ -663,6 +678,12 @@ export class World {
     if (p) this.duels.request(p, request, now);
   }
 
+  /** 队伍邀请、招募板与队聊入口。 */
+  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' }>, now = this.clock): void {
+    const p = this.players.get(id);
+    if (p) this.parties.request(p, request, now);
+  }
+
   private sendWelcome(p: Player, now: number): void {
     p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION,
       protocolVersion: GAME_PROTOCOL_VERSION, serverTime: now,
@@ -682,6 +703,7 @@ export class World {
     const player = this.players.get(id);
     if (!player) return;
     this.duels.interrupt(id, 'disconnected', this.clock);
+    this.parties.offline(player, this.clock);
     this.dragon.leave(player.characterId, onDragonChapter(player));
     this.characters.delete(player.characterId);
     this.interactions.cancel(player);
@@ -1377,7 +1399,7 @@ export class World {
    * 过一小会儿才能捡，没人捡的话到时间自己消失。
    */
   spawnDrop(item: ItemId, count: number, x: number, z: number, now: number,
-    affixes?: readonly Affix[], noCredit = false): number {
+    affixes?: readonly Affix[], noCredit = false, partyId?: number): number {
     const drop: Drop = {
       kind: 'drop',
       id: this.nextId++,
@@ -1389,6 +1411,7 @@ export class World {
       pickableAt: now + DROP_PICKUP_DELAY_MS,
       expireAt: now + DROP_LIFETIME_MS,
       ...(noCredit ? { noCredit: true } : {}),
+      ...(partyId === undefined ? {} : { partyId, partyPublicAt: now + PARTY_LOOT_PRIORITY_MS }),
     };
     this.addDrop(drop);
     return drop.id;
@@ -1628,6 +1651,7 @@ export class World {
     this.clock = now;
     this.tickCount++;
     this.duels.tick(now);
+    this.parties.tick(now);
     for (const m of this.monsters) {
       if (!m.dead) this.updateCombatMotion(m, now);
       if (m.brokenArmorUntil && m.brokenArmorUntil <= now) { m.brokenArmorUntil = undefined; this.broadcastEffects(m, now); }
@@ -1665,7 +1689,7 @@ export class World {
       this.updateFirearm(p, now);
       if (p.targetId !== 0 && (!p.manualAttack || p.manualAttackUntil > now)) this.playerAttack(p, now);
       else if (p.targetId === 0 && p.manualAttackUntil > now) this.playerMissAttack(p, now);
-      if (this.tickCount % 10 === p.id % 10) this.checkPatrols(p);
+      if (this.tickCount % 10 === p.id % 10) this.checkPatrols(p, now);
       if (p.hp < p.maxHp && now - p.lastCombatAt >= REGEN_DELAY_MS && now >= p.nextRegenAt) {
         p.hp++;
         const interval = 1000 / p.stats.regen;
@@ -1705,28 +1729,41 @@ export class World {
     }
   }
 
-  private checkPatrols(p: Player): void {
-    const offers = questSnapshot(p.quests, p.characterId).offers;
+  private checkPatrols(p: Player, now: number): void {
     let changed = false;
-    for (const progress of p.quests.active) {
-      const offer = offers[progress.slot];
-      if (offer?.kind !== 'patrol' || !offer.sites) continue;
-      progress.visited ??= [];
-      for (const site of offer.sites) {
-        if (progress.visited.includes(site)) continue;
-        const point = this.questSites[site];
-        if (Math.hypot(point.x - p.x, point.z - p.z) <= QUEST_INTERACTION_RANGE) {
-          progress.visited.push(site);
-          progress.count = progress.visited.length;
-          changed = true;
-          if (this.creditDaily(p, 'patrol', { site })) changed = true;
-        }
+    for (const [site, point] of Object.entries(this.questSites) as [PatrolSiteId, Point][]) {
+      if (Math.hypot(point.x - p.x, point.z - p.z) > QUEST_INTERACTION_RANGE) continue;
+      if (this.creditPatrolSite(p, site)) changed = true;
+      if (this.creditDaily(p, 'patrol', { site })) changed = true;
+      for (const mate of this.parties.members(p.characterId)) {
+        if (mate === p || mate.dead || mate.trialId !== undefined) continue;
+        if (Math.hypot(point.x - mate.x, point.z - mate.z) > PARTY_SHARE_RADIUS) continue;
+        if (!this.parties.shareReady(p.characterId, mate.characterId, now)) continue;
+        if (!this.creditPatrolSite(mate, site) && !this.creditDaily(mate, 'patrol', { site })) continue;
+        this.sendQuests(mate);
+        this.checkpoint(mate);
       }
     }
     if (changed) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
+  }
+
+  /** 只对这名玩家当前可接的巡查委托记一次；每日进度由 creditDaily 单独处理。 */
+  private creditPatrolSite(p: Player, site: PatrolSiteId): boolean {
+    const offers = questSnapshot(p.quests, p.characterId).offers;
+    let changed = false;
+    for (const progress of p.quests.active) {
+      const offer = offers[progress.slot];
+      if (offer?.kind !== 'patrol' || !offer.sites?.includes(site)) continue;
+      progress.visited ??= [];
+      if (progress.visited.includes(site)) continue;
+      progress.visited.push(site);
+      progress.count = progress.visited.length;
+      changed = true;
+    }
+    return changed;
   }
 
   private processPathQueue(now: number): void {
@@ -2170,6 +2207,7 @@ export class World {
       } else {
         this.rewardRegularMonster(e, now);
         this.dropLoot(e, now);
+        e.contributions.clear();
       }
     }
   }
@@ -2195,16 +2233,40 @@ export class World {
 
   private rewardRegularMonster(monster: Monster, now: number): void {
     const reward = Math.round(monsterXp(monster.level) * (monster.elite ? 1.5 : 1));
+    let killer: Player | undefined, killerDamage = 0;
+    const credited = new Set<number>();
     for (const [id, contribution] of monster.contributions) {
       if (now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS) continue;
       const p = this.players.get(id);
       if (!p) continue;
-      this.awardXp(p, Math.max(1, Math.round(reward * Math.min(1, contribution.damage / monster.maxHp))));
+      if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killer = p; }
+      const shareBonus = this.partyXpBonus(p);
+      this.awardXp(p, Math.max(1, Math.round(reward * Math.min(1, contribution.damage / monster.maxHp)
+        * (1 + shareBonus))));
       if (contribution.damage >= monster.maxHp * MONSTER_QUEST_CREDIT_RATIO) {
         this.creditMonsterQuest(p, monster.monsterKind as RegularMonsterKind, monster.level);
+        credited.add(p.characterId);
       }
     }
-    monster.contributions.clear();
+    // 击杀者的队伍共享每日击杀；委托击杀要求队友至少造成过 1 点伤害。
+    if (killer) for (const mate of this.parties.members(killer.characterId)) {
+      if (mate === killer || credited.has(mate.characterId) || mate.dead || mate.trialId !== undefined) continue;
+      if (Math.hypot(mate.x - monster.x, mate.z - monster.z) > PARTY_SHARE_RADIUS) continue;
+      if (!this.parties.shareReady(killer.characterId, mate.characterId, now)) continue;
+      const damage = monster.contributions.get(mate.id)?.damage ?? 0;
+      this.creditMonsterQuest(mate, monster.monsterKind as RegularMonsterKind, monster.level,
+        damage >= 1 ? { contract: true, story: false } : { contract: false, story: false });
+    }
+  }
+
+  /** 附近每名队友 +5%，最多 +15%；只给实际造成伤害的人。 */
+  private partyXpBonus(p: Player): number {
+    let count = 0;
+    for (const mate of this.parties.members(p.characterId)) {
+      if (mate === p || mate.dead || mate.trialId !== undefined) continue;
+      if (Math.hypot(mate.x - p.x, mate.z - p.z) <= PARTY_SHARE_RADIUS) count++;
+    }
+    return Math.min(PARTY_XP_BONUS_MAX, count * PARTY_XP_BONUS);
   }
 
   private settleDragon(boss: Monster, now: number): void {
@@ -2273,19 +2335,24 @@ export class World {
       });
   }
 
-  private creditMonsterQuest(p: Player, kind: RegularMonsterKind | 'ancientDragon', level = 0): void {
+  private creditMonsterQuest(p: Player, kind: RegularMonsterKind | 'ancientDragon', level = 0,
+    options: { contract?: boolean; story?: boolean } = {}): void {
     let changed = false;
-    const story = STORY_CHAPTERS[p.quests.storyChapter];
-    if (story?.target === kind && p.quests.storyCount < story.count) {
-      p.quests.storyCount++;
-      changed = true;
-    }
-    const offers = questSnapshot(p.quests, p.characterId).offers;
-    for (const progress of p.quests.active) {
-      const offer = offers[progress.slot];
-      if (offer?.kind === 'hunt' && offer.target === kind && level >= (offer.minLevel ?? 0) && progress.count < offer.required) {
-        progress.count++;
+    if (options.story !== false) {
+      const story = STORY_CHAPTERS[p.quests.storyChapter];
+      if (story?.target === kind && p.quests.storyCount < story.count) {
+        p.quests.storyCount++;
         changed = true;
+      }
+    }
+    if (options.contract !== false) {
+      const offers = questSnapshot(p.quests, p.characterId).offers;
+      for (const progress of p.quests.active) {
+        const offer = offers[progress.slot];
+        if (offer?.kind === 'hunt' && offer.target === kind && level >= (offer.minLevel ?? 0) && progress.count < offer.required) {
+          progress.count++;
+          changed = true;
+        }
       }
     }
     const dailyChanged = kind === 'ancientDragon' ? false : this.creditDaily(p, 'hunt', { target: kind });
@@ -2362,42 +2429,47 @@ export class World {
 
   /** 怪物死后掉东西：金币必掉，药水和剑看运气。掉落谁都能捡，先到先得。 */
   private dropLoot(m: Monster, now: number): void {
+    let killerId = 0, killerDamage = 0;
+    for (const [id, contribution] of m.contributions) {
+      if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killerId = id; }
+    }
+    const partyId = this.players.get(killerId)?.partyId;
     const gold = GOLD_DROP_MIN + Math.floor(this.lootRandom() * (GOLD_DROP_MAX - GOLD_DROP_MIN + 1));
     // 几样东西落在尸体周围不同的方向上，不会叠在一起。
     const angle = this.lootRandom() * Math.PI * 2;
-    this.scatterDrop('gold', gold, m, angle, now);
-    if (this.lootRandom() < POTION_DROP_CHANCE) this.scatterDrop('potion', 1, m, angle + Math.PI, now);
+    this.scatterDrop('gold', gold, m, angle, now, partyId);
+    if (this.lootRandom() < POTION_DROP_CHANCE) this.scatterDrop('potion', 1, m, angle + Math.PI, now, partyId);
     // 青铜剑只从低等级怪物身上掉；随机数照读，高等级怪物只是永远不会命中。
     if (this.lootRandom() < SWORD_DROP_CHANCE && m.level <= SWORD_DROP_MAX_LEVEL) {
-      this.scatterDrop('sword', 1, m, angle + Math.PI / 2, now);
+      this.scatterDrop('sword', 1, m, angle + Math.PI / 2, now, partyId);
     }
     const nearFire = Object.values(this.questSites).some((site) => Math.hypot(site.x - m.x, site.z - m.z) <= FIRE_LOOT_RADIUS);
     const roll = this.lootRandom();
     const treasureChance = (nearFire ? FIRE_TREASURE_LOOT_ITEM_CHANCE : TREASURE_LOOT_ITEM_CHANCE) * TREASURE_LOOT.length;
     const pool = roll < treasureChance ? TREASURE_LOOT
       : roll < treasureChance + FIELD_LOOT_ITEM_CHANCE * FIELD_LOOT.length ? FIELD_LOOT : null;
-    if (pool) this.scatterDrop(pool[Math.floor(this.lootRandom() * pool.length)]!, 1, m, angle - Math.PI / 2, now);
+    if (pool) this.scatterDrop(pool[Math.floor(this.lootRandom() * pool.length)]!, 1, m, angle - Math.PI / 2, now, partyId);
     // 新掉落放在最后，保持原有随机数读取顺序，旧测试和既有掉落概率不变。
     if (this.lootRandom() < BATTLE_SIGIL_DROP_CHANCE) {
-      this.scatterDrop('battle_sigil', 1, m, angle + Math.PI / 4, now);
+      this.scatterDrop('battle_sigil', 1, m, angle + Math.PI / 4, now, partyId);
     }
     const material: ItemId | null = m.monsterKind === 'skullGhost' ? 'guard_bone'
       : m.monsterKind === 'demon' || m.level > 20 ? 'rift_crystal' : null;
     if (material && this.lootRandom() < (m.level > 20 ? 0.15 : 0.12)) {
-      this.scatterDrop(material, 1, m, angle - Math.PI / 3, now);
+      this.scatterDrop(material, 1, m, angle - Math.PI / 3, now, partyId);
     }
     // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
     const equipment = equipmentDrop(m.level, this.lootRandom);
-    if (equipment) this.scatterDrop(equipment, 1, m, angle + Math.PI / 6, now);
+    if (equipment) this.scatterDrop(equipment, 1, m, angle + Math.PI / 6, now, partyId);
     // 放到最后，不改变上面每一件旧掉落的随机数读取顺序；只有 25 级精锐走这条新池。
     if (m.elite && m.level === 25 && this.lootRandom() < 0.015) {
       this.scatterDrop(SCAVENGER_ITEMS[Math.floor(this.lootRandom() * SCAVENGER_ITEMS.length)]!, 1,
-        m, angle + Math.PI / 5, now);
+        m, angle + Math.PI / 5, now, partyId);
     }
   }
 
   /** 把物品放在尸体旁边 angle 方向上。那里是墙或者被墙隔开时，就放在尸体的位置。 */
-  private scatterDrop(item: ItemId, count: number, m: Monster, angle: number, now: number): void {
+  private scatterDrop(item: ItemId, count: number, m: Monster, angle: number, now: number, partyId?: number): void {
     const r = DROP_SCATTER_MIN + this.lootRandom() * (DROP_SCATTER_RADIUS - DROP_SCATTER_MIN);
     let x = m.x + Math.cos(angle) * r;
     let z = m.z + Math.sin(angle) * r;
@@ -2405,7 +2477,7 @@ export class World {
       x = m.x;
       z = m.z;
     }
-    this.spawnDrop(item, count, x, z, now, rollAffixes(item, this.affixRandom));
+    this.spawnDrop(item, count, x, z, now, rollAffixes(item, this.affixRandom), false, partyId);
   }
 
   private dropPlayerLoot(victim: Player, ownerId: number, now: number): void {
@@ -2476,6 +2548,7 @@ export class World {
     let dailyChanged = false;
     for (const drop of near) {
       if (now < drop.pickableAt || now >= drop.expireAt || drop.persistent?.reserved) continue;
+      if (drop.partyId !== undefined && drop.partyId !== p.partyId && now < (drop.partyPublicAt ?? 0)) continue;
       const dx = drop.x - p.x, dz = drop.z - p.z;
       if (dx * dx + dz * dz > radius * radius) continue;
       const room = bagRoom(p.bag, drop.item);
