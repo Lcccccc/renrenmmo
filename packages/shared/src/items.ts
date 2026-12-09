@@ -3,6 +3,8 @@ import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOL
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
 import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList, rollAffixList } from './affixes';
 import type { Affix } from './affixes';
+import { EQUIPMENT_SETS, SET_PIECE_SLOTS, setStatBonuses } from './sets';
+import type { SetId } from './sets';
 
 export const BAG_SIZE = 40;
 export const EQUIP_SLOTS = ['head', 'chest', 'hands', 'mainHand', 'offHand', 'legs', 'feet'] as const;
@@ -25,8 +27,11 @@ export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
 export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate'] as const;
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
+/** 六套套装各五个防具位，共 30 件。 */
+export type SetItemId = `${SetId}_${ArmorSlot}`;
 export type ItemId =
   | DragonLegendary
+  | SetItemId
   | 'gold'
   | 'potion'
   | 'battle_sigil'
@@ -81,6 +86,10 @@ export interface ItemDef {
   readonly maxCount: number;
   readonly usable: boolean;
   readonly slot?: EquipSlot;
+  /** 套装归属；由 shared/sets.ts 的 EQUIPMENT_SETS 派生。 */
+  readonly set?: SetId;
+  /** 套装件最多保留一条随机词条。 */
+  readonly maxAffixes?: 1;
   readonly material?: ArmorMaterial;
   readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number;
     readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number;
@@ -212,6 +221,34 @@ function defineItems(): Record<ItemId, ItemDef> {
     add(id, name, { tier: craftLevel === 25 ? 3 : 4, craftLevel, quality,
       slot, material, armor, regen, sellPrice: craftLevel * 2 });
   }
+  // 六套按人物阶级铺开的防具。套装件只覆盖五个防具位，武器与副手不参与计数。
+  const setArmor = [
+    { set: 'pioneer', material: 'cloth', quality: 'common', tier: 1, parts: ['兜帽', '旅装', '护手', '长裤', '软靴'],
+      armor: [8, 16, 4, 12, 8], regen: 0.2, buy: [20, 35, 20, 30, 20], sell: [10, 15, 10, 12, 10] },
+    { set: 'garrison', material: 'plate', quality: 'fine', tier: 2, craftLevel: 5,
+      parts: ['战盔', '胸铠', '护手', '腿铠', '战靴'], armor: [16, 32, 8, 24, 16], sell: [20, 25, 18, 24, 20] },
+    { set: 'windstalker', material: 'leather', quality: 'fine', tier: 3, craftLevel: 10,
+      parts: ['皮帽', '皮甲', '手套', '护腿', '猎靴'], armor: [15, 30, 7, 22, 16], regen: 0.2, sell: [24, 30, 20, 28, 24] },
+    { set: 'breaker', material: 'plate', quality: 'rare', tier: 4, craftLevel: 15,
+      parts: ['战盔', '胸铠', '护手', '腿铠', '战靴'], armor: [17, 34, 8, 26, 20], sell: [28, 36, 24, 32, 28] },
+    { set: 'oathkeeper', material: 'plate', quality: 'rare', tier: 5, craftLevel: 20,
+      parts: ['头盔', '胸甲', '护手', '腿甲', '战靴'], armor: [20, 40, 10, 30, 20], sell: [36, 44, 30, 40, 36] },
+    { set: 'dragonspawn', material: 'plate', quality: 'rare', tier: 6, craftLevel: 25,
+      parts: ['头盔', '胸甲', '护手', '腿甲', '战靴'], armor: [22, 44, 11, 33, 25], sell: [44, 52, 38, 48, 44] },
+  ] as const;
+  for (const spec of setArmor) {
+    const name = EQUIPMENT_SETS[spec.set].name;
+    SET_PIECE_SLOTS.forEach((slot, i) => {
+      const price = 'buy' in spec ? spec.buy[i]! : undefined;
+      add(`${spec.set}_${slot}` as ItemId, name + spec.parts[i], {
+        set: spec.set, maxAffixes: 1, tier: spec.tier, craftLevel: 'craftLevel' in spec ? spec.craftLevel : undefined,
+        quality: spec.quality, slot, material: spec.material, armor: spec.armor[i]!,
+        ...('regen' in spec ? { regen: spec.regen } : {}),
+        ...(price === undefined ? {} : { buyPrice: price }),
+        sellPrice: spec.sell[i]!,
+      });
+    });
+  }
   add('bandage', '亚麻绷带', { heal: 20, buyPrice: 6, sellPrice: 2 });
   add('greater_potion', '强效治疗药水', { tier: 2, quality: 'fine', heal: 65, sellPrice: 14 });
   add('rations', '行军口粮', { useEffect: 'rations', buyPrice: 18, sellPrice: 5,
@@ -311,14 +348,32 @@ export const EQUIPMENT_DROP_POOLS: Readonly<Record<EquipmentDropTier, readonly I
   7: [...meleeOf(7), 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'],
 };
 
-/** 怪物等级决定它能掉哪些档位；roll 依次扣掉各档概率，命中后从该档池里等概率取一件。 */
-export function equipmentDrop(level: number, random: () => number): ItemId | null {
+/** 怪物等级对应的套装阶位；六级之后不再有套装。 */
+export function setForLevel(level: number): SetId | null {
+  if (level <= 4) return 'pioneer';
+  if (level <= 9) return 'garrison';
+  if (level <= 14) return 'windstalker';
+  if (level <= 19) return 'breaker';
+  if (level <= 24) return 'oathkeeper';
+  if (level <= 30) return 'dragonspawn';
+  return null;
+}
+
+/**
+ * 怪物等级决定它能掉哪些档位；roll 依次扣掉各档概率，命中后从该档池里等概率取一件。
+ * 普通装备命中后再用独立的 setRandom 抽 20% 替换为同级的套装防具；不传时保持旧行为，方便既有测试固定掉落。
+ */
+export function equipmentDrop(level: number, random: () => number, setRandom: () => number = () => 1): ItemId | null {
   let roll = random();
   for (const band of EQUIPMENT_DROP_TIERS) {
     if (level < band.minLevel || level > band.maxLevel) continue;
     if (roll < band.chance) {
       const pool = EQUIPMENT_DROP_POOLS[band.tier];
-      return pool[Math.floor(random() * pool.length)]!;
+      const item = pool[Math.floor(random() * pool.length)]!;
+      const setId = setForLevel(level);
+      if (!setId || setRandom() >= .2) return item;
+      const slot = SET_PIECE_SLOTS[Math.floor(setRandom() * SET_PIECE_SLOTS.length)]!;
+      return EQUIPMENT_SETS[setId].items[slot];
     }
     roll -= band.chance;
   }
@@ -340,13 +395,13 @@ export function affixMaxTier(item: ItemId): 1 | 2 | 3 {
   const quality = ITEMS[item].quality;
   return quality === 'common' ? 1 : quality === 'fine' ? 2 : 3;
 }
-/** 生成装备时抽词条；非装备不抽。 */
+/** 生成装备时抽词条；非装备不抽。套装件最多 1 条。 */
 export function rollAffixes(item: ItemId, random: () => number): Affix[] {
-  return ITEMS[item].slot ? rollAffixList(affixMaxTier(item), random) : [];
+  return ITEMS[item].slot ? rollAffixList(affixMaxTier(item), random, ITEMS[item].maxAffixes) : [];
 }
 /** 读存档或协议里的词条；非装备、非法值与超量一律丢弃。 */
 export function readAffixes(value: unknown, item: ItemId): Affix[] {
-  return ITEMS[item].slot ? readAffixList(value, affixMaxTier(item)) : [];
+  return ITEMS[item].slot ? readAffixList(value, affixMaxTier(item), ITEMS[item].maxAffixes) : [];
 }
 /** 读整份装备位词条：只保留当前穿着的装备位，其余一律丢弃。 */
 export function readAffixMap(value: unknown, gear: Equipment): AffixMap {
@@ -434,6 +489,7 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
   let critDamage = BASE_CRIT_DAMAGE;
   let lifesteal = 0;
   let thorns = 0;
+  const setStats = setStatBonuses(gear);
   for (const slot of EQUIP_SLOTS) {
     const id = gear[slot];
     if (!id) continue;
@@ -447,6 +503,11 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
       else thorns += value;
     }
   }
+  armor = Math.round(armor * setStats.armorMultiplier);
+  regen += setStats.regen;
+  critRate += setStats.critRate;
+  lifesteal += setStats.lifesteal;
+  thorns *= setStats.thornsMultiplier;
   return {
     damage: attackDamage(weapon),
     interval: (weapon && ITEMS[weapon].weapon?.interval) || PLAYER_ATTACK_INTERVAL_MS,

@@ -1,14 +1,16 @@
 import {
   affixValue,
   combatStats,
+  EQUIPMENT_SETS,
   equipmentAffixesWithItem,
   equipmentWithItem,
   ITEMS,
   levelDamage,
   QUALITY_NAMES,
+  setCounts,
   SLOT_NAMES,
 } from '@mmo/shared';
-import type { Affix, AffixMap, Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
+import type { Affix, AffixMap, Equipment, EquipSlot, ItemId, Quality, SetId } from '@mmo/shared';
 import { itemIcon, uiText } from './ui';
 import { weaponEnchantment } from './enchantments';
 
@@ -32,6 +34,14 @@ export interface ItemTooltipComparison {
   tone: Exclude<ItemTooltipTone, 'muted'>;
 }
 
+export interface ItemTooltipSet {
+  id: SetId;
+  name: string;
+  pieces: number;
+  total: 5;
+  effects: { pieces: 2 | 4 | 5; text: string; active: boolean }[];
+}
+
 export interface ItemTooltipModel {
   item: ItemId;
   name: string;
@@ -40,6 +50,7 @@ export interface ItemTooltipModel {
   count?: string;
   stackSize?: string;
   status?: string;
+  set?: ItemTooltipSet;
   stats: ItemTooltipStat[];
   description?: string;
   comparisons: ItemTooltipComparison[];
@@ -64,9 +75,13 @@ export function equipmentSlotTooltipRequest(
   equipment: Equipment,
   candidate?: ItemId,
   affixes: AffixMap = {},
+  candidateAffixes?: readonly Affix[],
 ): ItemTooltipRequest | null {
   const preview = (candidate ? equipmentWithItem(equipment, candidate) : equipment)[slot];
-  return preview ? { item: preview, equipped: equipment[slot] === preview, ...(affixes[slot] ? { affixes: affixes[slot] } : {}) } : null;
+  if (!preview) return null;
+  const current = equipment[slot] === preview;
+  const itemAffixes = candidate ? candidateAffixes : affixes[slot];
+  return { item: preview, equipped: current, ...(itemAffixes ? { affixes: itemAffixes } : {}) };
 }
 
 type TooltipOwner = object | string | number;
@@ -109,6 +124,8 @@ export function buildItemTooltip(
 ): ItemTooltipModel {
   const { item } = request;
   const def = ITEMS[item];
+  const setDef = def.set ? EQUIPMENT_SETS[def.set] : undefined;
+  const setPieces = setDef ? setCounts(def.slot ? equipmentWithItem(equipment, item) : equipment)[setDef.id] : 0;
   const stats: ItemTooltipStat[] = [];
   for (const affix of request.affixes ?? []) {
     stats.push({ label: AFFIX_LABELS[affix.kind], value: `+${Math.round(affixValue(affix) * 100)}%` });
@@ -195,6 +212,12 @@ export function buildItemTooltip(
     ...(request.count === undefined ? {} : { count: request.count.toLocaleString('zh-CN') }),
     ...(def.stackSize <= 1 ? {} : { stackSize: String(def.stackSize) }),
     ...(status ? { status } : {}),
+    ...(setDef ? {
+      set: {
+        id: setDef.id, name: setDef.name, pieces: setPieces, total: 5 as const,
+        effects: setDef.effects.map((effect) => ({ pieces: effect.pieces, text: effect.text, active: setPieces >= effect.pieces })),
+      },
+    } : {}),
     stats,
     ...(def.description ? { description: def.description } : {}),
     comparisons,
@@ -363,6 +386,23 @@ export class ItemTooltip {
     const content: Node[] = [header];
     if (facts.childElementCount) content.push(facts);
     if (model.description) content.push(uiText('item-tooltip-description', model.description));
+    if (model.set) {
+      const section = document.createElement('section');
+      section.className = 'item-tooltip-set';
+      const title = document.createElement('h4');
+      title.textContent = `${model.set.name} ${model.set.pieces}/${model.set.total}`;
+      section.append(title);
+      for (const effect of model.set.effects) {
+        const row = document.createElement('div');
+        row.dataset.active = String(effect.active);
+        row.append(
+          uiText('item-tooltip-set-pieces', `${effect.pieces} 件`),
+          uiText('item-tooltip-set-effect', effect.text),
+        );
+        section.append(row);
+      }
+      content.push(section);
+    }
     if (model.comparisons.length) {
       const section = document.createElement('section');
       section.className = 'item-tooltip-comparison';

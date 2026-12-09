@@ -27,6 +27,7 @@ import type { FirearmState } from './firearms';
 import { readDiscardRequestId, validDiscardSelection } from './discard';
 import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './discard';
 import type { DuelRequest, DuelState, DuelErrorReason } from './duel';
+import type { SetFxKind, SetId } from './sets';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -49,6 +50,8 @@ export interface SkillHitFx {
   /** 暴击命中；反甲反弹的伤害也用它标记。 */
   crit?: true;
   thorns?: true;
+  /** 套装追加伤害或特殊命中，用来选择飘字与音效。 */
+  set?: SetFxKind;
 }
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
@@ -244,6 +247,10 @@ export type ServerMsg =
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
   | { t: 'level'; id: number; level: number; maxHp: number }
   | { t: 'effects'; id: number; effects: ActiveEffect[] }
+  /** 套装的一次性触发反馈；只用于表现，状态仍由服务器消息与快照决定。 */
+  | { t: 'setFx'; id: number; set: SetId; effect: SetFxKind; amount?: number }
+  /** 套装持续状态与护盾；客户端按服务器时钟显示，不自行推算冷却。 */
+  | { t: 'setState'; id: number; shield?: number; effects: { set: SetId; effect: SetFxKind; until: number }[] }
   | { t: 'bossStatus'; status: BossStatus; notice?: SystemNotice }
   | { t: 'bossCast'; id: number; cast: BossCast | null }
   | { t: 'enter'; entities: EntityInfo[] }

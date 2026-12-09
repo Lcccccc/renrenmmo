@@ -23,6 +23,9 @@ import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
 import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
 import { ShopPanel } from './shop';
+import { SetStatusPanel } from './setStatus';
+import type { SetStateView } from './setStatus';
+import type { SetFxKind } from '@mmo/shared';
 import { factionCrest, itemIcon, uiIcon, uiText } from './ui';
 
 export interface HudData {
@@ -35,6 +38,8 @@ export interface HudData {
   yaw: number;
   /** 本地预测被服务端纠正的次数。 */
   corrections: number;
+  /** 与快照同一个时钟的服务器时间，用来显示套装持续时间。 */
+  serverNow?: number;
 }
 
 const UPDATE_MS = 500;
@@ -112,6 +117,7 @@ export class Hud {
   private readonly targetFaction = uiText('target-faction', '');
   private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 地面移动可取消');
   private readonly minimap = new Minimap();
+  private readonly setStatus = new SetStatusPanel();
   readonly itemTooltip = new ItemTooltip();
   private readonly bag = new BagPanel(this.itemTooltip);
   private readonly shop = new ShopPanel(this.itemTooltip);
@@ -306,7 +312,7 @@ export class Hud {
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
     bottom.append(this.chat.element, status, dock);
-    el.replaceChildren(frames, this.boss, this.duel.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
+    el.replaceChildren(frames, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
     new QuestTrackerLayout(el, this.quest);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
@@ -353,12 +359,18 @@ export class Hud {
     this.actionBar.editor.close();
     this.targetMenu.close();
     this.itemTooltip.hide();
+    this.setStatus.reset();
     this.el.hidden = true;
     this.chat.setHudVisible(false);
   }
 
   get warehouseButton(): HTMLButtonElement { return this.shop.warehouse; }
   setOwnHonor(text: string): void { this.bag.setHonor(text); }
+  setSetState(view: SetStateView, serverNow: number): void {
+    this.setStatus.setState(view);
+    this.setStatus.update(performance.now(), serverNow);
+  }
+  flashSetFx(effect: SetFxKind, amount?: number): void { this.setStatus.flash(effect, amount); }
   setTargetHonor(text: string): void { this.targetHonor.textContent = text; this.targetHonor.hidden = !text; }
   private readonly targetHonor = uiText('target-faction', '');
   setCarrierMarkers(markers: import('@mmo/shared').CarrierMarker[]): void { this.minimap.setCarriers(markers); }
@@ -651,6 +663,7 @@ export class Hud {
   /** 地图自己节流重绘，诊断文字每半秒更新。 */
   frame(now: number, data: HudData): void {
     this.targetMenu.update();
+    this.setStatus.update(now, data.serverNow ?? now);
     this.updateCooldown(now);
     this.minimap.update(now, data.x, data.z, data.yaw);
     this.frames++;

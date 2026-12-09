@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.18.0';
+export const GAME_VERSION = '0.19.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 22;
+export const GAME_PROTOCOL_VERSION = 23;
 
 /** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
 export const DUEL_INVITE_RANGE = 12;
@@ -100,6 +100,45 @@ export const PVP_DISCONNECT_MS = 15000;
 export const REGEN_DELAY_MS = 6000;
 /** 回血速度（点/秒）。 */
 export const REGEN_PER_SECOND = 4;
+
+// ---- 套装 ----
+/** 套装件最多一条随机词条，通用装备仍是最多两条。 */
+export const SET_MAX_AFFIXES = 1;
+/** 拓荒者 5 件：脱战 5 秒后的下一次普攻强化，内置冷却。 */
+export const SET_AMBUSH_COOLDOWN_MS = 12_000;
+export const SET_AMBUSH_OUT_OF_COMBAT_MS = 5_000;
+export const SET_AMBUSH_DAMAGE_MULTIPLIER = 1.25;
+/** 守备军 5 件：自动格挡。 */
+export const SET_BLOCK_COOLDOWN_MS = 30_000;
+export const SET_BLOCK_PVP_COOLDOWN_MS = 45_000;
+export const SET_BLOCK_DAMAGE_MULTIPLIER = 0.5;
+export const SET_BLOCK_PVP_DAMAGE_MULTIPLIER = 0.65;
+/** 猎风者 5 件：暴击追加斩击。 */
+export const SET_WIND_EXTRA_COOLDOWN_MS = 1_500;
+export const SET_WIND_EXTRA_PVP_COOLDOWN_MS = 2_000;
+export const SET_WIND_EXTRA_CHANCE = 0.3;
+export const SET_WIND_EXTRA_PVP_CHANCE = 0.35;
+export const SET_WIND_EXTRA_DAMAGE_MULTIPLIER = 0.5;
+/** 破军者 5 件：碎甲连锁。 */
+export const SET_BREAKER_SPREAD_COOLDOWN_MS = 6_000;
+export const SET_BREAKER_SPREAD_CHANCE = 0.25;
+export const SET_BREAKER_SPREAD_RADIUS = 4;
+export const SET_BREAKER_SPREAD_MS = 3_000;
+/** 守誓者 4 件护盾与 5 件免死。 */
+export const SET_OATH_SHIELD_INTERVAL_MS = 12_000;
+export const SET_OATH_SHIELD_MS = 10_000;
+export const SET_OATH_SHIELD_FRACTION = 0.06;
+export const SET_LAST_STAND_COOLDOWN_MS = 90_000;
+export const SET_LAST_STAND_HEAL_FRACTION = 0.15;
+export const SET_LAST_STAND_DURATION_MS = 2_000;
+export const SET_LAST_STAND_DAMAGE_MULTIPLIER = 0.7;
+/** 龙裔 5 件：龙血觉醒。 */
+export const SET_DRAGON_BLOOD_THRESHOLD = 0.35;
+export const SET_DRAGON_BLOOD_MS = 6_000;
+export const SET_DRAGON_BLOOD_COOLDOWN_MS = 60_000;
+export const SET_DRAGON_BLOOD_LIFESTEAL = 0.08;
+export const SET_DRAGON_BLOOD_THORNS_MULTIPLIER = 2;
+export const SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER = 0.9;
 
 /** 出生点周围这个半径内是安全区：怪物不进来，也不会攻击里面的玩家。 */
 export const SAFE_ZONE_RADIUS = SPAWN_CLEAR_RADIUS;

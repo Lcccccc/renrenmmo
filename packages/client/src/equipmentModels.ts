@@ -1,4 +1,4 @@
-import { ITEMS } from '@mmo/shared';
+import { EQUIPMENT_SETS, ITEMS } from '@mmo/shared';
 import type { ArmorSlot, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
 import catalog from './outfitCatalog.json';
 
@@ -74,6 +74,20 @@ const WEAPON_TINT: readonly [number, number, number][] = [
 export function equipmentTint(id: ItemId): [number, number, number] {
   const def = ITEMS[id];
   if (def.quality === 'legendary') return [1.28, .93, .55];
+  const source: [number, number, number] = def.material
+    ? [...catalog.armor[def.material].tints[def.tier >= 2 ? 1 : 0]!] as [number, number, number]
+    : [1, 1, 1];
+  // 六套复用现有网格，用套装代表色做低比例染色；阶位越高颜色越明显，但仍保留原材质明暗。
+  if (def.set) {
+    const color = EQUIPMENT_SETS[def.set].color;
+    const tint = [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255] as const;
+    const mix = .22 + (def.tier ?? 1) * .035;
+    return [
+      source[0] * (1 - mix) + tint[0] * mix * 1.15,
+      source[1] * (1 - mix) + tint[1] * mix * 1.15,
+      source[2] * (1 - mix) + tint[2] * mix * 1.15,
+    ];
+  }
   if (def.material) {
     const tint = catalog.armor[def.material].tints[def.tier >= 2 ? 1 : 0]!;
     return [tint[0]!, tint[1]!, tint[2]!];

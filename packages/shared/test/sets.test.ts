@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import {
+  EQUIPMENT_SETS,
+  EQUIP_SLOTS,
+  ITEM_IDS,
+  ITEMS,
+  SET_IDS,
+  SET_PIECE_SLOTS,
+  activeSetBonuses,
+  equipmentDrop,
+  readAffixes,
+  rollAffixes,
+  setCounts,
+  setForItem,
+  setForLevel,
+  setStatBonuses,
+  setTooltipLines,
+} from '../src';
+import type { Equipment, SetId } from '../src';
+
+const gear = (set: SetId, pieces: number, extra: Equipment = {}): Equipment => ({
+  ...Object.fromEntries(SET_PIECE_SLOTS.slice(0, pieces).map(slot => [slot, EQUIPMENT_SETS[set].items[slot]])),
+  ...extra,
+});
+
+describe('按人物阶级的套装', () => {
+  it('六套各五件，物品、槽位与套装标记一一对应', () => {
+    const ids = SET_IDS.flatMap(set => SET_PIECE_SLOTS.map(slot => EQUIPMENT_SETS[set].items[slot]));
+    expect(ids).toHaveLength(30);
+    expect(new Set(ids).size).toBe(30);
+    for (const id of ids) {
+      const item = ITEMS[id];
+      expect(item.set).toBeDefined();
+      expect(item.maxAffixes).toBe(1);
+      expect(item.slot).toBeDefined();
+      expect(SET_PIECE_SLOTS).toContain(item.slot as never);
+      expect(setForItem(id)).toBe(item.set);
+      expect(EQUIPMENT_SETS[item.set!].quality).toBe(item.quality);
+    }
+    // 武器和副手不属于任何套装，不能靠它们凑齐件数。
+    expect(setForItem('blade_5')).toBeUndefined();
+    expect(setForItem('shield_4')).toBeUndefined();
+    expect(ITEM_IDS.filter(id => ITEMS[id].set)).toHaveLength(30);
+    expect(EQUIP_SLOTS).toContain('offHand');
+  });
+
+  it('只统计五个防具位，阈值和混搭分别计数', () => {
+    expect(setCounts(gear('breaker', 5))).toMatchObject({ breaker: 5 });
+    const mixed: Equipment = {
+      head: 'garrison_head', chest: 'garrison_chest', hands: 'windstalker_hands',
+      legs: 'windstalker_legs', feet: 'windstalker_feet', offHand: 'shield_3',
+    };
+    expect(setCounts(mixed)).toMatchObject({ garrison: 2, windstalker: 3 });
+    expect(activeSetBonuses(mixed)).toEqual([
+      { set: 'garrison', pieces: 2 },
+      { set: 'windstalker', pieces: 2 },
+    ]);
+  });
+
+  it('2/4/5 件效果逐级给出，提示行包含未激活说明', () => {
+    const four = gear('oathkeeper', 4);
+    expect(activeSetBonuses(four).map(effect => effect.pieces)).toEqual([2, 4]);
+    const lines = setTooltipLines(four);
+    expect(lines[0]).toMatchObject({ set: 'oathkeeper', pieces: 4, active: false, kind: 'header' });
+    expect(lines.filter(line => line.kind === 'effect')).toHaveLength(3);
+    expect(lines.filter(line => line.active)).toHaveLength(2);
+    expect(setTooltipLines({}).filter(line => line.kind === 'header')).toHaveLength(0);
+  });
+
+  it('可并入属性面板的被动只在达到件数后生效', () => {
+    expect(setStatBonuses(gear('pioneer', 1))).toEqual({
+      armorMultiplier: 1, regen: 0, critRate: 0, lifesteal: 0, thornsMultiplier: 1,
+    });
+    expect(setStatBonuses(gear('pioneer', 2)).regen).toBe(1.5);
+    expect(setStatBonuses(gear('garrison', 2)).armorMultiplier).toBeCloseTo(1.08);
+    expect(setStatBonuses(gear('windstalker', 2)).critRate).toBeCloseTo(.04);
+    expect(setStatBonuses(gear('dragonspawn', 2)).lifesteal).toBeCloseTo(.03);
+    expect(setStatBonuses(gear('dragonspawn', 4)).thornsMultiplier).toBe(1.5);
+    expect(setStatBonuses(gear('dragonspawn', 5)).thornsMultiplier).toBe(1.5);
+  });
+
+  it('等级边界对应六套，30 级以后没有套装', () => {
+    expect([1, 4, 5, 9, 10, 14, 15, 19, 20, 24, 25, 30].map(setForLevel)).toEqual([
+      'pioneer', 'pioneer', 'garrison', 'garrison', 'windstalker', 'windstalker',
+      'breaker', 'breaker', 'oathkeeper', 'oathkeeper', 'dragonspawn', 'dragonspawn',
+    ]);
+    expect(setForLevel(31)).toBeNull();
+    expect(setForLevel(0)).toBe('pioneer');
+  });
+
+  it('套装件最多保留一条词条，普通装备不受影响', () => {
+    expect(rollAffixes('dragonspawn_head', () => 0.9)).toHaveLength(1);
+    expect(rollAffixes('blade_5', () => 0.9)).toHaveLength(2);
+    const input = [
+      { kind: 'critRate', tier: 1 },
+      { kind: 'thorns', tier: 2 },
+    ];
+    expect(readAffixes(input, 'dragonspawn_head')).toEqual([{ kind: 'critRate', tier: 1 }]);
+  });
+
+  it('普通掉落命中后可以用独立随机源替换成同级套装件', () => {
+    const level = 12;
+    const plain = equipmentDrop(level, () => 0, () => 1);
+    expect(plain).not.toBeNull();
+    expect(ITEMS[plain!].slot).toBeDefined();
+    expect(ITEMS[plain!].set).toBeUndefined();
+    const setItem = equipmentDrop(level, () => 0, () => 0);
+    expect(setItem).toBe('windstalker_head');
+    const noSet = equipmentDrop(31, () => 0, () => 0);
+    expect(noSet).toBeNull();
+  });
+});

@@ -55,10 +55,18 @@ const ADVANCED_ITEM_ICONS: readonly ItemId[] = [
   'rations', 'concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
   'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember',
 ];
+
+/** 套装件复用对应材质与部位的二阶防具图标，避免背包里出现空白图标。 */
+function setIconKey(item: ItemId): ItemId {
+  const def = ITEMS[item];
+  const tier = def.tier >= 2 ? 2 : 1;
+  return `${def.material}_${def.slot}_${tier}` as ItemId;
+}
+
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
-  const source = equipmentArt(item);
+  const source = ITEMS[item].set ? setIconKey(item) : equipmentArt(item);
   if (ITEMS[item].quality === 'legendary') icon.classList.add('legendary-art');
   if (source.startsWith('pistol_')) {
     const art = document.createElement('img');

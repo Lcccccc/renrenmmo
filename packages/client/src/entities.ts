@@ -15,6 +15,7 @@ import { createHeldWeapon, watchItemModel } from './drops';
 import type { ItemAssets, ItemModel } from './drops';
 import { BASE_BODY_LAYERS, npcOutfitRef, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
+import { bestSetGlow, SetGlow } from './setVisuals';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
 import { ModelSubscriptions } from './modelSubscriptions';
@@ -461,6 +462,7 @@ export class EntityView {
   private readonly pendingEquipment = new Map<EquipSlot, () => void>();
   private weaponObject: THREE.Object3D | null = null;
   private enchantEffect?: WeaponEnchantEffect;
+  private setGlow: SetGlow | null = null;
   private reducedDetail = false;
   private trail: WeaponTrail | null = null;
   private death: THREE.AnimationAction | null = null;
@@ -555,6 +557,7 @@ export class EntityView {
     this.reducedDetail = reduced;
     this.enchantEffect?.setReduced(reduced || !this.foreground);
     this.creatureMaterials.setReducedDetail(reduced);
+    this.setGlow?.setReduced(reduced);
   }
 
   setForeground(foreground: boolean): void {
@@ -563,6 +566,7 @@ export class EntityView {
     this.label.element.classList.toggle('crowd-background', !foreground);
     this.label.visible = foreground || !!this.speech?.active;
     this.enchantEffect?.setReduced(this.reducedDetail || !foreground);
+    this.setGlow?.setForeground(foreground);
   }
 
   setAppearance(appearance: Appearance): void {
@@ -1033,6 +1037,7 @@ export class EntityView {
     const before = this.equipment;
     this.equipment = { ...gear };
     for (const slot of EQUIP_SLOTS) if (before[slot] !== gear[slot]) this.attachItem(slot);
+    this.refreshSetGlow();
     if (before.mainHand !== gear.mainHand) {
       this.trail?.clear();
       this.punching = false;
@@ -1040,6 +1045,16 @@ export class EntityView {
       this.reloadDeadline = null;
       this.refreshAction();
     }
+  }
+
+  /** 装备变化或防具异步挂载完成后重建套装光环；没有 2 件套时不创建任何对象。 */
+  private refreshSetGlow(): void {
+    this.setGlow?.dispose();
+    this.setGlow = null;
+    if (!bestSetGlow(this.equipment)) return;
+    this.setGlow = new SetGlow(this.root, this.equipment, this.root);
+    this.setGlow.setReduced(this.reducedDetail);
+    this.setGlow.setForeground(this.foreground);
   }
 
   get equipmentCount(): number { return Object.keys(this.equipment).length; }
@@ -1152,6 +1167,7 @@ export class EntityView {
     if (!layer) return;
     this.worn.set(slot, layer);
     this.refreshBaseLayers();
+    this.refreshSetGlow();
   }
 
   private attachNpcOutfit(): void {
@@ -1434,6 +1450,7 @@ export class EntityView {
 
   update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
     this.enchantEffect?.update(dt);
+    this.setGlow?.update(dt);
     if (this.combatPose) {
       const now = performance.now();
       const awaitingMotion = this.motionPrediction === this.combatPose.skill &&
@@ -1544,6 +1561,8 @@ export class EntityView {
     this.hair = null;
     this.enchantEffect?.dispose();
     this.enchantEffect = undefined;
+    this.setGlow?.dispose();
+    this.setGlow = null;
     this.shieldPose?.restore();
     this.shieldPose = null;
     this.shieldSocket = null;

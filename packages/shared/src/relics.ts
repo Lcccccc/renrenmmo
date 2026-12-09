@@ -42,6 +42,8 @@ export const MERIT_OFFERS: MeritOffer[] = [
 ];
 for (const item of ITEM_IDS) {
   const d = ITEMS[item];
+  // 套装件只走掉落和打造，不能用功勋直接换齐，避免跳过阶级成长。
+  if (d.set) continue;
   const melee = d.weapon && ['blade', 'axe', 'hammer'].includes(d.weapon.kind);
   const cost = melee ? ([0, 0, 0, 30, 60, 120][d.tier]) :
     item === 'shield_3' ? 60 : item === 'shield_2' || (d.material && d.tier === 2) ? 30 : undefined;
