@@ -35,6 +35,29 @@ interface EntityBase extends Mover {
   respawnAt: number;
 }
 
+export interface SetRuntime {
+  /** 拓荒者 5 件下一次强化攻击可用的时间。 */
+  ambushReadyAt: number;
+  /** 守备军 5 件下一次自动格挡可用的时间。 */
+  blockReadyAt: number;
+  /** 猎风者 4 件翻滚后的加速窗口。 */
+  windHasteUntil: number;
+  /** 猎风者 5 件追加斩击的冷却。 */
+  windExtraReadyAt: number;
+  /** 破军者 5 件碎甲连锁的冷却。 */
+  breakerSpreadReadyAt: number;
+  /** 守誓者 4 件护盾值与到期时间。 */
+  oathShield: number;
+  oathShieldUntil: number;
+  nextOathShieldAt: number;
+  /** 守誓者 5 件免死的减伤窗口与冷却。 */
+  lastStandUntil: number;
+  lastStandReadyAt: number;
+  /** 龙裔 5 件龙血觉醒的持续与冷却。 */
+  dragonBloodUntil: number;
+  dragonBloodReadyAt: number;
+}
+
 export interface Player extends EntityBase {
   readonly classId: CharacterClass;
   mana: number;
@@ -45,6 +68,8 @@ export interface Player extends EntityBase {
   shieldAmount: number;
   spellLifestealBudget?: number;
   assets: import('@mmo/shared').VillageAssets;
+  /** 套装触发状态的服务器权威计时；不落库，重登和死亡时重置。 */
+  setRuntime: SetRuntime;
   publishedHonor: string;
   publishedMerit: { balance: number; earned: number };
   awaitingWarehouse?: true;
@@ -87,6 +112,10 @@ export interface Player extends EntityBase {
   /** 背包写入期间的任务通知合并到最后一笔确认，重连也走同一顺序。 */
   questUpdatePending: boolean;
   lootWrites: number;
+  /** 当前队伍编号；无队伍时省略。 */
+  partyId?: number;
+  /** 当前试炼会话编号；开放世界时省略。 */
+  trialId?: number;
   /** 已进入当前角色背包快照、正在等待存档确认的巨龙奖励。 */
   readonly dragonClaims: Set<DragonReward>;
   publishedLevel: number;
@@ -128,6 +157,8 @@ export interface Player extends EntityBase {
   rationsUntil?: number;
   nextRationAt?: number;
   fireResistUntil?: number;
+  /** 拾荒者 5 件的拾取计数；不足 5 件时不累计，重新登录后从零开始。 */
+  scavengerPicks?: number;
 }
 
 /**
@@ -141,6 +172,8 @@ export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
+  /** 试炼场怪物所属的独立会话；开放世界怪物省略。 */
+  trialId?: number;
   readonly elite?: true;
   readonly relicGuard?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
@@ -186,10 +219,15 @@ export interface Drop {
   persistent?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly: boolean };
   /** 旧进程升级期间的兼容别名；新代码统一写 persistent。 */
   pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly?: boolean };
+  /** 套装奖励落在脚边的那一份，不再计入下一次拾取计数。 */
+  noCredit?: boolean;
   /** 这个时间之前捡不起来，让客户端来得及把它显示出来。 */
   readonly pickableAt: number;
   /** 到这个时间还没人捡就消失。 */
   readonly expireAt: number;
+  /** 击杀时取得资格的永久角色编号；之后入队者不追溯获得资格。 */
+  partyEligibleIds?: readonly number[];
+  partyPublicAt?: number;
 }
 
 /** 会走会打的实体。 */

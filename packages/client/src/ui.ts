@@ -50,15 +50,25 @@ const QUATERNIUS_OUTFIT_ITEMS = ITEM_IDS.filter((id) => ITEMS[id].material && !I
 const ADVANCED_OUTFIT_ICON: Partial<Record<ItemId, ItemId>> = {
   cloth_hands_3: 'cloth_hands_2', leather_feet_3: 'leather_feet_2', plate_head_3: 'plate_head_2',
   cloth_chest_4: 'cloth_chest_2', leather_chest_4: 'leather_chest_2', plate_chest_4: 'plate_chest_2',
+  scavenger_head: 'cloth_head_2', scavenger_chest: 'leather_chest_2', scavenger_hands: 'cloth_hands_2',
+  scavenger_legs: 'leather_legs_2', scavenger_feet: 'cloth_feet_2',
 };
 const ADVANCED_ITEM_ICONS: readonly ItemId[] = [
   'rations', 'concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
   'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember',
 ];
+
+/** 套装件复用对应材质与部位的二阶防具图标，避免背包里出现空白图标。 */
+function setIconKey(item: ItemId): ItemId {
+  const def = ITEMS[item];
+  const tier = def.tier >= 2 ? 2 : 1;
+  return `${def.material}_${def.slot}_${tier}` as ItemId;
+}
+
 export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
-  const source = equipmentArt(item);
+  const source = ITEMS[item].set ? setIconKey(item) : equipmentArt(item);
   if (ITEMS[item].quality === 'legendary') icon.classList.add('legendary-art');
   if (source.startsWith('pistol_')) {
     const art = document.createElement('img');

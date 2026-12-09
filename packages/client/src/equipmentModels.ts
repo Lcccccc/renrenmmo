@@ -1,4 +1,4 @@
-import { ITEMS } from '@mmo/shared';
+import { EQUIPMENT_SETS, ITEMS } from '@mmo/shared';
 import type { ArmorSlot, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
 import catalog from './outfitCatalog.json';
 
@@ -26,6 +26,15 @@ const DRAGON_ART: Partial<Record<ItemId, ItemId>> = {
   dragon_blade: 'blade_5', dragon_axe: 'axe_7', dragon_hammer: 'hammer_7', dragon_pistol: 'pistol_7',
   dragon_shield: 'shield_3', dragon_plate: 'plate_chest_4',
 } satisfies Record<DragonLegendary, ItemId>;
+
+/** 套装专属染色：仍复用同一套 GLB，只覆盖材质颜色，不新增美术资源。 */
+const ITEM_TINT: Partial<Record<ItemId, [number, number, number]>> = {
+  scavenger_head: [0.64, 0.76, 1.14],
+  scavenger_chest: [1.16, 0.94, 0.64],
+  scavenger_hands: [0.64, 0.76, 1.14],
+  scavenger_legs: [1.16, 0.94, 0.64],
+  scavenger_feet: [0.64, 0.76, 1.14],
+};
 
 /** 同一件战利品的背包照片、握点、衣甲分区与地面造型都来自同一套真实素材。 */
 export function equipmentArt(id: ItemId): ItemId { return id === 'apprentice_pistol' ? 'pistol_1' : DRAGON_ART[id] ?? id; }
@@ -74,6 +83,22 @@ const WEAPON_TINT: readonly [number, number, number][] = [
 export function equipmentTint(id: ItemId): [number, number, number] {
   const def = ITEMS[id];
   if (def.quality === 'legendary') return [1.28, .93, .55];
+  const fixed = ITEM_TINT[id];
+  if (fixed) return [fixed[0], fixed[1], fixed[2]];
+  // 六套复用现有网格，用套装代表色做低比例染色；阶位越高颜色越明显，但仍保留原材质明暗。
+  if (def.set) {
+    const source: [number, number, number] = def.material
+      ? [...catalog.armor[def.material].tints[def.tier >= 2 ? 1 : 0]!] as [number, number, number]
+      : [1, 1, 1];
+    const color = EQUIPMENT_SETS[def.set].color;
+    const tint = [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255] as const;
+    const mix = .22 + (def.tier ?? 1) * .035;
+    return [
+      source[0] * (1 - mix) + tint[0] * mix * 1.15,
+      source[1] * (1 - mix) + tint[1] * mix * 1.15,
+      source[2] * (1 - mix) + tint[2] * mix * 1.15,
+    ];
+  }
   if (def.material) {
     const tint = catalog.armor[def.material].tints[def.tier >= 2 ? 1 : 0]!;
     return [tint[0]!, tint[1]!, tint[2]!];

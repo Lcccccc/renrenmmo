@@ -6,6 +6,7 @@ import { RelicView } from './relicView';
 import { CombatFeedback } from './combatFeedback';
 import { DuelSession } from './duelSession';
 import { DUEL_ERRORS, duelInvitationProblem } from '@mmo/shared';
+import type { PartyErrorReason } from '@mmo/shared';
 import { InteractionView } from './interactionView';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -132,6 +133,27 @@ const MERCHANT_VISIBLE_DISTANCE = AOI_CELL_SIZE * 1.5;
 const STEP_SECONDS = 0.39;
 /** 起步之后过这么久响第一声。 */
 const FIRST_STEP_SECONDS = 0.12;
+const PARTY_ERRORS: Record<PartyErrorReason, string> = {
+  unavailable: '对方当前不可组队。',
+  alreadyInParty: '你已经在队伍里。',
+  notInParty: '你还没有队伍。',
+  partyFull: '队伍已满。',
+  notLeader: '只有队长可以操作。',
+  sameFactionOnly: '只能邀请同阵营玩家。',
+  inviteExpired: '组队邀请已过期。',
+  inviteBusy: '已有一条未处理的组队邀请。',
+  targetInParty: '对方已经在队伍里。',
+  leaderCannotLeave: '队长不能直接离开，请先转让队长。',
+  recruitCooldown: '招募发布还在冷却。',
+  recruitExpired: '招募已过期。',
+  recruitFull: '招募人数已满。',
+  recruitClosed: '该招募需要队长审批。',
+  recruitLevel: '等级不符合招募要求。',
+  recruitFaction: '只能查看同阵营招募。',
+  recruitBusy: '已经申请过或有一条招募在挂。',
+  badText: '文字不合法。',
+};
+
 /** 和自己无关的声音（别人打怪、别的怪物倒下）除了按距离变小，再打这个折扣，不盖过自己的。 */
 const OTHERS_VOLUME = 0.6;
 /** 声音在画面最左、最右时偏向那一侧的程度。不偏到底，戴耳机时不会只有一边响。 */
@@ -362,6 +384,9 @@ export class Game {
       return sent;
     };
     this.hud.duelAvailability = id => this.duelAvailability(id);
+    this.hud.partyAvailability = id => this.partyAvailability(id);
+    this.hud.onPartyAction = msg => this.net.send(msg);
+    this.hud.onPartySync = () => this.net.send({ t: 'partySync' });
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
@@ -434,6 +459,13 @@ export class Game {
         break;
       }
       case 'duelError': this.hud.duel.error(DUEL_ERRORS[msg.reason]); break;
+      case 'partyState': this.hud.setPartyState(msg.state); break;
+      case 'partyInvite': this.hud.setPartyInvite(msg.invitation); break;
+      case 'partyNotice': this.hud.setBanner(msg.text); break;
+      case 'partyError': this.hud.setBanner(PARTY_ERRORS[msg.reason]); break;
+      case 'partyChat': this.hud.partyChat(msg.from, msg.text); break;
+      case 'partyRecruit': this.hud.setPartyRecruit(msg.posts); break;
+      case 'partyApplications': this.hud.setPartyApplications(msg.postId, msg.applicants); break;
       case 'restPose': {
         const view = this.viewOf(msg.id);
         if (msg.id === this.selfId) this.selfRestAt = msg.at;
@@ -681,6 +713,15 @@ export class Game {
         if (msg.id !== this.selfId || !this.lostInPvp) this.playAt(removing ? 'unequip' : 'equip', x, z, msg.id === this.selfId);
         break;
       }
+      case 'setFx': {
+        const view = this.viewOf(msg.id);
+        if (msg.id === this.selfId) this.hud.flashSetFx(msg.effect, msg.amount);
+        if (view) this.sparks.hit({ target: view.root, height: 1, kind: 'blade', swing: false });
+        break;
+      }
+      case 'setState':
+        if (msg.id === this.selfId) this.hud.setSetState(msg, this.net.serverNow());
+        break;
       case 'appearance':
         this.onAppearance(msg.id, msg.appearance);
         break;
@@ -755,6 +796,9 @@ export class Game {
     this.hud.onCancelCast = null;
     this.hud.onDuel = null;
     this.hud.duelAvailability = null;
+    this.hud.onPartyAction = null;
+    this.hud.onPartySync = null;
+    this.hud.partyAvailability = null;
     this.telegraphs.dispose();
     this.world.dispose();
     this.labels.domElement.remove();
@@ -1728,6 +1772,13 @@ export class Game {
     }
   }
 
+  private partyAvailability(id: number): string | null | undefined {
+    const other = this.remotes.get(id);
+    if (!other || other.kind !== 'player' || !this.selfFaction || other.faction !== this.selfFaction) return undefined;
+    if (id === this.selfId) return '不能邀请自己。';
+    return null;
+  }
+
   private duelAvailability(id: number): string | null | undefined {
     const other = this.remotes.get(id);
     if (!other || other.kind !== 'player' || !this.selfFaction || other.faction !== this.selfFaction) return undefined;
@@ -1993,6 +2044,7 @@ export class Game {
       z: this.local.z,
       yaw: this.selfView?.root.rotation.y ?? 0,
       corrections: this.local.corrections,
+      serverNow: this.net.serverNow(),
     });
   };
 }

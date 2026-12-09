@@ -40,9 +40,9 @@ export function sameAffixes(left: readonly Affix[] | undefined, right: readonly 
   return a.length === b.length && a.every((affix, i) => affix.kind === b[i]!.kind && affix.tier === b[i]!.tier);
 }
 
-/** 随机抽 1–2 条不重复的词条；档位不超过 maxTier。 */
-export function rollAffixList(maxTier: 1 | 2 | 3, random: () => number): Affix[] {
-  const count = random() < 0.5 ? 1 : MAX_AFFIXES;
+/** 随机抽 1–2 条不重复的词条；档位不超过 maxTier。套装件可以传入 maxCount=1。 */
+export function rollAffixList(maxTier: 1 | 2 | 3, random: () => number, maxCount = MAX_AFFIXES): Affix[] {
+  const count = random() < 0.5 ? 1 : Math.min(MAX_AFFIXES, Math.max(1, maxCount));
   const kinds = [...AFFIX_KINDS];
   const affixes: Affix[] = [];
   for (let i = 0; i < count && kinds.length; i++) {
@@ -53,10 +53,10 @@ export function rollAffixList(maxTier: 1 | 2 | 3, random: () => number): Affix[]
 }
 
 /** 读存档或协议里的词条：非法种类、非法档位、重复与超量一律丢弃，档位夹到 maxTier。 */
-export function readAffixList(value: unknown, maxTier: 1 | 2 | 3): Affix[] {
+export function readAffixList(value: unknown, maxTier: 1 | 2 | 3, maxCount = MAX_AFFIXES): Affix[] {
   if (!Array.isArray(value)) return [];
   const affixes: Affix[] = [];
-  for (const entry of value.slice(0, MAX_AFFIXES)) {
+  for (const entry of value.slice(0, Math.max(1, maxCount))) {
     const { kind, tier } = (entry ?? {}) as { kind?: unknown; tier?: unknown };
     if (!AFFIX_KINDS.includes(kind as AffixKind)) continue;
     if (tier !== 1 && tier !== 2 && tier !== 3) continue;

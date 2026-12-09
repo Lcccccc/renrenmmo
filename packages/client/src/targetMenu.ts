@@ -6,12 +6,19 @@ interface DuelMenuAction {
   invite(id: number): void;
 }
 
+interface PartyMenuAction {
+  /** undefined 隐藏入口，null 可邀请，文字表示不可用原因。 */
+  availability(id: number): string | null | undefined;
+  invite(id: number): void;
+}
+
 /** 头像操作绑定真实实体，展开菜单本身不改变战斗目标。 */
 export class TargetMenu {
   readonly button = document.createElement('button');
   private name: string | null = null;
   private targetId = 0;
   private duelAction: HTMLButtonElement | null = null;
+  private partyAction: HTMLButtonElement | null = null;
   private menu: HTMLElement | null = null;
   private inputMode: ChatInputMode = 'mouse';
 
@@ -20,6 +27,7 @@ export class TargetMenu {
     private readonly canWhisper: (name: string) => boolean,
     private readonly whisper: (name: string, mode: ChatInputMode) => void,
     private readonly duel?: DuelMenuAction,
+    private readonly party?: PartyMenuAction,
   ) {
     const button = this.button;
     button.type = 'button';
@@ -71,6 +79,7 @@ export class TargetMenu {
     this.menu.remove();
     this.menu = null;
     this.duelAction = null;
+    this.partyAction = null;
     this.button.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', this.dismissPointer, true);
     document.removeEventListener('keydown', this.dismissKey, true);
@@ -84,8 +93,8 @@ export class TargetMenu {
 
   private open(): void {
     const name = this.name;
-    const id = this.targetId, duelReason = this.duel?.availability(id);
-    if (name === null || (!this.canWhisper(name) && duelReason === undefined) || this.menu) return;
+    const id = this.targetId, duelReason = this.duel?.availability(id), partyReason = this.party?.availability(id);
+    if (name === null || (!this.canWhisper(name) && duelReason === undefined && partyReason === undefined) || this.menu) return;
     const menu = document.createElement('div');
     menu.id = 'target-player-menu';
     menu.className = 'target-context-menu';
@@ -126,8 +135,20 @@ export class TargetMenu {
       };
       this.duelAction = challenge;
       actions.push(challenge); menu.append(challenge);
-      this.update();
     }
+    if (partyReason !== undefined) {
+      const invite = document.createElement('button');
+      invite.type = 'button'; invite.className = 'target-context-action target-party-action';
+      invite.setAttribute('role', 'menuitem');
+      invite.onclick = ev => {
+        ev.stopPropagation();
+        if (this.menu !== menu || this.targetId !== id || this.party?.availability(id) !== null) return;
+        this.close(); this.party?.invite(id);
+      };
+      this.partyAction = invite;
+      actions.push(invite); menu.append(invite);
+    }
+    this.update();
     menu.oncontextmenu = ev => { ev.preventDefault(); ev.stopPropagation(); };
     menu.onkeydown = ev => {
       ev.stopPropagation();
@@ -155,11 +176,16 @@ export class TargetMenu {
   }
 
   update(): void {
-    if (!this.duelAction) return;
-    const reason = this.duel?.availability(this.targetId);
-    this.duelAction.disabled = reason !== null;
-    const text = reason ? `单挑 · ${reason}` : reason === null ? '单挑' : '单挑 · 暂不可用';
-    if (this.duelAction.textContent !== text) { this.duelAction.textContent = text; this.place(); }
+    if (this.duelAction) {
+      const reason = this.duel?.availability(this.targetId);
+      this.duelAction.disabled = reason !== null;
+      this.duelAction.textContent = reason ? `单挑 · ${reason}` : '单挑';
+    }
+    if (this.partyAction) {
+      const reason = this.party?.availability(this.targetId);
+      this.partyAction.disabled = reason !== null;
+      this.partyAction.textContent = reason ? `邀请组队 · ${reason}` : '邀请组队';
+    }
   }
 
   private readonly place = (): void => {

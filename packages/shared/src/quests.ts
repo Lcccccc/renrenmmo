@@ -35,10 +35,61 @@ export const STORY_CHAPTERS: readonly StoryChapter[] = [
   { target: 'ancientDragon', count: 1, xp: 3_200 },
 ] as const;
 
+export const DAILY_SLOTS = 3;
+export const DAILY_BONUS_GOLD = 50;
+export const DAILY_BONUS_SIGILS = 1;
+export const DAILY_BONUS_XP_RATIO = 0.10;
+/** 三条全清额外给战团功勋；功勋能在导师处换装备和套装件，避免日常奖励只是数字。 */
+export const DAILY_BONUS_MERIT = 3;
+export const BOUNTY_POINTS_PER_TASK = 10;
+export const BOUNTY_POINTS_PER_CLEAR = 5;
+export const BOUNTY_MILESTONES = [
+  { points: 30, merit: 3 },
+  { points: 90, merit: 6 },
+  { points: 180, merit: 10 },
+] as const;
+
+export type DailyTaskKind = 'hunt' | 'patrol' | 'chest' | 'skill' | 'collect' | 'contract';
+
+export interface DailyTask {
+  slot: number;
+  kind: DailyTaskKind;
+  title: string;
+  detail: string;
+  required: number;
+  target?: RegularMonsterKind;
+  sites?: PatrolSiteId[];
+  xp: number;
+  gold: number;
+  sigils: number;
+  merit: number;
+}
+
+export interface DailyState {
+  /** 本地日历日，按 UTC+8 的 0 点换日。 */
+  day: string;
+  tasks: DailyTask[];
+  counts: [number, number, number];
+  claimed: [boolean, boolean, boolean];
+  bonusClaimed: boolean;
+  visited: PatrolSiteId[];
+}
+
+/** 周悬赏跨日保留；每周一 0 点（UTC+8）清零。 */
+export interface BountyState {
+  week: string;
+  points: number;
+  claimed: [boolean, boolean, boolean];
+}
+
 export type ContractKind = 'hunt' | 'patrol' | 'supply';
 export type ContractDifficulty = 'easy' | 'normal' | 'hard';
 export const PATROL_SITE_IDS = ['forest', 'meadow', 'ruins', 'outpost', 'northBridge', 'middleBridge', 'southBridge'] as const;
 export type PatrolSiteId = (typeof PATROL_SITE_IDS)[number];
+const SITE_NAMES: Record<PatrolSiteId, string> = {
+  forest: '松影林', meadow: '南风草甸', ruins: '东岸遗迹', outpost: '西岸旧哨站',
+  northBridge: '北桥', middleBridge: '中桥', southBridge: '南桥',
+};
 
 const DIFFICULTY = {
   easy: { required: 12, patrol: 2, supply: 2, xp: 0.12, gold: 30, sigils: 2 },
@@ -84,6 +135,8 @@ export interface QuestState {
   /** 0 沿用原始委托，1 使用备用目标；随存档保留，避免另一栏刷新时改变已接任务。 */
   contractVariants: [number, number, number, number, number];
   active: ContractProgress[];
+  daily: DailyState;
+  bounty: BountyState;
 }
 
 export interface QuestSnapshot extends QuestState {
@@ -99,7 +152,211 @@ function tuple(value: unknown, min: number, max: number, fallback: number): [num
   return Array.from({ length: CONTRACT_SLOTS }, (_, i) => safeInt(source[i], min, max, fallback)) as [number, number, number, number, number];
 }
 
-export function readQuestState(value: unknown, level: number): QuestState {
+const DAILY_ROAM_KINDS = ['patrol', 'chest'] as const;
+const DAILY_SIDE_KINDS = ['skill', 'collect', 'contract'] as const;
+const DAILY_TASK_KINDS: readonly DailyTaskKind[] = ['hunt', 'patrol', 'chest', 'skill', 'collect', 'contract'];
+
+/** 每日任务按北京时间 0 点换日；服务端与客户端都不依赖进程时区。 */
+export function dailyKey(now = Date.now()): string {
+  const time = Number.isFinite(now) ? now : Date.now();
+  const date = new Date(time + 8 * 60 * 60 * 1000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+function dailyDayNumber(day: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return 0;
+  return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000);
+}
+
+/** 30 级没有下一级，仍用 29→30 的经验作为满级日常奖励的基数。 */
+export function dailyXpBase(level: number): number {
+  return xpForNextLevel(Math.min(MAX_LEVEL - 1, Math.max(1, Math.floor(level)))) || 1;
+}
+
+export function dailyBonusXp(level: number): number {
+  return Math.max(1, Math.round(dailyXpBase(level) * DAILY_BONUS_XP_RATIO));
+}
+
+function dailyHuntTarget(level: number, roll: number): RegularMonsterKind {
+  const eligible = REGULAR_MONSTER_KINDS.filter((kind) => MONSTERS[kind].minLevel <= level + 2);
+  const pool = eligible.length ? eligible : REGULAR_MONSTER_KINDS;
+  const ranked = [...pool].sort((a, b) => {
+    const da = Math.abs((MONSTERS[a].minLevel + MONSTERS[a].maxLevel) / 2 - level);
+    const db = Math.abs((MONSTERS[b].minLevel + MONSTERS[b].maxLevel) / 2 - level);
+    return da - db;
+  });
+  return ranked[roll % Math.min(2, ranked.length)]!;
+}
+
+function dailyReward(kind: DailyTaskKind, level: number): Pick<DailyTask, 'xp' | 'gold' | 'sigils' | 'merit'> {
+  const ratio = {'hunt': .10, 'patrol': .08, 'chest': .08, 'skill': .06, 'collect': .06, 'contract': .10}[kind];
+  return {
+    xp: Math.max(1, Math.round(dailyXpBase(level) * ratio)),
+    gold: 25 + level * 2 + (kind === 'hunt' ? 12 : 0),
+    sigils: 1,
+    merit: 2 + Math.floor((Math.max(1, Math.min(MAX_LEVEL, level)) - 1) / 15),
+  };
+}
+
+/** 同一天、同一等级生成同一块悬赏牌；三个槽位固定为战斗、探索、杂项。 */
+export function createDailyState(level: number, day = dailyKey()): DailyState {
+  const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
+  const dayNo = dailyDayNumber(day);
+  const huntSeed = mix(dayNo ^ 0x9e3779b1);
+  const roamSeed = mix(dayNo ^ 0x85ebca6b);
+  const sideSeed = mix(dayNo ^ 0xc2b2ae35);
+  const huntTarget = dailyHuntTarget(lv, huntSeed >>> 8);
+  const huntRequired = 8 + Math.min(4, Math.floor((lv - 1) / 6));
+  const huntReward = dailyReward('hunt', lv);
+  const huntName = MONSTERS[huntTarget].name;
+  const huntDetails = [
+    `村外的${huntName}最近太吵，清掉 ${huntRequired} 只，今晚酒馆能睡个安稳觉。`,
+    `巡夜队被${huntName}堵了回来，清掉 ${huntRequired} 只，路才通。`,
+    `猎场边的${huntName}又翻垃圾，清掉 ${huntRequired} 只，别让它们进村。`,
+    `告示牌写着“${huntName} ${huntRequired} 只，酬金面议”，去把它们清掉。`,
+  ] as const;
+  const hunt: DailyTask = {
+    slot: 0, kind: 'hunt', title: `猎场悬赏 · ${huntName}`,
+    detail: huntDetails[huntSeed % huntDetails.length]!,
+    required: huntRequired, target: huntTarget, ...huntReward,
+  };
+  const roamKind = DAILY_ROAM_KINDS[roamSeed & 1]!;
+  const roamRequired = 2 + ((roamSeed >>> 3) & 1);
+  const roamReward = dailyReward(roamKind, lv);
+  let roam: DailyTask;
+  if (roamKind === 'patrol') {
+    const ranked = PATROL_SITE_IDS.map((id, index) => ({ id, roll: mix(roamSeed ^ ((index + 1) * 0x9e3779b1)) }))
+      .sort((a, b) => a.roll - b.roll).map(({ id }) => id);
+    const sites = ranked.slice(0, roamRequired);
+    const names = sites.map((site) => SITE_NAMES[site]).join('、');
+    const patrolDetails = [
+      `巡路员今天请假，替他把${names}走一遍，脚下别踩空。`,
+      `桥头灯笼灭了几盏，走完${names}，顺手看看路。`,
+      `商队不敢单独过路，替他们巡查${names}。`,
+    ] as const;
+    roam = {
+      slot: 1, kind: 'patrol', title: '巡路悬赏 · 把路走亮',
+      detail: patrolDetails[roamSeed % patrolDetails.length]!,
+      required: sites.length, sites, ...roamReward,
+    };
+  } else {
+    const chestDetails = [
+      `补给箱、铁锁箱、珍藏箱都算，钥匙自备，${roamRequired} 口旧箱等你开。`,
+      `旧仓管说箱子里没鬼，只是锁有点旧；开 ${roamRequired} 口。`,
+      `商队把钥匙丢在半路，撬开 ${roamRequired} 口旧箱，别把锁弄坏。`,
+    ] as const;
+    roam = {
+      slot: 1, kind: 'chest', title: `开箱悬赏 · ${roamRequired} 口旧箱`,
+      detail: chestDetails[roamSeed % chestDetails.length]!,
+      required: roamRequired, ...roamReward,
+    };
+  }
+  const sideKind = DAILY_SIDE_KINDS[(sideSeed >>> 5) % DAILY_SIDE_KINDS.length]!;
+  const sideReward = dailyReward(sideKind, lv);
+  let side: DailyTask;
+  if (sideKind === 'skill') {
+    const required = 3 + ((sideSeed >>> 7) % 3);
+    const skillDetails = [
+      `训练场教头要看你的手艺，成功施展 ${required} 次战技，别光摆架势。`,
+      `新兵在台下看着，成功施展 ${required} 次战技，给他们开开眼。`,
+      `战技手册落灰了，成功施展 ${required} 次，把招式捡回来。`,
+    ] as const;
+    side = { slot: 2, kind: 'skill', title: `战技悬赏 · ${required} 次施展`,
+      detail: skillDetails[sideSeed % skillDetails.length]!, required, ...sideReward };
+  } else if (sideKind === 'collect') {
+    const required = 6 + ((sideSeed >>> 7) % 5);
+    const collectDetails = [
+      `铁匠的料筐漏了，沿途捡 ${required} 件非金币战利品回来。`,
+      `炼金师缺边角料，捡 ${required} 件非金币战利品，宝箱里的也算。`,
+      `营火快灭了，捡 ${required} 件非金币战利品回来添把火。`,
+    ] as const;
+    side = { slot: 2, kind: 'collect', title: `拾荒悬赏 · ${required} 件战利品`,
+      detail: collectDetails[sideSeed % collectDetails.length]!, required, ...sideReward };
+  } else {
+    side = { slot: 2, kind: 'contract', title: '委托悬赏 · 完成 1 份',
+      detail: '告示牌压着一份急单，接一份做完再走。', required: 1, ...sideReward };
+  }
+  return {
+    day, tasks: [hunt, roam, side],
+    counts: [0, 0, 0], claimed: [false, false, false], bonusClaimed: false, visited: [],
+  };
+}
+
+function validDailyTask(value: unknown, slot: number): value is DailyTask {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const task = value as Partial<DailyTask>;
+  if (task.slot !== slot || !DAILY_TASK_KINDS.includes(task.kind as DailyTaskKind)) return false;
+  if (typeof task.title !== 'string' || task.title.length > 80 || typeof task.detail !== 'string' || task.detail.length > 160) return false;
+  if (!Number.isSafeInteger(task.required) || (task.required as number) < 1 || (task.required as number) > 1_000) return false;
+  for (const field of ['xp', 'gold', 'sigils', 'merit'] as const)
+    if (!Number.isSafeInteger(task[field]) || (task[field] as number) < 0) return false;
+  if (task.kind === 'hunt' && !REGULAR_MONSTER_KINDS.includes(task.target as RegularMonsterKind)) return false;
+  if (task.kind === 'patrol' && (!Array.isArray(task.sites) || !task.sites.length || task.sites.length > PATROL_SITE_IDS.length ||
+      !task.sites.every((site) => PATROL_SITE_IDS.includes(site)))) return false;
+  return true;
+}
+
+function readDailyState(value: unknown, level: number, now: number): DailyState {
+  const key = dailyKey(now);
+  const input = value && typeof value === 'object' ? value as Partial<DailyState> : {};
+  if (input.day !== key || !Array.isArray(input.tasks) || input.tasks.length !== DAILY_SLOTS ||
+      !input.tasks.every((task, slot) => validDailyTask(task, slot)))
+    return createDailyState(level, key);
+  const tasks = input.tasks.map((task) => ({ ...task, ...(task.sites ? { sites: [...task.sites] } : {}) })) as DailyTask[];
+  const counts = tasks.map((task, slot) => safeInt(Array.isArray(input.counts) ? input.counts[slot] : undefined,
+    0, task.required, 0)) as [number, number, number];
+  const claimed = tasks.map((task, slot) => input.claimed?.[slot] === true && counts[slot] >= task.required) as
+    [boolean, boolean, boolean];
+  const visited = Array.isArray(input.visited) ? PATROL_SITE_IDS.filter((id) => input.visited!.includes(id)) : [];
+  return {
+    day: key, tasks, counts, claimed,
+    bonusClaimed: input.bonusClaimed === true && claimed.every(Boolean),
+    visited,
+  };
+}
+
+/** 在线跨过 0 点时由服务端调用；当天保持不变。 */
+export function refreshDailyState(state: QuestState, level: number, now = Date.now()): boolean {
+  const key = dailyKey(now);
+  if (state.daily.day === key) return false;
+  state.daily = createDailyState(level, key);
+  return true;
+}
+
+/** 周一作为一周起点；返回值是这一周周一在北京时间的日期。 */
+export function bountyWeekKey(now = Date.now()): string {
+  const dayNo = dailyDayNumber(dailyKey(now));
+  const weekday = new Date(dayNo * 86_400_000).getUTCDay();
+  const monday = dayNo - ((weekday + 6) % 7);
+  const date = new Date(monday * 86_400_000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+export function createBountyState(now = Date.now()): BountyState {
+  return { week: bountyWeekKey(now), points: 0, claimed: [false, false, false] };
+}
+
+function readBountyState(value: unknown, now: number): BountyState {
+  const week = bountyWeekKey(now);
+  const input = value && typeof value === 'object' ? value as Partial<BountyState> : {};
+  if (input.week !== week) return createBountyState(now);
+  const points = safeInt(input.points, 0, 1_000_000, 0);
+  const claimed = BOUNTY_MILESTONES.map((milestone, index) =>
+    input.claimed?.[index] === true && points >= milestone.points) as [boolean, boolean, boolean];
+  return { week, points, claimed };
+}
+
+export function refreshBountyState(state: QuestState, now = Date.now()): boolean {
+  const week = bountyWeekKey(now);
+  if (state.bounty?.week === week) return false;
+  state.bounty = createBountyState(now);
+  return true;
+}
+
+export function readQuestState(value: unknown, level: number, now = Date.now()): QuestState {
   const input = value && typeof value === 'object' ? value as Partial<QuestState> : {};
   const storyChapter = safeInt(input.storyChapter, 0, STORY_CHAPTERS.length, 0);
   const story = STORY_CHAPTERS[storyChapter];
@@ -129,7 +386,10 @@ export function readQuestState(value: unknown, level: number): QuestState {
       active.push({ offerId: expected, slot, count: safeInt(p.count, 0, 1_000_000, 0), ...(visited ? { visited } : {}) });
     }
   }
-  return { ...(input.mageInitiationClaimed === true ? { mageInitiationClaimed: true } : {}), storyChapter, storyCount, storyVersion: 1, storyAccepted, storyClues, contractRevisions, contractLevels, contractVariants, active };
+  return { ...(input.mageInitiationClaimed === true ? { mageInitiationClaimed: true } : {}),
+    storyChapter, storyCount, storyVersion: 1, storyAccepted, storyClues,
+    contractRevisions, contractLevels, contractVariants, active,
+    daily: readDailyState(input.daily, level, now), bounty: readBountyState(input.bounty, now) };
 }
 
 export function storyReady(state: QuestState): boolean {
@@ -228,6 +488,14 @@ export function questSnapshot(state: QuestState, characterId: number): QuestSnap
     contractRevisions: [...state.contractRevisions],
     contractLevels: [...state.contractLevels],
     contractVariants: [...state.contractVariants],
+    daily: {
+      ...state.daily,
+      tasks: state.daily.tasks.map((task) => ({ ...task, ...(task.sites ? { sites: [...task.sites] } : {}) })),
+      counts: [...state.daily.counts],
+      claimed: [...state.daily.claimed],
+      visited: [...state.daily.visited],
+    },
+    bounty: { ...state.bounty, claimed: [...state.bounty.claimed] },
     active: state.active.map((p) => ({ ...p, ...(p.visited ? { visited: [...p.visited] } : {}) })),
     offers: state.contractRevisions.map((revision, slot) =>
       contractOffer(characterId, slot, revision, state.contractLevels[slot], state.contractVariants[slot])),

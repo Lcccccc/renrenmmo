@@ -3,6 +3,7 @@ import type { Bag } from './bag';
 import { BAG_SIZE, ITEMS, rollAffixes } from './items';
 import type { ItemId } from './items';
 import type { Affix } from './affixes';
+import { EQUIPMENT_SETS, SET_PIECE_SLOTS } from './sets';
 
 export const INTERACTION_RANGE = 3;
 export const CLIENT_INTERACTION_RANGE = 2.5;
@@ -10,6 +11,8 @@ export const CHEST_OPEN_MS = 3000;
 export const CHEST_EXCLUSIVE_MS = 30_000;
 export const CHEST_LOOT_LIFETIME_MS = 120_000;
 export const CAMP_HEAL_FRACTION = 0.02;
+/** 珍藏箱平均套装件数；独立于普通怪的固定套装掉率。 */
+const TREASURE_SET_AVERAGE = 1.6;
 
 export const CHEST_KINDS = ['supply', 'iron', 'treasure'] as const;
 export type ChestKind = (typeof CHEST_KINDS)[number];
@@ -57,6 +60,16 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
   ];
   if (random() < 0.05) rewards.push({ item: 'pistol_3', count: 1 });
   if (random() < 0.3) rewards.push({ item: 'concentrated_potion', count: 1 });
+  // 珍藏箱固定平均每箱 1.6 件：先保证 1 件，再用 60% 的概率补第二件。
+  let setRolls = TREASURE_SET_AVERAGE;
+  while (setRolls > 0) {
+    if (random() < Math.min(1, setRolls)) {
+      const set = random() < 0.5 ? 'garrison' : 'windstalker';
+      const slot = SET_PIECE_SLOTS[Math.floor(random() * SET_PIECE_SLOTS.length)]!;
+      rewards.push({ item: EQUIPMENT_SETS[set].items[slot], count: 1 });
+    }
+    setRolls -= 1;
+  }
   return rewards;
 }
 
@@ -148,11 +161,43 @@ const FORGE_BASE_RECIPES: readonly ForgeRecipe[] = [
       ? [{ item: 'refined_iron' as const, count: 2 }, { item: 'guard_bone' as const, count: 1 }]
       : [{ item: 'guard_bone' as const, count: 3 }, { item: 'rift_crystal' as const, count: 3 }],
   })),
+  // 拾荒者用同部位的布/皮精制品换，一件旧套件换一件新套件，不额外占格。
+  ...([
+    ['cloth_head_2', 'scavenger_head'],
+    ['leather_chest_2', 'scavenger_chest'],
+    ['cloth_hands_2', 'scavenger_hands'],
+    ['leather_legs_2', 'scavenger_legs'],
+    ['cloth_feet_2', 'scavenger_feet'],
+  ] as const).map(([input, output]) => ({
+    id: output, input, output, level: 25, gold: 340,
+    materials: [{ item: 'refined_iron' as const, count: 3 }, { item: 'guard_bone' as const, count: 1 }],
+  })),
 ];
 export const FORGE_RECIPES: readonly ForgeRecipe[] = [
   ...FORGE_BASE_RECIPES,
+  // 六套套装的打造链：每一阶都用上一阶同部位套装件作为输入。
+  ...([
+    { set: 'garrison', input: 'pioneer', level: 5, gold: 50,
+      materials: [{ item: 'whetstone' as const, count: 2 }, { item: 'chain' as const, count: 1 }] },
+    { set: 'windstalker', input: 'garrison', level: 10, gold: 100,
+      materials: [{ item: 'chain' as const, count: 2 }, { item: 'refined_iron' as const, count: 1 }] },
+    { set: 'breaker', input: 'windstalker', level: 15, gold: 180,
+      materials: [{ item: 'refined_iron' as const, count: 2 }, { item: 'guard_bone' as const, count: 1 }] },
+    { set: 'oathkeeper', input: 'breaker', level: 20, gold: 260,
+      materials: [{ item: 'guard_bone' as const, count: 2 }, { item: 'rift_crystal' as const, count: 1 }] },
+    { set: 'dragonspawn', input: 'oathkeeper', level: 25, gold: 360,
+      materials: [{ item: 'rift_crystal' as const, count: 3 }, { item: 'dragon_ember' as const, count: 1 }] },
+  ] as const).flatMap((spec) => SET_PIECE_SLOTS.map((slot) => ({
+    id: `${spec.set}_${slot}`,
+    input: EQUIPMENT_SETS[spec.input].items[slot],
+    output: EQUIPMENT_SETS[spec.set].items[slot],
+    level: spec.level,
+    gold: spec.gold,
+    materials: spec.materials,
+  }))),
   ...(['blade_6', 'axe_6', 'hammer_6', 'pistol_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3',
-    'blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'] as const)
+    'blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4',
+    'scavenger_head', 'scavenger_chest', 'scavenger_hands', 'scavenger_legs', 'scavenger_feet'] as const)
     .map((output) => {
       const base = FORGE_BASE_RECIPES.find((recipe) => recipe.output === output)!;
       return { id: `${output}_ember`, input: base.input, output, level: base.level, gold: base.gold,
@@ -182,8 +227,9 @@ export function prepareForge(
     return { problem: 'materials' };
   const result = { gold: bag.gold - recipe.gold, slots: cloneSlots(bag.slots) };
   for (const { item, count } of recipe.materials) takeFromBag(result, item, count);
-  // 打造出的新装备沿用原装备的词条。
-  result.slots[index] = { item: recipe.output, count: 1, ...(input.affixes?.length ? { affixes: [...input.affixes] } : {}) };
+  // 打造出的新装备沿用原装备的词条；套装件最多保留第一条。
+  const affixes = input.affixes?.slice(0, ITEMS[recipe.output].maxAffixes ?? 2);
+  result.slots[index] = { item: recipe.output, count: 1, ...(affixes?.length ? { affixes: [...affixes] } : {}) };
   return { bag: result };
 }
 

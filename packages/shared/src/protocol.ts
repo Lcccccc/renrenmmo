@@ -16,10 +16,10 @@ import type { Faction } from './villages';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
 import type { AffixMap, Equipment, EquipSlot, ItemId } from './items';
 import type { Affix } from './affixes';
-import { isSkillId } from './progression';
+import { isSkillId, MAX_LEVEL } from './progression';
 import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
-import { MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
+import { BOUNTY_MILESTONES, DAILY_SLOTS, MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
 import type { QuestSnapshot } from './quests';
 import { storyClue } from './story';
 import type { StoryRequest, StoryErrorReason } from './story';
@@ -29,6 +29,9 @@ import type { FirearmState } from './firearms';
 import { readDiscardRequestId, validDiscardSelection } from './discard';
 import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './discard';
 import type { DuelRequest, DuelState, DuelErrorReason } from './duel';
+import { PARTY_ACTIVITIES, readPartyRecruitNote } from './party';
+import type { PartyActivity, PartyErrorReason, PartyInvitation, PartyRecruitApplicant, PartyRecruitPost, PartyState } from './party';
+import type { SetFxKind, SetId } from './sets';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -53,6 +56,8 @@ export interface SkillHitFx {
   thorns?: true;
   spell?: MageSpell;
   absorbed?: number;
+  /** 套装追加伤害或特殊命中，用来选择飘字与音效。 */
+  set?: SetFxKind;
 }
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
@@ -197,12 +202,26 @@ export type ClientMsg =
   | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION; protocolVersion?: number }
   | { t: 'syncReady' }
   | ChatSend
+  | { t: 'partySync' }
+  | { t: 'partyInvite'; targetId: number }
+  | { t: 'partyReply'; inviteId: number; accept: boolean }
+  | { t: 'partyLeave' }
+  | { t: 'partyKick'; characterId: number }
+  | { t: 'partyTransfer'; characterId: number }
+  | { t: 'partyChat'; requestId: number; text: string }
+  | { t: 'partyRecruitCreate'; activity: PartyActivity; missing: number; minLevel: number; note: string; open: boolean }
+  | { t: 'partyRecruitCancel' }
+  | { t: 'partyRecruitApply'; postId: number }
+  | { t: 'partyRecruitJoin'; postId: number }
+  | { t: 'partyRecruitDecide'; postId: number; applicantId: number; accept: boolean }
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
   | { t: 'skill'; skill: SkillId; direction?: Point }
   | { t: 'cancelCast'; castId: number }
   | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
+  | { t: 'daily'; slot: number }
+  | { t: 'bounty'; milestone: number }
   | { t: 'moveTo'; x: number; z: number }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
   | { t: 'target'; id: number; seq?: number; stopMove?: true; manual?: true }
@@ -244,6 +263,13 @@ export type ServerMsg =
   | { t: 'manaState'; mana: number; maxMana: number }
   | { t: 'castState'; id: number; castId: number; cast: MageCast | null }
   | { t: 'spellRelease'; id: number; skill: MageSpell; from: Point; to: Point }
+  | { t: 'partyState'; state: PartyState | null }
+  | { t: 'partyInvite'; invitation: PartyInvitation }
+  | { t: 'partyNotice'; text: string }
+  | { t: 'partyError'; reason: PartyErrorReason }
+  | { t: 'partyChat'; id: number; time: number; from: string; text: string }
+  | { t: 'partyRecruit'; posts: PartyRecruitPost[] }
+  | { t: 'partyApplications'; postId: number; applicants: PartyRecruitApplicant[] }
   | { t: 'createCharacter' }
   | { t: 'creationError' }
   | { t: 'progression'; level: number; xp: number }
@@ -254,6 +280,10 @@ export type ServerMsg =
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
   | { t: 'level'; id: number; level: number; maxHp: number }
   | { t: 'effects'; id: number; effects: ActiveEffect[] }
+  /** 套装的一次性触发反馈；只用于表现，状态仍由服务器消息与快照决定。 */
+  | { t: 'setFx'; id: number; set: SetId; effect: SetFxKind; amount?: number }
+  /** 套装持续状态与护盾；客户端按服务器时钟显示，不自行推算冷却。 */
+  | { t: 'setState'; id: number; shield?: number; effects: { set: SetId; effect: SetFxKind; until: number }[] }
   | { t: 'bossStatus'; status: BossStatus; notice?: SystemNotice }
   | { t: 'bossCast'; id: number; cast: BossCast | null }
   | { t: 'enter'; entities: EntityInfo[] }
@@ -342,6 +372,45 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         ? { t: 'cancelCast', castId: m.castId as number } : null;
     case 'reload':
       return Object.keys(m).length === 1 ? { t: 'reload' } : null;
+    case 'partySync':
+      return Object.keys(m).length === 1 ? { t: 'partySync' } : null;
+    case 'partyInvite':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0
+        ? { t: 'partyInvite', targetId: m.targetId as number } : null;
+    case 'partyReply':
+      return Object.keys(m).length === 3 && Number.isSafeInteger(m.inviteId) && (m.inviteId as number) > 0 && typeof m.accept === 'boolean'
+        ? { t: 'partyReply', inviteId: m.inviteId as number, accept: m.accept } : null;
+    case 'partyLeave':
+      return Object.keys(m).length === 1 ? { t: 'partyLeave' } : null;
+    case 'partyKick':
+    case 'partyTransfer':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0
+        ? { t: m.t, characterId: m.characterId as number } : null;
+    case 'partyChat': {
+      const text = readChatText(m.text);
+      const requestId = m.requestId;
+      if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
+      return Object.keys(m).length === 3 ? { t: 'partyChat', requestId, text } : null;
+    }
+    case 'partyRecruitCreate': {
+      if (Object.keys(m).length !== 6 || !PARTY_ACTIVITIES.includes(m.activity as PartyActivity)) return null;
+      if (!Number.isSafeInteger(m.missing) || (m.missing as number) < 1 || (m.missing as number) > 3) return null;
+      if (!Number.isSafeInteger(m.minLevel) || (m.minLevel as number) < 1 || (m.minLevel as number) > MAX_LEVEL) return null;
+      const note = readPartyRecruitNote(m.note);
+      if (note === null || typeof m.open !== 'boolean') return null;
+      return { t: 'partyRecruitCreate', activity: m.activity as PartyActivity, missing: m.missing as number,
+        minLevel: m.minLevel as number, note, open: m.open };
+    }
+    case 'partyRecruitCancel':
+      return Object.keys(m).length === 1 ? { t: 'partyRecruitCancel' } : null;
+    case 'partyRecruitApply':
+    case 'partyRecruitJoin':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.postId) && (m.postId as number) > 0
+        ? { t: m.t, postId: m.postId as number } : null;
+    case 'partyRecruitDecide':
+      return Object.keys(m).length === 4 && Number.isSafeInteger(m.postId) && (m.postId as number) > 0
+        && Number.isSafeInteger(m.applicantId) && (m.applicantId as number) > 0 && typeof m.accept === 'boolean'
+        ? { t: 'partyRecruitDecide', postId: m.postId as number, applicantId: m.applicantId as number, accept: m.accept } : null;
     case 'chatSend': {
       const text = readChatText(m.text);
       const requestId = m.requestId;
@@ -397,6 +466,12 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_CONTRACT_OFFER_ID
         ? { t: 'contract', action: m.action, offerId: m.offerId as number }
         : null;
+    case 'daily':
+      return Number.isSafeInteger(m.slot) && (m.slot as number) >= 0 && (m.slot as number) < DAILY_SLOTS
+        ? { t: 'daily', slot: m.slot as number } : null;
+    case 'bounty':
+      return Number.isSafeInteger(m.milestone) && (m.milestone as number) >= 0 && (m.milestone as number) < BOUNTY_MILESTONES.length
+        ? { t: 'bounty', milestone: m.milestone as number } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;

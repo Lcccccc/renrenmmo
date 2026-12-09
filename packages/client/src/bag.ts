@@ -7,14 +7,19 @@ import {
   combatStats,
   equipmentWithItem,
   prepareEquipFromBag,
+  EQUIPMENT_SETS,
   EQUIP_SLOTS,
   FACTION_NAMES,
   ITEMS,
   QUALITY_NAMES,
+  setInfoFor,
+  setCounts,
+  setForItem,
+  SET_IDS,
   SLOT_NAMES,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { AffixMap, Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
+import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
 import type { CharacterAssets } from './entities';
@@ -27,7 +32,7 @@ import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给', loot: '战利品' } as const;
 type Filter = keyof typeof FILTERS;
-type Choice = { item: ItemId; index: number };
+type Choice = { item: ItemId; index: number; affixes?: readonly Affix[] };
 type Portrait = { name: string; appearance: Appearance; assets: CharacterAssets; items: ItemAssets };
 
 function block(className: string): HTMLDivElement {
@@ -62,6 +67,7 @@ export class BagPanel {
   private readonly capacity = uiText('armory-capacity', '');
   private readonly grid = block('pack-grid');
   private readonly stats = block('gear-stats');
+  private readonly setSummary = block('gear-sets');
   private readonly detail = block('armory-detail');
   private readonly notice = block('bag-notice');
   private readonly discardDialog = new DiscardDialog(request => this.onDiscard?.(request) ?? false, message => {
@@ -134,11 +140,14 @@ export class BagPanel {
       const socket = button('gear-socket', '', () => this.selectSlot(slot));
       socket.dataset.slot = slot;
       socket.addEventListener('contextmenu', ev => this.openEquipmentMenu(ev, slot, socket));
-      this.tooltip.bind(socket, () => equipmentSlotTooltipRequest(slot, this.gear, this.choice && canEquipClass(this.classId, this.choice.item) ? this.choice.item : undefined, this.affixes));
+      this.tooltip.bind(socket, () => {
+        const candidate = this.choice && canEquipClass(this.classId, this.choice.item) ? this.choice : undefined;
+        return equipmentSlotTooltipRequest(slot, this.gear, candidate?.item, this.affixes, candidate?.affixes);
+      });
       this.sockets.set(slot, socket);
       stage.append(socket);
     }
-    character.append(identity, stage, this.stats);
+    character.append(identity, stage, this.stats, this.setSummary);
 
     const pack = block('armory-pack');
     const packHeader = block('pack-header');
@@ -282,12 +291,12 @@ export class BagPanel {
     this.tab('pack');
     this.render();
   }
-  private selectItem(item: ItemId, index: number): void {
+  private selectItem(item: ItemId, index: number, affixes?: readonly Affix[]): void {
     if (this.moveMode) {
       this.selectMoveTarget(index, true);
       return;
     }
-    this.choice = { item, index };
+    this.choice = { item, index, ...(affixes?.length ? { affixes } : {}) };
     if (ITEMS[item].slot) this.tab('character');
     this.render();
   }
@@ -448,17 +457,24 @@ export class BagPanel {
       }
       const { item, count } = stack;
       const def = ITEMS[item];
-      const cell = button('pack-cell', '', () => this.selectItem(item, index));
+      const cell = button('pack-cell', '', () => this.selectItem(item, index, stack.affixes));
       cell.dataset.index = String(index);
       cell.dataset.quality = def.quality;
+      const setId = setForItem(item);
+      if (setId) {
+        cell.dataset.set = setId;
+        if (setId !== 'scavenger') cell.dataset.setTier = String(EQUIPMENT_SETS[setId].tier);
+      }
       cell.ariaPressed = String(index === this.choice?.index);
-      cell.ariaLabel = `${def.name}，${QUALITY_NAMES[def.quality]}，${count} 件`;
+      const setLabel = setId ? `，${EQUIPMENT_SETS[setId].name} ${setCounts(this.gear)[setId]}/5` : '';
+      cell.ariaLabel = `${def.name}，${QUALITY_NAMES[def.quality]}${setLabel}，${count} 件`;
       cell.classList.toggle('move-source', index === this.moveFrom);
       cell.addEventListener('contextmenu', ev => this.openItemMenu(ev, item, index, cell));
-      this.tooltip.bind(cell, () => ({ item, count }));
+      this.tooltip.bind(cell, () => ({ item, count, ...(stack.affixes?.length ? { affixes: stack.affixes } : {}) }));
       this.addDragSource(cell, index, !filtered && this.alive && !this.busy);
       if (!filtered) this.addDropTarget(cell, index);
       cell.append(itemIcon(item));
+      if (setId) cell.append(uiText('set-badge', setId === 'scavenger' ? '拾荒' : `套装 ${EQUIPMENT_SETS[setId].tier}`));
       if (def.stackSize > 1) cell.append(uiText('stack-count', String(count)));
       cells.push(cell);
     }
@@ -486,7 +502,7 @@ export class BagPanel {
     });
     this.openContextMenu(ev, source, actions, id => {
       switch (id) {
-        case 'detail': this.selectItem(item, index); break;
+        case 'detail': this.selectItem(item, index, this.bag.slots[index]?.affixes); break;
         case 'equip': this.onEquip?.(item, index); break;
         case 'use': this.onUse?.(item, index); break;
         case 'shortcut': this.onShortcut?.(item); break;
@@ -627,6 +643,19 @@ export class BagPanel {
         return cell;
       }),
     );
+    const counts = setCounts(preview);
+    const active = SET_IDS.filter((id) => counts[id] > 0);
+    this.setSummary.replaceChildren(...(active.length
+      ? active.map((id) => {
+          const row = block('gear-set-row');
+          row.dataset.set = id;
+          row.dataset.active = String(counts[id] >= 5);
+          row.append(uiText('gear-set-name', `${EQUIPMENT_SETS[id].name} ${counts[id]}/5`));
+          if (counts[id] >= EQUIPMENT_SETS[id].effects[0]!.pieces)
+            row.append(uiText('gear-set-tier', counts[id] >= 5 ? '满套' : '部分'));
+          return row;
+        })
+      : [uiText('gear-set-empty', '未激活套装')]));
   }
 
   private renderDetail(): void {
@@ -668,6 +697,17 @@ export class BagPanel {
         [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : def.usable ? '补给' : '战利品', itemNote(id)].join(' · '),
       ),
     );
+    if (def.set) {
+      const previewGear = def.slot && canEquipClass(this.classId, id) && this.gear[def.slot] !== id
+        ? equipmentWithItem(this.gear, id) : this.gear;
+      const setInfo = setInfoFor(id, previewGear);
+      if (setInfo) {
+        const active = setInfo.bonuses.filter(bonus => bonus.active)
+          .map(bonus => `${bonus.pieces} 件 ${bonus.name}`).join('、');
+        title.append(uiText('detail-set',
+          `${setInfo.name}套装 ${setInfo.pieces}/${setInfo.total}${active ? ` · 已生效 ${active}` : ''}`));
+      }
+    }
     if (choice && (def.slot || def.usable)) {
       const action = button(
         'armory-action primary',
