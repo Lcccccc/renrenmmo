@@ -12,7 +12,7 @@ import {
   SLOT_NAMES,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
+import type { AffixMap, Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
 import type { CharacterAssets } from './entities';
@@ -76,6 +76,7 @@ export class BagPanel {
   private portrait?: Portrait;
   private bag: Bag = { gold: 0, slots: [] };
   private gear: Equipment = {};
+  private affixes: AffixMap = {};
   private filter: Filter = 'all';
   private slot?: EquipSlot;
   private choice?: Choice;
@@ -129,7 +130,7 @@ export class BagPanel {
       const socket = button('gear-socket', '', () => this.selectSlot(slot));
       socket.dataset.slot = slot;
       socket.addEventListener('contextmenu', ev => this.openEquipmentMenu(ev, slot, socket));
-      this.tooltip.bind(socket, () => equipmentSlotTooltipRequest(slot, this.gear, this.choice?.item));
+      this.tooltip.bind(socket, () => equipmentSlotTooltipRequest(slot, this.gear, this.choice?.item, this.affixes));
       this.sockets.set(slot, socket);
       stage.append(socket);
     }
@@ -229,10 +230,11 @@ export class BagPanel {
       this.preview.show(name, appearance, assets, items);
     }
   }
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}): void {
     this.closeContextMenu();
     this.bag = bag;
     this.gear = gear;
+    this.affixes = affixes;
     this.discardDialog.inventory(bag, discarded);
     this.pendingSwap = false;
     this.moveFrom = undefined;
@@ -471,6 +473,7 @@ export class BagPanel {
       canUseReason: ITEMS[item].heal || ITEMS[item].useEffect === 'rations' ? this.canHealReason : '补给仍在冷却',
       trading: this.trading,
       moveMode: this.moveMode,
+      affixes: this.affixes,
     });
     this.openContextMenu(ev, source, actions, id => {
       switch (id) {
@@ -665,7 +668,7 @@ export class BagPanel {
           else this.onUse?.(id, choice.index);
         },
       );
-      const canEquip = !!prepareEquipFromBag(this.bag, this.gear, id, choice.index);
+      const canEquip = !!prepareEquipFromBag(this.bag, this.gear, this.affixes, id, choice.index);
       action.disabled = !this.alive || (def.slot ? !trying || !canEquip : def.heal || def.useEffect === 'rations' ? !this.canHeal : !this.canUseOther);
       if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';
       actions.append(

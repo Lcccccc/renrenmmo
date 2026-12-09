@@ -10,6 +10,8 @@ import {
   bagTotals,
   takeFromBag,
   prepareForge,
+  prepareReforge,
+  rollAffixes,
 } from '@mmo/shared';
 import type {
   ChestState,
@@ -45,6 +47,7 @@ export class WorldInteractions {
   constructor(
     private readonly host: InteractionHost,
     private readonly random: () => number = Math.random,
+    private readonly affixRandom: () => number = Math.random,
   ) {
     this.objects = new Map(host.objects.map((o) => [o.id, o]));
     for (const object of host.objects)
@@ -124,6 +127,27 @@ export class WorldInteractions {
     }
     p.conn.send({ t: 'interaction', state: null });
   }
+  /** 洗练：重洗背包里一件装备的词条，距离、阵营与忙碌校验与打造共用。 */
+  reforge(p: Player, id: string, index: number, item: ItemId, now: number): boolean {
+    const object = this.objects.get(id);
+    if (!object || object.kind !== 'forge') return this.error(p, 'invalid');
+    const problem = this.valid(p, object);
+    if (problem) return this.error(p, problem);
+    if (object.faction !== p.faction) return this.error(p, 'faction');
+    if (this.actions.has(p.id)) return this.error(p, 'busy');
+    const result = prepareReforge(p.bag, index, item, this.affixRandom);
+    if (result.problem) return this.error(p, result.problem);
+    p.bag = result.bag!;
+    const state: InteractionState = { objectId: id, phase: 'settling', until: 0 };
+    this.actions.set(p.id, { p, object, state, nextHeal: 0 });
+    p.conn.send({ t: 'interaction', state });
+    this.host.transfer(p, { kind: 'inventory' }, now, () => {
+      this.actions.delete(p.id);
+      p.conn.send({ t: 'interaction', state: null });
+    });
+    return true;
+  }
+
   forge(p: Player, id: string, recipe: string, index: number, item: ItemId, now: number): boolean {
     const object = this.objects.get(id);
     if (!object || object.kind !== 'forge') return this.error(p, 'invalid');
@@ -176,14 +200,18 @@ export class WorldInteractions {
         this.error(p, 'key');
         continue;
       }
-      const stacks: LootStack[] = chestRewards(object.chest!, this.random).map((r, i) => ({
-        ...r,
-        ownerId: p.characterId,
-        x: object.at.x + Math.sin(i * 2.4) * 0.35,
-        z: object.at.z + Math.cos(i * 2.4) * 0.35,
-        exclusiveMs: CHEST_EXCLUSIVE_MS,
-        lifetimeMs: CHEST_LOOT_LIFETIME_MS,
-      }));
+      const stacks: LootStack[] = chestRewards(object.chest!, this.random).map((r, i) => {
+        const affixes = rollAffixes(r.item, this.affixRandom);
+        return {
+          ...r,
+          ...(affixes.length ? { affixes } : {}),
+          ownerId: p.characterId,
+          x: object.at.x + Math.sin(i * 2.4) * 0.35,
+          z: object.at.z + Math.cos(i * 2.4) * 0.35,
+          exclusiveMs: CHEST_EXCLUSIVE_MS,
+          lifetimeMs: CHEST_LOOT_LIFETIME_MS,
+        };
+      });
       state.phase = 'settling';
       state.until = 0;
       chest.phase = 'settling';

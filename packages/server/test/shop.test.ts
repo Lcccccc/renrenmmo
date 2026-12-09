@@ -38,7 +38,7 @@ const SWORD_SELL = ITEMS.sword.sellPrice as number;
 
 /** 一个站在商人旁边（离他 distance 远）的玩家。 */
 function shopper(items: Inventory, distance = 1.5, weapon: 'sword' | null = null) {
-  const world = new World(emptyMap(SIZE), () => 0.5);
+  const world = new World(emptyMap(SIZE), () => 0.5, undefined, undefined, Math.random, () => 0, () => 1);
   const conn = new FakeConn();
   const id = world.join('买家', conn, 0, { x: MERCHANT.x - distance, z: MERCHANT.z }, undefined, items, weapon);
   conn.take();
@@ -47,7 +47,7 @@ function shopper(items: Inventory, distance = 1.5, weapon: 'sword' | null = null
 
 describe('向商人买东西', () => {
   it.each(FACTIONS)('%s 村里的商人可以正常买卖', (faction) => {
-    const world = new World(emptyMap(SIZE));
+    const world = new World(emptyMap(SIZE), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const id = world.join('旅人', new FakeConn(), 0, merchantPosition(SIZE, faction), 100, { gold: POTION_BUY }, null,
       { characterId: 1, faction, appearance: defaultAppearance('female') });
     expect(world.buy(id, 'potion', 1)).toBe(true);
@@ -80,7 +80,7 @@ describe('向商人买东西', () => {
 
     expect(world.buy(id, 'sword', 1)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { sword: 1 }, weapon: null });
-    expect(conn.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }], equipment: {} }]);
+    expect(conn.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1, affixes: [{ kind: 'critRate', tier: 1 }] }], equipment: {} }]);
     expect(other.take()).toEqual([]);
     // 买来的剑和捡来的一样可以装备。
     expect(world.equip(id, 'sword')).toBe(true);
@@ -206,7 +206,7 @@ describe('买卖的条件', () => {
   });
 
   it('在地图另一头买不了，走到商人旁边就可以了', () => {
-    const world = new World(emptyMap(SIZE), () => 0.5);
+    const world = new World(emptyMap(SIZE), () => 0.5, undefined, undefined, Math.random, () => 0, () => 1);
     const conn = new FakeConn();
     const start = { x: MERCHANT.x - 12, z: MERCHANT.z };
     const id = world.join('买家', conn, 0, start, undefined, { gold: 100 });

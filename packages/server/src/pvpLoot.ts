@@ -1,8 +1,8 @@
 import { storedChange } from './relicStore';
 import type { RelicChange } from './relicStore';
 import type { VillageAssets } from '@mmo/shared';
-import { isItemId, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
-import type { ChestState, ItemId } from '@mmo/shared';
+import { isItemId, readAffixMap, readAffixes, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
+import type { Affix, ChestState, ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
 import { DragonConflictError } from './dragonStore';
 
@@ -12,6 +12,8 @@ export interface LootStack {
   count: number;
   x: number;
   z: number;
+  /** 装备掉落携带的随机词条。 */
+  affixes?: readonly Affix[];
   /** 省略时使用普通 PvP 掉落窗口；首领私有奖励用更长的存活时间。 */
   exclusiveMs?: number;
   lifetimeMs?: number;
@@ -39,8 +41,9 @@ interface TransferResult {
   settledAt: number;
 }
 
-export function lootKey(transferId: string, item: ItemId): string {
-  return `${transferId}:${item}`;
+/** 同一笔交易里同种装备可能有多件（词条不同），序号避免撞键。 */
+export function lootKey(transferId: string, item: ItemId, index = 0): string {
+  return `${transferId}:${item}:${index}`;
 }
 
 /** 一条 SQL 同时记录幂等标识、角色存档和掉落增减。网络中断后用同一个标识重试。 */
@@ -55,8 +58,9 @@ export async function writeLootTransfer(
   const chest = transfer.kind === 'chest' ? transfer : null;
   const dragon = transfer.kind === 'dragon' ? transfer : null;
   const stacks = 'stacks' in transfer
-    ? transfer.stacks.map((stack) => ({
-        ...stack, id: lootKey(id, stack.item), owner_id: stack.ownerId,
+    ? transfer.stacks.map((stack, index) => ({
+        ...stack, id: lootKey(id, stack.item, index), owner_id: stack.ownerId,
+        affixes: stack.affixes ?? null,
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
       }))
     : [];
@@ -83,17 +87,18 @@ export async function writeLootTransfer(
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
          expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb,
+         equipment_affixes = $28::jsonb,
          xp = $15, quests = $16::jsonb, updated_at = now(),
          warehouse_slots = COALESCE($24::jsonb, warehouse_slots), warehouse_gold = COALESCE($25::int, warehouse_gold),
          merit = COALESCE($26::int, merit), lifetime_merit = COALESCE($27::int, lifetime_merit)
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
      ), created AS (
-       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, settled_at, public_at, expires_at)
-       SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, applied.settled_at,
+       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at)
+       SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, d.affixes, applied.settled_at,
          applied.settled_at + make_interval(secs => COALESCE(d.exclusive_ms, 30000) / 1000.0),
          applied.settled_at + make_interval(secs => COALESCE(d.lifetime_ms, 60000) / 1000.0)
-       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, exclusive_ms float8, lifetime_ms float8)
+       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, affixes jsonb, exclusive_ms float8, lifetime_ms float8)
        CROSS JOIN applied CROSS JOIN saved
      ), chest_saved AS (
        UPDATE world_chests SET generation = generation + 1,
@@ -118,6 +123,7 @@ export async function writeLootTransfer(
       dragon?.worldKey ?? null, dragon?.encounter ?? null,
       transfer.kind === 'relic' ? storedChange(transfer.change) : null,
       assets ? JSON.stringify(assets.bank.slots) : null, assets?.bank.gold ?? null, assets?.merit ?? null, assets?.earned ?? null,
+      JSON.stringify(readAffixMap(state.equipmentAffixes, readEquipment(state.equipment, state.weapon))),
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
@@ -144,7 +150,7 @@ export async function writeLootTransfer(
 
 export async function loadLootStacks(db: Queryable, now: number): Promise<SavedLootStack[]> {
   const result = await db.query(
-    `SELECT id, owner_id, item, count, x, z,
+    `SELECT id, owner_id, item, count, x, z, affixes,
        extract(epoch FROM settled_at)::float8 * 1000 AS settled_at,
        extract(epoch FROM public_at)::float8 * 1000 AS public_at,
        extract(epoch FROM expires_at)::float8 * 1000 AS expires_at
@@ -153,11 +159,14 @@ export async function loadLootStacks(db: Queryable, now: number): Promise<SavedL
     [now],
   );
   const stacks: SavedLootStack[] = [];
-  for (const { id, owner_id, item, count, x, z, settled_at, public_at, expires_at } of result.rows) {
+  for (const { id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at } of result.rows) {
     if (isItemId(item) && typeof id === 'string' && typeof owner_id === 'number' &&
       typeof count === 'number' && typeof x === 'number' && typeof z === 'number' && typeof settled_at === 'number' &&
       typeof public_at === 'number' && typeof expires_at === 'number') {
-      stacks.push({ key: id, ownerId: owner_id, item, count, x, z, settledAt: settled_at, publicAt: public_at, expiresAt: expires_at });
+      const rolled = readAffixes(affixes, item);
+      stacks.push({ key: id, ownerId: owner_id, item, count, x, z,
+        ...(rolled.length ? { affixes: rolled } : {}),
+        settledAt: settled_at, publicAt: public_at, expiresAt: expires_at });
     }
   }
   return stacks;

@@ -27,7 +27,7 @@ import {
   takeFromBag,
   unequipToBag,
 } from '../src';
-import type { Equipment, ItemId } from '../src';
+import type { AffixMap, Equipment, ItemId } from '../src';
 
 describe('装备目录和战斗属性', () => {
   it('114 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
@@ -137,14 +137,15 @@ describe('40 格行囊', () => {
   it('满包装备直接交换；格子或当前装备已经变化时，不会操作其他物品', () => {
     const bag = readBag({ sword: 39, axe_2: 1 });
     const gear: Equipment = { mainHand: 'hammer_1' };
-    expect(equipFromBag(bag, gear, 'axe_2', 0)).toBe(false);
-    expect(unequipToBag(bag, gear, 'mainHand')).toBe(false);
-    expect(equipFromBag(bag, gear, 'axe_2', 39)).toBe(true);
+    const affixes: AffixMap = {};
+    expect(equipFromBag(bag, gear, affixes, 'axe_2', 0)).toBe(false);
+    expect(unequipToBag(bag, gear, affixes, 'mainHand')).toBe(false);
+    expect(equipFromBag(bag, gear, affixes, 'axe_2', 39)).toBe(true);
     expect(bag.slots[39]?.item).toBe('hammer_1');
-    expect(equipFromBag(bag, gear, 'axe_2', 39)).toBe(false);
+    expect(equipFromBag(bag, gear, affixes, 'axe_2', 39)).toBe(false);
     expect(takeFromBag(bag, 'sword', 1, 0)).toBe(true);
-    expect(unequipToBag(bag, gear, 'mainHand', 'hammer_1')).toBe(false);
-    expect(unequipToBag(bag, gear, 'mainHand', 'axe_2')).toBe(true);
+    expect(unequipToBag(bag, gear, affixes, 'mainHand', 'hammer_1')).toBe(false);
+    expect(unequipToBag(bag, gear, affixes, 'mainHand', 'axe_2')).toBe(true);
     expect(bag.slots[0]?.item).toBe('axe_2');
   });
   it('保存保留空洞和分堆，整理按部位与品质合并，并保持总数', () => {

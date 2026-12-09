@@ -1,6 +1,6 @@
 import { bagRoom, cloneSlots, putInBag, takeFromBag } from './bag';
 import type { Bag } from './bag';
-import { BAG_SIZE, ITEM_IDS, ITEMS, isItemId } from './items';
+import { BAG_SIZE, ITEM_IDS, ITEMS, isItemId, rollAffixes } from './items';
 import type { ItemId } from './items';
 import type { Point } from './pathfinding';
 import type { Faction } from './villages';
@@ -28,8 +28,12 @@ export function warehouseTransfer(bag: Bag, bank: Bag, r: WarehouseRequest): { b
   if (!validWarehouse(r)) return null;
   const next = { bag: copyBag(bag), bank: copyBag(bank) };
   const [from, to] = r.direction === 'deposit' ? [next.bag, next.bank] : [next.bank, next.bag];
+  // 带词条的装备整格搬移，词条跟着走。
+  const source = r.index === undefined ? null : from.slots[r.index];
+  const affixes = source?.affixes?.length ? source.affixes : undefined;
+  if (affixes && r.count !== 1) return null;
   if (bagRoom(to, r.item) < r.count || !takeFromBag(from, r.item, r.count, r.index)) return null;
-  putInBag(to, r.item, r.count);
+  if (putInBag(to, r.item, r.count, affixes) !== r.count) return null;
   return next;
 }
 export interface MeritOffer { id: string; cost: number; items: { item: ItemId; count: number }[] }
@@ -45,11 +49,17 @@ for (const item of ITEM_IDS) {
 }
 MERIT_OFFERS.sort((a, b) => a.cost - b.cost);
 
-export function exchangeMerit(bag: Bag, merit: number, id: string): { bag: Bag; merit: number } | null {
+export function exchangeMerit(bag: Bag, merit: number, id: string,
+  random: () => number = Math.random): { bag: Bag; merit: number } | null {
   const offer = MERIT_OFFERS.find(o => o.id === id);
   if (!offer || merit < offer.cost) return null;
   const next = copyBag(bag);
-  for (const { item, count } of offer.items) if (putInBag(next, item, count) !== count) return null;
+  for (const { item, count } of offer.items) {
+    // 兑换的装备每件单独抽词条；补给按数量一次放入。
+    if (ITEMS[item].slot) {
+      for (let i = 0; i < count; i++) if (putInBag(next, item, 1, rollAffixes(item, random)) !== 1) return null;
+    } else if (putInBag(next, item, count) !== count) return null;
+  }
   return { bag: next, merit: merit - offer.cost };
 }
 export type RelicRequest =

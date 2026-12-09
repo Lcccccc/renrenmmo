@@ -21,8 +21,9 @@ import {
   attackProfile, isPistol, GAME_PROTOCOL_VERSION, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
   MANUAL_ATTACK_TIMEOUT_MS,
   armoredDamage, bagRoom, bagTotals, cloneSlots, combatStats, contractBoardPosition,
+  lifestealHeal, thornsDamage, THORNS_ARMOR_BREAK_MS,
   equipFromBag, FIELD_LOOT,
-  putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
+  putInBag, readAffixMap, readBag, readEquipment, rollAffixes, sameAffixes, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
   buyProblem,
   DISCARD_COOLDOWN_MS, prepareDiscard, readDiscardRequestId,
   levelDamage, levelForXp,
@@ -92,7 +93,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  Appearance, CharacterProfile, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason,
+  Appearance, CharacterProfile, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason, Affix, AffixMap,
   CharacterInfo,
   EntityInfo,
   EntityState,
@@ -175,6 +176,7 @@ interface PlayerProfile extends CharacterProfile {
   assets?: VillageAssets;
   slots?: BagSlots;
   equipment?: Equipment;
+  equipmentAffixes?: AffixMap;
   characterId: number;
   xp?: number;
   quests?: QuestState;
@@ -282,7 +284,10 @@ export class World {
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
   constructor(map: GameMap, lootRandom: () => number = Math.random, private readonly persistence?: WorldPersistence,
-    private readonly compute?: WorldCompute, interactionRandom: () => number = Math.random) {
+    private readonly compute?: WorldCompute, interactionRandom: () => number = Math.random,
+    /** 抽词条与暴击各自独立，不能复用掉落随机序列，否则掉落测试的固定序列会变。 */
+    private readonly affixRandom: () => number = Math.random,
+    private readonly critRandom: () => number = Math.random) {
     this.map = map;
     this.dragon = new DragonChallenge(dragonWorldKey(map.seed));
     this.lootRandom = lootRandom;
@@ -366,9 +371,9 @@ export class World {
         this.broadcastNear(p.id, { t: 'restPose', id: p.id, at: p.restAt ?? null });
       },
       transfer: (p, change, now, done) => this.transferLoot(p, change, now, done),
-      drops: (stacks, id, at) => { for (const stack of stacks) this.restoreLoot({ ...stack, key: lootKey(id, stack.item),
-        settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! }); },
-    }, interactionRandom);
+      drops: (stacks, id, at) => { stacks.forEach((stack, index) => this.restoreLoot({ ...stack, key: lootKey(id, stack.item, index),
+        settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! })); },
+    }, interactionRandom, affixRandom);
 
   }
 
@@ -481,6 +486,7 @@ export class World {
     const characterId = profile?.characterId ?? id;
     const repairedBoard = refreshContractBoard(quests, characterId);
     const equipment = readEquipment(profile?.equipment, weapon);
+    const equipmentAffixes = readAffixMap(profile?.equipmentAffixes, equipment);
     const player: Player = {
       kind: 'player',
       id,
@@ -495,7 +501,7 @@ export class World {
       lastAttacker: 0, attackedAt: -Infinity, enteredWorldAt: now,
       visiblePlayers: new Set(), observers: new Set(), viewRevision: 0, sentViewRevision: -1,
       lastFrame: 0, nextKeyframe: 0,
-      moveSeq: 0, requestedAt: now, publishedEquipment: { ...equipment },
+      moveSeq: 0, requestedAt: now, publishedEquipment: { ...equipment }, publishedAffixes: { ...equipmentAffixes },
       xp,
       level,
       publishedLevel: level,
@@ -537,7 +543,8 @@ export class World {
       publishedMerit: { balance: profile?.assets?.merit ?? 0, earned: profile?.assets?.earned ?? 0 },
       bag: readBag(items, profile?.slots),
       equipment,
-      stats: combatStats(equipment),
+      equipmentAffixes,
+      stats: combatStats(equipment, equipmentAffixes),
       // 药水也一样，刚上线先走一轮冷却，不能靠重新登录连着喝。
       nextPotionAt: now + POTION_COOLDOWN_MS,
     };
@@ -785,6 +792,12 @@ export class World {
       p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
     }
     return started;
+  }
+
+  /** 洗练：重洗背包里一件装备的词条。 */
+  reforge(id: number, objectId: string, index: number, item: ItemId, now: number): boolean {
+    const p = this.players.get(id);
+    return !!p && this.interactions.reforge(p, objectId, index, item, now);
   }
 
   private sendFirearmState(p: Player): void {
@@ -1126,7 +1139,7 @@ export class World {
 
   equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, item, index)) return false;
+    if (!p || p.dead || p.lootWrites || !equipFromBag(p.bag, p.equipment, p.equipmentAffixes, item, index)) return false;
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1134,7 +1147,7 @@ export class World {
 
   unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, slot, expected)) return false;
+    if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, p.equipmentAffixes, slot, expected)) return false;
     this.cancelReload(p);
     this.commitInventory(p);
     return true;
@@ -1185,8 +1198,10 @@ export class World {
     const point = discardPosition(this.map, p, (x, z) => this.pathfinder.lineOfSight(p.x, p.z, x, z));
     if (!point) return reject('noSpace');
     p.nextDiscardAt = now + DISCARD_COOLDOWN_MS;
+    const discarded = p.bag.slots[request.index];
     p.bag = bag;
     const stack: LootStack = { ownerId: p.characterId, item: request.item, count: request.count,
+      ...(discarded?.affixes?.length ? { affixes: [...discarded.affixes] } : {}),
       ...point, exclusiveMs: 0, lifetimeMs: DROP_LIFETIME_MS };
     this.transferLoot(p, { kind: 'discard', stacks: [stack] }, now, (transferId, settledAt) => {
       this.restoreLoot({ ...stack, key: lootKey(transferId, stack.item), settledAt,
@@ -1204,7 +1219,9 @@ export class World {
     const p = this.players.get(id);
     if (!p || !this.canTrade(p) || buyProblem(bagTotals(p.bag), item, count, p.bag.slots) !== null) return false;
     p.bag.gold -= ITEMS[item].buyPrice! * count;
-    putInBag(p.bag, item, count);
+    // 买来的装备每件单独抽词条；非装备按数量一次放入。
+    if (ITEMS[item].slot) for (let i = 0; i < count; i++) putInBag(p.bag, item, 1, rollAffixes(item, this.affixRandom));
+    else putInBag(p.bag, item, count);
     this.stats.bought += count;
     this.commitInventory(p);
     return true;
@@ -1237,7 +1254,7 @@ export class World {
     if (msg.t !== 'openWarehouse' && p.lootWrites) { hint('正在保存上一笔操作，请稍后再试。'); return; }
     if (msg.t === 'meritExchange') {
       if (!this.nearQuestPoint(p, mentorPosition(this.map.size, p.faction))) { hint('请到本村导师身边兑换。'); return; }
-      const next = exchangeMerit(p.bag, p.assets.merit, msg.offer);
+      const next = exchangeMerit(p.bag, p.assets.merit, msg.offer, this.affixRandom);
       if (!next) { hint('功勋或行囊空间不足。'); return; }
       p.bag = next.bag;
       p.assets = { ...p.assets, merit: next.merit };
@@ -1278,7 +1295,7 @@ export class World {
    * 在 (x, z) 的地上放一堆物品，返回它的 id。
    * 过一小会儿才能捡，没人捡的话到时间自己消失。
    */
-  spawnDrop(item: ItemId, count: number, x: number, z: number, now: number): number {
+  spawnDrop(item: ItemId, count: number, x: number, z: number, now: number, affixes?: readonly Affix[]): number {
     const drop: Drop = {
       kind: 'drop',
       id: this.nextId++,
@@ -1286,6 +1303,7 @@ export class World {
       z: round2(z),
       item,
       count,
+      ...(affixes?.length ? { affixes: [...affixes] } : {}),
       pickableAt: now + DROP_PICKUP_DELAY_MS,
       expireAt: now + DROP_LIFETIME_MS,
     };
@@ -1294,11 +1312,12 @@ export class World {
   }
 
   restoreLoot(stack: SavedLootStack): void {
-    const { key, ownerId, item, count, x, z, settledAt } = stack;
+    const { key, ownerId, item, count, x, z, settledAt, affixes } = stack;
     const publicAt = stack.publicAt ?? settledAt + PVP_LOOT_EXCLUSIVE_MS;
     const expiresAt = stack.expiresAt ?? settledAt + DROP_LIFETIME_MS;
     this.addDrop({
       kind: 'drop', id: this.nextId++, x, z, item, count,
+      ...(affixes?.length ? { affixes: [...affixes] } : {}),
       pickableAt: settledAt + DROP_PICKUP_DELAY_MS,
       expireAt: expiresAt,
       persistent: { key, ownerId, publicAt, reserved: false, ownerOnly: publicAt >= expiresAt },
@@ -1741,6 +1760,11 @@ export class World {
     if (pistol && p.moving) {
       damage = Math.max(1, Math.round(damage * MOVING_PISTOL_DAMAGE_MULTIPLIER));
     }
+    // 暴击在所有加成之后结算，所以蓄力重击、战意爆发和破甲都能被暴击放大。
+    if (this.critRandom() < p.stats.critRate) {
+      damage = Math.max(1, Math.round(damage * p.stats.critDamage));
+      skillFx.crit = true;
+    }
     if (pistol) {
       p.firearm.rounds--;
       this.stats.pistolShots++;
@@ -1787,6 +1811,10 @@ export class World {
     const duel = this.duels.beforeDamage(attacker, target, now);
     // 失效的友方攻击不能在取消单挑后继续结算。
     if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return;
+    /** 减伤前的伤害，反甲按它结算。 */
+    const raw = amount;
+    /** 坚守状态要在击杀重置之前读出来，否则濒死一击的反甲会丢掉翻倍。 */
+    const guarded = target.kind === 'player' && target.guardUntil > now;
     if (this.jumpAvoids(target, now, damageKind)) {
       if (!duel && attacker.kind === 'player' && target.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
       return;
@@ -1841,8 +1869,57 @@ export class World {
         this.ai.onDamaged(target, attacker);
       }
     }
+    // 吸血：按实际造成的伤害回血，PvP 减半，单次不超过最大生命的 4%。
+    if (attacker.kind === 'player' && amount > 0) {
+      const heal = lifestealHeal(amount, attacker.stats.lifesteal, attacker.maxHp, target.kind === 'player');
+      if (heal > 0) {
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
+        this.broadcastNear(attacker.id, { t: 'heal', id: attacker.id, amount: heal, source: 'lifesteal' });
+      }
+    }
     if (defeated && attacker.kind === 'player' && target.kind === 'player') this.duels.defeated(attacker, target, now);
     else if (target.hp === 0) this.kill(target, attacker, now);
+    // 反甲：只对近战生效，反弹减伤前的伤害并让攻击者破甲 2 秒；反弹伤害不再触发吸血与反甲。
+    if (target.kind === 'player' && damageKind === 'melee' && attacker !== target) {
+      const reflect = thornsDamage(raw, target.stats.thorns, target.maxHp, guarded, attacker.kind === 'player');
+      if (reflect > 0) {
+        attacker.brokenArmorUntil = now + THORNS_ARMOR_BREAK_MS;
+        this.broadcastEffects(attacker, now);
+        this.applyReflectedDamage(attacker, reflect, now, target);
+      }
+    }
+  }
+
+  /** 反甲反弹：直接扣血并广播，不走 dealDamage，因此不递归，也不会触发吸血与反甲。 */
+  private applyReflectedDamage(attacker: Character, amount: number, now: number, source: Player): void {
+    if (attacker.dead || amount <= 0) return;
+    // 切磋中同样只打到剩 1 点血，由单挑判定胜负而不是真的击杀。
+    const duel = attacker.kind === 'player' && this.duels.pair(attacker.id, source.id, now);
+    const defeated = duel && amount >= attacker.hp - 1;
+    const dealt = Math.min(duel ? Math.max(0, attacker.hp - 1) : attacker.hp, amount);
+    attacker.hp = Math.max(0, attacker.hp - dealt);
+    this.stats.hits++;
+    if (attacker.kind === 'player') attacker.lastCombatAt = now;
+    if (source.kind === 'player') source.lastCombatAt = now;
+    if (attacker.kind === 'player' && source.kind === 'player') {
+      attacker.lastPvpAt = source.lastPvpAt = now;
+      attacker.lastAttacker = source.id;
+      attacker.attackedAt = now;
+      this.pinPlayer(attacker, source);
+    }
+    this.broadcastNear(attacker.id, { t: 'hit', from: source.id, to: attacker.id, damage: dealt, skillFx: { thorns: true } });
+    if (attacker.kind === 'monster') {
+      if (attacker === this.boss) {
+        this.dragon.hit(source.characterId, dealt, now, onDragonChapter(source));
+      } else {
+        const previous = attacker.contributions.get(source.id);
+        attacker.contributions.set(source.id, { damage: (previous?.damage ?? 0) + dealt, lastAt: now });
+        this.ai.onDamaged(attacker, source);
+      }
+    }
+    if (duel && attacker.kind === 'player') {
+      if (defeated) this.duels.defeated(source, attacker, now);
+    } else if (attacker.hp === 0) this.kill(attacker, source, now);
   }
 
   private jumpAvoids(target: Character, now: number, damageKind: 'melee' | 'ranged' | 'ground' | 'breath'): boolean {
@@ -1956,10 +2033,11 @@ export class World {
     if (p.disconnectedUntil !== null || p.dragonClaims.has(reward)) return;
     p.dragonClaims.add(reward);
     const overflow: LootStack[] = [];
-    const give = (item: ItemId, count: number): void => {
+    const give = (item: ItemId, count: number, affixes?: readonly Affix[]): void => {
       if (count <= 0) return;
-      const remaining = count - putInBag(p.bag, item, count);
+      const remaining = count - putInBag(p.bag, item, count, affixes);
       if (remaining > 0) overflow.push({ ownerId: p.characterId, item, count: remaining, x: p.x, z: p.z,
+        ...(affixes?.length ? { affixes: [...affixes] } : {}),
         exclusiveMs: ANCIENT_DRAGON.reward.privateDropMs, lifetimeMs: ANCIENT_DRAGON.reward.privateDropMs });
     };
     this.addXp(p, reward.xp);
@@ -1967,13 +2045,13 @@ export class World {
     give('battle_sigil', reward.sigils);
     give('dragon_ember', reward.embers);
     if (reward.story && onDragonChapter(p)) p.quests.storyCount++;
-    if (reward.equipment) give(reward.equipment, 1);
+    if (reward.equipment) give(reward.equipment, 1, rollAffixes(reward.equipment, this.affixRandom));
     this.transferLoot(p, { kind: 'dragon', worldKey: reward.worldKey, encounter: reward.encounter, stacks: overflow },
       now, (id, settledAt) => {
-        for (const stack of overflow) this.restoreLoot({
-          ...stack, key: lootKey(id, stack.item), settledAt, publicAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
+        overflow.forEach((stack, index) => this.restoreLoot({
+          ...stack, key: lootKey(id, stack.item, index), settledAt, publicAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
           expiresAt: settledAt + ANCIENT_DRAGON.reward.privateDropMs,
-        });
+        }));
         this.dragon.claimed(reward);
         p.dragonClaims.delete(reward);
         if (!p.dragonClaims.size) {
@@ -2096,7 +2174,7 @@ export class World {
       x = m.x;
       z = m.z;
     }
-    this.spawnDrop(item, count, x, z, now);
+    this.spawnDrop(item, count, x, z, now, rollAffixes(item, this.affixRandom));
   }
 
   private dropPlayerLoot(victim: Player, ownerId: number, now: number): void {
@@ -2115,11 +2193,11 @@ export class World {
     }
     victim.bag = loss.bag;
     this.transferLoot(victim, { kind: 'death', stacks }, now, (id, settledAt) => {
-      for (const stack of stacks) this.restoreLoot({
-        ...stack, key: lootKey(id, stack.item), settledAt,
+      stacks.forEach((stack, index) => this.restoreLoot({
+        ...stack, key: lootKey(id, stack.item, index), settledAt,
         publicAt: settledAt + PVP_LOOT_EXCLUSIVE_MS,
         expiresAt: settledAt + DROP_LIFETIME_MS,
-      });
+      }));
     });
   }
 
@@ -2143,9 +2221,11 @@ export class World {
         this.villageAction(p.id, { t: 'openWarehouse' });
       }
       if (p.questUpdatePending) this.sendQuests(p);
-      if (EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot])) {
+      if (EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot]
+        || !sameAffixes(p.equipmentAffixes[slot], p.publishedAffixes[slot]))) {
         p.publishedEquipment = { ...p.equipment };
-        p.stats = combatStats(p.equipment);
+        p.publishedAffixes = { ...p.equipmentAffixes };
+        p.stats = combatStats(p.equipment, p.equipmentAffixes);
         this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment } });
       }
     };
@@ -2172,7 +2252,7 @@ export class World {
         // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
         return;
       }
-      this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count));
+      this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count, drop.affixes));
       this.stats.pickedUp++;
       changed = true;
     }
@@ -2182,7 +2262,7 @@ export class World {
   private pickUpPersistent(p: Player, drop: Drop, count: number, now: number): void {
     const persistent = drop.persistent!;
     persistent.reserved = true;
-    putInBag(p.bag, drop.item, count);
+    putInBag(p.bag, drop.item, count, drop.affixes);
     this.transferLoot(p, { kind: 'pickup', key: persistent.key, before: drop.count, count }, now, () => {
       persistent.reserved = false;
       this.stats.pickedUp++;
@@ -2222,6 +2302,7 @@ export class World {
   private sendInventory(p: Player): void {
     if (p.lootWrites > 0) return;
     p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment },
+      ...(Object.keys(p.equipmentAffixes).length ? { equipmentAffixes: { ...p.equipmentAffixes } } : {}),
       ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}) });
     p.discarded = undefined;
   }
@@ -2565,6 +2646,7 @@ function snapshot(e: Character): SnapEntity {
 function info(e: Entity): EntityInfo {
   if (e.kind === 'drop') {
     return { id: e.id, kind: 'drop', x: e.x, z: e.z, item: e.item, count: e.count,
+      ...(e.affixes?.length ? { affixes: [...e.affixes] } : {}),
       ...(e.persistent && !e.persistent.ownerOnly ? { publicAt: e.persistent.publicAt } : {}),
       ...(e.persistent?.ownerOnly ? { ownerOnly: true as const } : {}) };
   }

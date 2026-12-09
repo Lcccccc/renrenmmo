@@ -1,4 +1,5 @@
 export * from './account';
+export * from './affixes';
 export * from './bag';
 export * from './discard';
 export * from './duel';

@@ -1,6 +1,8 @@
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
   PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
+import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList, rollAffixList } from './affixes';
+import type { Affix } from './affixes';
 
 export const BAG_SIZE = 40;
 export const EQUIP_SLOTS = ['head', 'chest', 'hands', 'mainHand', 'offHand', 'legs', 'feet'] as const;
@@ -298,6 +300,35 @@ export function isEquipSlot(value: unknown): value is EquipSlot {
 }
 export type Inventory = Partial<Record<ItemId, number>>;
 export type Equipment = Partial<Record<EquipSlot, ItemId>>;
+/** 装备位词条与装备位平行保存：Equipment 仍是物品 ID 映射，词条单独一份。 */
+export type AffixMap = Partial<Record<EquipSlot, readonly Affix[]>>;
+
+/** 品质决定词条档位上限：普通 1 档、精良 2 档、稀有与传奇 3 档。 */
+export function affixMaxTier(item: ItemId): 1 | 2 | 3 {
+  const quality = ITEMS[item].quality;
+  return quality === 'common' ? 1 : quality === 'fine' ? 2 : 3;
+}
+/** 生成装备时抽词条；非装备不抽。 */
+export function rollAffixes(item: ItemId, random: () => number): Affix[] {
+  return ITEMS[item].slot ? rollAffixList(affixMaxTier(item), random) : [];
+}
+/** 读存档或协议里的词条；非装备、非法值与超量一律丢弃。 */
+export function readAffixes(value: unknown, item: ItemId): Affix[] {
+  return ITEMS[item].slot ? readAffixList(value, affixMaxTier(item)) : [];
+}
+/** 读整份装备位词条：只保留当前穿着的装备位，其余一律丢弃。 */
+export function readAffixMap(value: unknown, gear: Equipment): AffixMap {
+  const map: AffixMap = {};
+  if (!value || typeof value !== 'object') return map;
+  for (const slot of EQUIP_SLOTS) {
+    const item = gear[slot];
+    if (!item) continue;
+    const affixes = readAffixes((value as Record<string, unknown>)[slot], item);
+    if (affixes.length) map[slot] = affixes;
+  }
+  return map;
+}
+
 /** 试穿和正式换装共用副手互斥规则；背包容量由 prepareEquipFromBag 校验。 */
 export function equipmentWithItem(gear: Equipment, item: ItemId): Equipment {
   const result = { ...gear };
@@ -306,6 +337,19 @@ export function equipmentWithItem(gear: Equipment, item: ItemId): Equipment {
   if (ITEMS[item].weapon?.kind === 'pistol') delete result.offHand;
   if (slot === 'offHand' && result.mainHand && ITEMS[result.mainHand].weapon?.kind === 'pistol') delete result.mainHand;
   result[slot] = item;
+  return result;
+}
+
+/** 词条跟随装备位搬运：换上的格子词条进装备位，被互斥替下的装备位词条清掉。 */
+export function equipmentAffixesWithItem(gear: Equipment, affixes: AffixMap, item: ItemId,
+  itemAffixes: readonly Affix[] = []): AffixMap {
+  const result: AffixMap = { ...affixes };
+  const slot = ITEMS[item].slot;
+  if (!slot) return result;
+  const next = equipmentWithItem(gear, item);
+  for (const key of EQUIP_SLOTS) if (!next[key]) delete result[key];
+  if (itemAffixes.length) result[slot] = [...itemAffixes];
+  else delete result[slot];
   return result;
 }
 
@@ -350,19 +394,36 @@ export function readEquipment(value: unknown, oldWeapon?: unknown): Equipment {
 export function attackDamage(weapon: ItemId | null): number {
   return PLAYER_ATTACK_DAMAGE + (weapon ? (ITEMS[weapon].weapon?.damage ?? 0) : 0);
 }
-export function combatStats(gear: Equipment) {
+export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
   const weapon = gear.mainHand ?? null;
   let armor = 0;
   let regen = REGEN_PER_SECOND;
-  for (const id of Object.values(gear)) {
+  let critRate = BASE_CRIT_RATE;
+  let critDamage = BASE_CRIT_DAMAGE;
+  let lifesteal = 0;
+  let thorns = 0;
+  for (const slot of EQUIP_SLOTS) {
+    const id = gear[slot];
+    if (!id) continue;
     armor += ITEMS[id].armor ?? 0;
     regen += ITEMS[id].regen ?? 0;
+    for (const affix of affixes[slot] ?? []) {
+      const value = affixValue(affix);
+      if (affix.kind === 'critRate') critRate += value;
+      else if (affix.kind === 'critDamage') critDamage += value;
+      else if (affix.kind === 'lifesteal') lifesteal += value;
+      else thorns += value;
+    }
   }
   return {
     damage: attackDamage(weapon),
     interval: (weapon && ITEMS[weapon].weapon?.interval) || PLAYER_ATTACK_INTERVAL_MS,
     armor,
     regen,
+    critRate: Math.min(AFFIX_CAPS.critRate, critRate),
+    critDamage: Math.min(AFFIX_CAPS.critDamage, critDamage),
+    lifesteal: Math.min(AFFIX_CAPS.lifesteal, lifesteal),
+    thorns: Math.min(AFFIX_CAPS.thorns, thorns),
   };
 }
 export function armoredDamage(raw: number, armor: number): number {

@@ -5,7 +5,7 @@ import { World } from '../src/world';
 import type { Player, Character } from '../src/entity';
 
 function setup(map = emptyMap(256)) {
-  const world = new World(map, () => .99), messages: ServerMsg[] = [];
+  const world = new World(map, () => .99, undefined, undefined, Math.random, () => 0, () => 1), messages: ServerMsg[] = [];
   const id = world.join('技能试炼', { send: m => messages.push(m) }, 0, { x: 50, z: 50 }, 50,
     { battle_sigil: 50, potion: 3, blade_2: 1 }, 'blade_3',
     { characterId: 999, faction: 'stonewatch', appearance: defaultAppearance('male'), xp: MAX_TOTAL_XP });
@@ -31,7 +31,7 @@ function startMotion(s: ReturnType<typeof setup>, skill: 'dodge' | 'repel'): voi
 
 describe('新战技的权威规则', () => {
   it('1 级角色出生即可翻滚，冷却 1 秒后可再次使用', () => {
-    const world = new World(emptyMap(256), () => .99);
+    const world = new World(emptyMap(256), () => .99, undefined, undefined, Math.random, () => 0, () => 1);
     const id = world.join('新手闪避', { send: () => {} }, 0, { x: 50, z: 50 }, undefined, {}, null,
       { characterId: 997, faction: 'stonewatch', appearance: defaultAppearance('male'), xp: 0 });
     const player = (world as unknown as { players: Map<number, Player> }).players.get(id)!;

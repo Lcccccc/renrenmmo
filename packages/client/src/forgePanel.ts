@@ -27,6 +27,8 @@ export class ForgePanel {
   readonly selection = new ForgeSelection();
   onClose: () => void = () => {};
   onForge: (recipe: ForgeRecipe, index: number) => void = () => {};
+  /** 洗练当前选中的那件原料装备。 */
+  onReforge: (item: ItemId, index: number) => void = () => {};
   onBag: (item: ItemId) => void = () => {};
   private readonly wallet = uiText('forge-wallet-value', '0');
   private readonly levelText = uiText('forge-player-level', '');
@@ -35,6 +37,7 @@ export class ForgePanel {
   private readonly status = block('forge-status');
   private readonly cost = uiText('forge-cost', '');
   private readonly submit = button('forge-submit', '打造装备', () => this.forge());
+  private readonly reforgeButton = button('forge-secondary', '洗练词条', () => this.reforge());
   private readonly back = button('forge-back', '‹ 配方列表', () => this.showList());
   private readonly closeButton = button('panel-close', '', () => this.onClose());
   private readonly rows = new Map<string, { button: HTMLButtonElement; state: HTMLElement }>();
@@ -117,8 +120,9 @@ export class ForgePanel {
     const actions = block('forge-actions');
     const price = block('forge-price');
     price.append(uiText('forge-caption', '打造费用'), this.cost);
-    actions.append(price, this.submit);
-    footer.append(this.status, actions, uiText('forge-guarantee', '100% 成功 · 一次一件 · 替换背包原格'));
+    actions.append(price, this.submit, this.reforgeButton);
+    footer.append(this.status, actions, uiText('forge-guarantee', '100% 成功 · 一次一件 · 替换背包原格'),
+      uiText('forge-reforge-note', '洗练：120 金 + 磨刀石×2、铁链×1、精铁矿×1（传奇另加龙心余烬×1），重洗选中这件装备的词条'));
     right.append(this.back, this.detail, footer);
     workspace.append(sidebar, right);
     this.element.append(header, workspace);
@@ -179,6 +183,13 @@ export class ForgePanel {
     if (!available.canForge) return;
     this.result = null;
     this.onForge(this.selection.recipe, available.index);
+  }
+  private reforge(): void {
+    if (this.phase !== 'idle' || this.blocked || !this.selection.recipe) return;
+    const available = this.selection.availability(this.bag, this.level, this.gear);
+    if (available.index === undefined) return;
+    this.result = null;
+    this.onReforge(this.selection.recipe.input, available.index);
   }
   private render(): void {
     this.selection.ensure(this.bag, this.level, this.gear);

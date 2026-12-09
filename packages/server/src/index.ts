@@ -368,7 +368,8 @@ async function main(): Promise<void> {
     const { spawn, hp } = spawnFromSave(saved, (x, z) => isWalkable(map, x, z));
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
-      { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment, xp: saved.xp, quests: saved.quests });
+      { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment,
+        equipmentAffixes: saved.equipmentAffixes, xp: saved.xp, quests: saved.quests });
     const player: OnlinePlayer = {
       client,
       playerId,
@@ -495,6 +496,9 @@ async function main(): Promise<void> {
           break;
         case 'forge':
           if (client.player) world.forge(client.player.playerId, msg.id, msg.recipe, msg.index, msg.item, now);
+          break;
+        case 'reforge':
+          if (client.player) world.reforge(client.player.playerId, msg.id, msg.index, msg.item, now);
           break;
         case 'skill':
           if (client.player) world.useSkill(client.player.playerId, msg.skill, now, msg.direction);

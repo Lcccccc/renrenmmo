@@ -58,7 +58,7 @@ describe('装备进入权威世界', () => {
         finish = confirm;
       },
     };
-    const world = new World(emptyMap(), () => 0.9, persistence);
+    const world = new World(emptyMap(), () => 0.9, persistence, undefined, Math.random, () => 0, () => 1);
     const messages: ServerMsg[] = [];
     const id = world.join('整理者', { send: msg => messages.push(msg) }, 0, { x: 80.5, z: 80.5 }, 100, {}, null, {
       characterId: 9,
@@ -84,7 +84,7 @@ describe('装备进入权威世界', () => {
   });
   it('指定格子出售只减少右键选择的那一堆', () => {
     const map = emptyMap();
-    const world = new World(map, () => 0.9);
+    const world = new World(map, () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const at = merchantPosition(map.size, 'stonewatch');
     const id = world.join('商旅', { send() {} }, 0, at, 100, {}, null, {
       characterId: 10,
@@ -101,7 +101,7 @@ describe('装备进入权威世界', () => {
     expect(world.getPlayer(id)?.items).toEqual({ gold: 5, potion: 6 });
   });
   it('玩家与怪物攻击共享护甲减伤，下一击使用武器间隔', () => {
-    const pvp = new World(emptyMap(), () => 0.9);
+    const pvp = new World(emptyMap(), () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const a = join(pvp, 'stonewatch', { mainHand: 'axe_2' }),
       b = join(pvp, 'tidebound', armor);
     pvp.setTarget(a.id, b.id);
@@ -115,14 +115,14 @@ describe('装备进入权威世界', () => {
     pvp.tick(attacker.interval);
     expect(pvp.getPlayer(b.id)?.hp).toBe(100 - 2 * dmg);
 
-    const pve = new World(emptyMap(), () => 0.9);
+    const pve = new World(emptyMap(), () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const p = join(pve, 'tidebound', armor);
     pve.spawnMonster(80.6, 80.5);
     pve.tick(0);
     expect(pve.getPlayer(p.id)?.hp).toBe(100 - armoredDamage(MONSTER_ATTACK_DAMAGE, target.armor));
   });
   it('七件穿戴物和背包装备保留，获胜者只拾取少量财物，重新进视野时装备一致', () => {
-    const world = new World(emptyMap(), () => 0.9);
+    const world = new World(emptyMap(), () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const a = join(world, 'stonewatch'),
       b = join(world, 'tidebound', armor, { hammer_5: 1, shield_3: 1, gold: 200, potion: 5 }, 1);
     world.setTarget(a.id, b.id);
@@ -145,7 +145,7 @@ describe('装备进入权威世界', () => {
     expect(bagTotals(inv)).toEqual({ gold: 180, potion: 4, hammer_5: 1, shield_3: 1 });
   });
   it('普通掉落也允许部分拾取，剩余堆向所有观察者重新展示', () => {
-    const world = new World(emptyMap(), () => 0.9);
+    const world = new World(emptyMap(), () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const p = join(world, 'stonewatch', {}, { sword: BAG_SIZE - 1, potion: 19 });
     const drop = world.spawnDrop('potion', 7, 80.5, 80.5, 0);
     world.tick(DROP_PICKUP_DELAY_MS);
@@ -159,7 +159,7 @@ describe('装备进入权威世界', () => {
     ).toMatchObject({ count: 6 });
   });
   it('补给共用冷却，绷带要求脱战且站定，恢复量受最大生命值限制', () => {
-    const world = new World(emptyMap(), () => 0.9);
+    const world = new World(emptyMap(), () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const p = join(world, 'stonewatch', {}, { bandage: 2, greater_potion: 1, potion: 1 }, 1);
     expect(world.useItem(p.id, 'bandage', POTION_COOLDOWN_MS)).toBe(false);
     world.moveTo(p.id, 82, 80.5);
@@ -174,7 +174,7 @@ describe('装备进入权威世界', () => {
     expect(world.getPlayer(b.id)?.hp).toBe(50);
   });
   it('布甲的脱战回复随时间生效', () => {
-    const world = new World(emptyMap(), () => 0.9);
+    const world = new World(emptyMap(), () => 0.9, undefined, undefined, Math.random, () => 0, () => 1);
     const cloth = join(world, 'stonewatch', { chest: 'cloth_chest_2' }, {}, 10);
     const plate = join(world, 'tidebound', { chest: 'plate_chest_2' }, {}, 10);
     for (let now = 0; now <= REGEN_DELAY_MS + 3000; now += 50) world.tick(now);

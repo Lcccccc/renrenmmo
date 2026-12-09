@@ -31,7 +31,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, Appearance, Bag, BossStatus, CombatMotion, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason,
+  ActiveEffect, AffixMap, Appearance, Bag, BossStatus, CombatMotion, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -546,12 +546,12 @@ export class Game {
         break;
       }
       case 'heal':
-        this.onHeal(msg.id, msg.amount);
+        this.onHeal(msg.id, msg.amount, msg.source);
         break;
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded);
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {});
         break;
       }
       case 'discardError':
@@ -959,7 +959,10 @@ export class Game {
     const { x, z } = target.root.position;
     const ownDamage = from === this.selfId && to !== this.selfId;
     // 本人的实际伤害直接随服务器命中显示，不受近战接触回调过期影响。
-    if (ownDamage && damage > 0) this.floating.spawn(x, target.headY + 0.3, z, `-${damage}`, 'damage-text');
+    if (ownDamage && damage > 0) {
+      this.floating.spawn(x, target.headY + 0.3, z, skillFx?.crit ? `暴击 -${damage}` : `-${damage}`,
+        skillFx?.crit ? 'damage-text crit' : 'damage-text');
+    }
     const swing = shot || skillFx?.repel ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
       target: target.root, attacker: attacker?.root, height: target.height,
@@ -971,8 +974,9 @@ export class Game {
         target.reactToHit();
         if (!ownDamage && damage > 0) {
           const at = target.root.position;
-          const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
-          this.floating.spawn(at.x, target.headY + 0.3, at.z, `-${damage}`, className);
+          const className = skillFx?.thorns ? 'damage-text thorns'
+            : skillFx?.crit ? 'damage-text crit' : to === this.selfId ? 'damage-text taken' : 'damage-text';
+          this.floating.spawn(at.x, target.headY + 0.3, at.z, skillFx?.thorns ? `反伤 -${damage}` : `-${damage}`, className);
         }
       },
     });
@@ -1018,11 +1022,16 @@ export class Game {
     this.sound.play(id, volume, THREE.MathUtils.clamp(onScreen.x, -1, 1) * PAN_WIDTH);
   }
 
-  private onHeal(id: number, amount: number): void {
+  private onHeal(id: number, amount: number, source?: 'potion' | 'lifesteal'): void {
     const view = this.viewOf(id);
     if (!view) return;
-    view.drink();
     const { x, z } = view.root.position;
+    // 吸血回血不播喝药动作和音效，只显示吸血样式的飘字。
+    if (source === 'lifesteal') {
+      this.floating.spawn(x, view.headY + 0.3, z, `+${amount}`, 'heal-text lifesteal');
+      return;
+    }
+    view.drink();
     this.floating.spawn(x, view.headY + 0.3, z, `+${amount}`, 'heal-text');
     // 自己喝药水的声音跟着背包的变化走（见 onInventory），那个不会丢。
     if (id !== this.selfId) this.playAt('drink', x, z, false);
@@ -1063,13 +1072,14 @@ export class Game {
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
    * 扣除确认丢弃的数量后，再判断是否喝了药水并开始冷却。
    */
-  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt): void {
+  private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt,
+    affixes: AffixMap = {}): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
     this.inventory = items;
     this.equipment = gear;
-    this.hud.setInventory(bag, gear, discarded);
+    this.hud.setInventory(bag, gear, discarded, affixes);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;

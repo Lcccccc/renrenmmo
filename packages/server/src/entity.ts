@@ -3,6 +3,7 @@ import type {
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
   DiscardReceipt, CombatMotion,
 } from '@mmo/shared';
+import type { Affix, AffixMap } from '@mmo/shared';
 import type { DragonReward } from './dragonChallenge';
 import type { MonsterHabitat } from './monsterSpawns';
 
@@ -105,7 +106,11 @@ export interface Player extends EntityBase {
   nextRegenAt: number;
   bag: Bag;
   equipment: Equipment;
+  /** 装备位的随机词条，与 equipment 平行保存。 */
+  equipmentAffixes: AffixMap;
   publishedEquipment: Equipment;
+  /** 已对外发布的词条快照，用来判断是否需要重算战斗属性。 */
+  publishedAffixes: AffixMap;
   stats: ReturnType<typeof combatStats>;
   /** 下一次能喝药水的时间。 */
   nextPotionAt: number;
@@ -166,6 +171,8 @@ export interface Drop {
   readonly z: number;
   readonly item: ItemId;
   count: number;
+  /** 装备掉落携带的随机词条。 */
+  affixes?: readonly Affix[];
   persistent?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly: boolean };
   /** 旧进程升级期间的兼容别名；新代码统一写 persistent。 */
   pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly?: boolean };

@@ -1,12 +1,14 @@
 import {
+  affixValue,
   combatStats,
+  equipmentAffixesWithItem,
   equipmentWithItem,
   ITEMS,
   levelDamage,
   QUALITY_NAMES,
   SLOT_NAMES,
 } from '@mmo/shared';
-import type { Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
+import type { Affix, AffixMap, Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
 import { itemIcon, uiText } from './ui';
 import { weaponEnchantment } from './enchantments';
 
@@ -50,16 +52,21 @@ export interface ItemTooltipRequest {
   count?: number;
   /** 只有人物纸娃娃和动作栏当前武器才是真正穿在身上的这一件。 */
   equipped?: boolean;
+  /** 这件装备携带的随机词条。 */
+  affixes?: readonly Affix[];
 }
+
+const AFFIX_LABELS = { critRate: '暴击率', critDamage: '暴击伤害', lifesteal: '吸血', thorns: '反甲' } as const;
 
 /** 装备槽显示试穿候选时，浮层必须跟随画面里的物品，而不是仍读取实际装备。 */
 export function equipmentSlotTooltipRequest(
   slot: EquipSlot,
   equipment: Equipment,
   candidate?: ItemId,
+  affixes: AffixMap = {},
 ): ItemTooltipRequest | null {
   const preview = (candidate ? equipmentWithItem(equipment, candidate) : equipment)[slot];
-  return preview ? { item: preview, equipped: equipment[slot] === preview } : null;
+  return preview ? { item: preview, equipped: equipment[slot] === preview, ...(affixes[slot] ? { affixes: affixes[slot] } : {}) } : null;
 }
 
 type TooltipOwner = object | string | number;
@@ -98,10 +105,14 @@ export function buildItemTooltip(
   request: ItemTooltipRequest,
   equipment: Equipment = {},
   level = 1,
+  equippedAffixes: AffixMap = {},
 ): ItemTooltipModel {
   const { item } = request;
   const def = ITEMS[item];
   const stats: ItemTooltipStat[] = [];
+  for (const affix of request.affixes ?? []) {
+    stats.push({ label: AFFIX_LABELS[affix.kind], value: `+${Math.round(affixValue(affix) * 100)}%` });
+  }
   const enchantment = weaponEnchantment(item);
   if (enchantment) stats.push({ label: '附魔', value: enchantment.name });
   if (def.weapon) {
@@ -130,8 +141,9 @@ export function buildItemTooltip(
     if (request.equipped) status = '当前已装备';
     else if (same) status = '已装备同款';
     else {
-      const before = combatStats(equipment);
-      const after = combatStats(equipmentWithItem(equipment, item));
+      const before = combatStats(equipment, equippedAffixes);
+      const after = combatStats(equipmentWithItem(equipment, item),
+        equipmentAffixesWithItem(equipment, equippedAffixes, item, request.affixes ?? []));
       const values = [
         {
           label: '攻击力', before: levelDamage(before.damage, level), after: levelDamage(after.damage, level),
@@ -150,6 +162,15 @@ export function buildItemTooltip(
           format: (value: number) => `${number(value)}/秒`, suffix: '/秒', lowerIsBetter: false,
         },
       ];
+      for (const [label, key, digits] of [
+        ['暴击率', 'critRate', 0], ['暴击伤害', 'critDamage', 0], ['吸血', 'lifesteal', 0], ['反甲', 'thorns', 0],
+      ] as const) {
+        values.push({
+          label,
+          before: before[key] * 100, after: after[key] * 100,
+          format: (value: number) => `${number(value, digits)}%`, suffix: '%', lowerIsBetter: false,
+        });
+      }
       for (const value of values) {
         const delta = value.after - value.before;
         if (Math.abs(delta) < 0.001) continue;
@@ -190,6 +211,7 @@ function naturallyFocusable(element: HTMLElement): boolean {
 export class ItemTooltip {
   readonly element = document.createElement('aside');
   private equipment: Equipment = {};
+  private affixes: AffixMap = {};
   private level = 1;
   private active?: TooltipState;
   private pending?: TooltipState;
@@ -208,8 +230,9 @@ export class ItemTooltip {
     document.addEventListener('keydown', this.onKeyDown, true);
   }
 
-  setEquipment(equipment: Equipment): void {
+  setEquipment(equipment: Equipment, affixes: AffixMap = {}): void {
     this.equipment = { ...equipment };
+    this.affixes = { ...affixes };
     this.refresh();
   }
 
@@ -253,7 +276,7 @@ export class ItemTooltip {
       const changed = this.active.request.item !== request.item ||
         this.active.request.count !== request.count || this.active.request.equipped !== request.equipped;
       this.active = { owner, request, placement };
-      if (changed) this.render(buildItemTooltip(request, this.equipment, this.level));
+      if (changed) this.render(buildItemTooltip(request, this.equipment, this.level, this.affixes));
       this.position(placement);
       return;
     }
@@ -290,7 +313,7 @@ export class ItemTooltip {
   private show(state: TooltipState): void {
     this.hide();
     this.active = state;
-    this.render(buildItemTooltip(state.request, this.equipment, this.level));
+    this.render(buildItemTooltip(state.request, this.equipment, this.level, this.affixes));
     if (state.owner instanceof HTMLElement) this.addDescription(state.owner);
     this.element.style.visibility = 'hidden';
     this.element.hidden = false;
@@ -308,7 +331,7 @@ export class ItemTooltip {
       }
       this.active = { ...this.active, request };
     }
-    this.render(buildItemTooltip(this.active.request, this.equipment, this.level));
+    this.render(buildItemTooltip(this.active.request, this.equipment, this.level, this.affixes));
     this.position(this.active.placement);
   }
 
