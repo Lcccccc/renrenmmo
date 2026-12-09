@@ -1,7 +1,8 @@
 /** 职业与法力的权威参数，客户端只复用计算和展示。 */
 export const CHARACTER_CLASSES = ['adventurer', 'mage'] as const;
 export type CharacterClass = typeof CHARACTER_CLASSES[number];
-export const CLASS_NAMES: Record<CharacterClass, string> = { adventurer: '冒险者', mage: '法师' };
+/** adventurer 是旧存档与协议的稳定 ID，对玩家显示为战士。 */
+export const CLASS_NAMES: Record<CharacterClass, string> = { adventurer: '战士', mage: '法师' };
 export function isCharacterClass(value: unknown): value is CharacterClass {
   return value === 'adventurer' || value === 'mage';
 }
