@@ -62,6 +62,13 @@
     <path d="m9.2 14.9 8.2 8.3-2.6 2.6-8.3-8.2z" fill="url(#coin)" stroke="#674820" stroke-width="1.3"/>
     <path d="m8.4 20.7 3 3-5.5 5.6-3.2.2.1-3.2z" fill="#9b6440" stroke="#4c3021" stroke-width="1.35"/>
   </symbol>
+  <symbol id="armor-break" viewBox="0 0 32 32">
+    <path d="m9 3 7 5 7-5 4 4 3 7-5 3-2 12H9L7 17l-5-3 3-7z" fill="#352c28" stroke="#e1af72" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="m9.5 5.5 5.3 4-1.6 5.4 3 3.1-3 3.7 1.1 5H10L8.4 15.4 4.8 13l2-5z" fill="#d9b77f" stroke="#604333" stroke-width="1.1" stroke-linejoin="round"/>
+    <path d="m22.5 5.5-5.3 4 1.6 5.4-2.1 3.1 2.2 3.7-1.2 5H22l1.6-11.3 3.6-2.4-2-5z" fill="#918b7a" stroke="#493d35" stroke-width="1.1" stroke-linejoin="round"/>
+    <path d="m16 9-2 6 3 3-3 4 1 6" fill="none" stroke="#382821" stroke-width="2" stroke-linecap="round" stroke-linejoin="bevel"/>
+    <path d="m2 23 5-2-2 5zm25-3 4 2-5 2z" fill="#f0b268" stroke="#694334" stroke-width="1" stroke-linejoin="round"/>
+  </symbol>
   <symbol id="fist" viewBox="0 0 32 32">
     <path d="m10 27-5-9a4 4 0 0 1 2-5l3-1V6a2.5 2.5 0 0 1 5 0v4-5a2.5 2.5 0 0 1 5 0v5-3a2.5 2.5 0 0 1 5 0v5-1a2.5 2.5 0 0 1 5 0v8l-5 8z" fill="#bb9471" stroke="#432d26" stroke-width="1.7"/>
     <path d="M9.5 19 15 12h4M15 10h10M10 25h15v4H10z" fill="none" stroke="#624334" stroke-width="2" stroke-linecap="round"/>
@@ -114,5 +121,11 @@
     <circle cx="11" cy="13" r="2.7" fill="currentColor"/>
     <path d="m13.5 16 5 1 4.5 5-3.5 2-4-3-4 2-2.5-2.5z" fill="currentColor"/>
     <path d="M6 23a11 11 0 0 0 17 2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="jump" viewBox="0 0 32 32">
+    <circle cx="16" cy="5.5" r="2.7" fill="currentColor" stroke="#5e452b" stroke-width="1"/>
+    <path d="m12.5 11 3.5-1 3.5 1 1.5 6-5 4-5-4z" fill="#d6ac6a" stroke="#5e452b" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="m12 13-5 1-3-5m16 4 5 1 3-5M14.5 20l-5 3-4 4m12-7 5 3 4 4" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M4 30h9m6 0h9" fill="none" stroke="#a27642" stroke-width="1.3" stroke-linecap="round"/>
   </symbol>
 </svg>

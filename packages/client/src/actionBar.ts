@@ -6,7 +6,7 @@ import { itemIcon, uiIcon, uiText } from './ui';
 
 const keyFor = (i: number) => String((i + 1) % 10);
 const label = (binding: ActionBinding) => binding.kind === 'skill' ? SKILLS[binding.id].name : ITEMS[binding.id].name;
-const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'sword', repel: 'fist', jump: 'feet' } as const;
+const skillIcons = { chargedStrike: 'sword', guard: 'offHand', battleFury: 'flame', dodge: 'dodge', armorBreak: 'armor-break', repel: 'fist', jump: 'jump' } as const;
 const bindingIcon = (binding: ActionBinding) => binding.kind === 'item' ? itemIcon(binding.id) : uiIcon(skillIcons[binding.id]);
 export interface ActionAvailability {
   hp: number; maxHp: number; level: number; items: Inventory;
