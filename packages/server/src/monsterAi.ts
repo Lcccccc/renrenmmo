@@ -1,5 +1,4 @@
 import {
-  ANCIENT_DRAGON,
   MONSTER_AMBIENT, AMBIENT_PATH_BUDGET, AMBIENT_PATH_EXPANSIONS, AMBIENT_PATH_TIMEOUT, AMBIENT_CANDIDATES, mulberry32,
   ATTACK_RANGE,
   MAX_MONSTER_PATHFINDS_PER_TICK,
@@ -293,7 +292,6 @@ export class MonsterAi {
 
   private updateDead(m: Monster, now: number): void {
     if (m.inWorld && now >= m.hideAt) this.host.hide(m);
-    if (m.monsterKind === 'ancientDragon' && now >= m.respawnAt) this.respawn(m, { x: m.homeX, z: m.homeZ }, now);
   }
 
   private respawn(m: Monster, point: Point, now: number): void {
@@ -314,11 +312,6 @@ export class MonsterAi {
     m.chaseX = point.x;
     m.chaseZ = point.z;
     m.contributions.clear();
-    if (m.monsterKind === 'ancientDragon') {
-      m.nextBossSkillAt = now + ANCIENT_DRAGON.skillIntervalMs;
-      m.nextBossSkill = 'breath';
-      m.bossCast = null;
-    }
     this.host.show(m);
   }
 }

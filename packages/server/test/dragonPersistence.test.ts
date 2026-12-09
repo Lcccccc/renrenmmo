@@ -21,9 +21,9 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     ) INSERT INTO characters(account_id,name,x,z) SELECT id,$1,85,90 FROM a RETURNING id,account_id`, [key, randomUUID()]);
     account = c.account_id;
     character = c.id;
-    expect(await loadDragonCycle(reader, key)).toEqual({ defeats: 0, readyAt: 0 });
+    expect(await loadDragonCycle(reader, key)).toEqual({ defeats: 0, defeatedAt: null });
     const reward = { worldKey: key, encounter: 1, characterId: c.id as number, xp: 1200, gold: 130,
-      sigils: 6, embers: 1, story: true, equipment: 'dragon_pistol' as const };
+      sigils: 6, embers: 1, items: [], story: true, equipment: 'dragon_pistol' as const };
     const battle: DragonBattle = { worldKey: key, encounter: 1, rewards: [reward] };
     const state = { x: 85, z: 90, hp: 100, weapon: null, items: { gold: 130, battle_sigil: 6, dragon_ember: 1 },
       xp: 1200, quests: { ...readQuestState(undefined, 1), storyChapter: 7, storyCount: 1 } };
@@ -40,17 +40,17 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     const durable = new CharacterStore(reader);
     const pending = async () => (await loadDragonRewards(reader)).filter(row => row.worldKey === key);
     const before = Date.now();
-    store.queueDragonBattle(battle, at => acknowledgements.push(at));
+    store.queueDragonBattle(battle, () => acknowledgements.push(-1));
     store.queueLoot(c.id, state, claim, (_id, at) => acknowledgements.push(at));
     await expect(store.flush()).rejects.toThrow('模拟确认丢失');
     const cycle = await loadDragonCycle(reader, key);
     expect(cycle.defeats).toBe(1);
-    expect(cycle.readyAt).toBeGreaterThanOrEqual(before + ANCIENT_DRAGON.respawnMs);
-    expect(cycle.readyAt).toBeLessThanOrEqual(Date.now() + ANCIENT_DRAGON.respawnMs + 1);
+    expect(cycle.defeatedAt).toBeGreaterThanOrEqual(before);
+    expect(cycle.defeatedAt).toBeLessThanOrEqual(Date.now());
     expect(await pending()).toEqual([reward]);
     expect(await durable.load(c.id)).toMatchObject({ xp: 0, items: {} });
     await expect(store.flush()).rejects.toThrow('模拟确认丢失');
-    expect(acknowledgements).toEqual([cycle.readyAt]);
+    expect(acknowledgements).toEqual([-1]);
     expect(await pending()).toEqual([]);
     expect(await durable.load(c.id)).toMatchObject({ xp: 1200, items: state.items, quests: { storyCount: 1 } });
     await store.flush();

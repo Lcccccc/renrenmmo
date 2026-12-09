@@ -1,4 +1,4 @@
-import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStage, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS } from '@mmo/shared';
+import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS } from '@mmo/shared';
 import type { BossStatus, ItemId } from '@mmo/shared';
 
 const RARE_EQUIPMENT = [
@@ -20,7 +20,8 @@ function rollEquipment(level: number, roll: number): ItemId {
 
 export interface DragonCycle {
   defeats: number;
-  readyAt: number;
+  /** 上一次击败的墙钟时间；从未被击败过则为 null。 */
+  defeatedAt: number | null;
 }
 
 export interface DragonReward {
@@ -31,6 +32,8 @@ export interface DragonReward {
   gold: number;
   sigils: number;
   embers: number;
+  /** 达标者每人一份的锻造材料。 */
+  items: readonly { item: ItemId; count: number }[];
   story: boolean;
   equipment: ItemId | null;
 }
@@ -57,20 +60,29 @@ export class DragonChallenge {
   private defeats = 0;
   private readonly damage = new Map<number, Contribution>();
   private readonly unpaid = new Map<number, Set<DragonReward>>();
-  status: BossStatus = { ...dragonStage(0), phase: 'alive' };
+  status: BossStatus = { level: ANCIENT_DRAGON.level, defeats: 0, phase: 'alive' };
 
   constructor(readonly worldKey: string) {}
 
-  restore(cycle: DragonCycle, now: number): void {
+  restore(cycle: DragonCycle): void {
     this.defeats = cycle.defeats;
-    const stage = dragonStage(this.defeats);
-    this.status = cycle.readyAt > now
-      ? { ...stage, phase: 'cooldown', respawnAt: cycle.readyAt }
-      : { ...stage, phase: 'alive' };
+    this.status = { level: ANCIENT_DRAGON.level, defeats: cycle.defeats, phase: 'alive' };
   }
 
-  awaken(): void {
-    this.status = { ...dragonStage(this.defeats), phase: 'alive' };
+  /** 每次刷新按世界难度定级，整场战斗不再变级。 */
+  awaken(level: number): void {
+    this.damage.clear();
+    this.status = { level, defeats: this.defeats, phase: 'alive' };
+  }
+
+  /** 脱战回满血：本场贡献作废，狂暴计时重新开始。 */
+  reset(): void {
+    this.damage.clear();
+  }
+
+  /** 本窗口已经被击败：等到下一个刷新钟点。 */
+  sleep(nextSpawnAt: number): void {
+    this.status = { level: this.status.level, defeats: this.defeats, phase: 'cooldown', nextSpawnAt };
   }
 
   hit(characterId: number, amount: number, now: number, story: boolean): void {
@@ -84,7 +96,7 @@ export class DragonChallenge {
   }
 
   finish(now: number, random: () => number, currentStory: (characterId: number) => boolean | undefined): DragonBattle {
-    const { level, round } = this.status;
+    const { level } = this.status;
     const stats = dragonStats(level);
     const active = [...this.damage.values()].filter(entry => now - entry.lastAt <= MONSTER_CONTRIBUTION_WINDOW_MS);
     const eligible = active.filter(entry => entry.damage >= stats.maxHp * ANCIENT_DRAGON.reward.contributionRatio);
@@ -108,17 +120,18 @@ export class DragonChallenge {
       gold: eligible.length ? stats.goldMin + Math.floor(random() * (stats.goldMax - stats.goldMin + 1)) : 0,
       sigils: eligible.length ? ANCIENT_DRAGON.reward.sigils : 0,
       embers: eligible.length ? ANCIENT_DRAGON.reward.embers : 0,
+      items: eligible.length ? ANCIENT_DRAGON.reward.materials : [],
       story: eligible.length > 0 && (currentStory(entry.characterId) ?? entry.story),
       equipment: entry === winner ? equipment : null,
     }));
     this.damage.clear();
-    this.status = { round, level, phase: 'settling' };
+    this.status = { level, defeats: this.defeats, phase: 'settling' };
     return { worldKey: this.worldKey, encounter, rewards };
   }
 
-  confirm(encounter: number, respawnAt: number): void {
+  confirm(encounter: number, nextSpawnAt: number): void {
     this.defeats = encounter;
-    this.status = { ...dragonStage(encounter), phase: 'cooldown', respawnAt };
+    this.status = { level: this.status.level, defeats: encounter, phase: 'cooldown', nextSpawnAt };
   }
 
   remember(rewards: readonly DragonReward[]): void {
