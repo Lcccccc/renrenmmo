@@ -15,7 +15,7 @@ describe('营地交互规则', () => {
     }
     expect(chestRewards('supply', () => 0.25).some((r) => r.item === 'iron_key')).toBe(false);
     expect(chestRewards('iron', () => 0.2).some((r) => r.item === 'gold_key')).toBe(false);
-    // 8% 的套装奖励按 20 倍放大后平均每箱 1.6 件：最低 1 件，最高 2 件。
+    // 珍藏箱固定平均每箱 1.6 件：最低 1 件，最高 2 件。
     expect(chestRewards('treasure', () => 0).filter((r) => ITEMS[r.item].set)).toHaveLength(2);
     expect(chestRewards('treasure', () => 0.999999).filter((r) => ITEMS[r.item].set)).toHaveLength(1);
   });

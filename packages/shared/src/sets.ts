@@ -41,6 +41,8 @@ export interface EquipmentSetDef {
   /** 人物阶级 Ⅰ–Ⅵ，只用于展示和发光分级。 */
   readonly tier: 1 | 2 | 3 | 4 | 5 | 6;
   readonly levelRange: readonly [number, number];
+  /** 击杀该等级段普通怪时，任意一件套装的判定概率；命中后五部位等概率。 */
+  readonly dropChance: number;
   readonly quality: 'common' | 'fine' | 'rare' | 'legendary';
   readonly description: string;
   readonly color: number;
@@ -59,7 +61,7 @@ const slots = (set: SetId): Record<SetPieceSlot, ItemId> => ({
 
 export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
   pioneer: {
-    id: 'pioneer', name: '拓荒者', tier: 1, levelRange: [1, 4], quality: 'common',
+    id: 'pioneer', name: '拓荒者', tier: 1, levelRange: [1, 4], dropChance: 0.4, quality: 'common',
     description: '为新旅人准备的轻便装束，强调恢复与第一次出手的时机。',
     color: 0xd8c7a4,
     glow: { intensity: 0, layers: 0, color: 0xd8c7a4, particles: 0, rings: 0 },
@@ -71,7 +73,7 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
     ],
   },
   garrison: {
-    id: 'garrison', name: '守备军', tier: 2, levelRange: [5, 9], quality: 'fine',
+    id: 'garrison', name: '守备军', tier: 2, levelRange: [5, 9], dropChance: 0.3, quality: 'fine',
     description: '旧哨站守军的制式护甲，以盾牌和稳定防线为核心。',
     color: 0x9aa7b3,
     glow: { intensity: 0.08, layers: 1, color: 0x9fb6c8, particles: 0, rings: 1 },
@@ -83,7 +85,7 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
     ],
   },
   windstalker: {
-    id: 'windstalker', name: '猎风者', tier: 3, levelRange: [10, 14], quality: 'fine',
+    id: 'windstalker', name: '猎风者', tier: 3, levelRange: [10, 14], dropChance: 0.16, quality: 'fine',
     description: '猎手在裂隙边缘总结出的轻甲，奖励翻滚后的连续进攻。',
     color: 0x79bfa7,
     glow: { intensity: 0.14, layers: 2, color: 0x74d9c0, particles: 4, rings: 1 },
@@ -95,7 +97,7 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
     ],
   },
   breaker: {
-    id: 'breaker', name: '破军者', tier: 4, levelRange: [15, 19], quality: 'rare',
+    id: 'breaker', name: '破军者', tier: 4, levelRange: [15, 19], dropChance: 0.06, quality: 'rare',
     description: '从裂隙战场回收的重甲，专门撕开已经破碎的防线。',
     color: 0xd07a45,
     glow: { intensity: 0.2, layers: 3, color: 0xff7545, particles: 8, rings: 1 },
@@ -107,7 +109,7 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
     ],
   },
   oathkeeper: {
-    id: 'oathkeeper', name: '守誓者', tier: 5, levelRange: [20, 24], quality: 'rare',
+    id: 'oathkeeper', name: '守誓者', tier: 5, levelRange: [20, 24], dropChance: 0.02, quality: 'rare',
     description: '守桥者留下的誓约重甲，在濒死时替佩戴者承受一次命运。',
     color: 0xd8b25f,
     glow: { intensity: 0.28, layers: 4, color: 0xffd76a, particles: 12, rings: 2 },
@@ -119,7 +121,7 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
     ],
   },
   dragonspawn: {
-    id: 'dragonspawn', name: '龙裔', tier: 6, levelRange: [25, 30], quality: 'rare',
+    id: 'dragonspawn', name: '龙裔', tier: 6, levelRange: [25, 30], dropChance: 0.01, quality: 'rare',
     description: '以巨龙余烬锻造的鳞甲，生命越低，龙血越沸腾。',
     color: 0xa83b36,
     glow: { intensity: 0.38, layers: 5, color: 0xff3d32, particles: 18, rings: 2 },

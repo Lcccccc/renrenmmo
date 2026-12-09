@@ -224,14 +224,6 @@ export const FIRE_LOOT_RADIUS = 12;
 export const SWORD_DROP_CHANCE = 0.05;
 export const SWORD_DROP_MAX_LEVEL = 6;
 /**
- * 套装掉率倍率。高阶套装使用 20 倍；拓荒者、守备军使用 EARLY_SET_DROP_MULTIPLIER。
- */
-export const SET_DROP_MULTIPLIER = 20;
-/** 拓荒者、守备军等低阶套装的倍率：在 20 倍的基础上再减半。 */
-export const EARLY_SET_DROP_MULTIPLIER = 10;
-/** 通用装备命中后替换为套装的基础概率；最终概率还要乘对应套装的倍率。 */
-export const SET_DROP_BASE_CHANCE = 0.2;
-/**
  * 装备按怪物等级分档掉落：只有等级落在 [minLevel, maxLevel] 的怪物会掉该档装备，
  * 每只怪对每个可用档位按 chance 抽一次（互斥）。低等级怪物只掉低阶装备，档位越高越稀有。
  */

@@ -4,7 +4,6 @@ import { BAG_SIZE, ITEMS, rollAffixes } from './items';
 import type { ItemId } from './items';
 import type { Affix } from './affixes';
 import { EQUIPMENT_SETS, SET_PIECE_SLOTS } from './sets';
-import { SET_DROP_MULTIPLIER } from './constants';
 
 export const INTERACTION_RANGE = 3;
 export const CLIENT_INTERACTION_RANGE = 2.5;
@@ -12,6 +11,8 @@ export const CHEST_OPEN_MS = 3000;
 export const CHEST_EXCLUSIVE_MS = 30_000;
 export const CHEST_LOOT_LIFETIME_MS = 120_000;
 export const CAMP_HEAL_FRACTION = 0.02;
+/** 珍藏箱平均套装件数；独立于普通怪的固定套装掉率。 */
+const TREASURE_SET_AVERAGE = 1.6;
 
 export const CHEST_KINDS = ['supply', 'iron', 'treasure'] as const;
 export type ChestKind = (typeof CHEST_KINDS)[number];
@@ -59,9 +60,8 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
   ];
   if (random() < 0.05) rewards.push({ item: 'pistol_3', count: 1 });
   if (random() < 0.3) rewards.push({ item: 'concentrated_potion', count: 1 });
-  // 珍藏箱只低概率给中阶套装件；按套装掉率倍率放大后平均每箱 1.6 件，
-  // 超过 100% 的部分用第二件补足，而不是简单截断成必出一件。
-  let setRolls = 0.08 * SET_DROP_MULTIPLIER;
+  // 珍藏箱固定平均每箱 1.6 件：先保证 1 件，再用 60% 的概率补第二件。
+  let setRolls = TREASURE_SET_AVERAGE;
   while (setRolls > 0) {
     if (random() < Math.min(1, setRolls)) {
       const set = random() < 0.5 ? 'garrison' : 'windstalker';

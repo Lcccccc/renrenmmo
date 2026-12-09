@@ -110,36 +110,31 @@ describe('按人物阶级的套装', () => {
     expect(noSet).toBeNull();
   });
 
-  it('套装最终掉率按 20 倍放大，等级边界使用对应档位的总装备概率', () => {
+  it('六套按等级段使用固定掉率，命中后五个部位等概率', () => {
     const seq = (...values: number[]) => {
       let index = 0;
       return () => values[Math.min(index++, values.length - 1)]!;
     };
-    // 12 级：2 阶 3% + 3 阶 1% = 4%，20 倍后套装判定为 16%。
-    expect(equipmentDrop(12, () => 0.99, seq(0.159, 0))).toBe('windstalker_head');
-    expect(equipmentDrop(12, () => 0.99, seq(0.161, 0))).toBeNull();
-    // 20 级：4 阶 0.2% + 5 阶 0.08% = 0.28%，20 倍后为 1.12%。
-    expect(equipmentDrop(20, () => 0.99, seq(0.0111, 0))).toBe('oathkeeper_head');
-    expect(equipmentDrop(20, () => 0.99, seq(0.0113, 0))).toBeNull();
-    // 30 级：5 阶 0.08% + 6 阶 0.02% + 7 阶 0.02% = 0.12%，20 倍后为 0.48%。
-    expect(equipmentDrop(30, () => 0.99, seq(0.0047, 0))).toBe('dragonspawn_head');
-    expect(equipmentDrop(30, () => 0.99, seq(0.0049, 0))).toBeNull();
-  });
-
-  it('拓荒者和守备军按 10 倍判定，5–6 级的 1 阶叠加仍高于 7–9 级', () => {
-    const seq = (...values: number[]) => {
-      let index = 0;
-      return () => values[Math.min(index++, values.length - 1)]!;
-    };
-    // 1 级：只有 1 阶 10%，20% × 10 倍 = 20%。
-    expect(equipmentDrop(1, () => 0.99, seq(0.199, 0))).toBe('pioneer_head');
-    expect(equipmentDrop(1, () => 0.99, seq(0.201, 0))).toBeNull();
-    // 4 级：1 阶 10% + 2 阶 3% = 13%，20% × 10 倍 = 26%。
-    expect(equipmentDrop(4, () => 0.99, seq(0.259, 0))).toBe('pioneer_head');
-    expect(equipmentDrop(4, () => 0.99, seq(0.261, 0))).toBeNull();
-    // 5 级仍有 1 阶叠加，26%；7 级只剩 2 阶 3%，20% × 10 倍 = 6%。
-    expect(equipmentDrop(5, () => 0.99, seq(0.259, 0))).toBe('garrison_head');
-    expect(equipmentDrop(7, () => 0.99, seq(0.059, 0))).toBe('garrison_head');
-    expect(equipmentDrop(7, () => 0.99, seq(0.061, 0))).toBeNull();
+    // 拓荒者 1–4 级 40%，5 级起换成守备军 30%。
+    expect(equipmentDrop(1, () => 0.999, seq(0.399, 0))).toBe('pioneer_head');
+    expect(equipmentDrop(1, () => 0.999, seq(0.401, 0))).toBeNull();
+    expect(equipmentDrop(4, () => 0.999, seq(0.399, 0))).toBe('pioneer_head');
+    expect(equipmentDrop(5, () => 0.999, seq(0.299, 0))).toBe('garrison_head');
+    expect(equipmentDrop(5, () => 0.999, seq(0.301, 0))).toBeNull();
+    expect(equipmentDrop(9, () => 0.999, seq(0.299, 0))).toBe('garrison_head');
+    // 10–14 级猎风者 16%，15–19 级破军者 6%。
+    expect(equipmentDrop(10, () => 0.999, seq(0.159, 0))).toBe('windstalker_head');
+    expect(equipmentDrop(10, () => 0.999, seq(0.161, 0))).toBeNull();
+    expect(equipmentDrop(14, () => 0.999, seq(0.159, 0))).toBe('windstalker_head');
+    expect(equipmentDrop(15, () => 0.999, seq(0.059, 0))).toBe('breaker_head');
+    expect(equipmentDrop(15, () => 0.999, seq(0.061, 0))).toBeNull();
+    expect(equipmentDrop(19, () => 0.999, seq(0.059, 0))).toBe('breaker_head');
+    // 20–24 级守誓者 2%，25–30 级龙裔 1%。
+    expect(equipmentDrop(20, () => 0.999, seq(0.019, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(20, () => 0.999, seq(0.021, 0))).toBeNull();
+    expect(equipmentDrop(24, () => 0.999, seq(0.019, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.009, 0))).toBe('dragonspawn_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.011, 0))).toBeNull();
+    expect(equipmentDrop(30, () => 0.999, seq(0.009, 0))).toBe('dragonspawn_head');
   });
 });

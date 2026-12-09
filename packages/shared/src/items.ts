@@ -1,7 +1,6 @@
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
   EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
-  PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND,
-  EARLY_SET_DROP_MULTIPLIER, SET_DROP_BASE_CHANCE, SET_DROP_MULTIPLIER } from './constants';
+  PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
 import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList, rollAffixList } from './affixes';
 import type { Affix } from './affixes';
 import { EQUIPMENT_SETS, SET_PIECE_SLOTS, setStatBonuses } from './sets';
@@ -362,24 +361,13 @@ export function setForLevel(level: number): SetId | null {
 
 /**
  * 怪物等级决定它能掉哪些档位；roll 依次扣掉各档概率，命中后从该档池里等概率取一件。
- * 套装用独立的 setRandom 单独判定：高阶套装是原“通用装备命中后再 20% 替换”的
- * SET_DROP_MULTIPLIER 倍，拓荒者和守备军使用减半的 EARLY_SET_DROP_MULTIPLIER；
- * 没有套装判定时，通用装备的随机序列保持原样。
+ * 套装用独立的 setRandom 单独判定，概率来自该套装的 dropChance；没有命中套装时，
+ * 通用装备的随机序列保持原样。
  */
-function equipmentChance(level: number): number {
-  let chance = 0;
-  for (const band of EQUIPMENT_DROP_TIERS) {
-    if (level >= band.minLevel && level <= band.maxLevel) chance += band.chance;
-  }
-  return chance;
-}
-
 export function equipmentDrop(level: number, random: () => number, setRandom: () => number = () => 1): ItemId | null {
   const setId = setForLevel(level);
   if (setId) {
-    const multiplier = setId === 'pioneer' || setId === 'garrison' ? EARLY_SET_DROP_MULTIPLIER : SET_DROP_MULTIPLIER;
-    const setChance = Math.min(1, equipmentChance(level) * SET_DROP_BASE_CHANCE * multiplier);
-    if (setRandom() < setChance) {
+    if (setRandom() < EQUIPMENT_SETS[setId].dropChance) {
       const slot = SET_PIECE_SLOTS[Math.floor(setRandom() * SET_PIECE_SLOTS.length)]!;
       return EQUIPMENT_SETS[setId].items[slot];
     }
