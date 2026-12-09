@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contractBoardPosition, defaultAppearance, emptyMap, questSnapshot, readQuestState, totalXpForLevel } from '@mmo/shared';
+import { contractBoardPosition, defaultAppearance, emptyMap, EQUIPMENT_DROP_POOLS, ITEMS, questSnapshot, readQuestState, totalXpForLevel } from '@mmo/shared';
 import type { GameMap, Inventory, ServerMsg, WorldObject } from '@mmo/shared';
 import { World } from '../src/world';
 
@@ -57,11 +57,16 @@ describe('30 级补给与怪物掉落', () => {
     expect(keyed.messages).toContainEqual({ t: 'treasureHint', x: 50, z: 52, until: 65_000 });
   });
 
-  it('低阶手枪可由对应怪物掉落，不进入旧随机杂物池', () => {
+  it('低阶手枪并入 2 阶装备池，4 级软泥只会掉 1、2 阶装备', () => {
+    expect(EQUIPMENT_DROP_POOLS[2]).toContain('pistol_2');
+    expect(EQUIPMENT_DROP_POOLS[1]).not.toContain('pistol_1');
     const world = new World(emptyMap(), () => 0);
     const id = world.spawnMonster(50.5, 52.5, 'slime', 4);
     world['dropLoot'](world['monsters'].find(m => m.id === id)!, 0);
-    expect([...world['drops'].values()].some(drop => drop.item === 'pistol_2')).toBe(true);
+    const equipment = [...world['drops'].values()].map(drop => drop.item).filter(item => ITEMS[item].slot);
+    expect(equipment.length).toBeGreaterThan(0);
+    for (const item of equipment)
+      expect([...EQUIPMENT_DROP_POOLS[1], ...EQUIPMENT_DROP_POOLS[2], 'sword']).toContain(item);
   });
 
   it('25 级讨伐奖励满包时整笔保留，腾出格子后才领取龙心余烬', () => {

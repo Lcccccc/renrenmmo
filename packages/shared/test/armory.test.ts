@@ -3,6 +3,9 @@ import {
   ARMOR_SLOTS,
   BAG_SIZE,
   EQUIP_SLOTS,
+  EQUIPMENT_DROP_POOLS,
+  EQUIPMENT_DROP_TIERS,
+  equipmentDrop,
   FIELD_LOOT,
   FORGE_RECIPES,
   ITEM_IDS,
@@ -32,11 +35,13 @@ import type { Equipment, ItemId } from '../src';
 describe('装备目录和战斗属性', () => {
   it('114 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
     expect(ITEM_IDS).toHaveLength(114);
-    const specialLoot: ItemId[] = ['pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7',
-      'treasure_scroll', 'concentrated_potion', 'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember'];
+    const specialLoot: ItemId[] = ['treasure_scroll', 'concentrated_potion', 'refined_iron', 'guard_bone',
+      'rift_crystal', 'dragon_ember'];
     expect(new Set(['gold', 'battle_sigil', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT,
+      ...Object.values(EQUIPMENT_DROP_POOLS).flat(),
       ...FORGE_RECIPES.map(r => r.output), ...specialLoot, ...DRAGON_LEGENDARIES])).toEqual(new Set(ITEM_IDS));
-    const ordinary = new Set([...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT, ...FORGE_RECIPES.map(r => r.output)]);
+    const ordinary = new Set([...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT,
+      ...Object.values(EQUIPMENT_DROP_POOLS).flat(), ...FORGE_RECIPES.map(r => r.output)]);
     expect(ITEM_IDS.filter(id => ITEMS[id].quality === 'legendary')).toEqual(DRAGON_LEGENDARIES);
     for (const id of DRAGON_LEGENDARIES) {
       expect(ordinary.has(id)).toBe(false);
@@ -204,5 +209,55 @@ describe('40 格行囊', () => {
     expect(decode({ t: 'sell', item: 'potion', count: 1, index: 5 }))
       .toEqual({ t: 'sell', item: 'potion', count: 1, index: 5 });
     expect(decode({ t: 'sell', item: 'potion', count: 1, index: 40 })).toBeNull();
+  });
+});
+
+describe('装备按怪物等级分档掉落', () => {
+  const tiers = EQUIPMENT_DROP_TIERS;
+  const fixed = (value: number) => () => value;
+  const poolOf = (item: ItemId | null) => Object.entries(EQUIPMENT_DROP_POOLS)
+    .filter(([, pool]) => item !== null && pool.includes(item)).map(([tier]) => Number(tier));
+
+  it('装备不再混进野外随机杂物池', () => {
+    for (const id of [...FIELD_LOOT, ...TREASURE_LOOT]) expect(ITEMS[id].slot).toBeUndefined();
+    for (const tier of Object.values(EQUIPMENT_DROP_POOLS))
+      for (const id of tier) expect(ITEMS[id].slot).toBeDefined();
+  });
+
+  it('低等级怪物只掉低阶装备，档位越高越稀有', () => {
+    expect(tiers.map((band) => band.chance)).toEqual([...tiers.map((band) => band.chance)].sort((a, b) => b - a));
+    // 1 级怪只有 1 阶可用，roll 再低也掉不出 2 阶。
+    expect(poolOf(equipmentDrop(1, fixed(0)))).toEqual([1]);
+    expect(poolOf(equipmentDrop(1, fixed(0.09)))).toEqual([1]);
+    expect(equipmentDrop(1, fixed(0.2))).toBeNull();
+    // 6 级怪同时够 1、2 阶：先扣 1 阶的 10%，剩下的才轮到 2 阶的 3%。
+    expect(poolOf(equipmentDrop(6, fixed(0.11)))).toEqual([2]);
+    expect(equipmentDrop(6, fixed(0.2))).toBeNull();
+    // 13 级怪只有 3 阶的 1%。
+    expect(poolOf(equipmentDrop(13, fixed(0.005)))).toEqual([3]);
+    expect(equipmentDrop(13, fixed(0.02))).toBeNull();
+    // 20 级怪只有 4、5 阶，合计不到千分之三。
+    expect(poolOf(equipmentDrop(20, fixed(0.001)))).toEqual([4]);
+    expect(poolOf(equipmentDrop(20, fixed(0.0025)))).toEqual([5]);
+    expect(equipmentDrop(20, fixed(0.01))).toBeNull();
+    // 30 级怪才有 6、7 阶，各万分之二。
+    expect(poolOf(equipmentDrop(30, fixed(0.0005)))).toEqual([5]);
+    expect(poolOf(equipmentDrop(30, fixed(0.0009)))).toEqual([6]);
+    expect(poolOf(equipmentDrop(30, fixed(0.0011)))).toEqual([7]);
+    expect(equipmentDrop(30, fixed(0.01))).toBeNull();
+  });
+
+  it('高阶装备只对足够高等级的怪物开放', () => {
+    for (const band of tiers) {
+      for (const level of [band.minLevel - 1, band.maxLevel + 1]) {
+        if (level < 1 || level > 30) continue;
+        const hit = equipmentDrop(level, fixed(0));
+        if (hit === null) continue;
+        expect(EQUIPMENT_DROP_POOLS[band.tier]).not.toContain(hit);
+      }
+    }
+    // 任何等级都掉不出传奇装备，传奇仍然只来自巨龙。
+    for (const pool of Object.values(EQUIPMENT_DROP_POOLS))
+      for (const id of pool) expect(ITEMS[id].quality).not.toBe('legendary');
   });
 });

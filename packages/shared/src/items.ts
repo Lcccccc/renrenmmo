@@ -1,5 +1,5 @@
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
-  PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
+  EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
 
 export const BAG_SIZE = 40;
@@ -282,14 +282,46 @@ function defineItems(): Record<ItemId, ItemDef> {
 
 export const ITEMS: Readonly<Record<ItemId, ItemDef>> = defineItems();
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
+/** 装备不再进随机杂物池，改由 equipmentDrop 按怪物等级分档掉落。 */
 export const FIELD_LOOT = ITEM_IDS.filter(
   (id) => id !== 'gold' && id !== 'sword' && id !== 'potion' && id !== 'battle_sigil' &&
-    !id.startsWith('pistol_') && !ITEMS[id].craftLevel &&
+    !id.startsWith('pistol_') && !ITEMS[id].craftLevel && !ITEMS[id].slot &&
     !['rations', 'refined_iron'].includes(id) && ITEMS[id].quality === 'common',
 );
 export const TREASURE_LOOT = ITEM_IDS.filter((id) => id !== 'battle_sigil' &&
-  !ITEMS[id].craftLevel && !['concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
+  !ITEMS[id].craftLevel && !ITEMS[id].slot && !['concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
     'guard_bone', 'rift_crystal', 'dragon_ember'].includes(id) && (ITEMS[id].quality === 'fine' || ITEMS[id].quality === 'rare'));
+
+/**
+ * 各档装备的掉落池。1、2 阶是商店同款与精制防具，3 阶以上只有武器、盾牌和 25/30 级防具；
+ * 青铜剑和工坊手枪仍然只在商店出售。
+ */
+export type EquipmentDropTier = (typeof EQUIPMENT_DROP_TIERS)[number]['tier'];
+const meleeOf = (tier: number) => (['blade', 'axe', 'hammer'] as const).map((kind) => `${kind}_${tier}` as ItemId);
+const armorOf = (tier: 1 | 2) => ITEM_IDS.filter((id) => ITEMS[id].material && ITEMS[id].tier === tier);
+export const EQUIPMENT_DROP_POOLS: Readonly<Record<EquipmentDropTier, readonly ItemId[]>> = {
+  1: [...meleeOf(1), 'shield_1', ...armorOf(1)],
+  2: [...meleeOf(2), 'pistol_2', 'shield_2', ...armorOf(2)],
+  3: [...meleeOf(3), 'pistol_3', 'shield_3'],
+  4: [...meleeOf(4), 'pistol_4'],
+  5: [...meleeOf(5), 'pistol_5'],
+  6: [...meleeOf(6), 'pistol_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3'],
+  7: [...meleeOf(7), 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'],
+};
+
+/** 怪物等级决定它能掉哪些档位；roll 依次扣掉各档概率，命中后从该档池里等概率取一件。 */
+export function equipmentDrop(level: number, random: () => number): ItemId | null {
+  let roll = random();
+  for (const band of EQUIPMENT_DROP_TIERS) {
+    if (level < band.minLevel || level > band.maxLevel) continue;
+    if (roll < band.chance) {
+      const pool = EQUIPMENT_DROP_POOLS[band.tier];
+      return pool[Math.floor(random() * pool.length)]!;
+    }
+    roll -= band.chance;
+  }
+  return null;
+}
 export function isItemId(value: unknown): value is ItemId {
   return typeof value === 'string' && Object.hasOwn(ITEMS, value);
 }

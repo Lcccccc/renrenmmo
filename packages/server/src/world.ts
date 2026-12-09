@@ -21,7 +21,7 @@ import {
   attackProfile, isPistol, GAME_PROTOCOL_VERSION, PISTOL_MAGAZINE_SIZE, PISTOL_RELOAD_MS,
   MANUAL_ATTACK_TIMEOUT_MS,
   armoredDamage, bagRoom, bagTotals, cloneSlots, combatStats, contractBoardPosition,
-  equipFromBag, FIELD_LOOT,
+  equipFromBag, equipmentDrop, FIELD_LOOT,
   putInBag, readBag, readEquipment, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
   buyProblem,
   DISCARD_COOLDOWN_MS, prepareDiscard, readDiscardRequestId,
@@ -29,7 +29,7 @@ import {
   DROP_LIFETIME_MS,
   DROP_PICKUP_DELAY_MS,
   DROP_SCATTER_RADIUS,
-  FIELD_ITEM_CHANCE, FIRE_LOOT_RADIUS, FIRE_TREASURE_CHANCE, TREASURE_CHANCE,
+  FIELD_LOOT_ITEM_CHANCE, FIRE_LOOT_RADIUS, FIRE_TREASURE_LOOT_ITEM_CHANCE, TREASURE_LOOT_ITEM_CHANCE,
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   QUEST_INTERACTION_RANGE,
@@ -81,7 +81,7 @@ import {
   STATE_IDLE,
   STATE_MOVING,
   stepMover,
-  SWORD_DROP_CHANCE,
+  SWORD_DROP_CHANCE, SWORD_DROP_MAX_LEVEL,
   TICK_RATE,
   STORY_CHAPTERS,
   MAX_ACTIVE_CONTRACTS,
@@ -2068,36 +2068,28 @@ export class World {
     const angle = this.lootRandom() * Math.PI * 2;
     this.scatterDrop('gold', gold, m, angle, now);
     if (this.lootRandom() < POTION_DROP_CHANCE) this.scatterDrop('potion', 1, m, angle + Math.PI, now);
-    if (this.lootRandom() < SWORD_DROP_CHANCE) this.scatterDrop('sword', 1, m, angle + Math.PI / 2, now);
+    // 青铜剑只从低等级怪物身上掉；随机数照读，高等级怪物只是永远不会命中。
+    if (this.lootRandom() < SWORD_DROP_CHANCE && m.level <= SWORD_DROP_MAX_LEVEL) {
+      this.scatterDrop('sword', 1, m, angle + Math.PI / 2, now);
+    }
     const nearFire = Object.values(this.questSites).some((site) => Math.hypot(site.x - m.x, site.z - m.z) <= FIRE_LOOT_RADIUS);
     const roll = this.lootRandom();
-    const pool = roll < (nearFire ? FIRE_TREASURE_CHANCE : TREASURE_CHANCE) ? TREASURE_LOOT : roll < FIELD_ITEM_CHANCE ? FIELD_LOOT : null;
+    const treasureChance = (nearFire ? FIRE_TREASURE_LOOT_ITEM_CHANCE : TREASURE_LOOT_ITEM_CHANCE) * TREASURE_LOOT.length;
+    const pool = roll < treasureChance ? TREASURE_LOOT
+      : roll < treasureChance + FIELD_LOOT_ITEM_CHANCE * FIELD_LOOT.length ? FIELD_LOOT : null;
     if (pool) this.scatterDrop(pool[Math.floor(this.lootRandom() * pool.length)]!, 1, m, angle - Math.PI / 2, now);
     // 新掉落放在最后，保持原有随机数读取顺序，旧测试和既有掉落概率不变。
     if (this.lootRandom() < BATTLE_SIGIL_DROP_CHANCE) {
       this.scatterDrop('battle_sigil', 1, m, angle + Math.PI / 4, now);
-    }
-    const pistolByMonster: Partial<Record<RegularMonsterKind, ItemId>> = {
-      slime: 'pistol_2', bull: 'pistol_3', ghost: 'pistol_4', demon: 'pistol_5',
-    };
-    const pistol = pistolByMonster[m.monsterKind as RegularMonsterKind];
-    if (m.level <= 20 && pistol && this.lootRandom() < 0.01) {
-      this.scatterDrop(pistol, 1, m, angle + Math.PI / 3, now);
     }
     const material: ItemId | null = m.monsterKind === 'skullGhost' ? 'guard_bone'
       : m.monsterKind === 'demon' || m.level > 20 ? 'rift_crystal' : null;
     if (material && this.lootRandom() < (m.level > 20 ? 0.15 : 0.12)) {
       this.scatterDrop(material, 1, m, angle - Math.PI / 3, now);
     }
-    if (m.level === 25 || m.level === 30) {
-      const tier = m.level === 25 ? 6 : 7;
-      const pool: readonly ItemId[] = tier === 6
-        ? ['blade_6', 'axe_6', 'hammer_6', 'pistol_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3']
-        : ['blade_7', 'axe_7', 'hammer_7', 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'];
-      if (this.lootRandom() < 0.02) {
-        this.scatterDrop(pool[Math.floor(this.lootRandom() * pool.length)]!, 1, m, angle + Math.PI / 6, now);
-      }
-    }
+    // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
+    const equipment = equipmentDrop(m.level, this.lootRandom);
+    if (equipment) this.scatterDrop(equipment, 1, m, angle + Math.PI / 6, now);
   }
 
   /** 把物品放在尸体旁边 angle 方向上。那里是墙或者被墙隔开时，就放在尸体的位置。 */
