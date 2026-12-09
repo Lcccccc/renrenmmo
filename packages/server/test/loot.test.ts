@@ -3,6 +3,7 @@ import {
   bagTotals, DROP_LIFETIME_MS,
   DROP_PICKUP_DELAY_MS,
   emptyMap,
+  EQUIPMENT_DROP_POOLS,
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   ITEMS,
@@ -156,8 +157,9 @@ describe('怪物掉落', () => {
   });
 
   it('怪物重生后再被打死，会再掉一次', () => {
-    // 每次死亡最后再读取一次战斗徽记掉落；这里两次都设为不掉。
-    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9));
+    // 每次死亡依次读取金币、方向、距离、药水、剑、杂物池、徽记，最后是装备档位；这里两次都设为不掉。
+    const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9,
+      0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9));
     expect(sim.runUntil(() => !world.getMonster(monsterId)!.dead, MONSTER_RESPAWN_MAX_MS + 1000)).toBe(true);
     const respawned = world.getMonster(monsterId)!;
     world.moveTo(playerId, respawned.x, respawned.z);
@@ -166,6 +168,27 @@ describe('怪物掉落', () => {
     expect(world.stats.dropped).toBe(2);
     // 第一轮掉落在 60 秒后已过期，不能因为怪物重生重新发布旧战利品。
     expect(world.dropCount).toBe(1);
+  });
+
+  it('装备按怪物等级分档：低级怪只掉低阶装备，高级怪不掉青铜剑和低阶装备', () => {
+    const dropped = (kind: 'wolf' | 'demon', level: number) => {
+      const world = new World(emptyMap(256), () => 0);
+      const id = world.spawnMonster(100.5, 100.5, kind, level);
+      world['dropLoot'](world['monsters'].find((m) => m.id === id)!, 0);
+      return [...world['drops'].values()].map((drop) => drop.item);
+    };
+    const inTier = (items: readonly string[], tier: keyof typeof EQUIPMENT_DROP_POOLS) =>
+      items.some((item) => EQUIPMENT_DROP_POOLS[tier].includes(item as never));
+
+    const low = dropped('wolf', 1);
+    expect(low).toContain('sword');
+    expect(inTier(low, 1)).toBe(true);
+    for (const tier of [2, 3, 4, 5, 6, 7] as const) expect(inTier(low, tier)).toBe(false);
+
+    const high = dropped('demon', 20);
+    expect(high).not.toContain('sword');
+    for (const tier of [1, 2, 3] as const) expect(inTier(high, tier)).toBe(false);
+    expect(inTier(high, 4)).toBe(true);
   });
 });
 

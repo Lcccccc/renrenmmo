@@ -164,13 +164,30 @@ export const GOLD_DROP_MIN = 3;
 export const GOLD_DROP_MAX = 8;
 /** 怪物掉落治疗药水的概率。 */
 export const POTION_DROP_CHANCE = 0.25;
-/** 额外物品的总掉率固定，火点附近更多掉落来自珍品池。 */
-export const FIELD_ITEM_CHANCE = 0.40;
-export const TREASURE_CHANCE = 0.07;
-export const FIRE_TREASURE_CHANCE = 0.22;
+/**
+ * 野外普通池和珍品池里每件物品的单只掉率。装备已按怪物等级分档单独掉落，
+ * 池内只剩材料、钥匙、消耗品和杂物，所以改成单件掉率：以后增删池内物品不会改动其它物品的爆率。
+ */
+export const FIELD_LOOT_ITEM_CHANCE = 0.01;
+export const TREASURE_LOOT_ITEM_CHANCE = 0.00167;
+export const FIRE_TREASURE_LOOT_ITEM_CHANCE = 0.00524;
 export const FIRE_LOOT_RADIUS = 12;
-/** 怪物掉落一把青铜剑的概率。 */
+/** 怪物掉落一把青铜剑的概率，以及能掉它的最高怪物等级。 */
 export const SWORD_DROP_CHANCE = 0.05;
+export const SWORD_DROP_MAX_LEVEL = 6;
+/**
+ * 装备按怪物等级分档掉落：只有等级落在 [minLevel, maxLevel] 的怪物会掉该档装备，
+ * 每只怪对每个可用档位按 chance 抽一次（互斥）。低等级怪物只掉低阶装备，档位越高越稀有。
+ */
+export const EQUIPMENT_DROP_TIERS = [
+  { tier: 1, minLevel: 1, maxLevel: 6, chance: 0.1 },
+  { tier: 2, minLevel: 4, maxLevel: 12, chance: 0.03 },
+  { tier: 3, minLevel: 10, maxLevel: 18, chance: 0.01 },
+  { tier: 4, minLevel: 16, maxLevel: 25, chance: 0.002 },
+  { tier: 5, minLevel: 19, maxLevel: 30, chance: 0.0008 },
+  { tier: 6, minLevel: 25, maxLevel: 30, chance: 0.0002 },
+  { tier: 7, minLevel: 30, maxLevel: 30, chance: 0.0002 },
+] as const;
 /** 怪物掉落一枚战技徽记的概率。 */
 export const BATTLE_SIGIL_DROP_CHANCE = 0.35;
 /** 一瓶治疗药水回复的血量，以及两次喝药之间的最短间隔。 */

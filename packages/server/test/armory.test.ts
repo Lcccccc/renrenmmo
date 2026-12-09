@@ -184,7 +184,8 @@ describe('装备进入权威世界', () => {
     const map = generateMap(20261127),
       point = expeditionSites(map, 'stonewatch')[0];
     function drops(x: number, z: number): ItemId[] {
-      const rolls = [0.5, 0.5, 0.5, 0.9, 0.9, 0.15, 0.4, 0.5];
+      // 第六个读数是杂物池：0.03 高于普通位置的珍品率、低于火点附近的珍品率。
+      const rolls = [0.5, 0.5, 0.5, 0.9, 0.9, 0.03, 0.4, 0.5];
       let i = 0;
       const world = new World(map, () => rolls[i++] ?? 0.9);
       const { id, messages } = join(world, 'stonewatch', armor, {}, 100, x, z);
