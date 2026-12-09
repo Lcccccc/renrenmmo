@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DROP_PICKUP_DELAY_MS, PARTY_LOOT_PRIORITY_MS, emptyMap, MAX_TOTAL_XP, defaultAppearance, MAX_LEVEL, monsterXp } from '@mmo/shared';
+import { DROP_PICKUP_DELAY_MS, PARTY_LOOT_PRIORITY_MS, PARTY_RECRUIT_MS, emptyMap, MAX_TOTAL_XP, defaultAppearance, MAX_LEVEL, monsterXp } from '@mmo/shared';
 import type { Faction, ServerMsg } from '@mmo/shared';
 import type { Drop, Monster, Player } from '../src/entity';
 import { World } from '../src/world';
@@ -173,6 +173,47 @@ describe('招募板', () => {
     expect(state(a)?.members.map(m => m.name)).toEqual(['甲', '丙', '乙']);
     const updated = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1);
     expect(updated?.missing).toBe(1);
+  });
+
+  it('达到招募人数后立即下架，队员离开时正确增加缺额', () => {
+    const { world, add, state } = setup();
+    const a = add('甲'), b = add('乙'), c = add('丙'), d = add('丁');
+    world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
+    const invite = b.messages.find(m => m.t === 'partyInvite');
+    if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 1, minLevel: 1, note: '', open: true }, 1);
+    const post = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
+    expect(post.missing).toBe(1);
+
+    world.party(b.id, { t: 'partyLeave' }, 2);
+    const afterLeave = a.messages.filter(m => m.t === 'partyRecruit').at(-1);
+    expect(afterLeave?.t === 'partyRecruit' ? afterLeave.posts[0]?.missing : undefined).toBe(2);
+
+    world.party(c.id, { t: 'partyRecruitJoin', postId: post.postId }, 3);
+    const afterFirstJoin = a.messages.filter(m => m.t === 'partyRecruit').at(-1);
+    expect(afterFirstJoin?.t === 'partyRecruit' ? afterFirstJoin.posts[0]?.missing : undefined).toBe(1);
+    world.party(d.id, { t: 'partyRecruitJoin', postId: post.postId }, 4);
+    expect(state(a)?.members.map(m => m.name)).toEqual(['甲', '丙', '丁']);
+    const afterSecondJoin = a.messages.filter(m => m.t === 'partyRecruit').at(-1);
+    expect(afterSecondJoin?.t === 'partyRecruit' ? afterSecondJoin.posts : undefined).toEqual([]);
+    world.party(b.id, { t: 'partyRecruitJoin', postId: post.postId }, 5);
+    expect(lastError(b.messages)).toMatchObject({ reason: 'recruitExpired' });
+  });
+
+  it('招募到期后即使尚未轮到清理 tick，也不允许申请或加入', () => {
+    const { world, add } = setup();
+    const a = add('甲'), b = add('乙'), c = add('丙'), d = add('丁');
+    world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
+    const invite = b.messages.find(m => m.t === 'partyInvite');
+    if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    const post = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
+    world.party(c.id, { t: 'partyRecruitApply', postId: post.postId }, PARTY_RECRUIT_MS);
+    expect(lastError(c.messages)).toMatchObject({ reason: 'recruitExpired' });
+    world.party(d.id, { t: 'partyRecruitJoin', postId: post.postId }, PARTY_RECRUIT_MS);
+    expect(lastError(d.messages)).toMatchObject({ reason: 'recruitExpired' });
   });
 
   it('审批模式先申请，队长同意后才入队；非队长不能发布', () => {

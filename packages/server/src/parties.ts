@@ -39,6 +39,7 @@ interface Invite {
 
 interface Recruit extends PartyRecruitPost {
   applicants: number[];
+  targetSize: number;
 }
 
 interface PartyHost {
@@ -314,6 +315,7 @@ export class Parties {
       postId: this.nextPostId++, partyId: party.id, leaderName: p.name, leaderLevel: p.level,
       faction: p.faction, activity: msg.activity as PartyActivity, missing: msg.missing, minLevel: msg.minLevel,
       note, open: msg.open === true, createdAt: now, expiresAt: now + PARTY_RECRUIT_MS, applicants: [],
+      targetSize: party.members.length + msg.missing,
     };
     party.recruit = post;
     party.nextRecruitAt = now + PARTY_RECRUIT_COOLDOWN_MS;
@@ -331,7 +333,7 @@ export class Parties {
   }
 
   private applyRecruit(p: Player, postId: number, now: number): void {
-    const post = this.findRecruit(postId);
+    const post = this.findRecruit(postId, now);
     if (!post) return this.error(p, 'recruitExpired');
     if (post.faction !== p.faction) return this.error(p, 'recruitFaction');
     if (p.level < post.minLevel) return this.error(p, 'recruitLevel');
@@ -346,7 +348,7 @@ export class Parties {
   }
 
   private joinRecruit(p: Player, postId: number, now: number): void {
-    const post = this.findRecruit(postId);
+    const post = this.findRecruit(postId, now);
     if (!post) return this.error(p, 'recruitExpired');
     if (!post.open) return this.error(p, 'recruitClosed');
     if (post.faction !== p.faction) return this.error(p, 'recruitFaction');
@@ -363,7 +365,7 @@ export class Parties {
     if (!party) return this.error(p, 'notInParty');
     if (party.leaderId !== p.characterId) return this.error(p, 'notLeader');
     const post = party.recruit;
-    if (!post || post.postId !== postId) return this.error(p, 'recruitExpired');
+    if (!post || post.postId !== postId || post.expiresAt <= now) return this.error(p, 'recruitExpired');
     if (!post.applicants.includes(applicantId)) return this.error(p, 'recruitExpired');
     post.applicants = post.applicants.filter(id => id !== applicantId);
     if (!accept) {
@@ -491,8 +493,10 @@ export class Parties {
     if (this.outgoing.get(invite.fromCharacterId) === id) this.outgoing.delete(invite.fromCharacterId);
   }
 
-  private findRecruit(postId: number): Recruit | undefined {
-    for (const party of this.parties.values()) if (party.recruit?.postId === postId) return party.recruit;
+  private findRecruit(postId: number, now: number): Recruit | undefined {
+    for (const party of this.parties.values()) {
+      if (party.recruit?.postId === postId && party.recruit.expiresAt > now) return party.recruit;
+    }
     return undefined;
   }
 
@@ -506,13 +510,13 @@ export class Parties {
   private updateRecruit(party: Party): void {
     const post = party.recruit;
     if (!post) return;
-    const capacity = PARTY_SIZE - party.members.length;
-    if (capacity <= 0) {
+    const missing = post.targetSize - party.members.length;
+    if (missing <= 0) {
       this.clearRecruit(party, Date.now());
       this.broadcastRecruit();
       return;
     }
-    post.missing = Math.min(post.missing, capacity);
+    post.missing = missing;
     post.leaderName = this.host.playerByCharacter(party.leaderId)?.name ?? post.leaderName;
     this.broadcastRecruit();
   }
@@ -536,8 +540,8 @@ export class Parties {
   }
 
   private publicPost(post: Recruit): PartyRecruitPost {
-    const { applicants, ...rest } = post;
-    void applicants;
+    const { applicants, targetSize, ...rest } = post;
+    void applicants; void targetSize;
     return { ...rest };
   }
 }
