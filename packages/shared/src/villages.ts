@@ -32,3 +32,23 @@ export function villageAt(villages: readonly Village[], x: number, z: number): V
   const cellZ = Math.floor(z) + 0.5;
   return villages.find((village) => Math.hypot(cellX - village.x, cellZ - village.z) < SAFE_ZONE_RADIUS);
 }
+
+export interface VillageCombatant extends Point { faction?: Faction }
+
+/** 几何村界仍供怪物寻路使用；玩家的 PvP 庇护只属于本阵营村庄。 */
+export function protectedVillage(villages: readonly Village[], player: VillageCombatant): Village | undefined {
+  const village = villageAt(villages, player.x, player.z);
+  return player.faction && village?.faction === player.faction ? village : undefined;
+}
+
+export type VillagePvpProblem = 'protectedTarget' | 'protectedBorder';
+
+/** 只判断村庄保护；敌对关系、单挑授权、射程和视线由调用方继续校验。 */
+export function villagePvpProblem(
+  villages: readonly Village[], attacker: VillageCombatant, target: VillageCombatant,
+): VillagePvpProblem | null {
+  if (protectedVillage(villages, target)) return 'protectedTarget';
+  const home = protectedVillage(villages, attacker);
+  if (home && villageAt(villages, target.x, target.z)?.faction !== home.faction) return 'protectedBorder';
+  return null;
+}

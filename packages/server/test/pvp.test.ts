@@ -38,7 +38,7 @@ describe('野外阵营战斗', () => {
       .toMatchObject({ faction, appearance });
   });
 
-  it('在两村内都无法交战，同阵营免伤，墙会挡住近战', () => {
+  it('同阵营免伤，墙会挡住近战', () => {
     const map = emptyMap();
     map.blocked[80 * map.size + 81] = 1;
     const world = new World(map);
@@ -50,20 +50,12 @@ describe('野外阵营战斗', () => {
     world.tick(0);
     expect(world.getPlayer(enemy.id)?.hp).toBe(100);
 
-    for (const village of villagePositions(map.size)) {
-      const inside = put(world, 4, 'stonewatch', village.x + 13.5, village.z + 0.5);
-      const outside = put(world, 5, 'tidebound', village.x + 14.5, village.z + 0.5);
-      expect(world.inSafeZone(village.x + 13.5, village.z + 0.5)).toBe(true);
-      expect(world.inSafeZone(village.x + 14.5, village.z + 0.5)).toBe(false);
-      expect(world.setTarget(inside.id, outside.id)).toBe(false);
-      expect(world.setTarget(outside.id, inside.id)).toBe(false);
-    }
   });
 
   it('村界拒绝或解除目标时，通知客户端对应的点选请求', () => {
     const world = new World(emptyMap());
-    const attacker = put(world, 1, 'stonewatch', 143.5, 128.5);
-    const enemy = put(world, 2, 'tidebound', 141.8, 128.5);
+    const attacker = put(world, 1, 'tidebound', 143.5, 128.5);
+    const enemy = put(world, 2, 'stonewatch', 141.8, 128.5);
     expect(world.setTarget(attacker.id, enemy.id, 1)).toBe(false);
     expect(attacker.messages.at(-1)).toEqual({ t: 'targetCleared', id: enemy.id, seq: 1 });
 

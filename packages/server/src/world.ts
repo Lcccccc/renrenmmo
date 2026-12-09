@@ -93,6 +93,7 @@ import {
   mentorPosition,
   patrolSites,
   villageAt,
+  villagePvpProblem,
   villagePosition,
   villagePositions,
 } from '@mmo/shared';
@@ -438,7 +439,7 @@ export class World {
 
   /**
    * (x, z) 是否在出生点周围的安全区里。
-   * 按格子算（格子中心在安全区半径内），这样“玩家是否安全”和“怪物能不能走进去”用的是完全相同的边界。
+   * 按格子算，供怪物寻路、PvE 和单挑使用；阵营 PvP 另按双方身份判断庇护。
    */
   inSafeZone(x: number, z: number): boolean {
     return Boolean(villageAt(this.villages, x, z));
@@ -1009,7 +1010,7 @@ export class World {
         this.rejectTarget(p, target.id, 'evading');
         return false;
       }
-      if (!target || this.inSafeZone(p.x, p.z) || target.motion ||
+      if (!target || (target.kind === 'monster' && this.inSafeZone(p.x, p.z)) || target.motion ||
         p.path || p.pendingTarget || p.pathJobSeq !== null ||
         Math.hypot(target.x - p.x, target.z - p.z) > REPEL_RANGE + (target.kind === 'monster' ? target.combatRadius : 0) ||
         !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
@@ -1059,7 +1060,8 @@ export class World {
 
   private mageTarget(p: Player, id: number, now: number): Character | undefined {
     const target = this.attackTarget(p, id, now);
-    if (!target || target === p || this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z) || this.evadingMonster(target)) return;
+    if (!target || target === p || this.evadingMonster(target) ||
+      (target.kind === 'monster' && (this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z)))) return;
     return target;
   }
 
@@ -1142,7 +1144,7 @@ export class World {
     const cast = p.mageCast;
     if (!cast || now < cast.until) return;
     if (p.lootWrites || p.motion || p.moving || p.path || !isPistol(p.publishedEquipment) ||
-      p.mana < SKILLS.arcaneBurst.manaCost! || this.inSafeZone(p.x, p.z) ||
+      p.mana < SKILLS.arcaneBurst.manaCost! ||
       !this.pathfinder.lineOfSight(p.x, p.z, cast.center.x, cast.center.z)) { this.cancelCast(p.id, now); return; }
     const targets: Character[] = [];
     for (const cell of this.aoi.neighbors(this.aoi.cellAt(cast.center.x, cast.center.z))) for (const id of this.aoi.idsIn(cell)) {
@@ -1159,8 +1161,14 @@ export class World {
 
   private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
     const finder = e.kind === 'monster' ? this.monsterPathfinder : this.pathfinder;
+    const village = repel && e.kind === 'player' && e.faction ? villageAt(this.villages, e.x, e.z) : undefined;
+    const invaded = village && e.kind === 'player' && village.faction !== e.faction ? village : undefined;
     return straightMotionDestination(e, direction, distance, (x, z, nx, nz) => finder.lineOfSight(x, z, nx, nz),
-      repel ? point => this.inSafeZone(point.x, point.z) : undefined);
+      repel ? point => {
+        const nextVillage = villageAt(this.villages, point.x, point.z);
+        // 已经入侵的玩家可在当前村内被推开或推出；不能从外面推进新的村区。
+        return !!nextVillage && nextVillage !== invaded;
+      } : undefined);
   }
 
   private startCombatMotion(e: Character, to: Point, skill: CombatMotion['skill'], now: number): void {
@@ -1987,7 +1995,8 @@ export class World {
     if (p.motion || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
-      || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null || this.inSafeZone(p.x, p.z))) return;
+      || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null ||
+      (target.kind === 'monster' && this.inSafeZone(p.x, p.z)))) return;
     const reach = attackProfile(p.publishedEquipment).range + (target.kind === 'monster' ? target.combatRadius : 0);
     if (Math.hypot(target.x - p.x, target.z - p.z) > reach) return;
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
@@ -2060,10 +2069,14 @@ export class World {
     const target = this.entities.get(targetId);
     if (!target || target.kind === 'drop' || target.dead) return undefined;
     if (target.kind === 'monster') return target.inWorld ? target : undefined;
-    if (!p.faction || !target.faction) return undefined;
-    if (p.faction === target.faction && !this.duels.pair(p.id, target.id, now)) return undefined;
-    if (this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z)) return undefined;
-    return target;
+    return this.canFightPlayer(p, target, now) ? target : undefined;
+  }
+
+  private canFightPlayer(attacker: Player, target: Player, now: number): boolean {
+    if (!attacker.faction || !target.faction || attacker === target) return false;
+    if (attacker.faction === target.faction) return !!this.duels.pair(attacker.id, target.id, now) &&
+      !this.inSafeZone(attacker.x, attacker.z) && !this.inSafeZone(target.x, target.z);
+    return villagePvpProblem(this.villages, attacker, target) === null;
   }
 
   /** 越过硬边界的怪物继续回家；边界内的返家怪可以受击并重新追敌。 */
@@ -2077,6 +2090,8 @@ export class World {
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
     damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): boolean {
     if (target.dead) return false;
+    // 在扣盾、挂负面状态和打断交互之前复查，范围伤害也不能绕过本村庇护。
+    if (attacker.kind === 'player' && target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return false;
     const duel = this.duels.beforeDamage(attacker, target, now);
     // 失效的友方攻击不能在取消单挑后继续结算。
     if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return false;
@@ -2159,7 +2174,8 @@ export class World {
     }
     if (!duel && target.hp === 0) this.kill(target, attacker, now);
     // 反甲：只对近战生效，反弹减伤前的伤害并让攻击者破甲 2 秒；反弹伤害不再触发吸血与反甲。
-    if (target.kind === 'player' && damageKind === 'melee' && attacker !== target) {
+    if (target.kind === 'player' && damageKind === 'melee' && attacker !== target &&
+      (attacker.kind !== 'player' || this.canFightPlayer(target, attacker, now))) {
       const reflect = thornsDamage(raw, target.stats.thorns, target.maxHp, guarded, attacker.kind === 'player');
       if (reflect > 0) {
         attacker.brokenArmorUntil = now + THORNS_ARMOR_BREAK_MS;
@@ -2176,6 +2192,7 @@ export class World {
   /** 反甲反弹：直接扣血并广播，不走 dealDamage，因此不递归，也不会触发吸血与反甲。 */
   private applyReflectedDamage(attacker: Character, amount: number, now: number, source: Player): void {
     if (attacker.dead || amount <= 0) return;
+    if (attacker.kind === 'player' && !this.canFightPlayer(source, attacker, now)) return;
     // 切磋中同样只打到剩 1 点血，由单挑判定胜负而不是真的击杀。
     const duel = attacker.kind === 'player' && this.duels.pair(attacker.id, source.id, now);
     let absorbed = 0;

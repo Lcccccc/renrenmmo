@@ -31,6 +31,7 @@ import {
   STATE_DEAD,
   STATE_MOVING,
   villageAt,
+  villagePvpProblem,
   villagePositions,
 } from '@mmo/shared';
 import type {
@@ -1599,11 +1600,11 @@ export class Game {
       this.attackDirection = this.attackAim(px, py);
       return true;
     }
-    if (picked && !this.canAttack(remote)) return false;
+    if (picked && !this.canAttack(remote)) { this.showVillageAttackProblem(remote); return false; }
     // 右键已锁定的目标保持自动攻击；左键可以额外尝试出手，不把它改回手动模式。
     if (this.targeting.targetId !== id || (picked !== 0 && this.selectedId !== id))
       this.selectTarget(id, remote, false, true, false);
-    if (!this.canAttack(remote)) return false;
+    if (!this.canAttack(remote)) { this.showVillageAttackProblem(remote); return false; }
     const distance = Math.hypot(remote.x - this.local.x, remote.z - this.local.z);
     if (distance > attackProfile(this.equipment).range + remote.combatRadius) return false;
     if (!this.pathfinder.lineOfSight(this.local.x, this.local.z, remote.x, remote.z)) {
@@ -1652,8 +1653,7 @@ export class Game {
       }
       this.autoAttack.manual(performance.now());
     }
-    if (!attackId && !remote.dead && isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z))
-      this.floating.spawn(this.local.x, 2.3, this.local.z, '离开安全区后才能射击', 'loot-text');
+    if (!attackId) this.showVillageAttackProblem(remote);
     const wasAttacking = this.targeting.targetId !== 0;
     this.targeting.set(attackId);
     this.manualTarget = manual && attackId !== 0;
@@ -1741,11 +1741,25 @@ export class Game {
 
   private canAttack(remote: Remote): boolean {
     if (remote.dead) return false;
-    if (isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z)) return false;
-    if (remote.kind === 'monster') return true;
+    if (remote.kind === 'monster') return !isPistol(this.equipment) || !villageAt(this.villages, this.local.x, this.local.z);
+    if (!this.selfFaction || !remote.faction) return false;
     const duelling = this.duelSession.opponentId !== 0 && this.remotes.get(this.duelSession.opponentId) === remote;
-    return Boolean(this.selfFaction && remote.faction && (this.selfFaction !== remote.faction || duelling) &&
-      !villageAt(this.villages, this.local.x, this.local.z) && !villageAt(this.villages, remote.x, remote.z));
+    if (this.selfFaction === remote.faction) return duelling &&
+      !villageAt(this.villages, this.local.x, this.local.z) && !villageAt(this.villages, remote.x, remote.z);
+    return villagePvpProblem(this.villages, { x: this.local.x, z: this.local.z, faction: this.selfFaction }, remote) === null;
+  }
+
+  private showVillageAttackProblem(remote: Remote): void {
+    if (remote.dead) return;
+    let text: string | undefined;
+    if (remote.kind === 'player' && this.selfFaction && remote.faction && this.selfFaction !== remote.faction) {
+      const problem = villagePvpProblem(this.villages, { x: this.local.x, z: this.local.z, faction: this.selfFaction }, remote);
+      if (problem === 'protectedTarget') text = '对方受到本村保护';
+      else if (problem === 'protectedBorder') text = '不能从本村攻击村外目标';
+    } else if (remote.kind === 'monster' && isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z)) {
+      text = '离开村庄后才能向怪物射击';
+    }
+    if (text) this.floating.spawn(this.local.x, 2.3, this.local.z, text, 'loot-text');
   }
 
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
@@ -1809,8 +1823,9 @@ export class Game {
     if (this.mageCast || this.castRequestedUntil > now || this.local.inCombatMotion || this.local.display.preparing || !this.selectedId) return;
     const remote = this.remotes.get(this.selectedId);
     if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
-      // 目标死了、离开视野，或者双方中有人进入了安全区。
-      this.clearTarget(true);
+      // 本村守方不能被追击器带出庇护范围；手动 WASD 路线仍由玩家控制。
+      const stop = remote && !remote.dead && this.chaseMoveActive && !this.keyboard.active;
+      this.clearTarget(true, stop ? 'stop' : undefined);
       return;
     }
     if (!this.targeting.targetId) return;

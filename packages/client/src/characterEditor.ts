@@ -92,7 +92,7 @@ export class CharacterEditor {
     const options = element('div', 'avatar-options');
     const fields = element('div', 'avatar-fields');
     const note = element('p', 'avatar-note');
-    note.textContent = '同阵营玩家无法互相攻击，双方都离开安全区后可与敌对阵营交战。野外战败只损失少量随身金币与普通补给，装备保留。阵营与职业确认后固定，造型可回本村修改。战士保留原有战技与装备权限；法师以手枪施法、穿戴布甲，向本村导师首次接令领取练习手枪。';
+    note.textContent = '同阵营默认免伤。本村只庇护本阵营，守方可攻击村内入侵者并保持保护，不能从本村攻击村外玩家；入侵敌方村庄不会获得保护。野外战败只损失少量随身金币与普通补给，装备保留。阵营与职业确认后固定，造型可回本村修改。战士保留原有战技与装备权限；法师以手枪施法、穿戴布甲，向本村导师首次接令领取练习手枪。';
     fields.append(labeled('职业', this.profession), labeled('人物模型', this.model), labeled('体型', this.body), labeled('发型', this.hair), this.skin.element);
     options.append(this.preview.surface, fields);
     this.root.append(heading, factions, note, options);

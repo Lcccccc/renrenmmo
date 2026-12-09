@@ -10,6 +10,7 @@ import { KeyboardMovement } from '../src/keyboardMovement';
 import { Targeting } from '../src/targeting';
 import { InteractionView } from '../src/interactionView';
 import { DuelSession } from '../src/duelSession';
+import { FACTIONS, villagePositions } from '@mmo/shared';
 
 const self = { x: 100.5, z: 100.5 };
 const melee = attackProfile({}), pistol = attackProfile({ mainHand: 'pistol_1' });
@@ -145,6 +146,90 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   return { game, map, local, auto, remote, messages, hud, serverNow, call };
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe.each(FACTIONS)('%s 的客户端村庄战斗', faction => {
+  function villageSetup(equipment: Equipment = {}) {
+    const s = gameSetup(equipment), villages = villagePositions(256), village = villages.find(v => v.faction === faction)!;
+    const enemy = faction === 'stonewatch' ? 'tidebound' : 'stonewatch';
+    const remote = { ...s.remote, kind: 'player', faction: enemy, x: village.x + 13.5, z: village.z + .5 };
+    const spawn = vi.fn();
+    Object.assign(s.game, { villages, selfFaction: faction, floating: { spawn }, pickAt: () => 7, remotes: new Map([[7, remote]]) });
+    s.local.place(village.x + 12.5, village.z + .5);
+    return { ...s, remote, village, spawn };
+  }
+
+  it.each([{}, { mainHand: 'pistol_1' }] satisfies Equipment[])('近战和手枪选敌采用相同的阵营庇护规则 %j', equipment => {
+    const s = villageSetup(equipment);
+    expect(s.call('canAttack', s.remote)).toBe(true);
+    s.remote.x = s.village.x + 14.5;
+    expect(s.call('canAttack', s.remote)).toBe(false);
+    s.local.place(s.village.x + 15.5, s.village.z + .5);
+    expect(s.call('canAttack', s.remote)).toBe(true);
+    s.remote.x = s.village.x + 13.5;
+    expect(s.call('canAttack', s.remote)).toBe(true);
+    Reflect.set(s.game, 'selfFaction', s.remote.faction);
+    s.remote.faction = faction;
+    expect(s.call('canAttack', s.remote)).toBe(false);
+  });
+
+  it.each(['点选', '左键', 'Tab'])('%s 能选中村内入侵者，沿用原攻击方式', input => {
+    const s = villageSetup({ mainHand: 'pistol_1' });
+    if (input === '点选') expect(s.call('handleScenePick', 7)).toBe(true);
+    else if (input === '左键') expect(s.call('onAttackPick', 0, 0)).toBe(true);
+    else expect(s.call('selectNearestTarget')).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 7 });
+    expect(Reflect.get(s.game, 'manualTarget')).toBe(input === '左键');
+    expect(s.spawn).not.toHaveBeenCalled();
+  });
+
+  it('提示分别说明本村跨界限制和目标的本村保护', () => {
+    const s = villageSetup({ mainHand: 'pistol_1' });
+    s.remote.x = s.village.x + 14.5;
+    s.call('handleScenePick', 7);
+    expect(s.spawn).toHaveBeenLastCalledWith(s.local.x, 2.3, s.local.z, '不能从本村攻击村外目标', 'loot-text');
+    Reflect.set(s.game, 'selfFaction', s.remote.faction);
+    s.remote.faction = faction; s.remote.x = s.village.x + 13.5;
+    s.call('onAttackPick', 0, 0);
+    expect(s.spawn).toHaveBeenLastCalledWith(s.local.x, 2.3, s.local.z, '对方受到本村保护', 'loot-text');
+    expect(s.call('selectNearestTarget')).toBe(false);
+    expect(s.messages.filter(m => m.t === 'target' && m.id === 7)).toHaveLength(0);
+  });
+
+  it('守方停止追击逃出村界的目标，不自动走出本村', () => {
+    const s = villageSetup();
+    s.local.place(s.village.x + .5, s.village.z + .5);
+    s.call('handleScenePick', 7); s.call('chaseTarget', 1000);
+    expect(s.local.hasMovement).toBe(true);
+    s.remote.x = s.village.x + 14.5;
+    s.call('chaseTarget', 1050);
+    expect(s.local.hasMovement).toBe(false);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0, stopMove: true });
+  });
+
+  it('村外追击者仍能追进入侵者所在的敌方村庄', () => {
+    const s = villageSetup();
+    s.local.place(s.village.x + 16.5, s.village.z + .5);
+    s.remote.x = s.village.x + 14.5;
+    s.call('handleScenePick', 7);
+    s.remote.x = s.village.x + 12.5;
+    s.call('chaseTarget', 1000);
+    expect(Reflect.get(s.game, 'targeting').targetId).toBe(7);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'moveTo' });
+  });
+
+  it('村界取消目标不会截断玩家主动 WASD 移动', () => {
+    const s = villageSetup();
+    s.call('handleScenePick', 7);
+    const keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    keyboard.press('KeyD');
+    s.local.requestMove(s.village.x + 15.5, s.local.z);
+    Reflect.set(s.game, 'chaseMoveActive', false);
+    s.remote.x = s.village.x + 14.5;
+    s.call('chaseTarget', 1000);
+    expect(s.local.hasMovement).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0, stopMove: undefined });
+  });
+});
 
 describe('基础技能按键', () => {
   it('空格默认闪避，可改成跳跃，数字键 9 仍触发默认跳跃格', () => {
