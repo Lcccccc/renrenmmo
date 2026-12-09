@@ -525,6 +525,20 @@ async function main(): Promise<void> {
         case 'bounty':
           if (client.player) world.bounty(client.player.playerId, msg.milestone);
           break;
+        case 'partySync':
+        case 'partyInvite':
+        case 'partyReply':
+        case 'partyLeave':
+        case 'partyKick':
+        case 'partyTransfer':
+        case 'partyChat':
+        case 'partyRecruitCreate':
+        case 'partyRecruitCancel':
+        case 'partyRecruitApply':
+        case 'partyRecruitJoin':
+        case 'partyRecruitDecide':
+          if (client.player) world.party(client.player.playerId, msg, now);
+          break;
         case 'chatSend':
           if (client.player) void world.chat.send(client.player.playerId, client.player.accountId, msg, now, findChatCharacter);
           break;

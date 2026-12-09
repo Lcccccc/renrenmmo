@@ -2942,3 +2942,65 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   #hud:has(.mage-unit):has(.unit-target:not([hidden])) .boss-status,
   #hud:has(.mage-unit) .duel-status { top:calc(var(--hud-top) + 163px * var(--hud-scale) + 8px); }
 }
+
+/* 队伍面板 */
+.party-panel {
+  width: min(420px, 92vw);
+  max-height: min(620px, 82vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg, #1b1c22);
+  color: var(--text, #eee);
+  border: 1px solid var(--border, #444);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .45);
+  overflow: hidden;
+}
+.party-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 8px; }
+.party-header h2 { margin: 0; font-size: 17px; letter-spacing: .08em; }
+.party-close { border: 0; background: transparent; color: inherit; font-size: 24px; line-height: 1; cursor: pointer; }
+.party-tabs { display: flex; gap: 4px; padding: 0 12px 8px; border-bottom: 1px solid var(--border, #333); }
+.party-tab { flex: 1; border: 1px solid var(--border, #444); background: transparent; color: inherit; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.party-tab[aria-selected="true"] { background: var(--accent, #c9a45c); color: #17181c; border-color: transparent; }
+.party-body { padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.party-empty { margin: 8px 0; color: var(--muted, #aaa); line-height: 1.5; }
+.party-members { display: flex; flex-direction: column; gap: 6px; }
+.party-member { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 9px; border: 1px solid var(--border, #333); border-radius: 7px; background: rgba(255,255,255,.03); }
+.party-member-meta { grid-column: 1; color: var(--muted, #aaa); font-size: 12px; }
+.party-member-badges { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.party-badge { font-size: 11px; padding: 1px 5px; border-radius: 4px; background: rgba(201,164,92,.2); color: #e8c67a; }
+.party-badge.danger { background: rgba(190,60,60,.22); color: #f08b8b; }
+.party-badge.muted { background: rgba(160,160,160,.16); color: #aaa; }
+.party-member-actions { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+.party-action { border: 1px solid var(--border, #555); background: rgba(255,255,255,.06); color: inherit; border-radius: 5px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+.party-action:hover:not(:disabled) { background: rgba(201,164,92,.2); }
+.party-action:disabled { opacity: .45; cursor: not-allowed; }
+.party-action.danger { border-color: rgba(190,70,70,.55); color: #e99; }
+.party-footer { display: flex; justify-content: flex-end; }
+.party-chat { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border, #333); padding-top: 8px; }
+.party-chat-label { font-size: 12px; color: var(--muted, #aaa); }
+.party-chat-log { min-height: 54px; max-height: 130px; overflow: auto; display: flex; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.35; }
+.party-chat-line strong { color: #e8c67a; }
+.party-chat-input { display: flex; gap: 6px; }
+.party-chat-input input, .party-recruit-form input, .party-recruit-form select {
+  min-width: 0; flex: 1; background: rgba(0,0,0,.25); color: inherit; border: 1px solid var(--border, #444); border-radius: 5px; padding: 6px 7px;
+}
+.party-recruit-form { display: flex; flex-direction: column; gap: 7px; padding: 9px; border: 1px dashed var(--border, #555); border-radius: 7px; }
+.party-form-row { display: flex; gap: 6px; }
+.party-form-row > * { flex: 1; }
+.party-recruit-form label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted, #bbb); }
+.party-recruit-form label input { flex: 0 0 auto; }
+.party-recruit-own, .party-invitation { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid rgba(201,164,92,.5); border-radius: 7px; background: rgba(201,164,92,.08); }
+.party-recruit-own > strong, .party-applicant { font-size: 13px; }
+.party-applicant { display: flex; align-items: center; gap: 6px; }
+.party-applicant span { flex: 1; }
+.party-invitation > span { font-size: 13px; }
+.party-invitation > div { display: flex; gap: 6px; }
+.party-recruit-filter { font-size: 12px; color: var(--muted, #aaa); }
+.party-recruit-list { display: flex; flex-direction: column; gap: 8px; }
+.party-recruit-card { display: flex; flex-direction: column; gap: 4px; padding: 9px; border: 1px solid var(--border, #333); border-radius: 7px; background: rgba(255,255,255,.03); }
+.party-recruit-card p { margin: 0; color: var(--muted, #aaa); font-size: 12px; }
+.party-recruit-card button { align-self: flex-end; }
+@media (max-width: 700px) {
+  .party-panel { width: calc(100vw - 16px); max-height: 72vh; }
+}
