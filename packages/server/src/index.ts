@@ -88,9 +88,10 @@ interface OnlinePlayer {
 }
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
-function toSave(state: PlayerState): CharacterState & { mana: number } {
-  const { x, z, mana, items, weapon, slots, equipment, xp, quests } = state;
-  return { x, z, mana, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment, xp, quests };
+function toSave(state: PlayerState): CharacterState {
+  const { x, z, mana, items, weapon, slots, equipment, equipmentAffixes, xp, quests } = state;
+  return { x, z, mana, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment,
+    equipmentAffixes, xp, quests };
 }
 
 async function main(): Promise<void> {
@@ -138,7 +139,7 @@ async function main(): Promise<void> {
       characters.queueDragonBattle(battle, confirm);
       scheduleSave(0);
     },
-  }, compute);
+  }, compute, undefined, undefined, undefined, undefined, Math.random);
   const chestStates = await loadChestStates(pool, chestWorldKey(map.seed),
     (map.sites?.objects ?? []).filter(o => o.kind === 'chest').map(o => o.id));
   world.interactions.restore(chestStates.map(state => ({ ...state, until: state.until - performance.timeOrigin })), performance.now());

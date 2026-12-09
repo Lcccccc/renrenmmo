@@ -35,6 +35,29 @@ interface EntityBase extends Mover {
   respawnAt: number;
 }
 
+export interface SetRuntime {
+  /** 拓荒者 5 件下一次强化攻击可用的时间。 */
+  ambushReadyAt: number;
+  /** 守备军 5 件下一次自动格挡可用的时间。 */
+  blockReadyAt: number;
+  /** 猎风者 4 件翻滚后的加速窗口。 */
+  windHasteUntil: number;
+  /** 猎风者 5 件追加斩击的冷却。 */
+  windExtraReadyAt: number;
+  /** 破军者 5 件碎甲连锁的冷却。 */
+  breakerSpreadReadyAt: number;
+  /** 守誓者 4 件护盾值与到期时间。 */
+  oathShield: number;
+  oathShieldUntil: number;
+  nextOathShieldAt: number;
+  /** 守誓者 5 件免死的减伤窗口与冷却。 */
+  lastStandUntil: number;
+  lastStandReadyAt: number;
+  /** 龙裔 5 件龙血觉醒的持续与冷却。 */
+  dragonBloodUntil: number;
+  dragonBloodReadyAt: number;
+}
+
 export interface Player extends EntityBase {
   readonly classId: CharacterClass;
   mana: number;
@@ -45,6 +68,8 @@ export interface Player extends EntityBase {
   shieldAmount: number;
   spellLifestealBudget?: number;
   assets: import('@mmo/shared').VillageAssets;
+  /** 套装触发状态的服务器权威计时；不落库，重登和死亡时重置。 */
+  setRuntime: SetRuntime;
   publishedHonor: string;
   publishedMerit: { balance: number; earned: number };
   awaitingWarehouse?: true;

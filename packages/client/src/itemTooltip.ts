@@ -33,6 +33,13 @@ export interface ItemTooltipComparison {
   tone: Exclude<ItemTooltipTone, 'muted'>;
 }
 
+export interface ItemTooltipSet {
+  name: string;
+  pieces: number;
+  total: number;
+  bonuses: readonly { pieces: number; name: string; description: string; active: boolean }[];
+}
+
 export interface ItemTooltipModel {
   item: ItemId;
   name: string;
@@ -41,14 +48,9 @@ export interface ItemTooltipModel {
   count?: string;
   stackSize?: string;
   status?: string;
+  set?: ItemTooltipSet;
   stats: ItemTooltipStat[];
   description?: string;
-  set?: {
-    name: string;
-    pieces: number;
-    total: number;
-    bonuses: readonly { pieces: number; name: string; description: string; active: boolean }[];
-  };
   comparisons: ItemTooltipComparison[];
   buyPrice?: string;
   sellPrice?: string;
@@ -71,9 +73,13 @@ export function equipmentSlotTooltipRequest(
   equipment: Equipment,
   candidate?: ItemId,
   affixes: AffixMap = {},
+  candidateAffixes?: readonly Affix[],
 ): ItemTooltipRequest | null {
   const preview = (candidate ? equipmentWithItem(equipment, candidate) : equipment)[slot];
-  return preview ? { item: preview, equipped: equipment[slot] === preview, ...(affixes[slot] ? { affixes: affixes[slot] } : {}) } : null;
+  if (!preview) return null;
+  const current = equipment[slot] === preview;
+  const itemAffixes = candidate ? candidateAffixes : affixes[slot];
+  return { item: preview, equipped: current, ...(itemAffixes ? { affixes: itemAffixes } : {}) };
 }
 
 type TooltipOwner = object | string | number;

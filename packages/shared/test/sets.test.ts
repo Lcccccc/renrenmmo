@@ -1,106 +1,140 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FIELD_LOOT,
-  FORGE_RECIPES,
+  EQUIPMENT_SETS,
+  EQUIP_SLOTS,
+  ITEM_IDS,
   ITEMS,
-  MERIT_OFFERS,
-  PICKUP_RADIUS,
-  SCAVENGER_ITEMS,
-  SCAVENGER_PICKUPS_PER_REWARD,
-  SETS,
-  TREASURE_LOOT,
-  SHOP_GOODS,
-  creditScavengerPickup,
-  pickupRadiusFor,
-  setInfoFor,
-  setOf,
-  setPieces,
+  TIER_SET_IDS,
+  SET_PIECE_SLOTS,
+  activeSetBonuses,
+  equipmentDrop,
+  readAffixes,
+  rollAffixes,
+  setCounts,
+  setForItem,
+  setForLevel,
+  setStatBonuses,
+  setTooltipLines,
 } from '../src';
-import type { Equipment } from '../src';
+import type { Equipment, SetId } from '../src';
 
-const full: Equipment = {
-  head: 'scavenger_head',
-  chest: 'scavenger_chest',
-  hands: 'scavenger_hands',
-  legs: 'scavenger_legs',
-  feet: 'scavenger_feet',
-};
+const gear = (set: SetId, pieces: number, extra: Equipment = {}): Equipment => ({
+  ...Object.fromEntries(SET_PIECE_SLOTS.slice(0, pieces).map(slot => [slot, EQUIPMENT_SETS[set].items[slot]])),
+  ...extra,
+});
 
-describe('拾荒者套装', () => {
-  it('五件白值合计 46 护甲、12 回复，部位与材质按混搭登记', () => {
-    expect(SCAVENGER_ITEMS).toHaveLength(5);
-    expect(SCAVENGER_ITEMS.reduce((sum, id) => sum + (ITEMS[id].armor ?? 0), 0)).toBe(46);
-    expect(SCAVENGER_ITEMS.reduce((sum, id) => sum + (ITEMS[id].regen ?? 0), 0)).toBe(12);
-    expect(SCAVENGER_ITEMS.map(id => ITEMS[id].slot)).toEqual(['head', 'chest', 'hands', 'legs', 'feet']);
-    expect(SCAVENGER_ITEMS.map(id => ITEMS[id].material)).toEqual(['cloth', 'leather', 'cloth', 'leather', 'cloth']);
-    for (const id of SCAVENGER_ITEMS) {
-      expect(ITEMS[id].set).toBe('scavenger');
-      expect(ITEMS[id].craftLevel).toBe(25);
-      expect(setOf(id)).toBe('scavenger');
+describe('按人物阶级的套装', () => {
+  it('六套各五件，物品、槽位与套装标记一一对应', () => {
+    const ids = TIER_SET_IDS.flatMap(set => SET_PIECE_SLOTS.map(slot => EQUIPMENT_SETS[set].items[slot]));
+    expect(ids).toHaveLength(30);
+    expect(new Set(ids).size).toBe(30);
+    for (const id of ids) {
+      const item = ITEMS[id];
+      expect(item.set).toBeDefined();
+      expect(item.maxAffixes).toBe(1);
+      expect(item.slot).toBeDefined();
+      expect(SET_PIECE_SLOTS).toContain(item.slot as never);
+      expect(setForItem(id)).toBe(item.set);
+      expect(EQUIPMENT_SETS[item.set!].quality).toBe(item.quality);
     }
+    // 武器和副手不属于任何套装，不能靠它们凑齐件数。
+    expect(setForItem('blade_5')).toBeUndefined();
+    expect(setForItem('shield_4')).toBeUndefined();
+    expect(ITEM_IDS.filter(id => ITEMS[id].set)).toHaveLength(35);
+    expect(EQUIP_SLOTS).toContain('offHand');
   });
 
-  it('套装件数只按实际装备统计，3 件和 5 件分别点亮', () => {
-    expect(setPieces(full, 'scavenger')).toBe(5);
-    const three: Equipment = { head: 'scavenger_head', chest: 'scavenger_chest', hands: 'scavenger_hands', feet: 'cloth_feet_2' };
-    expect(setPieces(three, 'scavenger')).toBe(3);
-    expect(setPieces({}, 'scavenger')).toBe(0);
-
-    const info = setInfoFor('scavenger_chest', three)!;
-    expect(info).toMatchObject({ name: '拾荒者', pieces: 3, total: 5 });
-    expect(info.bonuses.map(bonus => [bonus.pieces, bonus.active])).toEqual([[3, true], [5, false]]);
-    const five = setInfoFor('scavenger_chest', full)!;
-    expect(five.bonuses.every(bonus => bonus.active)).toBe(true);
-    expect(setInfoFor('cloth_feet_2', full)).toBeNull();
+  it('只统计五个防具位，阈值和混搭分别计数', () => {
+    expect(setCounts(gear('breaker', 5))).toMatchObject({ breaker: 5 });
+    const mixed: Equipment = {
+      head: 'garrison_head', chest: 'garrison_chest', hands: 'windstalker_hands',
+      legs: 'windstalker_legs', feet: 'windstalker_feet', offHand: 'shield_3',
+    };
+    expect(setCounts(mixed)).toMatchObject({ garrison: 2, windstalker: 3 });
+    expect(activeSetBonuses(mixed)).toEqual([
+      { set: 'garrison', pieces: 2 },
+      { set: 'windstalker', pieces: 2 },
+    ]);
   });
 
-  it('3 件把拾取半径从 1.2 米扩到 3.2 米，褪装恢复', () => {
-    expect(PICKUP_RADIUS).toBe(1.2);
-    expect(pickupRadiusFor({})).toBe(PICKUP_RADIUS);
-    expect(pickupRadiusFor({ head: 'scavenger_head', chest: 'scavenger_chest' })).toBe(PICKUP_RADIUS);
-    expect(pickupRadiusFor({ head: 'scavenger_head', chest: 'scavenger_chest', hands: 'scavenger_hands' })).toBe(3.2);
+  it('2/4/5 件效果逐级给出，提示行包含未激活说明', () => {
+    const four = gear('oathkeeper', 4);
+    expect(activeSetBonuses(four).map(effect => effect.pieces)).toEqual([2, 4]);
+    const lines = setTooltipLines(four);
+    expect(lines[0]).toMatchObject({ set: 'oathkeeper', pieces: 4, active: false, kind: 'header' });
+    expect(lines.filter(line => line.kind === 'effect')).toHaveLength(3);
+    expect(lines.filter(line => line.active)).toHaveLength(2);
+    expect(setTooltipLines({}).filter(line => line.kind === 'header')).toHaveLength(0);
   });
 
-  it('5 件每 6 次拾取发一次奖励，3 件不累计', () => {
-    expect(SCAVENGER_PICKUPS_PER_REWARD).toBe(6);
-    let count = 0;
-    for (let i = 1; i < SCAVENGER_PICKUPS_PER_REWARD; i++) {
-      const credit = creditScavengerPickup(full, count);
-      expect(credit).toEqual({ count: i, reward: false });
-      count = credit.count;
-    }
-    expect(creditScavengerPickup(full, count)).toEqual({ count: 0, reward: true });
-    expect(creditScavengerPickup({ head: 'scavenger_head', chest: 'scavenger_chest', hands: 'scavenger_hands' }, 5))
-      .toEqual({ count: 5, reward: false });
+  it('可并入属性面板的被动只在达到件数后生效', () => {
+    expect(setStatBonuses(gear('pioneer', 1))).toEqual({
+      armorMultiplier: 1, regen: 0, critRate: 0, lifesteal: 0, thornsMultiplier: 1,
+    });
+    expect(setStatBonuses(gear('pioneer', 2)).regen).toBe(1.5);
+    expect(setStatBonuses(gear('garrison', 2)).armorMultiplier).toBeCloseTo(1.08);
+    expect(setStatBonuses(gear('windstalker', 2)).critRate).toBeCloseTo(.04);
+    expect(setStatBonuses(gear('dragonspawn', 2)).lifesteal).toBeCloseTo(.03);
+    expect(setStatBonuses(gear('dragonspawn', 4)).thornsMultiplier).toBe(1.5);
+    expect(setStatBonuses(gear('dragonspawn', 5)).thornsMultiplier).toBe(1.5);
   });
 
-  it('三件都能用同部位精制品在 25 级打造，并各有龙心余烬替代配方', () => {
-    const pairs = [
-      ['cloth_head_2', 'scavenger_head'],
-      ['leather_chest_2', 'scavenger_chest'],
-      ['cloth_hands_2', 'scavenger_hands'],
-      ['leather_legs_2', 'scavenger_legs'],
-      ['cloth_feet_2', 'scavenger_feet'],
-    ] as const;
-    for (const [input, output] of pairs) {
-      const recipes = FORGE_RECIPES.filter(recipe => recipe.output === output);
-      expect(recipes).toHaveLength(2);
-      const base = recipes.find(recipe => !recipe.id.endsWith('_ember'))!;
-      expect(base).toMatchObject({ input, output, level: 25, gold: 340 });
-      expect(base.materials).toEqual([
-        { item: 'refined_iron', count: 3 },
-        { item: 'guard_bone', count: 1 },
-      ]);
-    }
+  it('等级边界对应六套，30 级以后没有套装', () => {
+    expect([1, 4, 5, 9, 10, 14, 15, 19, 20, 24, 25, 30].map(setForLevel)).toEqual([
+      'pioneer', 'pioneer', 'garrison', 'garrison', 'windstalker', 'windstalker',
+      'breaker', 'breaker', 'oathkeeper', 'oathkeeper', 'dragonspawn', 'dragonspawn',
+    ]);
+    expect(setForLevel(31)).toBeNull();
+    expect(setForLevel(0)).toBe('pioneer');
   });
 
-  it('每件 70 功勋，且不进普通商店、野外套和珍藏箱随机池', () => {
-    expect(SETS.scavenger.items).toEqual(SCAVENGER_ITEMS);
-    for (const id of SCAVENGER_ITEMS) {
-      expect(MERIT_OFFERS.filter(offer => offer.id === id && offer.cost === 70)).toHaveLength(1);
-      expect(SHOP_GOODS).not.toContain(id);
-      expect(FIELD_LOOT).not.toContain(id);
-      expect(TREASURE_LOOT).not.toContain(id);
-    }
+  it('套装件最多保留一条词条，普通装备不受影响', () => {
+    expect(rollAffixes('dragonspawn_head', () => 0.9)).toHaveLength(1);
+    expect(rollAffixes('blade_5', () => 0.9)).toHaveLength(2);
+    const input = [
+      { kind: 'critRate', tier: 1 },
+      { kind: 'thorns', tier: 2 },
+    ];
+    expect(readAffixes(input, 'dragonspawn_head')).toEqual([{ kind: 'critRate', tier: 1 }]);
+  });
+
+  it('套装使用独立随机源，按当前怪物等级段选部位', () => {
+    const level = 12;
+    const plain = equipmentDrop(level, () => 0, () => 1);
+    expect(plain).not.toBeNull();
+    expect(ITEMS[plain!].slot).toBeDefined();
+    expect(ITEMS[plain!].set).toBeUndefined();
+    const setItem = equipmentDrop(level, () => 0, () => 0);
+    expect(setItem).toBe('windstalker_head');
+    const noSet = equipmentDrop(31, () => 0, () => 0);
+    expect(noSet).toBeNull();
+  });
+
+  it('六套按等级段使用固定掉率，命中后五个部位等概率', () => {
+    const seq = (...values: number[]) => {
+      let index = 0;
+      return () => values[Math.min(index++, values.length - 1)]!;
+    };
+    // 拓荒者 1–4 级 40%，5 级起换成守备军 30%。
+    expect(equipmentDrop(1, () => 0.999, seq(0.399, 0))).toBe('pioneer_head');
+    expect(equipmentDrop(1, () => 0.999, seq(0.401, 0))).toBeNull();
+    expect(equipmentDrop(4, () => 0.999, seq(0.399, 0))).toBe('pioneer_head');
+    expect(equipmentDrop(5, () => 0.999, seq(0.299, 0))).toBe('garrison_head');
+    expect(equipmentDrop(5, () => 0.999, seq(0.301, 0))).toBeNull();
+    expect(equipmentDrop(9, () => 0.999, seq(0.299, 0))).toBe('garrison_head');
+    // 10–14 级猎风者 16%，15–19 级破军者 6%。
+    expect(equipmentDrop(10, () => 0.999, seq(0.159, 0))).toBe('windstalker_head');
+    expect(equipmentDrop(10, () => 0.999, seq(0.161, 0))).toBeNull();
+    expect(equipmentDrop(14, () => 0.999, seq(0.159, 0))).toBe('windstalker_head');
+    expect(equipmentDrop(15, () => 0.999, seq(0.059, 0))).toBe('breaker_head');
+    expect(equipmentDrop(15, () => 0.999, seq(0.061, 0))).toBeNull();
+    expect(equipmentDrop(19, () => 0.999, seq(0.059, 0))).toBe('breaker_head');
+    // 20–24 级守誓者 2%，25–30 级龙裔 1%。
+    expect(equipmentDrop(20, () => 0.999, seq(0.019, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(20, () => 0.999, seq(0.021, 0))).toBeNull();
+    expect(equipmentDrop(24, () => 0.999, seq(0.019, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.009, 0))).toBe('dragonspawn_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.011, 0))).toBeNull();
+    expect(equipmentDrop(30, () => 0.999, seq(0.009, 0))).toBe('dragonspawn_head');
   });
 });

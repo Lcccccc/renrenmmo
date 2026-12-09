@@ -713,6 +713,15 @@ export class Game {
         if (msg.id !== this.selfId || !this.lostInPvp) this.playAt(removing ? 'unequip' : 'equip', x, z, msg.id === this.selfId);
         break;
       }
+      case 'setFx': {
+        const view = this.viewOf(msg.id);
+        if (msg.id === this.selfId) this.hud.flashSetFx(msg.effect, msg.amount);
+        if (view) this.sparks.hit({ target: view.root, height: 1, kind: 'blade', swing: false });
+        break;
+      }
+      case 'setState':
+        if (msg.id === this.selfId) this.hud.setSetState(msg, this.net.serverNow());
+        break;
       case 'appearance':
         this.onAppearance(msg.id, msg.appearance);
         break;
@@ -2035,6 +2044,7 @@ export class Game {
       z: this.local.z,
       yaw: this.selfView?.root.rotation.y ?? 0,
       corrections: this.local.corrections,
+      serverNow: this.net.serverNow(),
     });
   };
 }

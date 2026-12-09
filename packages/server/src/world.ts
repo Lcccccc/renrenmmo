@@ -84,7 +84,18 @@ import {
   contractObjective, refreshContractBoard,
   storyClue, storyReady, placeStorySites, chestWorldKey,
   REGEN_DELAY_MS,
+  SET_AMBUSH_COOLDOWN_MS, SET_AMBUSH_DAMAGE_MULTIPLIER, SET_AMBUSH_OUT_OF_COMBAT_MS,
+  SET_BLOCK_COOLDOWN_MS, SET_BLOCK_DAMAGE_MULTIPLIER, SET_BLOCK_PVP_COOLDOWN_MS, SET_BLOCK_PVP_DAMAGE_MULTIPLIER,
+  SET_BREAKER_SPREAD_CHANCE, SET_BREAKER_SPREAD_COOLDOWN_MS, SET_BREAKER_SPREAD_MS, SET_BREAKER_SPREAD_RADIUS,
+  SET_DRAGON_BLOOD_COOLDOWN_MS, SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER, SET_DRAGON_BLOOD_LIFESTEAL,
+  SET_DRAGON_BLOOD_MS, SET_DRAGON_BLOOD_THORNS_MULTIPLIER, SET_DRAGON_BLOOD_THRESHOLD,
+  SET_LAST_STAND_COOLDOWN_MS, SET_LAST_STAND_DAMAGE_MULTIPLIER, SET_LAST_STAND_DURATION_MS, SET_LAST_STAND_HEAL_FRACTION,
+  SET_OATH_SHIELD_FRACTION, SET_OATH_SHIELD_INTERVAL_MS, SET_OATH_SHIELD_MS,
+  SET_WIND_EXTRA_CHANCE, SET_WIND_EXTRA_COOLDOWN_MS, SET_WIND_EXTRA_DAMAGE_MULTIPLIER,
+  SET_WIND_EXTRA_PVP_CHANCE, SET_WIND_EXTRA_PVP_COOLDOWN_MS,
   SAFE_ZONE_RADIUS,
+  setCounts,
+  SET_IDS,
   SHOP_RANGE,
   sanitizeName,
   sellProblem,
@@ -127,6 +138,9 @@ import type {
   RegularMonsterKind,
   SkillId,
   ServerMsg,
+  SetFxKind,
+  SetId,
+  SetCounts,
   SnapEntity,
   Village,
 } from '@mmo/shared';
@@ -187,6 +201,8 @@ export interface PlayerState {
   items: Inventory;
   slots: BagSlots;
   equipment: Equipment;
+  /** 装备位词条必须和 equipment 一起交给存档，否则下线时会被写成空对象。 */
+  equipmentAffixes: AffixMap;
   /** 手里拿的武器，空手是 null。 */
   weapon: ItemId | null;
   xp: number;
@@ -279,6 +295,8 @@ export class World {
     spellsStarted: 0, spellsCompleted: 0, spellsCancelled: 0, spellHits: 0, shieldAbsorbed: 0, manaPotionsUsed: 0,
     pistolShots: 0, reloadsStarted: 0, reloadsCompleted: 0,
   };
+  /** 已确认装备对象不变时复用套装件数，避免每次命中都重新遍历五个防具位。 */
+  private readonly setCountCache = new WeakMap<Equipment, SetCounts>();
   private readonly skillHistory = new Map<number, Partial<Record<SkillId, number>>>();
   private readonly pathfinder: Pathfinder;
   /** 怪物用的寻路器：安全区里的格子在它眼里也是障碍。 */
@@ -323,7 +341,9 @@ export class World {
     /** 抽词条与暴击各自独立，不能复用掉落随机序列，否则掉落测试的固定序列会变。 */
     private readonly affixRandom: () => number = Math.random,
     private readonly critRandom: () => number = Math.random,
-    private readonly wallClock: () => number = () => performance.timeOrigin + performance.now()) {
+    private readonly wallClock: () => number = () => performance.timeOrigin + performance.now(),
+    /** 套装掉落与触发各自独立；默认关闭套装替换，线上由 index.ts 传入 Math.random。 */
+    private readonly setRandom: () => number = () => 1) {
     this.map = map;
     this.dragon = new DragonChallenge(dragonWorldKey(map.seed));
     this.lootRandom = lootRandom;
@@ -443,6 +463,7 @@ export class World {
           items: bagTotals(p.bag),
           slots: cloneSlots(p.bag.slots),
           equipment: { ...p.equipment },
+          equipmentAffixes: { ...p.equipmentAffixes },
           weapon: p.equipment.mainHand ?? null,
           xp: p.xp,
           quests: readQuestState(p.quests, p.level),
@@ -578,6 +599,11 @@ export class World {
       bag: readBag(items, profile?.slots),
       equipment,
       equipmentAffixes,
+      setRuntime: {
+        ambushReadyAt: 0, blockReadyAt: 0, windHasteUntil: 0, windExtraReadyAt: 0,
+        breakerSpreadReadyAt: 0, oathShield: 0, oathShieldUntil: 0, nextOathShieldAt: now,
+        lastStandUntil: 0, lastStandReadyAt: 0, dragonBloodUntil: 0, dragonBloodReadyAt: 0,
+      },
       stats: combatStats(equipment, equipmentAffixes),
       // 药水也一样，刚上线先走一轮冷却，不能靠重新登录连着喝。
       nextPotionAt: now + POTION_COOLDOWN_MS,
@@ -590,6 +616,7 @@ export class World {
     this.addToView(player);
     this.parties.online(player, now);
     this.grantPendingDragonRewards(player, now);
+    this.sendSetState(player, now);
     if (repairedBoard) this.checkpoint(player);
     return id;
   }
@@ -1121,6 +1148,10 @@ export class World {
       this.startCombatMotion(p, destination!, 'jump', now);
     } else if (skill === 'dodge') {
       p.dodgeUntil = now + DODGE_IMMUNITY_MS;
+      if (this.setActive(p, 'windstalker', 4)) {
+        p.setRuntime.windHasteUntil = now + 3_000;
+        this.sendSetState(p, now);
+      }
       this.startCombatMotion(p, destination!, 'dodge', now);
     } else if (target) {
       p.repelUntil = now + SKILLS.repel.durationMs;
@@ -1376,7 +1407,7 @@ export class World {
     if (def.manaRestore) {
       p.mana = Math.min(maxMana(p.classId, p.level), p.mana + def.manaRestore); this.stats.manaPotionsUsed++;
     } else if (def.heal) {
-      const amount = Math.min(def.heal, p.maxHp - p.hp);
+      const amount = Math.min(Math.round(def.heal * this.pioneerHealMultiplier(p)), p.maxHp - p.hp);
       p.hp += amount;
       healAmount = amount;
     } else if (def.useEffect === 'rations') {
@@ -1832,10 +1863,21 @@ export class World {
         if (now >= p.respawnAt && p.lootWrites === 0) this.respawn(p, now);
         continue;
       }
+      this.updateSetShield(p, now);
+      this.updateDragonBlood(p, now);
+      if (p.setRuntime.oathShieldUntil > 0 && p.setRuntime.oathShieldUntil <= now) {
+        p.setRuntime.oathShield = 0;
+        p.setRuntime.oathShieldUntil = 0;
+        this.sendSetState(p, now);
+      }
+      if (p.setRuntime.dragonBloodUntil > 0 && p.setRuntime.dragonBloodUntil <= now) {
+        p.setRuntime.dragonBloodUntil = 0;
+        this.sendSetState(p, now);
+      }
       if (p.disconnectedUntil !== null || p.motion) continue;
       if (p.rationsUntil && now >= (p.nextRationAt ?? Infinity)) {
         if (now <= p.rationsUntil) {
-          const amount = Math.min(3, p.maxHp - p.hp);
+          const amount = Math.min(Math.round(3 * this.pioneerHealMultiplier(p)), p.maxHp - p.hp);
           if (amount > 0) { p.hp += amount; this.broadcastNear(p.id, { t: 'heal', id: p.id, amount }); }
         }
         p.nextRationAt = now + 1000;
@@ -2110,6 +2152,117 @@ export class World {
    * 玩家对目标的一次攻击判定。客户端负责把角色走到目标旁边，
    * 移动不阻断普通攻击；目标、距离、视线、冷却和技能硬直仍由服务器判定。
    */
+  /** 套装件数只从已确认的装备快照推导，避免换装事务未落库时提前生效。 */
+  private countsFor(p: Player): SetCounts {
+    let counts = this.setCountCache.get(p.publishedEquipment);
+    if (!counts) {
+      counts = setCounts(p.publishedEquipment);
+      this.setCountCache.set(p.publishedEquipment, counts);
+    }
+    return counts;
+  }
+
+  private setCount(p: Player, set: SetId): number {
+    return this.countsFor(p)[set];
+  }
+
+  private setActive(p: Player, set: SetId, pieces: 2 | 4 | 5): boolean {
+    return this.setCount(p, set) >= pieces;
+  }
+
+  /** 拓荒者 4 件：药水、绷带和口粮的恢复量 +20%，不能突破最大生命。 */
+  private pioneerHealMultiplier(p: Player): number {
+    return this.setActive(p, 'pioneer', 4) ? 1.2 : 1;
+  }
+
+  /** 换装后清理已经不满足件数的临时状态，避免脱下一件后还保留护盾或龙血。 */
+  private syncSetRuntime(p: Player, now: number): void {
+    const counts = this.countsFor(p);
+    if (counts.oathkeeper < 4) {
+      p.setRuntime.oathShield = 0;
+      p.setRuntime.oathShieldUntil = 0;
+      p.setRuntime.nextOathShieldAt = Math.max(p.setRuntime.nextOathShieldAt, now + SET_OATH_SHIELD_INTERVAL_MS);
+    }
+    if (counts.oathkeeper < 5) p.setRuntime.lastStandUntil = 0;
+    if (counts.garrison < 5) p.setRuntime.blockReadyAt = 0;
+    if (counts.dragonspawn < 5) p.setRuntime.dragonBloodUntil = 0;
+    if (counts.windstalker < 4) p.setRuntime.windHasteUntil = 0;
+    this.sendSetState(p, now);
+  }
+
+  private setFx(p: Player, set: SetId, effect: SetFxKind, amount?: number, nearby = false): void {
+    const msg: Extract<ServerMsg, { t: 'setFx' }> = { t: 'setFx', id: p.id, set, effect,
+      ...(amount === undefined ? {} : { amount }) };
+    if (nearby) this.broadcastNear(p.id, msg);
+    else p.conn.send(msg);
+  }
+
+  /** 只把本人需要显示的护盾、龙血、免死和冷却发给自己；没有套装时不打扰旧客户端。 */
+  private sendSetState(p: Player, now: number): void {
+    const runtime = p.setRuntime;
+    const counts = this.countsFor(p);
+    const hasSet = SET_IDS.some((id) => counts[id] > 0);
+    const hasState = runtime.oathShield > 0 || runtime.oathShieldUntil > now || runtime.lastStandUntil > now ||
+      runtime.dragonBloodUntil > now || runtime.blockReadyAt > now || runtime.windHasteUntil > now;
+    if (!hasSet && !hasState) return;
+    const effects: { set: SetId; effect: SetFxKind; until: number }[] = [];
+    if (runtime.blockReadyAt > now) effects.push({ set: 'garrison', effect: 'block', until: runtime.blockReadyAt });
+    if (runtime.windHasteUntil > now) effects.push({ set: 'windstalker', effect: 'windHaste', until: runtime.windHasteUntil });
+    if (runtime.lastStandUntil > now) effects.push({ set: 'oathkeeper', effect: 'lastStand', until: runtime.lastStandUntil });
+    if (runtime.dragonBloodUntil > now) effects.push({ set: 'dragonspawn', effect: 'dragonBlood', until: runtime.dragonBloodUntil });
+    p.conn.send({ t: 'setState', id: p.id, ...(runtime.oathShield > 0 ? { shield: runtime.oathShield } : {}), effects });
+  }
+
+  private dragonBloodActive(p: Player, now: number): boolean {
+    return this.setActive(p, 'dragonspawn', 5) && p.setRuntime.dragonBloodUntil > now;
+  }
+
+  private updateDragonBlood(p: Player, now: number): void {
+    if (!this.setActive(p, 'dragonspawn', 5) || p.dead) return;
+    if (p.setRuntime.dragonBloodUntil > now) return;
+    if (p.setRuntime.dragonBloodReadyAt > now || p.hp <= 0 || p.hp / p.maxHp >= SET_DRAGON_BLOOD_THRESHOLD) return;
+    // 切磋中不触发，避免临时伤势把免死/龙血带进正式战斗。
+    if (this.duels.pair(p.id, p.targetId, now)) return;
+    p.setRuntime.dragonBloodUntil = now + SET_DRAGON_BLOOD_MS;
+    p.setRuntime.dragonBloodReadyAt = now + SET_DRAGON_BLOOD_COOLDOWN_MS;
+    this.setFx(p, 'dragonspawn', 'dragonBlood', undefined, true);
+    this.sendSetState(p, now);
+  }
+
+  /** 守誓者护盾每 12 秒补充一次；已有护盾时不叠加，等它自然到期。 */
+  private updateSetShield(p: Player, now: number): void {
+    if (!this.setActive(p, 'oathkeeper', 4) || p.dead) return;
+    const expired = p.setRuntime.oathShield > 0 && p.setRuntime.oathShieldUntil <= now;
+    if (expired) {
+      p.setRuntime.oathShield = 0;
+      this.sendSetState(p, now);
+    }
+    if (now < p.setRuntime.nextOathShieldAt || p.setRuntime.oathShield > 0) return;
+    p.setRuntime.oathShield = Math.max(1, Math.round(p.maxHp * SET_OATH_SHIELD_FRACTION));
+    p.setRuntime.oathShieldUntil = now + SET_OATH_SHIELD_MS;
+    p.setRuntime.nextOathShieldAt = now + SET_OATH_SHIELD_INTERVAL_MS;
+    this.setFx(p, 'oathkeeper', 'oathShield', p.setRuntime.oathShield);
+    this.sendSetState(p, now);
+  }
+
+  /** 套装护盾先吸收伤害，再走护甲和免死；返回剩余伤害。 */
+  private absorbSetShield(target: Player, amount: number, now: number): number {
+    const runtime = target.setRuntime;
+    if (runtime.oathShieldUntil <= now) {
+      runtime.oathShield = 0;
+      return amount;
+    }
+    if (runtime.oathShield <= 0) return amount;
+    const absorbed = Math.min(runtime.oathShield, amount);
+    runtime.oathShield -= absorbed;
+    if (absorbed > 0) this.sendSetState(target, now);
+    return amount - absorbed;
+  }
+
+  /**
+   * 玩家对目标的一次攻击判定。客户端负责把角色走到目标旁边，
+   * 移动不阻断普通攻击；目标、距离、视线、冷却和技能硬直仍由服务器判定。
+   */
   private playerAttack(p: Player, now: number): void {
     // 爆破已锁定地点，普通攻击清理失效目标不能取消读条；主动操作仍走各自的取消入口。
     if (p.mageCast) return;
@@ -2132,8 +2285,13 @@ export class World {
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
     // 第三方出手先结束切磋，再施加本次破甲；结束时清理旧破甲不能吞掉外来攻击的效果。
     this.duels.beforeDamage(p, target, now);
+    const pvpTarget = target.kind === 'player';
+    const dragonBlood = this.dragonBloodActive(p, now);
+    const windHaste = this.setActive(p, 'windstalker', 4) && p.setRuntime.windHasteUntil > now;
     p.nextAttackAt = now + p.stats.interval *
-      (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1);
+      (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1) *
+      (windHaste ? 0.9 : 1) *
+      (dragonBlood ? (pvpTarget ? 0.95 : SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER) : 1);
     let damage = levelDamage(p.stats.damage, p.level);
     // 重击先消耗并广播状态，再发送 hit；必须把本次强化带到命中，不能让客户端猜。
     const skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {};
@@ -2151,7 +2309,7 @@ export class World {
     if ((p.armorBreakUntil ?? 0) > now && !pistol && !(target.kind === 'player' && (target.dodgeUntil ?? 0) > now) &&
       !this.jumpAvoids(target, now, 'melee')) {
       p.armorBreakUntil = undefined;
-      target.brokenArmorUntil = now + ARMOR_BREAK_MS;
+      target.brokenArmorUntil = now + ARMOR_BREAK_MS + (this.setActive(p, 'breaker', 4) ? 2_000 : 0);
       skillFx.armorBreak = true;
       this.sendSkillState(p, now); this.broadcastEffects(p, now); this.broadcastEffects(target, now);
     }
@@ -2159,13 +2317,34 @@ export class World {
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now && weapon?.brokenMonsterBonus) {
       damage = Math.max(1, Math.round(damage * (1 + weapon.brokenMonsterBonus)));
     }
+    if ((target.brokenArmorUntil ?? 0) > now && this.setActive(p, 'breaker', 2)) {
+      damage = Math.max(1, Math.round(damage * 1.08));
+    }
     if (pistol && p.moving) {
       damage = Math.max(1, Math.round(damage * MOVING_PISTOL_DAMAGE_MULTIPLIER));
     }
     // 暴击在所有加成之后结算，所以蓄力重击、战意爆发和破甲都能被暴击放大。
-    if (this.critRandom() < p.stats.critRate) {
+    const crit = this.critRandom() < p.stats.critRate;
+    if (crit) {
       damage = Math.max(1, Math.round(damage * p.stats.critDamage));
       skillFx.crit = true;
+    }
+    let ambush = false;
+    if (this.setActive(p, 'pioneer', 5) && now >= p.setRuntime.ambushReadyAt &&
+      now - p.lastCombatAt >= SET_AMBUSH_OUT_OF_COMBAT_MS) {
+      damage = Math.max(1, Math.round(damage * SET_AMBUSH_DAMAGE_MULTIPLIER));
+      p.setRuntime.ambushReadyAt = now + SET_AMBUSH_COOLDOWN_MS;
+      ambush = true;
+      skillFx.set = 'ambush';
+    }
+    let extraDamage = 0;
+    if (crit && !pistol && target.hp > 0 && this.setActive(p, 'windstalker', 5) &&
+      now >= p.setRuntime.windExtraReadyAt) {
+      const chance = pvpTarget ? SET_WIND_EXTRA_PVP_CHANCE : SET_WIND_EXTRA_CHANCE;
+      if (this.setRandom() < chance) {
+        extraDamage = Math.max(1, Math.round(damage * SET_WIND_EXTRA_DAMAGE_MULTIPLIER));
+        p.setRuntime.windExtraReadyAt = now + (pvpTarget ? SET_WIND_EXTRA_PVP_COOLDOWN_MS : SET_WIND_EXTRA_COOLDOWN_MS);
+      }
     }
     if (pistol) {
       p.firearm.rounds--;
@@ -2175,6 +2354,12 @@ export class World {
     this.dealDamage(p, target, damage, now, pistol ? {
       origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
     } : undefined, skillFx, pistol ? 'ranged' : 'melee');
+    if (ambush) this.setFx(p, 'pioneer', 'ambush', damage, true);
+    this.spreadBreakerArmor(p, target, now);
+    if (extraDamage > 0 && !target.dead) {
+      this.applySetDamage(p, target, extraDamage, now, 'windExtra');
+      this.setFx(p, 'windstalker', 'windExtra', extraDamage, true);
+    }
   }
 
   /** 空挥与命中共用冷却，手枪空射同样消耗弹药，但没有伤害或命中消息。 */
@@ -2184,7 +2369,9 @@ export class World {
     const dry = pistol && this.inSafeZone(p.x, p.z);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || (!dry && p.firearm.rounds === 0) || p.firearm.reloadUntil !== null)) return;
-    const interval = p.stats.interval * (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1);
+    const interval = p.stats.interval * (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1) *
+      (this.setActive(p, 'windstalker', 4) && p.setRuntime.windHasteUntil > now ? 0.9 : 1) *
+      (this.dragonBloodActive(p, now) ? SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER : 1);
     p.nextAttackAt = now + interval;
     if (pistol && !dry) {
       p.firearm.rounds--;
@@ -2242,6 +2429,10 @@ export class World {
       this.interactions.cancel(target);
       this.relics.cancel(target, '受到攻击，物资读条已中断。');
       target.rationsUntil = target.nextRationAt = undefined;
+      // 守誓者 2 件只挡首领/精锐的伤害，普通怪不触发。
+      if (this.setActive(target, 'oathkeeper', 2) && attacker.kind === 'monster' &&
+        (attacker === this.boss || attacker.elite)) amount = Math.max(1, Math.round(amount * .92));
+      if (target.setRuntime.lastStandUntil > now) amount = Math.max(1, Math.round(amount * SET_LAST_STAND_DAMAGE_MULTIPLIER));
       if (attacker.kind === 'monster' && attacker.monsterKind === 'demon' && attacker.level >= 26 &&
           (target.fireResistUntil ?? 0) > now) amount = Math.max(1, Math.round(amount * .7));
       if (target.guardUntil > now) {
@@ -2249,12 +2440,39 @@ export class World {
         skillFx.guarded = true;
       }
       amount = armoredDamage(amount, target.stats.armor * ((target.brokenArmorUntil ?? 0) > now ? ARMOR_BREAK_MULTIPLIER : 1));
+      if (damageKind === 'melee' && this.setActive(target, 'garrison', 4) && target.publishedEquipment.offHand) {
+        amount = Math.max(1, Math.round(amount * .94));
+      }
+      // 盾墙按最终伤害减免；首领震地和吐息不可格挡。
+      if (this.setActive(target, 'garrison', 5) && now >= target.setRuntime.blockReadyAt &&
+        damageKind !== 'ground' && damageKind !== 'breath') {
+        const pvp = attacker.kind === 'player';
+        amount = Math.max(1, Math.round(amount * (pvp ? SET_BLOCK_PVP_DAMAGE_MULTIPLIER : SET_BLOCK_DAMAGE_MULTIPLIER)));
+        target.setRuntime.blockReadyAt = now + (pvp ? SET_BLOCK_PVP_COOLDOWN_MS : SET_BLOCK_COOLDOWN_MS);
+        skillFx.set = 'block';
+        this.setFx(target, 'garrison', 'block', amount, true);
+        this.sendSetState(target, now);
+      }
+      amount = this.absorbSetShield(target, amount, now);
     }
     if (target.kind === 'player' && target.shieldUntil > now && target.shieldAmount > 0) {
       const absorbed = Math.min(amount, target.shieldAmount);
       target.shieldAmount -= absorbed; amount -= absorbed; skillFx.absorbed = absorbed;
       this.stats.shieldAbsorbed += absorbed;
       this.broadcastEffects(target, now);
+    }
+    // 两种护盾都先吸收，余下仍致命时才触发不屈誓约。
+    if (target.kind === 'player' && this.setActive(target, 'oathkeeper', 5) && !duel &&
+      attacker.kind === 'monster' && amount >= target.hp && now >= target.setRuntime.lastStandReadyAt) {
+      const before = target.hp;
+      target.hp = Math.max(1, Math.round(target.maxHp * SET_LAST_STAND_HEAL_FRACTION));
+      target.setRuntime.lastStandUntil = now + SET_LAST_STAND_DURATION_MS;
+      target.setRuntime.lastStandReadyAt = now + SET_LAST_STAND_COOLDOWN_MS;
+      target.lastCombatAt = now;
+      this.broadcastNear(target.id, { t: 'heal', id: target.id, amount: target.hp - before });
+      this.setFx(target, 'oathkeeper', 'lastStand', target.hp - before, true);
+      this.sendSetState(target, now);
+      return true;
     }
     const defeated = duel && amount >= target.hp - 1;
     amount = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
@@ -2293,7 +2511,8 @@ export class World {
     }
     // 吸血：按实际造成的伤害回血，PvP 减半，单次不超过最大生命的 4%。
     if (attacker.kind === 'player' && amount > 0) {
-      let heal = lifestealHeal(amount, attacker.stats.lifesteal, attacker.maxHp, target.kind === 'player');
+      const rate = attacker.stats.lifesteal + (this.dragonBloodActive(attacker, now) ? SET_DRAGON_BLOOD_LIFESTEAL : 0);
+      let heal = lifestealHeal(amount, rate, attacker.maxHp, target.kind === 'player');
       if (attacker.spellLifestealBudget !== undefined) {
         heal = Math.min(heal, attacker.spellLifestealBudget); attacker.spellLifestealBudget -= heal;
       }
@@ -2303,12 +2522,14 @@ export class World {
       }
     }
     if (!duel && target.hp === 0) this.kill(target, attacker, now);
-    // 反甲：只对近战生效，反弹减伤前的伤害并让攻击者破甲 2 秒；反弹伤害不再触发吸血与反甲。
+    // 反甲只对可交战的近战目标生效；反弹伤害不会递归触发吸血和反甲。
     if (target.kind === 'player' && damageKind === 'melee' && attacker !== target &&
       (attacker.kind !== 'player' || this.canFightPlayer(target, attacker, now))) {
-      const reflect = thornsDamage(raw, target.stats.thorns, target.maxHp, guarded, attacker.kind === 'player');
+      let thornsRate = target.stats.thorns;
+      if (this.dragonBloodActive(target, now)) thornsRate *= attacker.kind === 'player' ? 1.5 : SET_DRAGON_BLOOD_THORNS_MULTIPLIER;
+      const reflect = thornsDamage(raw, thornsRate, target.maxHp, guarded, attacker.kind === 'player');
       if (reflect > 0) {
-        attacker.brokenArmorUntil = now + THORNS_ARMOR_BREAK_MS;
+        attacker.brokenArmorUntil = now + THORNS_ARMOR_BREAK_MS + (this.setActive(target, 'dragonspawn', 4) ? 1_000 : 0);
         this.broadcastEffects(attacker, now);
         this.applyReflectedDamage(attacker, reflect, now, target);
       }
@@ -2326,6 +2547,7 @@ export class World {
     // 切磋中同样只打到剩 1 点血，由单挑判定胜负而不是真的击杀。
     const duel = attacker.kind === 'player' && this.duels.pair(attacker.id, source.id, now);
     let absorbed = 0;
+    if (attacker.kind === 'player') amount = this.absorbSetShield(attacker, amount, now);
     if (attacker.kind === 'player' && attacker.shieldUntil > now && attacker.shieldAmount > 0) {
       absorbed = Math.min(amount, attacker.shieldAmount); attacker.shieldAmount -= absorbed; amount -= absorbed;
       this.stats.shieldAbsorbed += absorbed; this.broadcastEffects(attacker, now);
@@ -2357,6 +2579,75 @@ export class World {
     } else if (attacker.hp === 0) this.kill(attacker, source, now);
   }
 
+  /** 套装追加伤害：不走 dealDamage，避免再次触发吸血、反甲、词条和套装本身。 */
+  private applySetDamage(attacker: Player, target: Character, amount: number, now: number, effect: SetFxKind): number {
+    if (target.dead || amount <= 0) return 0;
+    if (target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return 0;
+    const duel = this.duels.pair(attacker.id, target.id, now);
+    if (!duel && target.kind === 'player' && attacker.faction === target.faction) return 0;
+    if (target.kind === 'player') {
+      amount = this.absorbSetShield(target, amount, now);
+      if (target.shieldUntil > now && target.shieldAmount > 0) {
+        const absorbed = Math.min(amount, target.shieldAmount);
+        target.shieldAmount -= absorbed;
+        amount -= absorbed;
+        this.stats.shieldAbsorbed += absorbed;
+        this.broadcastEffects(target, now);
+      }
+    }
+    const defeated = Boolean(duel) && amount >= target.hp - 1;
+    const dealt = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
+    if (dealt <= 0) return 0;
+    target.hp = Math.max(0, target.hp - dealt);
+    this.stats.hits++;
+    attacker.lastCombatAt = now;
+    if (target.kind === 'player') {
+      target.lastCombatAt = now;
+      if (!duel) {
+        attacker.lastPvpAt = target.lastPvpAt = now;
+      }
+      target.lastAttacker = attacker.id;
+      target.attackedAt = now;
+      this.pinPlayer(target, attacker);
+    }
+    this.broadcastNear(target.id, { t: 'hit', from: attacker.id, to: target.id, damage: dealt,
+      skillFx: { set: effect } });
+    if (target.kind === 'monster') {
+      if (target === this.boss) {
+        this.dragon.hit(attacker.characterId, dealt, now, onDragonChapter(attacker));
+      } else {
+        const previous = target.contributions.get(attacker.id);
+        target.contributions.set(attacker.id, { damage: (previous?.damage ?? 0) + dealt, lastAt: now });
+        this.ai.onDamaged(target, attacker);
+      }
+    }
+    if (duel && defeated && attacker.kind === 'player' && target.kind === 'player') this.duels.defeated(attacker, target, now);
+    else if (target.hp === 0) this.kill(target, attacker, now);
+    return dealt;
+  }
+
+  /** 破军者 5 件：把破甲扩散给 4 米内另一个敌人；切磋中不扩散。 */
+  private spreadBreakerArmor(p: Player, target: Character, now: number): void {
+    if (!this.setActive(p, 'breaker', 5) || this.duels.pair(p.id, target.id, now)) return;
+    if ((target.brokenArmorUntil ?? 0) <= now || now < p.setRuntime.breakerSpreadReadyAt) return;
+    if (this.setRandom() >= SET_BREAKER_SPREAD_CHANCE) return;
+    let other: Monster | undefined;
+    let nearest = SET_BREAKER_SPREAD_RADIUS;
+    for (const entity of this.entities.values()) {
+      if (entity.kind !== 'monster' || entity === target || entity.dead || !entity.inWorld) continue;
+      const distance = Math.hypot(entity.x - target.x, entity.z - target.z);
+      if (distance > nearest || !this.pathfinder.lineOfSight(target.x, target.z, entity.x, entity.z)) continue;
+      other = entity;
+      nearest = distance;
+    }
+    if (!other) return;
+    other.brokenArmorUntil = now + SET_BREAKER_SPREAD_MS;
+    p.setRuntime.breakerSpreadReadyAt = now + SET_BREAKER_SPREAD_COOLDOWN_MS;
+    this.broadcastEffects(other, now);
+    this.setFx(p, 'breaker', 'breakerSpread', undefined, true);
+  }
+
+
   private jumpAvoids(target: Character, now: number, damageKind: 'melee' | 'ranged' | 'ground' | 'breath'): boolean {
     return target.kind === 'player' && target.motion?.skill === 'jump' &&
       now >= target.motion.start + JUMP_AIRBORNE_FROM_MS && now < target.motion.start + JUMP_AIRBORNE_UNTIL_MS &&
@@ -2382,6 +2673,12 @@ export class World {
       this.stopPlayer(e);
       e.respawnAt = now + PLAYER_RESPAWN_MS;
       e.chargedStrikeUntil = e.guardUntil = e.battleFuryUntil = 0;
+      e.setRuntime = {
+        ambushReadyAt: 0, blockReadyAt: 0, windHasteUntil: 0, windExtraReadyAt: 0,
+        breakerSpreadReadyAt: 0, oathShield: 0, oathShieldUntil: 0, nextOathShieldAt: now + SET_OATH_SHIELD_INTERVAL_MS,
+        lastStandUntil: 0, lastStandReadyAt: 0, dragonBloodUntil: 0, dragonBloodReadyAt: 0,
+      };
+      this.sendSetState(e, now);
       this.broadcastEffects(e, now);
       this.relics.lose(e);
       e.diedInPvp = attacker.kind === 'player';
@@ -2422,7 +2719,9 @@ export class World {
     p.lastPvpAt = -Infinity;
     p.lastAttacker = 0;
     p.enteredWorldAt = now;
+    p.setRuntime.nextOathShieldAt = now + SET_OATH_SHIELD_INTERVAL_MS;
     this.addToView(p);
+    this.sendSetState(p, now);
   }
 
   private rewardRegularMonster(monster: Monster, now: number): void {
@@ -2654,7 +2953,7 @@ export class World {
       this.scatterDrop(material, 1, m, angle - Math.PI / 3, now, eligibleIds);
     }
     // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
-    const equipment = equipmentDrop(m.level, this.lootRandom);
+    const equipment = equipmentDrop(m.level, this.lootRandom, this.setRandom);
     if (equipment) this.scatterDrop(equipment, 1, m, angle + Math.PI / 6, now, eligibleIds);
     if (this.lootRandom() < MAGE.manaDropChance) this.scatterDrop(m.level >= 15 ? 'greater_mana_potion' : 'mana_potion', 1, m, angle + Math.PI / 5, now, eligibleIds);
     // 新奖池只放在原有掉落之后，不改变已有随机数读取顺序。
@@ -2725,6 +3024,7 @@ export class World {
         p.publishedEquipment = { ...p.equipment };
         p.publishedAffixes = { ...p.equipmentAffixes };
         p.stats = combatStats(p.equipment, p.equipmentAffixes);
+        this.syncSetRuntime(p, this.clock);
         this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment } });
       }
     };

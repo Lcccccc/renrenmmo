@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { emptyMap, MAX_TOTAL_XP, defaultAppearance, MAX_LEVEL, monsterXp } from '@mmo/shared';
+import { DROP_PICKUP_DELAY_MS, PARTY_LOOT_PRIORITY_MS, emptyMap, MAX_TOTAL_XP, defaultAppearance, MAX_LEVEL, monsterXp } from '@mmo/shared';
 import type { Faction, ServerMsg } from '@mmo/shared';
-import type { Player } from '../src/entity';
+import type { Drop, Monster, Player } from '../src/entity';
 import { World } from '../src/world';
 
 function setup() {
@@ -108,6 +108,51 @@ describe('组队基础', () => {
     (world as unknown as { rewardRegularMonster(m: unknown, now: number): void }).rewardRegularMonster(monster, 0);
     expect(a.p.xp - before).toBe(Math.max(1, Math.round(monsterXp(1) * 1.05)));
     expect(b.p.xp).toBe(0);
+  });
+
+  it('怪物掉落只给击杀时队友优先拾取，后来入队者须等保护期结束', () => {
+    const { world, add } = setup();
+    const a = add('甲'), b = add('乙'), c = add('丙');
+    world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
+    const invite = b.messages.find(m => m.t === 'partyInvite');
+    if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+
+    const internals = world as unknown as {
+      monsters: Monster[];
+      drops: Map<number, Drop>;
+      dropLoot(monster: Monster, now: number): void;
+      pickUpNearby(player: Player, now: number): void;
+    };
+    const monsterId = world.spawnMonster(50.5, 51.5, 'wolf', 1);
+    const monster = internals.monsters.find(m => m.id === monsterId)!;
+    monster.contributions.set(a.id, { damage: monster.maxHp, lastAt: 0 });
+    internals.dropLoot(monster, 0);
+    const gold = [...internals.drops.values()].find(drop => drop.item === 'gold')!;
+    expect(gold.partyEligibleIds).toEqual([a.p.characterId, b.p.characterId]);
+
+    world.party(a.id, { t: 'partyLeave' }, 1);
+    world.party(b.id, { t: 'partyInvite', targetId: c.id }, 2);
+    const laterInvite = c.messages.find(m => m.t === 'partyInvite');
+    if (laterInvite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(c.id, { t: 'partyReply', inviteId: laterInvite.invitation.inviteId, accept: true }, 2);
+
+    Object.assign(c.p, { x: gold.x, z: gold.z });
+    internals.pickUpNearby(c.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(gold.id)).toBe(true);
+    expect(c.p.bag.gold ?? 0).toBe(0);
+
+    Object.assign(a.p, { x: gold.x, z: gold.z });
+    internals.pickUpNearby(a.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(gold.id)).toBe(false);
+    expect(a.p.bag.gold).toBeGreaterThan(0);
+
+    const publicDropId = world.spawnDrop('gold', 1, gold.x, gold.z, 0, undefined, false, [a.p.characterId]);
+    const publicDrop = internals.drops.get(publicDropId)!;
+    expect(publicDrop.partyPublicAt).toBe(PARTY_LOOT_PRIORITY_MS);
+    internals.pickUpNearby(c.p, PARTY_LOOT_PRIORITY_MS);
+    expect(internals.drops.has(publicDropId)).toBe(false);
+    expect(c.p.bag.gold).toBe(1);
   });
 });
 

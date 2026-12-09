@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOUNTY_MILESTONES, contractBoardPosition, DAILY_BONUS_MERIT, defaultAppearance, emptyMap, readQuestState, totalXpForLevel } from '@mmo/shared';
 import type { QuestState, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
+import type { WorldPersistence } from '../src/world';
 
 class Conn {
   readonly messages: ServerMsg[] = [];
@@ -21,6 +22,38 @@ function player(world: World, id: number) {
 }
 
 describe('每日悬赏领取', () => {
+  it('每日与周悬赏把功勋、经验和任务随同一事务保存，确认后才通知客户端', () => {
+    const pending: Parameters<WorldPersistence['transfer']>[] = [];
+    const persistence: WorldPersistence = {
+      save: () => {},
+      transfer: (...args) => { pending.push(args); },
+    };
+    const world = new World(map, () => .99, persistence), conn = new Conn();
+    const id = world.join('事务验证', conn, 0, board, undefined, {}, null, profile());
+    const p = player(world, id);
+    p.quests.daily.counts[0] = p.quests.daily.tasks[0]!.required;
+    const before = conn.messages.length;
+    expect(world.daily(id, 0)).toBe(true);
+    expect(world.daily(id, 0)).toBe(false);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]![2]).toMatchObject({ kind: 'village', assets: { merit: p.assets.merit } });
+    expect(pending[0]![1]).toMatchObject({ quests: { daily: { claimed: [true, false, false] } } });
+    expect(conn.messages).toHaveLength(before);
+    pending[0]![3]('daily-confirmed', 0);
+    expect(conn.messages.slice(before).some(message => message.t === 'merit')).toBe(true);
+    expect(conn.messages.slice(before).some(message => message.t === 'quests')).toBe(true);
+    expect(conn.messages.slice(before).some(message => message.t === 'inv')).toBe(true);
+
+    p.quests.bounty.points = BOUNTY_MILESTONES[0]!.points;
+    const afterDaily = conn.messages.length;
+    expect(world.bounty(id, 0)).toBe(true);
+    expect(pending).toHaveLength(2);
+    expect(pending[1]![2]).toMatchObject({ kind: 'village', assets: { merit: p.assets.merit } });
+    expect(conn.messages).toHaveLength(afterDaily);
+    pending[1]![3]('bounty-confirmed', 0);
+    expect(conn.messages.slice(afterDaily).some(message => message.t === 'merit')).toBe(true);
+    expect(conn.messages.slice(afterDaily).some(message => message.t === 'quests')).toBe(true);
+  });
   it('未完成不能领，完成后逐条发放，最后一条附带全清奖励', () => {
     const world = new World(map), conn = new Conn();
     const id = world.join('每日验证', conn, 0, board, undefined, {}, null, profile());

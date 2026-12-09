@@ -24,3 +24,4 @@ export * from './villages';
 export * from './interactions';
 export * from './worldObjects';
 export * from './relics';
+export * from './sets';
