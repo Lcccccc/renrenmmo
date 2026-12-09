@@ -68,7 +68,7 @@ export class QuestTrackerLayout {
 
   constructor(private readonly hud: HTMLElement, private readonly tracker: HTMLElement) {
     this.obstacles = [...hud.querySelectorAll<HTMLElement>(
-      '.unit-frame, .minimap, .boss-status, .hud-dock, .hud-firearm, .chat-panel, .hud-status',
+      '.unit-frame, .minimap, .boss-status, .duel-status, .hud-dock, .hud-firearm, .chat-panel, .hud-status',
     )];
     this.minimap = hud.querySelector<HTMLElement>('.minimap')!;
     this.units = hud.querySelector<HTMLElement>('.hud-units')!;

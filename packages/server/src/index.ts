@@ -221,7 +221,7 @@ async function main(): Promise<void> {
 
   /** 把玩家移出世界，并记下位置、血量和背包等待写库。 */
   function removeFromWorld(player: OnlinePlayer): void {
-    const state = world.getPlayer(player.playerId);
+    const state = world.getSaveState(player.playerId);
     world.leave(player.playerId);
     if (state) characters.markDirty(player.characterId, toSave(state));
     online.delete(player.accountId);
@@ -457,6 +457,12 @@ async function main(): Promise<void> {
       if (!msg) return;
 
       switch (msg.t) {
+        case 'duelInvite':
+        case 'duelReply':
+        case 'duelCancel':
+        case 'duelSurrender':
+          if (client.player) world.duel(client.player.playerId, msg, now);
+          break;
         case 'join':
           // 每个连接只处理一次 join，不管成功还是失败。
           if (client.joining) return;

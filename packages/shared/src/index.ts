@@ -1,6 +1,7 @@
 export * from './account';
 export * from './bag';
 export * from './discard';
+export * from './duel';
 export * from './appearance';
 export * from './constants';
 export * from './expedition';

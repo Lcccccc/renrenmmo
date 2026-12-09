@@ -25,6 +25,7 @@ import type { BagSlots } from './bag';
 import type { FirearmState } from './firearms';
 import { readDiscardRequestId, validDiscardSelection } from './discard';
 import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './discard';
+import type { DuelRequest, DuelState, DuelErrorReason } from './duel';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -172,6 +173,7 @@ export function readChatText(value: unknown): string | null {
 }
 
 export type ClientMsg =
+  | DuelRequest
   | VillageMessage
   | { t: 'reload' }
   | { t: 'interact'; id: string }
@@ -204,6 +206,8 @@ export type ClientMsg =
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
+  | { t: 'duelState'; state: DuelState }
+  | { t: 'duelError'; reason: DuelErrorReason }
   | SystemNotice
   | { t: 'relicStatus'; status: RelicStatus }
   | { t: 'relicMarkers'; markers: CarrierMarker[] }
@@ -282,6 +286,16 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
   if (typeof value !== 'object' || value === null) return null;
   const m = value as Record<string, unknown>;
   switch (m.t) {
+    case 'duelInvite':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0
+        ? { t: m.t, targetId: m.targetId as number } : null;
+    case 'duelReply':
+      return Object.keys(m).length === 3 && Number.isSafeInteger(m.duelId) && (m.duelId as number) > 0 && typeof m.accept === 'boolean'
+        ? { t: m.t, duelId: m.duelId as number, accept: m.accept } : null;
+    case 'duelCancel':
+    case 'duelSurrender':
+      return Object.keys(m).length === 2 && Number.isSafeInteger(m.duelId) && (m.duelId as number) > 0
+        ? { t: m.t, duelId: m.duelId as number } : null;
     case 'openWarehouse': return Object.keys(m).length === 1 ? { t: m.t } : null;
     case 'warehouse': {
       const r = m as Partial<WarehouseRequest>;

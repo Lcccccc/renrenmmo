@@ -1,9 +1,16 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.15.13';
+export const GAME_VERSION = '0.16.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 18;
+export const GAME_PROTOCOL_VERSION = 19;
+
+/** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
+export const DUEL_INVITE_RANGE = 12;
+export const DUEL_BREAK_RANGE = 30;
+export const DUEL_INVITE_MS = 15_000;
+export const DUEL_DURATION_MS = 5 * 60_000;
+export const DUEL_INVITE_COOLDOWN_MS = 10_000;
 
 /** 鼠标按住攻击时低频续报；服务端超时清理失焦或丢失的松开事件。 */
 export const MANUAL_ATTACK_KEEPALIVE_MS = 500;

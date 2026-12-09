@@ -3,7 +3,7 @@ import { TargetMenu } from '../src/targetMenu';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup() {
+function setup(withDuel = false) {
   const doc = new EventTarget();
   let focused: ElementStub | null = null;
   const event = (type: string, fields: Record<string, unknown> = {}) => {
@@ -12,6 +12,8 @@ function setup() {
     return e;
   };
   class ElementStub extends EventTarget {
+    disabled = false;
+    textContent = '';
     hidden = false;
     className = '';
     parentElement: ElementStub | null = null;
@@ -40,12 +42,14 @@ function setup() {
   const body = new ElementStub(), portrait = new ElementStub();
   body.append(portrait);
   Object.assign(doc, { body, createElement: () => new ElementStub() });
+  Object.defineProperty(doc, 'activeElement', { get: () => focused });
   const viewport = Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, width: 390, height: 844 });
   const win = Object.assign(new EventTarget(), { innerWidth: 390, innerHeight: 844, visualViewport: viewport });
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', win);
   const canWhisper = vi.fn(() => true), whisper = vi.fn();
-  const menu = new TargetMenu(portrait as unknown as HTMLElement, canWhisper, whisper);
+  const availability = vi.fn((): string | null | undefined => null), invite = vi.fn();
+  const menu = new TargetMenu(portrait as unknown as HTMLElement, canWhisper, whisper, withDuel ? { availability, invite } : undefined);
   const button = menu.button as unknown as ElementStub;
   button.rect = { left: 335, right: 379, top: 770, bottom: 814, width: 44, height: 44 };
   const popup = () => body.children.find(el => el.className === 'target-context-menu');
@@ -56,8 +60,34 @@ function setup() {
     return e;
   };
   const action = () => popup()!.children[1];
-  return { menu, button, popup, action, rightClick, event, doc, win, viewport, whisper, canWhisper, focused: () => focused };
+  return { menu, button, popup, action, rightClick, event, doc, win, viewport, whisper, canWhisper, availability, invite, focused: () => focused };
 }
+
+it('单挑绑定实体编号，点击前重新校验，换成同名的新实体后旧按钮也失效', () => {
+  const s = setup(true);
+  s.menu.setTarget('队友', 10); s.rightClick();
+  let challenge = s.popup()!.children[2];
+  expect(challenge.textContent).toBe('单挑');
+  s.availability.mockReturnValue('请离开安全区'); s.menu.update();
+  expect(challenge.disabled).toBe(true);
+  challenge.onclick!(s.event('click') as MouseEvent); expect(s.invite).not.toHaveBeenCalled();
+  s.availability.mockReturnValue(null); s.menu.update();
+  s.menu.setTarget('队友', 11);
+  challenge.onclick!(s.event('click') as MouseEvent); expect(s.invite).not.toHaveBeenCalled();
+  s.rightClick(); challenge = s.popup()!.children[2];
+  challenge.onclick!(s.event('click') as MouseEvent);
+  expect(s.invite).toHaveBeenCalledExactlyOnceWith(11); expect(s.whisper).not.toHaveBeenCalled();
+});
+
+it('两个菜单项可用方向键导航，聊天未就绪时仍可单挑，非同阵营时隐藏单挑', () => {
+  const s = setup(true); s.menu.setTarget('队友', 10); s.rightClick();
+  s.popup()!.onkeydown!(s.event('keydown', { key: 'ArrowDown' }) as KeyboardEvent);
+  expect(s.focused()).toBe(s.popup()!.children[2]);
+  s.menu.close(); s.canWhisper.mockReturnValue(false); s.rightClick();
+  expect(s.focused()).toBe(s.popup()!.children[2]);
+  s.menu.close(); s.canWhisper.mockReturnValue(true); s.availability.mockReturnValue(undefined); s.rightClick();
+  expect(s.popup()!.children).toHaveLength(2);
+});
 
 it('无玩家目标时不显示入口；右键只打开菜单，选择私聊才调用聊天入口', () => {
   const { menu, button, popup, action, rightClick, event, whisper } = setup();

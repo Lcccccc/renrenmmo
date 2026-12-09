@@ -11,6 +11,8 @@ import type { ItemAssets } from './drops';
 import { BagPanel } from './bag';
 import { ChatPanel } from './chatPanel';
 import { TargetMenu } from './targetMenu';
+import { DuelPanel } from './duelPanel';
+import type { DuelRequest } from '@mmo/shared';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
 import { setPortraitImage } from './portraits';
@@ -38,7 +40,7 @@ export interface HudData {
 const UPDATE_MS = 500;
 
 export type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
-  | { kind: 'player'; portrait: AvatarModel; faction?: Faction; hostile: boolean };
+  | { kind: 'player'; id: number; portrait: AvatarModel; faction?: Faction; hostile: boolean; duelling?: boolean };
 
 /** 自己和当前目标共用血条结构，生命值由快照决定。 */
 class UnitFrame {
@@ -83,6 +85,9 @@ class UnitFrame {
 
 /** 状态框、动作栏、小地图和窗口；输入仍由 Game 处理。 */
 export class Hud {
+  readonly duel: DuelPanel;
+  onDuel: ((msg: DuelRequest) => boolean) | null = null;
+  duelAvailability: ((id: number) => string | null | undefined) | null = null;
   readonly chat = new ChatPanel();
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
@@ -159,7 +164,12 @@ export class Hud {
   ) {
     this.targetMenu = new TargetMenu(this.target.portrait,
       name => !this.el.hidden && !this.panelOpen && this.chat.canWhisper(name),
-      (name, mode) => { this.chat.openWhisper(name, mode); });
+      (name, mode) => { this.chat.openWhisper(name, mode); }, {
+        availability: id => !this.el.hidden && !this.panelOpen ? this.duelAvailability?.(id) : undefined,
+        invite: targetId => this.onDuel?.({ t: 'duelInvite', targetId }),
+      });
+    this.duel = new DuelPanel(msg => this.onDuel?.(msg) ?? false,
+      () => !this.el.hidden && !this.panelOpen && !this.editingActions, open => this.setExternalPanel(open));
     const gold = document.createElement('div');
     gold.className = 'hud-gold';
     gold.setAttribute('aria-label', ITEMS.gold.name);
@@ -296,7 +306,7 @@ export class Hud {
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
     bottom.append(this.chat.element, status, dock);
-    el.replaceChildren(frames, this.boss, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
+    el.replaceChildren(frames, this.boss, this.duel.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
     new QuestTrackerLayout(el, this.quest);
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
@@ -339,6 +349,7 @@ export class Hud {
   }
 
   hide(): void {
+    this.duel.reset();
     this.actionBar.editor.close();
     this.targetMenu.close();
     this.itemTooltip.hide();
@@ -407,17 +418,18 @@ export class Hud {
 
   showTarget(name: string, hp: number, maxHp: number, identity: TargetIdentity, automatic = false): void {
     const player = identity.kind === 'player' ? identity : undefined;
-    this.targetMenu.setTarget(player && name !== this.selfName ? name : null);
+    this.targetMenu.setTarget(player && name !== this.selfName ? name : null, player?.id);
     this.target.name.textContent = name;
     this.target.portrait.dataset.portrait = player?.portrait ?? 'monster';
     if (identity.kind === 'monster' && identity.monsterKind) this.target.portrait.dataset.monsterKind = identity.monsterKind;
     else delete this.target.portrait.dataset.monsterKind;
     this.target.element.classList.toggle('pvp-target', player?.hostile === true);
-    this.target.element.classList.toggle('friendly', player?.hostile === false);
+    this.target.element.classList.toggle('friendly', player?.hostile === false && !player.duelling);
+    this.target.element.classList.toggle('duel-target', player?.duelling === true);
     this.targetFaction.hidden = !player?.faction;
     this.targetAutoAttack.hidden = !automatic;
     if (player?.faction) this.targetFaction.replaceChildren(factionCrest(player.faction),
-      `${player.hostile ? '敌对' : '友方'} · ${FACTION_NAMES[player.faction]}`);
+      `${player.duelling ? '单挑' : player.hostile ? '敌对' : '友方'} · ${FACTION_NAMES[player.faction]}`);
     this.setTargetHp(hp, maxHp);
     this.target.element.hidden = false;
   }
@@ -638,6 +650,7 @@ export class Hud {
 
   /** 地图自己节流重绘，诊断文字每半秒更新。 */
   frame(now: number, data: HudData): void {
+    this.targetMenu.update();
     this.updateCooldown(now);
     this.minimap.update(now, data.x, data.z, data.yaw);
     this.frames++;

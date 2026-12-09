@@ -126,6 +126,8 @@ import { planPvpLoss } from './pvpLoss';
 import type { WorldCompute, PathJob, PathResult } from './compute';
 import { Durations } from './metrics';
 import { SnapshotPlanner } from './snapshots';
+import { Duels } from './duels';
+import type { DuelRequest } from '@mmo/shared';
 import type { SyncActor, SyncBatch } from './snapshots';
 
 export type { Connection } from './entity';
@@ -221,6 +223,7 @@ const DISCONNECTED: Connection = { send() {} };
  * 客户端只能提交移动、战斗、使用、换装、整理和买卖意图，最终状态都由服务器计算。
  */
 export class World {
+  private readonly duels: Duels;
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
   readonly interactions: WorldInteractions;
@@ -292,6 +295,20 @@ export class World {
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.monsterHomes = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.chat = new WorldChat(this.players, this.aoi);
+    this.duels = new Duels({
+      player: id => this.players.get(id),
+      safe: p => this.inSafeZone(p.x, p.z),
+      visible: (a, b) => this.pathfinder.lineOfSight(a.x, a.z, b.x, b.z),
+      start: (p, other) => {
+        this.stopPlayer(p); this.interactions.cancel(p); this.relics.cancel(p);
+        this.pinPlayer(p, other);
+      },
+      finish: (p, other, now) => {
+        if (p.targetId === other.id) this.stopPlayer(p);
+        this.broadcastEffects(p, now);
+        this.checkpoint(p);
+      },
+    });
     this.relics = new RelicTransport(map, {
       character: id => this.characters.get(id),
       near: (p, at) => this.nearQuestPoint(p, at),
@@ -538,6 +555,7 @@ export class World {
   disconnect(id: number, now = this.clock): void {
     const p = this.players.get(id);
     if (!p) return;
+    this.duels.interrupt(id, 'disconnected', now);
     this.cancelReload(p);
     this.interactions.cancel(p);
     this.relics.cancel(p);
@@ -559,6 +577,7 @@ export class World {
   reconnect(id: number, conn: Connection, now: number): void {
     const p = this.players.get(id);
     if (!p) return;
+    this.duels.interrupt(id, 'disconnected', now);
     // 顶号会直接替换连接，不一定先经过 disconnect；新连接也必须重新开始装填。
     this.cancelReload(p);
     // 连接能在两次 tick 之间恢复，超时后的重连也必须兑现已经到期的落地规则。
@@ -612,7 +631,18 @@ export class World {
 
   getVitals(id: number) {
     const p = this.players.get(id);
-    return p ? { x: p.x, z: p.z, hp: p.dead ? 0 : p.hp } : undefined;
+    return p ? { x: p.x, z: p.z, hp: this.duels.savedHp(p) } : undefined;
+  }
+
+  /** 存档与实时战斗状态分开，临时切磋伤势不能随物品事务或离线保存落库。 */
+  getSaveState(id: number): PlayerState | undefined {
+    const state = this.getPlayer(id), p = this.players.get(id);
+    return state && p ? { ...state, hp: this.duels.savedHp(p) } : undefined;
+  }
+
+  duel(id: number, request: DuelRequest, now = this.clock): void {
+    const p = this.players.get(id);
+    if (p) this.duels.request(p, request, now);
   }
 
   private sendWelcome(p: Player, now: number): void {
@@ -633,6 +663,7 @@ export class World {
   leave(id: number): void {
     const player = this.players.get(id);
     if (!player) return;
+    this.duels.interrupt(id, 'disconnected', this.clock);
     this.dragon.leave(player.characterId, onDragonChapter(player));
     this.characters.delete(player.characterId);
     this.interactions.cancel(player);
@@ -929,7 +960,7 @@ export class World {
       if (Math.hypot(destination.x - p.x, destination.z - p.z) < .3) return reject('blocked');
     }
     if (skill === 'repel') {
-      target = this.attackTarget(p, p.targetId);
+      target = this.attackTarget(p, p.targetId, now);
       if (!target || this.inSafeZone(p.x, p.z) || target.motion ||
         (target.kind === 'monster' && target.ai === 'return') || p.path || p.pendingTarget || p.pathJobSeq !== null ||
         Math.hypot(target.x - p.x, target.z - p.z) > REPEL_RANGE + (target.kind === 'monster' ? target.combatRadius : 0) ||
@@ -952,7 +983,7 @@ export class World {
     } else if (target) {
       p.repelUntil = now + SKILLS.repel.durationMs;
       this.dealDamage(p, target, Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * REPEL_DAMAGE_MULTIPLIER)), now, undefined, { repel: true });
-      if (!target.dead && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') && !((target.kind === 'player' ? target.dodgeUntil ?? 0 : 0) > now)) {
+      if (this.attackTarget(p, target.id, now) && !target.dead && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') && !((target.kind === 'player' ? target.dodgeUntil ?? 0 : 0) > now)) {
         const point = this.skillDestination(target, { x: target.x - p.x, z: target.z - p.z }, REPEL_DISTANCE, true);
         this.startCombatMotion(target, point, 'repel', now);
       }
@@ -1045,7 +1076,7 @@ export class World {
   }
 
   private checkpoint(p: Player): void {
-    this.persistence?.save(p.characterId, this.getPlayer(p.id)!);
+    this.persistence?.save(p.characterId, this.getSaveState(p.id)!);
   }
 
   useItem(id: number, item: ItemId, now: number, index?: number): boolean {
@@ -1423,6 +1454,7 @@ export class World {
   tick(now: number): void {
     this.clock = now;
     this.tickCount++;
+    this.duels.tick(now);
     for (const m of this.monsters) {
       if (!m.dead) this.updateCombatMotion(m, now);
       if (m.brokenArmorUntil && m.brokenArmorUntil <= now) { m.brokenArmorUntil = undefined; this.broadcastEffects(m, now); }
@@ -1467,6 +1499,7 @@ export class World {
       }
     }
 
+    this.duels.tick(now);
     this.relics.tick(now);
     this.interactions.tick(now);
     this.expireDrops(now);
@@ -1662,7 +1695,7 @@ export class World {
    * 移动不阻断普通攻击；目标、距离、视线、冷却和技能硬直仍由服务器判定。
    */
   private playerAttack(p: Player, now: number): void {
-    const target = this.attackTarget(p, p.targetId);
+    const target = this.attackTarget(p, p.targetId, now);
     if (!target) {
       this.rejectTarget(p, p.targetId);
       return;
@@ -1676,6 +1709,8 @@ export class World {
     const reach = attackProfile(p.publishedEquipment).range + (target.kind === 'monster' ? target.combatRadius : 0);
     if (Math.hypot(target.x - p.x, target.z - p.z) > reach) return;
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
+    // 第三方出手先结束切磋，再施加本次破甲；结束时清理旧破甲不能吞掉外来攻击的效果。
+    this.duels.beforeDamage(p, target, now);
     p.nextAttackAt = now + p.stats.interval *
       (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1);
     let damage = levelDamage(p.stats.damage, p.level);
@@ -1734,11 +1769,12 @@ export class World {
       ...(pistol ? { shot: { interval, ...(dry ? { dry: true as const } : {}) } } : {}) });
   }
 
-  private attackTarget(p: Player, targetId: number): Character | undefined {
+  private attackTarget(p: Player, targetId: number, now = this.clock): Character | undefined {
     const target = this.entities.get(targetId);
     if (!target || target.kind === 'drop' || target.dead) return undefined;
     if (target.kind === 'monster') return target.inWorld ? target : undefined;
-    if (!p.faction || !target.faction || p.faction === target.faction) return undefined;
+    if (!p.faction || !target.faction) return undefined;
+    if (p.faction === target.faction && !this.duels.pair(p.id, target.id, now)) return undefined;
     if (this.inSafeZone(p.x, p.z) || this.inSafeZone(target.x, target.z)) return undefined;
     return target;
   }
@@ -1748,12 +1784,15 @@ export class World {
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
     damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): void {
     if (target.dead) return;
+    const duel = this.duels.beforeDamage(attacker, target, now);
+    // 失效的友方攻击不能在取消单挑后继续结算。
+    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return;
     if (this.jumpAvoids(target, now, damageKind)) {
-      if (attacker.kind === 'player' && target.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
+      if (!duel && attacker.kind === 'player' && target.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
       return;
     }
     if (target.kind === 'player' && (target.dodgeUntil ?? 0) > now) {
-      if (attacker.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
+      if (!duel && attacker.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
       return;
     }
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now) amount = Math.round(amount * ARMOR_BREAK_MONSTER_MULTIPLIER);
@@ -1769,13 +1808,14 @@ export class World {
       }
       amount = armoredDamage(amount, target.stats.armor * ((target.brokenArmorUntil ?? 0) > now ? ARMOR_BREAK_MULTIPLIER : 1));
     }
-    amount = Math.min(target.hp, amount);
+    const defeated = duel && amount >= target.hp - 1;
+    amount = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
     target.hp = Math.max(0, target.hp - amount);
     this.stats.hits++;
     if (attacker.kind === 'player') attacker.lastCombatAt = now;
     if (target.kind === 'player') target.lastCombatAt = now;
     if (attacker.kind === 'player' && target.kind === 'player') {
-      attacker.lastPvpAt = target.lastPvpAt = now;
+      if (!duel) attacker.lastPvpAt = target.lastPvpAt = now;
       target.lastAttacker = attacker.id;
       target.attackedAt = now;
       this.pinPlayer(target, attacker);
@@ -1801,7 +1841,8 @@ export class World {
         this.ai.onDamaged(target, attacker);
       }
     }
-    if (target.hp === 0) this.kill(target, attacker, now);
+    if (defeated && attacker.kind === 'player' && target.kind === 'player') this.duels.defeated(attacker, target, now);
+    else if (target.hp === 0) this.kill(target, attacker, now);
   }
 
   private jumpAvoids(target: Character, now: number, damageKind: 'melee' | 'ranged' | 'ground' | 'breath'): boolean {
@@ -1811,6 +1852,8 @@ export class World {
   }
 
   private kill(e: Character, attacker: Character, now: number): void {
+    this.duels.interrupt(e.id, 'interrupted', now);
+    e.hp = 0;
     e.motion = undefined; e.brokenArmorUntil = undefined;
     e.dead = true;
     e.path = null;
@@ -2106,7 +2149,7 @@ export class World {
         this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment } });
       }
     };
-    if (this.persistence) this.persistence.transfer(p.characterId, this.getPlayer(p.id)!, change, confirm);
+    if (this.persistence) this.persistence.transfer(p.characterId, this.getSaveState(p.id)!, change, confirm);
     else confirm(String(this.nextId), now);
   }
 
@@ -2260,7 +2303,7 @@ export class World {
     if (p.visiblePlayers.size >= MAX_VISIBLE_PLAYERS) {
       let farthest = 0, distance = -1;
       for (const id of p.visiblePlayers) {
-        if (id === p.targetId || id === p.lastAttacker) continue;
+        if (id === p.targetId || id === p.lastAttacker || id === this.duels.opponentId(p.id)) continue;
         const a = this.players.get(id)!;
         const d = (a.x - p.x) ** 2 + (a.z - p.z) ** 2;
         if (d > distance) { distance = d; farthest = id; }
@@ -2389,6 +2432,7 @@ export class World {
         revision: p.viewRevision, base: p.conn.sendSnapshot && now < p.nextKeyframe ? p.lastFrame : 0,
         stable: p.lastFrame !== 0 && p.sentViewRevision === p.viewRevision,
         target: p.targetId, attacker: now - p.attackedAt < REGEN_DELAY_MS ? p.lastAttacker : 0,
+        duel: this.duels.opponentId(p.id),
       };
       actors.push(actor);
     }
@@ -2421,7 +2465,7 @@ export class World {
       let bytes = batch.bytes.subarray(r.offset, r.offset + r.length);
       // 线程计算期间可能复活、跨格或顶号。修复这一个连接，禁止旧帧复活已离场的实体。
       const excludesPin = (id: number) => !r.keep && p.visiblePlayers.has(id) && !selected.includes(id);
-      const stale = r.revision !== p.viewRevision || excludesPin(p.targetId) ||
+      const stale = r.revision !== p.viewRevision || excludesPin(p.targetId) || excludesPin(this.duels.opponentId(p.id)) ||
         (this.clock - p.attackedAt < REGEN_DELAY_MS && excludesPin(p.lastAttacker)) || selected.some(id => {
         if (p.visiblePlayers.has(id)) return false;
         const other = this.players.get(id);

@@ -99,6 +99,29 @@ describe('单世界同步', () => {
     expect(b.frames[0].base).toBe(0);
   });
 
+  it('接受单挑前排队的后台快照不能挤掉已进入视野的对手', () => {
+    const planner = new SnapshotPlanner();
+    let release!: () => void;
+    const workers: WorldCompute = { hasPaths: false, pathCapacity: 0, submit() {},
+      sync: { status: 'idle', run(input, done) { release = () => done(planner.build(input)); } } };
+    const w = new World(emptyMap(), () => .99, undefined, workers), a = recorder(), b = recorder();
+    const self = w.join('甲', a.conn, 0, { x: 70, z: 70 }, undefined, undefined, undefined, profile(1));
+    const other = w.join('乙', b.conn, 0, { x: 82, z: 70 }, undefined, undefined, undefined, profile(2));
+    for (let i = 0; i < MAX_VISIBLE_PLAYERS + 10; i++) w.join('邻人', { send() {} }, 0, { x: 70, z: 70 });
+    expect(a.known.has(other)).toBe(true);
+    w.tick(50); w.tick(100);
+    w.duel(self, { t: 'duelInvite', targetId: other }, 101);
+    const pending = a.controls.find(m => m.t === 'duelState');
+    if (pending?.t !== 'duelState') throw new Error('邀请没有创建');
+    w.duel(other, { t: 'duelReply', duelId: pending.state.duelId, accept: true }, 102);
+    release();
+    expect(a.known.has(other)).toBe(true);
+    expect(a.known.size).toBe(MAX_VISIBLE_PLAYERS + 1);
+    expect(a.frames.at(-1)?.entities.some(([id]) => id === other)).toBe(true);
+    expect(a.frames.at(-1)?.base).toBe(0);
+    expect(w.syncStats.repairedFrames).toBeGreaterThan(0);
+  });
+
   it('人群重复点击脚下时，后来需要移动的人仍能在本步出发', () => {
     const workers: WorldCompute = { hasPaths: true, pathCapacity: 0, submit() { throw new Error('直线路径无须绕墙'); } };
     const w = new World(emptyMap(), Math.random, undefined, workers), conn = { send() {} };

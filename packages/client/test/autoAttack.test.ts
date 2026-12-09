@@ -9,6 +9,7 @@ import { LocalPlayer } from '../src/localPlayer';
 import { KeyboardMovement } from '../src/keyboardMovement';
 import { Targeting } from '../src/targeting';
 import { InteractionView } from '../src/interactionView';
+import { DuelSession } from '../src/duelSession';
 
 const self = { x: 100.5, z: 100.5 };
 const melee = attackProfile({}), pistol = attackProfile({ mainHand: 'pistol_1' });
@@ -111,9 +112,10 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   const remote = { ...target, x: 110.4, name: '灰脊狼', monsterKind: 'wolf', hp: 100, maxHp: 100,
     view: { root: { position: { x: 110.4, z: self.z } } } };
   const messages: ClientMsg[] = [], hud = { setTargetHonor: vi.fn(), showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), closePanels: vi.fn(), chat: { collapse: vi.fn() },
-    skillReadyAt: vi.fn(() => 0) };
+    skillReadyAt: vi.fn(() => 0), duel: { receive: vi.fn(), error: vi.fn() } };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {
+    duelSession: new DuelSession(),
     relics: { busy: false, panel: { mode: null }, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
     selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
       setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn(),
@@ -993,5 +995,38 @@ describe('主动攻击接入游戏操作', () => {
       expect(view.busy).toBe(true); Reflect.set(view, field, previous);
     }
     Reflect.set(view, 'forgePanel', { open: true }); expect(view.busy).toBe(true);
+  });
+});
+
+describe('单挑接入现有选敌', () => {
+  it('同意前队友不可攻击；确认后左键、右键和 Tab 使用同一授权，结束清除追击', () => {
+    const s = gameSetup({});
+    const friend = { ...s.remote, kind: 'player', faction: 'stonewatch', x: self.x + 1 };
+    const remotes = Reflect.get(s.game, 'remotes'); remotes.clear(); remotes.set(8, friend);
+    const identity = { duelId: 1, opponentId: 8, opponentName: '队友' };
+    expect(s.call('canAttack', friend)).toBe(false);
+    s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'pending', incoming: false, until: 15000 } });
+    expect(s.call('canAttack', friend)).toBe(false);
+    s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'active', until: 300000 } });
+    expect(s.call('canAttack', friend)).toBe(true);
+    expect(Reflect.get(s.game, 'targeting').targetId).toBe(0);
+    expect(s.messages.some(m => m.t === 'target' && m.id === 8)).toBe(false);
+    expect(s.call('selectNearestTarget')).toBe(true);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 8 });
+    s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'ended', reason: 'defeated', result: 'win' } });
+    expect(s.call('canAttack', friend)).toBe(false);
+    expect(Reflect.get(s.game, 'targeting').targetId).toBe(0);
+    s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'active', until: 300000 } });
+    expect(s.call('canAttack', friend)).toBe(false);
+  });
+
+  it('单挑时不自动索怪；中断通知不清除后来手动选中的其他敌人', () => {
+    const s = gameSetup();
+    const identity = { duelId: 1, opponentId: 8, opponentName: '队友' };
+    s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'active', until: 300000 } });
+    s.call('acquireAutoTarget', 10000); expect(s.auto.active).toBe(false);
+    s.call('selectTarget', 7, s.remote, false);
+    s.game.handleMessage({ t: 'duelState', state: { ...identity, phase: 'ended', reason: 'interrupted', result: 'cancelled' } });
+    expect(Reflect.get(s.game, 'targeting').targetId).toBe(7);
   });
 });

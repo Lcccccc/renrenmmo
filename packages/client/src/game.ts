@@ -1,6 +1,8 @@
 import { RELIC, honorTitle, mentorPosition, CLIENT_QUEST_INTERACTION_RANGE } from '@mmo/shared';
 import { RelicView } from './relicView';
 import { CombatFeedback } from './combatFeedback';
+import { DuelSession } from './duelSession';
+import { DUEL_ERRORS, duelInvitationProblem } from '@mmo/shared';
 import { InteractionView } from './interactionView';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -138,6 +140,7 @@ function isTextInput(target: EventTarget | null): boolean {
 
 /** 客户端主体：把网络消息变成场景里的角色，并驱动每一帧的更新和渲染。 */
 export class Game {
+  private readonly duelSession = new DuelSession();
   private readonly renderer: THREE.WebGLRenderer;
   private readonly portraits: CharacterPortraits;
   private readonly labels: CSS2DRenderer;
@@ -339,6 +342,12 @@ export class Game {
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onReload = () => this.reload();
+    this.hud.onDuel = msg => {
+      const sent = this.net.send(msg);
+      if (!sent) this.hud.duel.error('连接已断开，单挑操作未发送。');
+      return sent;
+    };
+    this.hud.duelAvailability = id => this.duelAvailability(id);
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
@@ -389,6 +398,28 @@ export class Game {
 
   handleMessage(msg: ServerMsg): void {
     switch (msg.t) {
+      case 'duelState': {
+        if (!this.duelSession.receive(msg.state)) break;
+        const state = msg.state;
+        if (state.phase === 'active') {
+          this.clearTarget(false, 'stop'); this.resetKeyboardState();
+          this.moveGoal = null; this.jumpInput = 'none'; this.headingToShop = null;
+          this.quest?.interrupt(); this.relics.interrupt(); this.interactions.close();
+          const remote = this.remotes.get(state.opponentId);
+          if (remote) this.showSelectedTarget(state.opponentId, remote);
+        } else if (state.phase === 'ended') {
+          if (this.targeting.targetId === state.opponentId) {
+            this.clearTarget(false, 'stop'); this.moveGoal = null;
+          } else {
+            const remote = this.remotes.get(this.selectedId);
+            if (remote) this.showSelectedTarget(this.selectedId, remote);
+          }
+          this.autoAttack.delayAcquire(performance.now());
+        }
+        this.hud.duel.receive(state);
+        break;
+      }
+      case 'duelError': this.hud.duel.error(DUEL_ERRORS[msg.reason]); break;
       case 'restPose': {
         const view = this.viewOf(msg.id);
         if (msg.id === this.selfId) this.selfRestAt = msg.at;
@@ -687,6 +718,8 @@ export class Game {
     this.skillEffects.dispose();
     this.combatFeedback?.dispose();
     this.hud.onReload = null;
+    this.hud.onDuel = null;
+    this.hud.duelAvailability = null;
     this.telegraphs.dispose();
     this.world.dispose();
     this.labels.domElement.remove();
@@ -830,9 +863,11 @@ export class Game {
     if (remote && id === this.selectedId && remote.faction) {
       this.hud.showTarget(remote.name, remote.hp, remote.maxHp, {
         kind: 'player',
+        id,
         faction: remote.faction,
         portrait: view.portrait,
         hostile: remote.faction !== this.selfFaction,
+        duelling: this.duelSession.opponentId === id,
       });
       this.portraits.queue.bind('target', { kind: 'player', name: remote.name, appearance }, image => this.hud.setTargetPortrait(image));
     }
@@ -924,7 +959,7 @@ export class Game {
     const { x, z } = target.root.position;
     const ownDamage = from === this.selfId && to !== this.selfId;
     // 本人的实际伤害直接随服务器命中显示，不受近战接触回调过期影响。
-    if (ownDamage) this.floating.spawn(x, target.headY + 0.3, z, `-${damage}`, 'damage-text');
+    if (ownDamage && damage > 0) this.floating.spawn(x, target.headY + 0.3, z, `-${damage}`, 'damage-text');
     const swing = shot || skillFx?.repel ? false : attacker?.attack(x, z, skillFx) ?? false;
     this.sparks.hit({
       target: target.root, attacker: attacker?.root, height: target.height,
@@ -934,7 +969,7 @@ export class Game {
         if (from === this.selfId && (skillFx?.armorBreak || skillFx?.repel)) this.combatFeedback?.trigger(performance.now());
         target.flash();
         target.reactToHit();
-        if (!ownDamage) {
+        if (!ownDamage && damage > 0) {
           const at = target.root.position;
           const className = to === this.selfId ? 'damage-text taken' : 'damage-text';
           this.floating.spawn(at.x, target.headY + 0.3, at.z, `-${damage}`, className);
@@ -1549,10 +1584,16 @@ export class Game {
     }
     this.net.send({ t: 'target', id: attackId, seq: ++this.targetSeq, stopMove: stopMove || undefined,
       manual: this.manualTarget || undefined });
+    this.showSelectedTarget(id, remote, automatic);
+  }
+
+  /** 只更新查看的对象；单挑接受时显示对手，但不替玩家发出攻击或追击。 */
+  private showSelectedTarget(id: number, remote: Remote, automatic = false): void {
     const changed = this.selectedId !== id;
     this.selectedId = id;
     this.hud.showTarget(remote.name, remote.hp, remote.maxHp, remote.kind === 'player' ? {
-      kind: 'player', faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
+      kind: 'player', id, faction: remote.faction, portrait: remote.view.portrait, hostile: remote.faction !== this.selfFaction,
+      duelling: this.duelSession.opponentId === id,
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
     this.hud.setTargetHonor(remote.honor ?? '');
     if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
@@ -1607,11 +1648,23 @@ export class Game {
     }
   }
 
+  private duelAvailability(id: number): string | null | undefined {
+    const other = this.remotes.get(id);
+    if (!other || other.kind !== 'player' || !this.selfFaction || other.faction !== this.selfFaction) return undefined;
+    if (this.duelSession.busy) return DUEL_ERRORS.busy;
+    const reason = duelInvitationProblem({ ...this.local, id: this.selfId, dead: this.selfDead, faction: this.selfFaction,
+      safe: !!villageAt(this.villages, this.local.x, this.local.z) },
+    { ...other, id, safe: !!villageAt(this.villages, other.x, other.z) });
+    if (reason) return DUEL_ERRORS[reason];
+    return this.pathfinder.lineOfSight(this.local.x, this.local.z, other.x, other.z) ? null : DUEL_ERRORS.blocked;
+  }
+
   private canAttack(remote: Remote): boolean {
     if (remote.dead) return false;
     if (isPistol(this.equipment) && villageAt(this.villages, this.local.x, this.local.z)) return false;
     if (remote.kind === 'monster') return true;
-    return Boolean(this.selfFaction && remote.faction && this.selfFaction !== remote.faction &&
+    const duelling = this.duelSession.opponentId !== 0 && this.remotes.get(this.duelSession.opponentId) === remote;
+    return Boolean(this.selfFaction && remote.faction && (this.selfFaction !== remote.faction || duelling) &&
       !villageAt(this.villages, this.local.x, this.local.z) && !villageAt(this.villages, remote.x, remote.z));
   }
 
@@ -1647,7 +1700,7 @@ export class Game {
   private acquireAutoTarget(now: number): void {
     const id = this.autoAttack.acquire({
       now, self: this.local,
-      busy: this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
+      busy: this.duelSession.busy || this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
         this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
@@ -1739,6 +1792,7 @@ export class Game {
     if (this.quality.update(now, document.visibilityState === 'visible')) this.applyQuality();
 
     this.input.update(now);
+    this.hud.duel.frame(this.net.serverNow());
 
     if (this.selfDead) {
       const seconds = Math.ceil((this.respawnAt - now) / 1000);

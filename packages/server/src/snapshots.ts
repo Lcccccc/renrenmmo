@@ -5,7 +5,7 @@ export interface SyncActor {
   snap: SnapEntity;
   cell: number;
   player: boolean;
-  viewer?: { revision: number; base: number; stable?: boolean; target: number; attacker: number };
+  viewer?: { revision: number; base: number; stable?: boolean; target: number; attacker: number; duel?: number };
 }
 export interface SyncInput { seq: number; time: number; cols: number; actors: SyncActor[] }
 interface Recipient { id: number; revision: number; offset: number; length: number; first: number; count: number; keep: boolean }
@@ -56,12 +56,12 @@ export class SnapshotPlanner {
       const old = this.members.get(id);
       let candidates = near.players;
       const selected = new Set<number>();
-      for (const pin of [viewer.target, viewer.attacker]) {
+      for (const pin of [viewer.duel ?? 0, viewer.target, viewer.attacker]) {
         const a = byId.get(pin);
         if (a?.player && pin !== id && near.cells.has(a.cell)) selected.add(pin);
       }
       const crowded = candidates.length > MAX_VISIBLE_PLAYERS + 1;
-      // 每半秒轮流重选最近的人，锁定目标和跨格离场在这一帧就生效。
+      // 每半秒轮流重选最近的人，单挑、锁定目标和跨格离场在这一帧就生效。
       if (crowded && old && (seq + id) % 5 !== 0) {
         for (const other of old) {
           if (selected.size >= MAX_VISIBLE_PLAYERS) break;

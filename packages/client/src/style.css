@@ -2825,3 +2825,53 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 
 .world-bulletin { top: 13%; text-align: center; }
 @media (pointer: coarse) and (orientation: landscape) { .world-bulletin { top: 2%; } }
+
+/* 单挑面板与头像菜单共用暗金色，邀请仅覆盖参与者的操作。 */
+.target-context-action:disabled { color: #aaa58f; cursor: default; }
+.target-context-action:disabled:hover { outline: 0; background: transparent; color: #aaa58f; }
+.target-duel-action { white-space: normal; line-height: 1.4; }
+.unit-target.duel-target .unit-name, .unit-target.duel-target .target-faction { color: #f3d38b; }
+.duel-status {
+  position: absolute; top: calc(var(--hud-top) + 92px * var(--hud-scale)); left: 50%; transform: translateX(-50%); z-index: 35;
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(440px, calc(100% - 24px));
+  padding: 8px 12px; border: 1px solid #967848; border-radius: 4px;
+  background: linear-gradient(145deg,#293129f5,#111711f5); color: #f0dfb7;
+  font: 12px/1.4 var(--font-ui); box-shadow: 0 6px 20px #0008; pointer-events: auto;
+}
+.duel-status[hidden] { display: none; }
+#hud:has(.boss-status:not([hidden])) .duel-status { margin-top: 66px; }
+.duel-status p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.duel-copy { min-width: 0; }
+.duel-feedback { color: #e6b28e; }
+.duel-timer { flex: none; font-variant-numeric: tabular-nums; color: #c9b58f; }
+.duel-status button, .duel-dialog button {
+  flex: none; border: 1px solid #9e8354; border-radius: 3px; padding: 6px 12px;
+  color: #f4e2ba; background: linear-gradient(#49503a,#242c22); cursor: pointer; font: inherit;
+}
+.duel-status button:hover:not(:disabled), .duel-dialog button:hover:not(:disabled) { background: #555e40; }
+.duel-status button:focus-visible, .duel-dialog button:focus-visible { outline: 2px solid #f1d69a; outline-offset: 2px; }
+.duel-status button:disabled, .duel-dialog button:disabled { opacity: .55; cursor: default; }
+.duel-dialog {
+  position: fixed; inset: 0; height: fit-content; border-image: none;
+  width: min(380px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box;
+  margin: auto; padding: 22px; overflow: auto; color: #f0dfb7; font: 14px/1.6 var(--font-ui);
+  border: 1px solid #b1935c; border-radius: 5px; background: linear-gradient(145deg,#2b352b,#111a15);
+  box-shadow: 0 20px 70px #000b;
+}
+.duel-dialog::backdrop { background: #040905b3; }
+.duel-dialog h2 { margin: 0 0 12px; font: 700 20px var(--font-display); color: #f8dda3; }
+.duel-dialog p { margin: 10px 0; overflow-wrap: anywhere; }
+.duel-rules { color: #bcb89e; font-size: 12px; }
+.duel-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+@media (pointer: coarse) {
+  .target-context-action, .duel-status button, .duel-dialog button { min-height: 44px; min-width: 44px; }
+  .duel-status { gap: 6px; padding: 6px 8px; font-size: 11px; }
+  .duel-status button { padding: 4px 9px; }
+}
+@media (max-width: 690px) and (orientation: portrait) {
+  .duel-status { top: calc(var(--hud-top) + 137px * var(--hud-scale) + 8px); }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .duel-status { top: calc(var(--hud-top) + 66px * var(--hud-scale) + 8px); max-width: min(340px, 42vw); }
+  .duel-dialog { padding: 14px 20px; }
+}

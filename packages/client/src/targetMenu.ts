@@ -1,9 +1,17 @@
 import type { ChatInputMode } from './chatPanel';
 
-/** 目标头像只提供聊天入口；菜单不接管地图输入或改变战斗目标。 */
+interface DuelMenuAction {
+  /** undefined 隐藏入口，null 可邀请，文字表示不可用原因。 */
+  availability(id: number): string | null | undefined;
+  invite(id: number): void;
+}
+
+/** 头像操作绑定真实实体，展开菜单本身不改变战斗目标。 */
 export class TargetMenu {
   readonly button = document.createElement('button');
   private name: string | null = null;
+  private targetId = 0;
+  private duelAction: HTMLButtonElement | null = null;
   private menu: HTMLElement | null = null;
   private inputMode: ChatInputMode = 'mouse';
 
@@ -11,6 +19,7 @@ export class TargetMenu {
     private readonly portrait: HTMLElement,
     private readonly canWhisper: (name: string) => boolean,
     private readonly whisper: (name: string, mode: ChatInputMode) => void,
+    private readonly duel?: DuelMenuAction,
   ) {
     const button = this.button;
     button.type = 'button';
@@ -45,14 +54,15 @@ export class TargetMenu {
     };
   }
 
-  setTarget(name: string | null): void {
-    if (name !== this.name) this.close();
+  setTarget(name: string | null, id = 0): void {
+    if (name !== this.name || id !== this.targetId) this.close();
     this.name = name;
+    this.targetId = id;
     this.button.hidden = name === null;
     // 只有可操作头像才暴露按钮，怪物图片仍是装饰，避免读出备用图案。
     if (name === null) this.portrait.setAttribute('aria-hidden', 'true');
     else this.portrait.removeAttribute('aria-hidden');
-    this.button.title = name ? `右键或点击头像：私聊 ${name}` : '';
+    this.button.title = name ? `右键或点击头像：${name} 的玩家操作` : '';
     this.button.setAttribute('aria-label', name ? `${name} 的玩家操作` : '玩家操作');
   }
 
@@ -60,6 +70,7 @@ export class TargetMenu {
     if (!this.menu) return;
     this.menu.remove();
     this.menu = null;
+    this.duelAction = null;
     this.button.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', this.dismissPointer, true);
     document.removeEventListener('keydown', this.dismissKey, true);
@@ -73,7 +84,8 @@ export class TargetMenu {
 
   private open(): void {
     const name = this.name;
-    if (name === null || !this.canWhisper(name) || this.menu) return;
+    const id = this.targetId, duelReason = this.duel?.availability(id);
+    if (name === null || (!this.canWhisper(name) && duelReason === undefined) || this.menu) return;
     const menu = document.createElement('div');
     menu.id = 'target-player-menu';
     menu.className = 'target-context-menu';
@@ -87,6 +99,7 @@ export class TargetMenu {
     action.className = 'target-context-action';
     action.setAttribute('role', 'menuitem');
     action.textContent = '私聊';
+    action.disabled = !this.canWhisper(name);
     action.onpointerdown = ev => {
       ev.stopPropagation();
       this.inputMode = ev.pointerType === 'mouse' ? 'mouse' : 'touch';
@@ -95,20 +108,38 @@ export class TargetMenu {
       ev.stopPropagation();
       // 点击抬起前可能已经换目标或隐藏 HUD，旧按钮不能打开上一位玩家的对话。
       if (this.menu !== menu) return;
-      if (this.name !== name || !this.canWhisper(name)) { this.close(); return; }
+      if (this.name !== name || this.targetId !== id || !this.canWhisper(name)) { this.close(); return; }
       const mode = ev.detail === 0 ? 'keyboard' : this.inputMode;
       this.close();
       this.whisper(name, mode);
     };
+    const actions = [action];
+    menu.append(title, action);
+    if (duelReason !== undefined) {
+      const challenge = document.createElement('button');
+      challenge.type = 'button'; challenge.className = 'target-context-action target-duel-action';
+      challenge.setAttribute('role', 'menuitem');
+      challenge.onclick = ev => {
+        ev.stopPropagation();
+        if (this.menu !== menu || this.targetId !== id || this.duel?.availability(id) !== null) return;
+        this.close(); this.duel.invite(id);
+      };
+      this.duelAction = challenge;
+      actions.push(challenge); menu.append(challenge);
+      this.update();
+    }
     menu.oncontextmenu = ev => { ev.preventDefault(); ev.stopPropagation(); };
     menu.onkeydown = ev => {
       ev.stopPropagation();
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) {
         ev.preventDefault();
-        action.focus({ preventScroll: true });
+        const enabled = actions.filter(b => !b.disabled);
+        const current = enabled.indexOf(document.activeElement as HTMLButtonElement);
+        const index = ev.key === 'Home' ? 0 : ev.key === 'End' ? enabled.length - 1
+          : (current + (ev.key === 'ArrowUp' ? -1 : 1) + enabled.length) % enabled.length;
+        enabled[index]?.focus({ preventScroll: true });
       } else if (ev.key === 'Tab') this.close(true);
     };
-    menu.append(title, action);
     this.menu = menu;
     document.body.append(menu);
     this.button.setAttribute('aria-expanded', 'true');
@@ -120,7 +151,15 @@ export class TargetMenu {
     window.addEventListener('scroll', this.dismissScroll, true);
     window.visualViewport?.addEventListener('resize', this.place);
     window.visualViewport?.addEventListener('scroll', this.place);
-    action.focus({ preventScroll: true });
+    actions.find(b => !b.disabled)?.focus({ preventScroll: true });
+  }
+
+  update(): void {
+    if (!this.duelAction) return;
+    const reason = this.duel?.availability(this.targetId);
+    this.duelAction.disabled = reason !== null;
+    const text = reason ? `单挑 · ${reason}` : reason === null ? '单挑' : '单挑 · 暂不可用';
+    if (this.duelAction.textContent !== text) { this.duelAction.textContent = text; this.place(); }
   }
 
   private readonly place = (): void => {
