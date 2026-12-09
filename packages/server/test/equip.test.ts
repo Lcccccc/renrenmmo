@@ -69,7 +69,7 @@ function hitDamages(msgs: ServerMsg[]): number[] {
 
 /** 这些测试都放在离地图中心的安全区很远的地方。掉落用固定的随机数：不掉药水，也不掉剑。 */
 function setup() {
-  const world = new World(emptyMap(256), () => 0.5);
+  const world = new World(emptyMap(256), () => 0.5, undefined, undefined, Math.random, () => 0, () => 1);
   return { world, sim: new Sim(world) };
 }
 

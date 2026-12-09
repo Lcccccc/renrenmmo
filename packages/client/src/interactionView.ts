@@ -9,7 +9,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ITEMS, prepareForge } from '@mmo/shared';
+import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ITEMS, prepareForge, prepareReforge } from '@mmo/shared';
 import type {
   Bag,
   ChestState,
@@ -20,6 +20,7 @@ import type {
   GameMap,
   InteractionError,
   InteractionState,
+  ItemId,
   WorldObject,
 } from '@mmo/shared';
 import type { Hud } from './hud';
@@ -116,6 +117,7 @@ export class InteractionView {
     this.forgePanel = new ForgePanel(hud.itemTooltip);
     this.forgePanel.onClose = () => this.close();
     this.forgePanel.onForge = (recipe, index) => this.forge(recipe, index);
+    this.forgePanel.onReforge = (item, index) => this.reforge(item, index);
     this.forgePanel.onBag = item => {
       if (!this.forgeEligible || this.attempt) return;
       this.returningFromBag = true;
@@ -463,6 +465,16 @@ export class InteractionView {
     this.pendingAt = performance.now();
     this.syncForge();
     this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
+  }
+  /** 洗练：重洗选中那件装备的词条。服务器决定成败，结果通过下一次背包更新体现。 */
+  private reforge(item: ItemId, index: number): void {
+    if (!this.selected || this.selected.kind !== 'forge' || !this.forgeEligible || this.pending || this.attempt || this.state) return;
+    if (prepareReforge(this.bag, index, item, Math.random).problem) return;
+    this.forgeAwaitingInventory = false;
+    this.pending = true;
+    this.pendingAt = performance.now();
+    this.syncForge();
+    this.send({ t: 'reforge', id: this.selected.id, index, item });
   }
   systemNotice(text: string): void {
     const line = document.createElement('div');

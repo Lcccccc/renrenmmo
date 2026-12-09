@@ -22,7 +22,7 @@ function connection() {
   const messages: ServerMsg[] = [];
   return { messages, send(msg: ServerMsg) { messages.push(msg); } };
 }
-const scheduled = () => new World(map, () => 0, undefined, undefined, Math.random, () => wall);
+const scheduled = () => new World(map, () => 0, undefined, undefined, Math.random, () => 0, () => 1, () => wall);
 
 function worldWithPendingTransfers() {
   const writes: Parameters<WorldPersistence['transfer']>[] = [];
@@ -63,7 +63,7 @@ describe('中桥巨龙挑战', () => {
     dragon.hit(1, 780, now - 60_000, false);
     dragon.hit(2, 779, now, false);
     dragon.hit(3, 5000, now - 60_001, false);
-    const { rewards } = dragon.finish(now, () => .5, () => false, wall);
+    const { rewards } = dragon.finish(now, () => .5, () => false, wall, () => 0);
     expect(rewards.map(r => r.characterId)).toEqual([1]);
     expect(rewards[0]!.items).toEqual(ANCIENT_DRAGON.reward.materials);
   });
@@ -75,7 +75,7 @@ describe('中桥巨龙挑战', () => {
       dragon.hit(11, 1000, now, false);
       dragon.hit(22, 3000, now, true);
       const rolls = [roll, .99, 0, .9999];
-      const { rewards } = dragon.finish(now, () => rolls.shift()!, id => id === 11 ? true : undefined, wall);
+      const { rewards } = dragon.finish(now, () => rolls.shift()!, id => id === 11 ? true : undefined, wall, () => 0);
       expect(rewards.map(r => [r.characterId, r.xp, r.gold, r.story])).toEqual([
         [11, 1200, 100, true], [22, 1200, 160, true],
       ]);
@@ -88,7 +88,7 @@ describe('中桥巨龙挑战', () => {
     dragon.awaken(20);
     dragon.hit(999, 1000, now - 60_001, true);
     for (let id = 0; id < 101; id++) dragon.hit(id + 1, 700, now, true);
-    const { rewards } = dragon.finish(now, () => .5, () => true, wall);
+    const { rewards } = dragon.finish(now, () => .5, () => true, wall, () => 0);
     expect(rewards).toMatchObject([{ characterId: 51, xp: 0, gold: 0, sigils: 0, embers: 0, items: [], story: false, equipment: 'hammer_5' }]);
   });
 
@@ -101,7 +101,7 @@ describe('中桥巨龙挑战', () => {
         dragon.awaken(level);
         dragon.hit(1, dragonStats(level).maxHp, now, false);
         const rolls = [0, roll, .99];
-        const battle = dragon.finish(now, () => rolls.shift()!, () => false, wall);
+        const battle = dragon.finish(now, () => rolls.shift()!, () => false, wall, () => 0);
         expect(battle.rewards).toMatchObject([{ equipment: item }]);
         expect(ITEMS[item as ItemId].quality).toBe(quality);
       };
@@ -122,7 +122,7 @@ describe('中桥巨龙挑战', () => {
       save() {},
       settleDragon(battle, confirmed) { order.push('battle'); expect(battle.encounter).toBe(1); settle = confirmed; },
       transfer(...args) { order.push(args[2].kind); writes.push(args); },
-    }, undefined, Math.random, () => wall);
+    }, undefined, Math.random, () => 0, () => 1, () => wall);
     const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
     const nextSpawnAt = world.scheduleDragonByClock();
     const boss = world['monstersById'].get(id)!;
@@ -177,7 +177,7 @@ describe('中桥巨龙挑战', () => {
       save() {},
       settleDragon(value, done) { battle = value; confirm = done; },
       transfer(_id, _state, _change, done) { done('reward', now); },
-    }, undefined, Math.random, () => wallNow);
+    }, undefined, Math.random, () => 0, () => 1, () => wallNow);
     const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
     const nextSpawnAt = world.scheduleDragonByClock();
     const boss = world['monstersById'].get(id)!;
@@ -372,7 +372,8 @@ describe('中桥巨龙挑战', () => {
   it('多场奖励一起补领，部分写库后重连，每场仍只到账一次', () => {
     const { world, writes } = worldWithPendingTransfers();
     const reward = { worldKey: world['dragon'].worldKey, characterId: 101, encounter: 1,
-      xp: 1200, gold: 100, sigils: 6, embers: 1, items: [], equipment: 'blade_5' as const, story: true };
+      xp: 1200, gold: 100, sigils: 6, embers: 1, items: [], equipment: 'blade_5' as const, story: true,
+      equipmentAffixes: [{ kind: 'critRate' as const, tier: 2 as const }] };
     world.restoreDragonRewards([reward, { ...reward, encounter: 2 }]);
     const id = world.join('归来的队员', connection(), now, undefined, undefined, {}, null, profile(101));
     expect(writes.map(([, , change]) => change.kind === 'dragon' && change.encounter)).toEqual([1, 2]);
@@ -384,6 +385,8 @@ describe('中桥巨龙挑战', () => {
     writes[1][3]('second', now + 3);
     expect(world.getPlayer(id)).toMatchObject({ xp: 2400, items: { gold: 200, blade_5: 2, battle_sigil: 12, dragon_ember: 2 },
       quests: { storyCount: 1 } });
+    expect(world['players'].get(id)!.bag.slots.filter(slot => slot?.item === 'blade_5').map(slot => slot?.affixes))
+      .toEqual([reward.equipmentAffixes, reward.equipmentAffixes]);
     expect(conn.messages).toContainEqual(expect.objectContaining({ t: 'progression', xp: 2400 }));
     expect(world['dragon'].pending(101)).toEqual([]);
   });

@@ -3,7 +3,7 @@ import {
   attackProfile, BAG_SIZE, carriedItems, bagTotals, decodeClientMsg, equipFromBag, equipmentWithItem,
   FIELD_LOOT, FORGE_RECIPES, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION, ITEMS, prepareEquipFromBag,
 } from '../src/index';
-import type { Bag, Equipment } from '../src/index';
+import type { AffixMap, Bag, Equipment } from '../src/index';
 
 describe('手枪规则与互斥换装', () => {
   it('射程保留客户端余量，商店可购买且不混入野外随机掉落或打造', () => {
@@ -19,15 +19,16 @@ describe('手枪规则与互斥换装', () => {
 
   it('刀盾换手枪保留所有物品并与试穿预览一致', () => {
     const gear: Equipment = { mainHand: 'sword', offHand: 'shield_1', chest: 'leather_chest_1' };
+    const affixes: AffixMap = {};
     const bag: Bag = { gold: 7, slots: [{ item: 'pistol_1', count: 1 }, null, { item: 'potion', count: 4 }] };
     const before = carriedItems(bagTotals(bag), gear);
     const preview = equipmentWithItem(gear, 'pistol_1');
-    expect(equipFromBag(bag, gear, 'pistol_1', 0)).toBe(true);
+    expect(equipFromBag(bag, gear, affixes, 'pistol_1', 0)).toBe(true);
     expect(gear).toEqual(preview);
     expect(gear.offHand).toBeUndefined();
     expect(bag.slots.slice(0, 2)).toEqual([{ item: 'sword', count: 1 }, { item: 'shield_1', count: 1 }]);
     expect(carriedItems(bagTotals(bag), gear)).toEqual(before);
-    expect(equipFromBag(bag, gear, 'shield_1', 1)).toBe(true);
+    expect(equipFromBag(bag, gear, affixes, 'shield_1', 1)).toBe(true);
     expect(gear.mainHand).toBeUndefined();
     expect(carriedItems(bagTotals(bag), gear)).toEqual(before);
   });
@@ -36,12 +37,13 @@ describe('手枪规则与互斥换装', () => {
     const bag: Bag = { gold: 0, slots: Array.from({ length: BAG_SIZE }, () => ({ item: 'sword', count: 1 })) };
     bag.slots[3] = { item: 'pistol_1', count: 1 };
     const gear: Equipment = { mainHand: 'axe_1', offHand: 'shield_1' };
+    const affixes: AffixMap = {};
     const before = JSON.parse(JSON.stringify({ bag, gear }));
-    expect(prepareEquipFromBag(bag, gear, 'pistol_1', 3)).toBeNull();
-    expect(equipFromBag(bag, gear, 'pistol_1', 3)).toBe(false);
+    expect(prepareEquipFromBag(bag, gear, affixes, 'pistol_1', 3)).toBeNull();
+    expect(equipFromBag(bag, gear, affixes, 'pistol_1', 3)).toBe(false);
     expect({ bag, gear }).toEqual(before);
     delete gear.mainHand;
-    expect(equipFromBag(bag, gear, 'pistol_1', 3)).toBe(true);
+    expect(equipFromBag(bag, gear, affixes, 'pistol_1', 3)).toBe(true);
     expect(bag.slots[3]).toEqual({ item: 'shield_1', count: 1 });
     expect(gear).toEqual({ mainHand: 'pistol_1' });
   });

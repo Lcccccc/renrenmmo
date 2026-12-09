@@ -89,7 +89,7 @@ describe('玩家攻击', () => {
     const map = emptyMap(256);
     for (const [cx, cz] of blockedCells) map.blocked[cz * 256 + cx] = 1;
     // 掉落用固定的随机数：只掉金币，落在怪物西边、玩家够不着的地方，不干扰这里对消息的检查。
-    const world = new World(map, () => 0.5);
+    const world = new World(map, () => 0.5, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monsterId = world.spawnMonster(100.5, 100.5);
     const conn = new FakeConn();
@@ -289,7 +289,7 @@ describe('玩家攻击', () => {
 
 describe('怪物 AI', () => {
   it('玩家靠近时追上来攻击', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monsterId = world.spawnMonster(100.5, 100.5);
     const conn = new FakeConn();
@@ -310,7 +310,7 @@ describe('怪物 AI', () => {
   });
 
   it('玩家在仇恨范围外时不动', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monsterId = world.spawnMonster(100.5, 100.5);
     const playerId = world.join('a', new FakeConn(), 0, { x: 110.5, z: 100.5 }); // 距离 10
@@ -321,7 +321,7 @@ describe('怪物 AI', () => {
   });
 
   it('脱战回满血，活动边界内的返家怪受击后重新追击，再次脱战仍重置血量', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monsterId = world.spawnMonster(100.5, 100.5);
     const playerId = world.join('a', new FakeConn(), 0, { x: 101.5, z: 100.5 });
@@ -369,7 +369,7 @@ describe('怪物 AI', () => {
   });
 
   it('不追进安全区，也不攻击安全区里的玩家', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const edge = 128 + SAFE_ZONE_RADIUS;
     const monsterId = world.spawnMonster(edge + 3.5, 128.5);
@@ -398,7 +398,7 @@ describe('怪物 AI', () => {
   });
 
   it('脱战回家时绕开安全区，即使直线回家会穿过它', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const home = { x: 128.5, z: 112.5 }; // 安全区正北，紧挨着边界
     const monsterId = world.spawnMonster(home.x, home.z);
@@ -442,7 +442,7 @@ describe('怪物 AI', () => {
   });
 
   it('很多怪物同时要寻路时，每个 tick 的次数有上限', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const total = MAX_MONSTER_PATHFINDS_PER_TICK * 3 + 6;
     const ids: number[] = [];
@@ -465,7 +465,7 @@ describe('怪物 AI', () => {
 describe('玩家的死亡、复活和回血', () => {
   /** 四只怪物围着玩家 a 打；b 站在仇恨范围外旁观。 */
   function setupDeath() {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monsterIds = [
       world.spawnMonster(41.5, 40.5),
@@ -529,7 +529,7 @@ describe('玩家的死亡、复活和回血', () => {
   });
 
   it('脱离战斗一段时间后慢慢回血，回满为止', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     world.spawnMonster(40.5, 40.5);
     const id = world.join('a', new FakeConn(), 0, { x: 41.5, z: 40.5 });
@@ -553,7 +553,7 @@ describe('玩家的死亡、复活和回血', () => {
   });
 
   it('带着存档的血量进入世界，并且不会一上线就回血', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const conn = new FakeConn();
     const id = world.join('a', conn, 0, { x: 40.5, z: 40.5 }, 37);
@@ -573,12 +573,12 @@ describe('玩家的死亡、复活和回血', () => {
 describe('怪物的生成和视野', () => {
   it('按种子在安全区外的可行走位置生成，同一个种子位置相同', () => {
     const map = generateMap(20261127);
-    const world = new World(map);
+    const world = new World(map, undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const count = world.spawnMonsters(120);
     expect(count).toBe(120);
     expect(world.monsterCount).toBe(120);
 
-    const other = new World(generateMap(20261127));
+    const other = new World(generateMap(20261127), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     other.spawnMonsters(120);
     for (let id = 1; id <= count; id++) {
       const m = world.getMonster(id)!;
@@ -589,7 +589,7 @@ describe('怪物的生成和视野', () => {
   });
 
   it('怪物和玩家一样按视野下发：附近的出现在 enter 和快照里，远处的不出现', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const near = world.spawnMonster(60.5, 40.5); // 和玩家同一格
     const far = world.spawnMonster(200.5, 200.5);
@@ -618,7 +618,7 @@ describe('怪物的生成和视野', () => {
   });
 
   it('怪物走进或走出玩家的视野时，玩家收到 enter 和 leave', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     // 怪物在格子 x = 3（96–128），旁观者在格子 x = 1，一开始看不到它。
     const monsterId = world.spawnMonster(97.5, 40.5);

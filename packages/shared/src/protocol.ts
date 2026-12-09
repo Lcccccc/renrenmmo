@@ -12,7 +12,8 @@ import type { Appearance, CharacterProfile } from './appearance';
 import { isFaction } from './villages';
 import type { Faction } from './villages';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
-import type { Equipment, EquipSlot, ItemId } from './items';
+import type { AffixMap, Equipment, EquipSlot, ItemId } from './items';
+import type { Affix } from './affixes';
 import { isSkillId } from './progression';
 import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
@@ -45,6 +46,9 @@ export interface SkillHitFx {
   repel?: true;
   battleFury?: true;
   guarded?: true;
+  /** 暴击命中；反甲反弹的伤害也用它标记。 */
+  crit?: true;
+  thorns?: true;
 }
 
 /** 玩家或怪物进入视野时下发的完整信息。 */
@@ -89,6 +93,8 @@ export interface DropInfo {
   z: number;
   item: ItemId;
   count: number;
+  /** 装备掉落携带的随机词条。 */
+  affixes?: readonly Affix[];
   /** PvP 战利品何时开放给其他玩家，使用服务器时钟。 */
   publicAt?: number;
   /** 首领背包溢出奖励只会下发给所有者。 */
@@ -179,6 +185,8 @@ export type ClientMsg =
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
   | { t: 'forge'; id: string; recipe: string; index: number; item: ItemId }
+  /** 铁匠洗练：重洗背包里一件装备的词条。 */
+  | { t: 'reforge'; id: string; index: number; item: ItemId }
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
   | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION; protocolVersion?: number }
   | { t: 'syncReady' }
@@ -252,9 +260,9 @@ export type ServerMsg =
   /** 没有目标时的一次空挥或空射；只驱动表现，不表示命中。 */
   | { t: 'attackMiss'; id: number; direction: Point; shot?: { interval: number; dry?: true } }
   /** 一次回血。和 hit 一样只用来显示数字，血量以快照为准。 */
-  | { t: 'heal'; id: number; amount: number }
+  | { t: 'heal'; id: number; amount: number; source?: 'potion' | 'lifesteal' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
-  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; lostInPvp?: true; discarded?: DiscardReceipt }
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; lostInPvp?: true; discarded?: DiscardReceipt }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
   | { t: 'treasureHint'; x: number; z: number; until: number }
   | { t: 'useError'; item: ItemId; reason: 'noTreasure' }
@@ -407,6 +415,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'unequip':
       return isEquipSlot(m.slot) && isItemId(m.item) && ITEMS[m.item].slot === m.slot
         ? { t: 'unequip', slot: m.slot, item: m.item } : null;
+    case 'reforge':
+      return typeof m.id === 'string' && isItemId(m.item) && ITEMS[m.item].slot && isBagIndex(m.index)
+        ? { t: 'reforge', id: m.id, index: m.index, item: m.item } : null;
     case 'sortBag':
       return { t: m.t };
     case 'swapBag':

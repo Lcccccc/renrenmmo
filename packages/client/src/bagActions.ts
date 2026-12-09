@@ -1,5 +1,5 @@
 import { bagRoom, bagTotals, ITEMS, prepareEquipFromBag, sellProblem } from '@mmo/shared';
-import type { Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
+import type { AffixMap, Bag, Equipment, EquipSlot, ItemId } from '@mmo/shared';
 
 export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard' | 'shortcut';
 export interface BagAction {
@@ -22,13 +22,14 @@ export function itemContextActions(options: {
   canUseReason?: string;
   trading: boolean;
   moveMode?: boolean;
+  affixes?: AffixMap;
 }): BagAction[] {
-  const { bag, gear, item, alive, canUse, canUseReason, trading, moveMode = false } = options;
+  const { bag, gear, item, alive, canUse, canUseReason, trading, moveMode = false, affixes = {} } = options;
   const def = ITEMS[item];
   const actions: BagAction[] = [];
   if (def.slot) {
     const same = gear[def.slot] === item;
-    const room = !!prepareEquipFromBag(bag, gear, item);
+    const room = !!prepareEquipFromBag(bag, gear, affixes, item);
     actions.push(action('equip', '穿戴', alive && !same && room,
       !alive ? '倒地时不能换装' : same ? '已装备同款' : '背包空间不足，无法收回互斥装备'));
   } else if (def.usable) {

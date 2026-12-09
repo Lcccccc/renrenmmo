@@ -44,9 +44,9 @@
 | 位置 | 内容 |
 | --- | --- |
 | `shared/src/monsters.ts` | `ANCIENT_DRAGON`（`spawnIntervalMs`、`warnMs`、`worldDifficultyPlayers`、`enrageMs` / `enrageMultiplier` / `enrageRegenPerSecond`、`resetMs`、`reward.materials`）、`DRAGON_LEVEL_STATS`、`dragonStats`、`dragonLevelFor`、`nextDragonSpawnAt`、`dragonWindowStart`、`BossStatus`（去掉 `round`，冷却改为 `nextSpawnAt`） |
-| `server/src/world.ts` | 构造函数新增 `wallClock`；`spawnWorldBoss`、`scheduleDragonByClock`、`updateDragonSchedule`（预告 + 到点移除并刷新）、`removeDragon`、`resetDragonFight`、`dragonLevelForSpawn`、`dragonEnraged`、`engageDragon`、`updateBosses`（狂暴倍率与回血、脱战判定）、`settleDragon`（不再单独计时，等下一个钟点）、`grantDragonReward`（发材料） |
+| `server/src/world.ts` | 构造函数新增 `wallClock`；`spawnWorldBoss`、`scheduleDragonByClock`、`updateDragonSchedule`（预告 + 到点刷新；旧场次结算未确认时延后补刷）、`removeDragon`、`resetDragonFight`、`dragonLevelForSpawn`、`dragonEnraged`、`engageDragon`、`updateBosses`（狂暴倍率与回血、脱战判定）、`settleDragon`（固定击败墙钟时间，等下一个钟点）、`grantDragonReward`（发材料） |
 | `server/src/dragonChallenge.ts` | `DragonCycle { defeats, defeatedAt }`；`restore` / `awaken(level)` / `sleep(nextSpawnAt)` / `reset()` / `confirm(encounter, nextSpawnAt)`；`DragonReward.items` |
-| `server/src/dragonStore.ts` | `loadDragonCycle` 读 `defeated_at`；`writeDragonBattle` 不再返回复活时间，重试命中同一场次即视为成功 |
+| `server/src/dragonStore.ts` | `loadDragonCycle` 读 `defeated_at`；`writeDragonBattle` 保存实际击败时间而非数据库提交时间，重试命中同一场次即视为成功 |
 | `server/src/monsterAi.ts` | 删除巨龙的重生分支 |
 | `server/src/index.ts` | 启动时 `world.spawnWorldBoss(cycle, now)` + `world.scheduleDragonByClock()`；`settleDragon` 的 `confirm` 不再带时间参数 |
 | `server/migrations/016_dragon_schedule.sql` | `world_dragons.defeated_at timestamptz`；`dragon_rewards.items jsonb NOT NULL DEFAULT '[]'` |

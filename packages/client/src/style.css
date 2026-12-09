@@ -182,6 +182,9 @@ button, input, select, summary {
 
 .damage-text.taken { color: #ff8270; }
 .heal-text { color: #a8f383; }
+.damage-text.crit { color: #ffd24a; font-size: 1.5em; font-weight: 700; }
+.damage-text.thorns { color: #c9a2ff; }
+.heal-text.lifesteal { color: #ff9bb0; }
 
 .drop-label {
   color: var(--cream);

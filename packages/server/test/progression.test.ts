@@ -41,7 +41,7 @@ const profile = (characterId: number, xp = 0) => ({
 describe('成长、主线和委托', () => {
   it('只能在导师旁领取已完成章节，并由服务器增加经验', () => {
     const map = emptyMap(256);
-    const world = new World(map);
+    const world = new World(map, undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const point = mentorPosition(map.size, 'stonewatch');
     const saved = profile(7);
     saved.quests.storyCount = STORY_CHAPTERS[0].count;
@@ -56,7 +56,7 @@ describe('成长、主线和委托', () => {
 
   it('告示牌最多接受三份委托，放弃后可以再接', () => {
     const map = emptyMap(256);
-    const world = new World(map);
+    const world = new World(map, undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const id = world.join('旅人', new Conn(), 0, contractBoardPosition(map.size, 'stonewatch'), undefined, {}, null, profile(9));
     const offers = questSnapshot(world.getPlayer(id)!.quests, 9).offers;
     for (const offer of offers.slice(0, 3)) expect(world.contract(id, 'accept', offer.id)).toBe(true);
@@ -68,7 +68,7 @@ describe('成长、主线和委托', () => {
 
   it('交付补给会先腾出物资格，再原子地放入徽记奖励', () => {
     const map = emptyMap(256);
-    const world = new World(map);
+    const world = new World(map, undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const saved = profile(12, totalXpForLevel(2) - 1);
     const supply = questSnapshot(saved.quests, saved.characterId).offers[4]!;
     expect(supply.kind).toBe('supply');
@@ -91,7 +91,7 @@ describe('成长、主线和委托', () => {
 
   it('拾取补给物资后立即刷新委托进度', () => {
     const map = emptyMap(256);
-    const world = new World(map);
+    const world = new World(map, undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const conn = new Conn();
     const saved = profile(13);
     const supply = questSnapshot(saved.quests, saved.characterId).offers[4]!;
@@ -113,7 +113,7 @@ describe('成长、主线和委托', () => {
   });
 
   it('技能按等级解锁、消耗战斗徽记并下发效果和冷却', () => {
-    const world = new World(emptyMap(256));
+    const world = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const conn = new Conn();
     const id = world.join('老兵', conn, 100, { x: 80, z: 80 }, undefined, { battle_sigil: 5 }, null,
       profile(11, totalXpForLevel(15)));
@@ -128,7 +128,7 @@ describe('成长、主线和委托', () => {
   });
 
   it('蓄力重击、战意爆发和坚守使用约定的精确倍率', () => {
-    const chargedWorld = new World(emptyMap(256), () => .9);
+    const chargedWorld = new World(emptyMap(256), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const chargedSim = new Sim(chargedWorld);
     const chargedMonster = chargedWorld.spawnMonster(100.5, 100.5, 'demon', 20);
     const chargedConn = new Conn();
@@ -146,7 +146,7 @@ describe('成长、主线和委托', () => {
     const consumed = chargedConn.messages.filter((message) => message.t === 'skillState').at(-1);
     expect(consumed).toMatchObject({ t: 'skillState', effects: [] });
 
-    const furyWorld = new World(emptyMap(256), () => .9);
+    const furyWorld = new World(emptyMap(256), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const furySim = new Sim(furyWorld);
     const furyMonster = furyWorld.spawnMonster(100.5, 100.5, 'demon', 20);
     const furyConn = new Conn();
@@ -163,7 +163,7 @@ describe('成长、主线和委托', () => {
     furySim.tick();
     expect(furyConn.messages.filter((message) => message.t === 'hit' && message.from === fury)).toHaveLength(2);
 
-    const guardWorld = new World(emptyMap(256));
+    const guardWorld = new World(emptyMap(256), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const guardSim = new Sim(guardWorld);
     guardWorld.spawnMonster(100.5, 100.5, 'wolf', 1);
     const guardConn = new Conn();
@@ -180,7 +180,7 @@ describe('成长、主线和委托', () => {
 
 describe('生态、贡献和世界首领', () => {
   it('原有野外配额严格生成 120 只，并覆盖七种约定数量和等级区间', () => {
-    const world = new World(generateMap(20261201));
+    const world = new World(generateMap(20261201), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     expect(world.spawnMonsters(120, 20261201)).toBe(120);
     const counts = Object.fromEntries(REGULAR_MONSTER_KINDS.map((kind) => [kind, 0])) as Record<string, number>;
     for (let id = 1; id <= 120; id++) {
@@ -194,7 +194,7 @@ describe('生态、贡献和世界首领', () => {
   });
 
   it('普通怪经验按近 60 秒伤害占比分配，达到 20% 才记任务击杀', () => {
-    const world = new World(emptyMap(256), () => .9);
+    const world = new World(emptyMap(256), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monster = world.spawnMonster(100.5, 100.5, 'wolf', 1);
     const maxHp = world.getMonster(monster)!.maxHp;
@@ -218,7 +218,7 @@ describe('生态、贡献和世界首领', () => {
   });
 
   it('远古巨龙按 1.2 秒扇形预警结算伤害', () => {
-    const world = new World(generateMap(20261202));
+    const world = new World(generateMap(20261202), undefined, undefined, undefined, Math.random, () => 0, () => 1);
     const bossId = world.spawnWorldBoss()!;
     const boss = world.getMonster(bossId)!;
     const conn = new Conn();
@@ -236,7 +236,7 @@ describe('生态、贡献和世界首领', () => {
   it('首领贡献达到 1% 才发奖励，满背包溢出为仅本人可见的 120 秒持久掉落', () => {
     const map = generateMap(20261203);
     const wall = new Date(2026, 0, 15, 3, 30).getTime();
-    const world = new World(map, () => .5, undefined, undefined, Math.random, () => wall);
+    const world = new World(map, () => .5, undefined, undefined, Math.random, () => 0, () => 1, () => wall);
     const bossId = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
     const nextSpawnAt = world.scheduleDragonByClock();
     const bossState = world.getMonster(bossId)!;

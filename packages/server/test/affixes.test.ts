@@ -1,0 +1,228 @@
+import { describe, expect, it } from 'vitest';
+import {
+  defaultAppearance, emptyMap, ITEMS, readQuestState, THORNS_ARMOR_BREAK_MS, totalXpForLevel,
+} from '@mmo/shared';
+import type { AffixMap, BagSlots, Equipment, GameMap, ServerMsg } from '@mmo/shared';
+import { World } from '../src/world';
+
+const map = emptyMap(256);
+const forgeMap: GameMap = {
+  ...emptyMap(256),
+  sites: {
+    objects: [{ id: 'forge_test', kind: 'forge', name: '村庄铁匠', model: 'Anvil_Log', faction: 'stonewatch',
+      x: 50, z: 50, at: { x: 50, z: 51.5 } }],
+    props: [],
+  },
+};
+
+function conn() {
+  const messages: ServerMsg[] = [];
+  return { messages, send(msg: ServerMsg) { messages.push(msg); } };
+}
+interface Extra { equipment?: Equipment; equipmentAffixes?: AffixMap; slots?: BagSlots }
+const profile = (characterId: number, xp = 0, extra: Extra = {}) => ({
+  characterId, xp, faction: 'stonewatch' as const, appearance: defaultAppearance('male'),
+  quests: readQuestState(undefined, 1), ...extra,
+});
+/** 词条与暴击都用固定随机源，掉落随机序列保持可控。 */
+const world = (lootRandom: () => number = () => 0.5, affixRandom: () => number = () => 0,
+  critRandom: () => number = () => 1, source: GameMap = map) =>
+  new World(source, lootRandom, undefined, undefined, Math.random, affixRandom, critRandom);
+
+describe('装备掉落与词条', () => {
+  it('掉落的装备带词条，词条随机源与掉落随机源互不干扰', () => {
+    const w = world(() => 0);
+    const id = w.spawnMonster(100.5, 100.5, 'slime', 4);
+    w['dropLoot'](w['monsters'].find((m) => m.id === id)!, 0);
+    const equipment = [...w['drops'].values()].filter((drop) => ITEMS[drop.item].slot);
+    expect(equipment.length).toBeGreaterThan(0);
+    for (const drop of equipment) expect(drop.affixes?.length).toBeGreaterThan(0);
+
+    // 换一个词条随机源，掉落的物品种类不变，只有词条不同。
+    const other = world(() => 0, () => 0.9);
+    const otherId = other.spawnMonster(100.5, 100.5, 'slime', 4);
+    other['dropLoot'](other['monsters'].find((m) => m.id === otherId)!, 0);
+    expect([...other['drops'].values()].map((drop) => drop.item))
+      .toEqual([...w['drops'].values()].map((drop) => drop.item));
+    expect([...other['drops'].values()].map((drop) => drop.affixes))
+      .not.toEqual([...w['drops'].values()].map((drop) => drop.affixes));
+  });
+});
+
+describe('暴击', () => {
+  const strike = (critRandom: () => number, charged = false) => {
+    const w = world(() => 0.5, () => 0, critRandom);
+    const monsterId = w.spawnMonster(100.5, 100.5);
+    const c = conn();
+    const id = w.join('测试者', c, 0, { x: 101.5, z: 100.5 }, undefined, { battle_sigil: 2 }, null,
+      profile(1, totalXpForLevel(3)));
+    if (charged) expect(w.useSkill(id, 'chargedStrike', 0)).toBe(true);
+    w.setTarget(id, monsterId);
+    w.tick(0);
+    return c.messages.find((m) => m.t === 'hit' && m.from === id);
+  };
+
+  it('基础 5% 暴击、150% 暴击伤害，可与蓄力重击叠加', () => {
+    expect(strike(() => 1)).toMatchObject({ damage: 12 });
+    expect(strike(() => 0)).toMatchObject({ damage: 18, skillFx: { crit: true } });
+    expect(strike(() => 0.05)).toMatchObject({ damage: 12 });
+    expect(strike(() => 0, true)).toMatchObject({ damage: 29, skillFx: { chargedStrike: true, crit: true } });
+  });
+
+  it('装备词条提高暴击率与暴击伤害', () => {
+    const w = world(() => 0.5, () => 0, () => 0.1);
+    const monsterId = w.spawnMonster(100.5, 100.5);
+    const c = conn();
+    const id = w.join('暴击者', c, 0, { x: 101.5, z: 100.5 }, undefined, {}, null,
+      profile(1, 0, { equipment: { mainHand: 'blade_5' },
+        equipmentAffixes: { mainHand: [{ kind: 'critRate', tier: 3 }, { kind: 'critDamage', tier: 3 }] } }));
+    w.setTarget(id, monsterId);
+    w.tick(0);
+    // 暴击率 5% + 6% = 11% > 0.1；暴击伤害 150% + 30% = 180%，5 阶剑单击 32 → 58。
+    expect(c.messages.find((m) => m.t === 'hit' && m.from === id)).toMatchObject({ damage: 58, skillFx: { crit: true } });
+  });
+});
+
+describe('吸血与反甲', () => {
+  const setup = (equipment: Equipment, affixes: AffixMap, hp = 50) => {
+    const w = world();
+    const c = conn();
+    const id = w.join('词条者', c, 0, { x: 101.5, z: 100.5 }, hp, {}, null,
+      profile(1, 0, { equipment, equipmentAffixes: affixes }));
+    const monsterId = w.spawnMonster(100.5, 100.5, 'demon', 20);
+    return { w, c, id, player: w['players'].get(id)!, monster: w['monsters'].find((m) => m.id === monsterId)! };
+  };
+
+  it('吸血按实际造成伤害回血，单次不超过最大生命的 4%', () => {
+    const { w, c, player, monster } = setup({ mainHand: 'axe_5' }, { mainHand: [{ kind: 'lifesteal', tier: 3 }] });
+    w['dealDamage'](player, monster, 100, 0);
+    expect(player.hp).toBe(54);
+    expect(c.messages).toContainEqual({ t: 'heal', id: player.id, amount: 4, source: 'lifesteal' });
+    // 单次上限：打 5000 也只回 4 点。
+    w['dealDamage'](player, monster, 5000, 0);
+    expect(player.hp).toBe(58);
+  });
+
+  it('PvP 中吸血减半', () => {
+    const w = world();
+    const attackerId = w.join('攻击者', conn(), 0, { x: 80.5, z: 80.5 }, 50, {}, null,
+      profile(1, 0, { equipment: { mainHand: 'axe_5' }, equipmentAffixes: { mainHand: [{ kind: 'lifesteal', tier: 3 }] } }));
+    const victimId = w.join('受击者', conn(), 0, { x: 82.5, z: 80.5 }, 100, {}, null,
+      { ...profile(2), faction: 'tidebound' as const });
+    const attacker = w['players'].get(attackerId)!;
+    w['dealDamage'](attacker, w['players'].get(victimId)!, 100, 0);
+    expect(attacker.hp).toBe(52);
+  });
+
+  it('反甲只对近战生效，反弹减伤前伤害并让攻击者破甲 2 秒，坚守翻倍', () => {
+    const { w, player, monster } = setup({ chest: 'plate_chest_4' }, { chest: [{ kind: 'thorns', tier: 3 }] });
+    const before = monster.hp;
+    w['dealDamage'](monster, player, 50, 0, undefined, {}, 'melee');
+    // 反弹 = round(50 × 7%) = 4，不超过最大生命的 5%（5 点）。
+    expect(monster.hp).toBe(before - 4);
+    expect(monster.brokenArmorUntil).toBe(THORNS_ARMOR_BREAK_MS);
+
+    const guarded = monster.hp;
+    player.guardUntil = 2;
+    w['dealDamage'](monster, player, 50, 1, undefined, {}, 'melee');
+    // 坚守翻倍后 7 点，被单次上限 5 点夹住。
+    expect(monster.hp).toBe(guarded - 5);
+
+    const ranged = monster.hp;
+    w['dealDamage'](monster, player, 50, 2, undefined, {}, 'breath');
+    expect(monster.hp).toBe(ranged);
+  });
+
+  it('反弹伤害不触发吸血，也不会再次触发反甲', () => {
+    const w = world();
+    const attackerId = w.join('攻击者', conn(), 0, { x: 80.5, z: 80.5 }, 50, {}, null,
+      profile(1, 0, { equipment: { mainHand: 'axe_5' },
+        equipmentAffixes: { mainHand: [{ kind: 'lifesteal', tier: 3 }, { kind: 'thorns', tier: 3 }] } }));
+    const victimId = w.join('受击者', conn(), 0, { x: 82.5, z: 80.5 }, 100, {}, null,
+      { ...profile(2), faction: 'tidebound' as const, equipment: { chest: 'plate_chest_4' },
+        equipmentAffixes: { chest: [{ kind: 'thorns', tier: 3 }] } });
+    const attacker = w['players'].get(attackerId)!;
+    const victim = w['players'].get(victimId)!;
+    w['dealDamage'](attacker, victim, 100, 0, undefined, {}, 'melee');
+    // 命中被 58 护甲减到 63：吸血 63 × 4% × 0.5 = 1；反弹 100 × 7% × 0.5 = 4，不再回血也不再反弹。
+    expect(victim.hp).toBe(37);
+    expect(attacker.hp).toBe(47);
+  });
+
+  it('切磋中的反甲只判负，不会真的击杀对手', () => {
+    const w = world();
+    const attackerConn = conn();
+    const victimConn = conn();
+    const attackerId = w.join('攻击者', attackerConn, 0, { x: 50.5, z: 50.5 }, 3, {}, null, profile(1));
+    const victimId = w.join('受击者', victimConn, 0, { x: 51.5, z: 50.5 }, 100, {}, null,
+      profile(2, 0, { equipment: { chest: 'plate_chest_4' },
+        equipmentAffixes: { chest: [{ kind: 'thorns', tier: 3 }] } }));
+    w.duel(attackerId, { t: 'duelInvite', targetId: victimId }, 0);
+    const invited = attackerConn.messages.filter((m) => m.t === 'duelState').at(-1);
+    expect(invited).toMatchObject({ state: { phase: 'pending' } });
+    const duelId = invited?.t === 'duelState' ? invited.state.duelId : 0;
+    w.duel(victimId, { t: 'duelReply', duelId, accept: true }, 0);
+
+    const attacker = w['players'].get(attackerId)!;
+    w['dealDamage'](attacker, w['players'].get(victimId)!, 100, 1, undefined, {}, 'melee');
+    // 反弹足以打死攻击者，但切磋只判负：双方血量回到开局，攻击者没有死亡。
+    expect(attacker.dead).toBe(false);
+    expect(attacker.hp).toBe(3);
+    expect(attacker.lastPvpAt).toBe(-Infinity);
+    expect(attackerConn.messages.filter((m) => m.t === 'duelState').at(-1))
+      .toMatchObject({ state: { phase: 'ended', reason: 'defeated', result: 'loss' } });
+  });
+
+  it('获胜一击的反甲仍按切磋结算，不会让获胜者真实死亡或掉落', () => {
+    const w = world();
+    const attackerConn = conn(), victimConn = conn();
+    const attackerId = w.join('攻击者', attackerConn, 0, { x: 50.5, z: 50.5 }, 2, {}, null, profile(1));
+    const victimId = w.join('受击者', victimConn, 0, { x: 51.5, z: 50.5 }, 3, {}, null,
+      profile(2, 0, { equipment: { chest: 'plate_chest_4' },
+        equipmentAffixes: { chest: [{ kind: 'thorns', tier: 3 }] } }));
+    w.duel(attackerId, { t: 'duelInvite', targetId: victimId }, 0);
+    const state = attackerConn.messages.filter((m) => m.t === 'duelState').at(-1);
+    const duelId = state?.t === 'duelState' ? state.state.duelId : 0;
+    w.duel(victimId, { t: 'duelReply', duelId, accept: true }, 0);
+
+    const attacker = w['players'].get(attackerId)!, victim = w['players'].get(victimId)!;
+    w['dealDamage'](attacker, victim, 100, 1, undefined, {}, 'melee');
+    expect(attacker.dead).toBe(false);
+    expect(victim.dead).toBe(false);
+    expect([attacker.hp, victim.hp]).toEqual([2, 3]);
+    expect([attacker.lastPvpAt, victim.lastPvpAt]).toEqual([-Infinity, -Infinity]);
+    expect(w.dropCount).toBe(0);
+    expect(attackerConn.messages.filter((m) => m.t === 'duelState').at(-1))
+      .toMatchObject({ state: { phase: 'ended', result: 'loss' } });
+    expect(victimConn.messages.filter((m) => m.t === 'duelState').at(-1))
+      .toMatchObject({ state: { phase: 'ended', result: 'win' } });
+  });
+});
+
+describe('铁匠洗练', () => {
+  it('重洗词条并扣除金币与材料', () => {
+    const w = world(() => 0.5, () => 0.9, () => 1, forgeMap);
+    const id = w.join('铁匠学徒', conn(), 0, { x: 50, z: 52.5 }, undefined, { gold: 500 }, null,
+      profile(1, totalXpForLevel(30), { slots: [
+        { item: 'blade_5', count: 1, affixes: [{ kind: 'critRate', tier: 1 }] },
+        { item: 'whetstone', count: 2 },
+        { item: 'chain', count: 1 },
+        { item: 'refined_iron', count: 1 },
+      ] }));
+    expect(w.reforge(id, 'forge_test', 0, 'blade_5', 0)).toBe(true);
+    const player = w['players'].get(id)!;
+    expect(player.bag.gold).toBe(380);
+    expect(player.bag.slots[0]?.affixes).not.toEqual([{ kind: 'critRate', tier: 1 }]);
+    expect(player.bag.slots.filter((slot) => slot?.item === 'whetstone')).toHaveLength(0);
+  });
+
+  it('材料或金币不足、非装备、格子错位都拒绝', () => {
+    const w = world(() => 0.5, () => 0, () => 1, forgeMap);
+    const id = w.join('穷学徒', conn(), 0, { x: 50, z: 52.5 }, undefined, { gold: 10 }, null,
+      profile(1, totalXpForLevel(30), { slots: [{ item: 'blade_5', count: 1 }] }));
+    expect(w.reforge(id, 'forge_test', 0, 'blade_5', 0)).toBe(false);
+    expect(w['players'].get(id)!.bag.gold).toBe(10);
+    expect(w.reforge(id, 'forge_test', 5, 'blade_5', 0)).toBe(false);
+    expect(w.reforge(id, 'forge_test', 0, 'potion', 0)).toBe(false);
+  });
+});

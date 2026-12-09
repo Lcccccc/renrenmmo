@@ -1,5 +1,6 @@
-import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS } from '@mmo/shared';
-import type { BossStatus, ItemId } from '@mmo/shared';
+import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS,
+  rollAffixes } from '@mmo/shared';
+import type { Affix, BossStatus, ItemId } from '@mmo/shared';
 
 const RARE_EQUIPMENT = [
   ['blade_5', 'axe_5', 'hammer_5', 'pistol_5'],
@@ -36,6 +37,8 @@ export interface DragonReward {
   items: readonly { item: ItemId; count: number }[];
   story: boolean;
   equipment: ItemId | null;
+  /** 在击败时抽出并随领奖凭据持久化；重连与重试不能重新随机。 */
+  equipmentAffixes: readonly Affix[];
 }
 
 export interface DragonBattle {
@@ -98,7 +101,7 @@ export class DragonChallenge {
   }
 
   finish(now: number, random: () => number, currentStory: (characterId: number) => boolean | undefined,
-    defeatedAt: number): DragonBattle {
+    defeatedAt: number, affixRandom: () => number): DragonBattle {
     const { level } = this.status;
     const stats = dragonStats(level);
     const active = [...this.damage.values()].filter(entry => now - entry.lastAt <= MONSTER_CONTRIBUTION_WINDOW_MS);
@@ -116,6 +119,7 @@ export class DragonChallenge {
       roll -= entry.damage;
     }
     const equipment = rollEquipment(level, random());
+    const equipmentAffixes = rollAffixes(equipment, affixRandom);
     const encounter = this.defeats + 1;
     const rewards = (eligible.length ? eligible : [winner]).map(entry => ({
       worldKey: this.worldKey, encounter, characterId: entry.characterId,
@@ -126,6 +130,7 @@ export class DragonChallenge {
       items: eligible.length ? ANCIENT_DRAGON.reward.materials : [],
       story: eligible.length > 0 && (currentStory(entry.characterId) ?? entry.story),
       equipment: entry === winner ? equipment : null,
+      equipmentAffixes: entry === winner ? equipmentAffixes : [],
     }));
     this.damage.clear();
     this.status = { level, defeats: this.defeats, phase: 'settling' };

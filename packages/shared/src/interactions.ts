@@ -1,7 +1,8 @@
 import { bagTotals, cloneSlots, takeFromBag } from './bag';
 import type { Bag } from './bag';
-import { BAG_SIZE } from './items';
+import { BAG_SIZE, ITEMS, rollAffixes } from './items';
 import type { ItemId } from './items';
+import type { Affix } from './affixes';
 
 export const INTERACTION_RANGE = 3;
 export const CLIENT_INTERACTION_RANGE = 2.5;
@@ -181,6 +182,34 @@ export function prepareForge(
     return { problem: 'materials' };
   const result = { gold: bag.gold - recipe.gold, slots: cloneSlots(bag.slots) };
   for (const { item, count } of recipe.materials) takeFromBag(result, item, count);
-  result.slots[index] = { item: recipe.output, count: 1 };
+  // 打造出的新装备沿用原装备的词条。
+  result.slots[index] = { item: recipe.output, count: 1, ...(input.affixes?.length ? { affixes: [...input.affixes] } : {}) };
   return { bag: result };
+}
+
+/** 洗练一次的金币与材料；传奇装备另加一份龙心余烬。 */
+export const REFORGE_GOLD = 120;
+export const REFORGE_MATERIALS: readonly ChestReward[] = [
+  { item: 'whetstone', count: 2 }, { item: 'chain', count: 1 }, { item: 'refined_iron', count: 1 },
+];
+export type ReforgeProblem = 'invalid' | 'input' | 'gold' | 'materials';
+export type ReforgeResult =
+  | { bag: Bag; affixes: readonly Affix[]; problem?: never }
+  | { problem: ReforgeProblem; bag?: never; affixes?: never };
+
+/** 在副本上重洗背包里一件装备的词条，失败时不改变原背包。 */
+export function prepareReforge(bag: Bag, index: number, expected: ItemId, random: () => number): ReforgeResult {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= BAG_SIZE) return { problem: 'invalid' };
+  const input = bag.slots[index];
+  if (!input || expected !== input.item || input.count !== 1 || !ITEMS[expected].slot) return { problem: 'input' };
+  if (bag.gold < REFORGE_GOLD) return { problem: 'gold' };
+  const materials = ITEMS[expected].quality === 'legendary'
+    ? [...REFORGE_MATERIALS, { item: 'dragon_ember' as const, count: 1 }] : REFORGE_MATERIALS;
+  const totals = bagTotals(bag);
+  if (materials.some(({ item, count }) => (totals[item] ?? 0) < count)) return { problem: 'materials' };
+  const result = { gold: bag.gold - REFORGE_GOLD, slots: cloneSlots(bag.slots) };
+  for (const { item, count } of materials) takeFromBag(result, item, count);
+  const affixes = rollAffixes(expected, random);
+  result.slots[index] = { item: expected, count: 1, ...(affixes.length ? { affixes } : {}) };
+  return { bag: result, affixes };
 }

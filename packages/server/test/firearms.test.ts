@@ -39,7 +39,7 @@ function backgroundWorld() {
       } });
     },
   };
-  return { world: new World(map, () => .9, undefined, compute), worker, requests };
+  return { world: new World(map, () => .9, undefined, compute, Math.random, () => 0, () => 1), worker, requests };
 }
 const armor: Equipment = {
   head: 'plate_head_2', chest: 'plate_chest_2', hands: 'plate_hands_2', legs: 'plate_legs_2', feet: 'plate_feet_2', offHand: 'shield_3',
@@ -47,7 +47,7 @@ const armor: Equipment = {
 
 describe('权威手枪战斗', () => {
   it('未选目标的空射消耗一发子弹并同步枪口动作，不造成伤害', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), bystander = player(world, {}, { x: 82.5, z: 80.5 }, 'tidebound');
     world.tick(0);
     world.tick(PISTOL_RELOAD_MS);
@@ -62,7 +62,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('安全区内未选目标也播放无声扣扳机动作，不消耗弹药', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world, { mainHand: 'pistol_1' }, { x: 128.5, z: 128.5 });
     world.tick(0);
     world.tick(PISTOL_RELOAD_MS);
@@ -76,7 +76,7 @@ describe('权威手枪战斗', () => {
 
   it('六阶和七阶手枪分别使用自身换弹时间', () => {
     for (const [item, duration] of [['pistol_6', 1400], ['pistol_7', 1650]] as const) {
-      const world = new World(emptyMap(), () => .9);
+      const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
       const gunner = player(world, { mainHand: item });
       world.tick(0);
       expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: duration });
@@ -87,7 +87,7 @@ describe('权威手枪战斗', () => {
     }
   });
   it('空弹匣登录，完整装填后在近战范围外命中，子弹通过私有可靠消息同步', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, {}, { x: 90.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id);
     world.tick(0);
@@ -107,7 +107,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('六发后等最后一枪冷却再换弹，装填期间不伤人、不消耗背包', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, armor, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0);
     for (let time = 2000; time <= 6000; time += 800) world.tick(time);
@@ -129,7 +129,7 @@ describe('权威手枪战斗', () => {
   it.each(['距离', '墙壁'] as const)('%s 阻止射击且不扣子弹', reason => {
     const map = emptyMap();
     if (reason === '墙壁') map.blocked[80 * map.size + 85] = 1;
-    const world = new World(map, () => .9);
+    const world = new World(map, () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, {}, { x: reason === '距离' ? 90.51 : 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
     expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
@@ -137,7 +137,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('近战武器仍不能隔着十米打人', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world, { mainHand: 'sword' }), target = player(world, {}, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
     expect(world.getPlayer(target.id)?.hp).toBe(100);
@@ -145,7 +145,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('已接受的移动不打断换弹，移动中射击按原伤害的八成结算', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, {}, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0);
     expect(world.moveTo(gunner.id, 100, 80.5, 1000)).toBe(true);
@@ -285,7 +285,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('手动补满剩余弹量，挨打不会中断换弹', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, armor, { x: 81.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
     world.setTarget(gunner.id, 0);
@@ -318,7 +318,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('同实体重连取消换弹并保留弹量，新实体必须重新装填', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, armor, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
     world.setTarget(gunner.id, 0); world.reload(gunner.id, 2800);
@@ -330,7 +330,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('换弹中的进入视野包含原始截止时间，不会给旁观者重开两秒', () => {
-    const world = new World(emptyMap(), () => .9), gunner = player(world);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1), gunner = player(world);
     world.tick(0); world.tick(1000);
     const observer = player(world, {}, { x: 82, z: 80.5 }, 'tidebound');
     const entered = observer.messages.flatMap(m => m.t === 'enter' ? m.entities : []);
@@ -338,7 +338,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('直接顶号也会中断换弹，向新连接和观察者发布一致状态', () => {
-    const world = new World(emptyMap(), () => .9), gunner = player(world);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1), gunner = player(world);
     const target = player(world, armor, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
     world.setTarget(gunner.id, 0); world.reload(gunner.id, 2800);
@@ -352,7 +352,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('使用补给中断装填，不立即抢回饮用动作', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world, { mainHand: 'pistol_1' }, undefined, undefined, { potion: 1 }, 50);
     world.tick(POTION_COOLDOWN_MS);
     expect(world.useItem(gunner.id, 'potion', POTION_COOLDOWN_MS + 100)).toBe(true);
@@ -364,7 +364,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('安全区内连 PvE 也不能射击', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world, { mainHand: 'pistol_1' }, { x: 141.5, z: 128.5 });
     expect(world.inSafeZone(141.5, 128.5)).toBe(true);
     const target = world.spawnMonster(147.5, 128.5);
@@ -374,7 +374,7 @@ describe('权威手枪战斗', () => {
   });
 
   it('死亡清空弹量，PvP 保留真实手枪，复活不会获得免费弹匣', () => {
-    const world = new World(emptyMap(), () => .9), gunner = player(world, undefined, undefined, undefined, {}, 12);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1), gunner = player(world, undefined, undefined, undefined, {}, 12);
     const enemy = player(world, { mainHand: 'sword' }, { x: 81.5, z: 80.5 }, 'tidebound');
     world.tick(0); world.tick(2000);
     world.setTarget(enemy.id, gunner.id); world.tick(2050);

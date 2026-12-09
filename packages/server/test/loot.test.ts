@@ -87,7 +87,7 @@ describe('怪物掉落', () => {
   function killMonster(lootRandom: () => number, blockedCells: [number, number][] = []) {
     const map = emptyMap(256);
     for (const [cx, cz] of blockedCells) map.blocked[cz * 256 + cx] = 1;
-    const world = new World(map, lootRandom);
+    const world = new World(map, lootRandom, undefined, undefined, Math.random, () => 0, () => 1);
     const sim = new Sim(world);
     const monsterId = world.spawnMonster(100.5, 100.5);
     const conn = new FakeConn();
@@ -136,7 +136,8 @@ describe('怪物掉落', () => {
     expect(enteredDrops(conn.take())).toEqual([
       { id: expect.any(Number), kind: 'drop', x: 99.65, z: 100.5, item: 'gold', count: GOLD_DROP_MIN },
       { id: expect.any(Number), kind: 'drop', x: 101.35, z: 100.5, item: 'potion', count: 1 },
-      { id: expect.any(Number), kind: 'drop', x: 100.5, z: 99.65, item: 'sword', count: 1 },
+      { id: expect.any(Number), kind: 'drop', x: 100.5, z: 99.65, item: 'sword', count: 1,
+        affixes: [{ kind: 'critRate', tier: 1 }] },
     ]);
     expect(world.dropCount).toBe(3);
   });

@@ -1,4 +1,4 @@
-import { isItemId } from '@mmo/shared';
+import { isItemId, readAffixes } from '@mmo/shared';
 import type { Queryable } from './characters';
 import type { DragonBattle, DragonCycle, DragonReward } from './dragonChallenge';
 
@@ -16,13 +16,16 @@ export async function loadDragonCycle(db: Queryable, key: string): Promise<Drago
 }
 
 export async function loadDragonRewards(db: Queryable): Promise<DragonReward[]> {
-  const { rows } = await db.query(`SELECT world_key, encounter, character_id, xp, gold, sigils, embers, items, story, equipment
+  const { rows } = await db.query(`SELECT world_key, encounter, character_id, xp, gold, sigils, embers, items, story,
+      equipment, equipment_affixes
     FROM dragon_rewards WHERE claimed_by IS NULL ORDER BY world_key, encounter, character_id`, []);
-  return rows.map(({ world_key, encounter, character_id, xp, gold, sigils, embers, items, story, equipment }) => {
+  return rows.map(({ world_key, encounter, character_id, xp, gold, sigils, embers, items, story,
+    equipment, equipment_affixes }) => {
     if (typeof world_key !== 'string' || typeof encounter !== 'number' || typeof character_id !== 'number' ||
       typeof xp !== 'number' || typeof gold !== 'number' || typeof sigils !== 'number' ||
       typeof embers !== 'number' || typeof story !== 'boolean' ||
-      !Array.isArray(items) || !(equipment === null || isItemId(equipment))) throw new Error('巨龙奖励存档无效');
+      !Array.isArray(items) || !Array.isArray(equipment_affixes) ||
+      !(equipment === null || isItemId(equipment))) throw new Error('巨龙奖励存档无效');
     const materials = items.map((entry: unknown) => {
       const { item, count } = (entry ?? {}) as { item?: unknown; count?: unknown };
       if (!isItemId(item) || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) {
@@ -31,7 +34,8 @@ export async function loadDragonRewards(db: Queryable): Promise<DragonReward[]> 
       return { item, count };
     });
     return { worldKey: world_key, encounter, characterId: character_id, xp, gold, sigils, embers,
-      items: materials, story, equipment };
+      items: materials, story, equipment,
+      equipmentAffixes: equipment ? readAffixes(equipment_affixes, equipment) : [] };
   });
 }
 
@@ -42,9 +46,12 @@ export async function writeDragonBattle(db: Queryable, id: string, battle: Drago
         defeated_at = to_timestamp($5::float8 / 1000)
       WHERE world_key = $1 AND defeats = $2::int - 1 RETURNING 1
     ), rewards AS (
-      INSERT INTO dragon_rewards(world_key, encounter, character_id, xp, gold, sigils, embers, items, story, equipment)
-      SELECT $1, $2, r."characterId", r.xp, r.gold, r.sigils, r.embers, r.items, r.story, r.equipment FROM advanced,
-        jsonb_to_recordset($4::jsonb) AS r("characterId" int, xp int, gold int, sigils int, embers int, items jsonb, story boolean, equipment text)
+      INSERT INTO dragon_rewards(world_key, encounter, character_id, xp, gold, sigils, embers, items, story,
+        equipment, equipment_affixes)
+      SELECT $1, $2, r."characterId", r.xp, r.gold, r.sigils, r.embers, r.items, r.story, r.equipment,
+        r."equipmentAffixes" FROM advanced,
+        jsonb_to_recordset($4::jsonb) AS r("characterId" int, xp int, gold int, sigils int, embers int,
+          items jsonb, story boolean, equipment text, "equipmentAffixes" jsonb)
     )
     SELECT 1 AS done FROM advanced`,
     [battle.worldKey, battle.encounter, id, JSON.stringify(battle.rewards), battle.defeatedAt]);

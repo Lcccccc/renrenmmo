@@ -4,7 +4,7 @@ import {
   totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
-  AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
+  AffixMap, AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -459,7 +459,7 @@ export class Hud {
 
   resetDiscard(): void { this.bag.resetDiscard(); }
 
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.currentWeapon = weapon;
     this.goldCount = items.gold ?? 0;
@@ -468,8 +468,8 @@ export class Hud {
     this.weaponIcon.replaceChildren(weapon ? itemIcon(weapon) : uiIcon('fist'));
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
     this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
-    this.itemTooltip.setEquipment(gear);
-    this.bag.setInventory(bag, gear, discarded);
+    this.itemTooltip.setEquipment(gear, affixes);
+    this.bag.setInventory(bag, gear, discarded, affixes);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
     this.hasIdleWeapon = weapon === null && ITEM_IDS.some((id) => ITEMS[id].weapon && (items[id] ?? 0) > 0);

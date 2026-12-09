@@ -13,7 +13,7 @@ function player(world: World, faction: 'stonewatch' | 'tidebound', gear: Equipme
 
 describe('服务器确认的战技命中标记', () => {
   it.each(['sword', 'pistol_1'] as const)('%s 的重击只标记一次，可叠加战意与敌方坚守', weapon => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const a = player(world, 'stonewatch', { mainHand: weapon }, 80.5);
     const b = player(world, 'tidebound', { chest: 'plate_chest_1' }, weapon === 'pistol_1' ? 89.5 : 81.5);
     if (weapon === 'pistol_1') { expect(world.reload(a.id, 0)).toBe(true); world.tick(2000); }
@@ -36,7 +36,7 @@ describe('服务器确认的战技命中标记', () => {
   });
 
   it('自然到期与没有释放技能的普通攻击不携带标记，原协议仍能解析', () => {
-    const world = new World(emptyMap(), () => .9);
+    const world = new World(emptyMap(), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const a = player(world, 'stonewatch', {}, 80.5);
     const b = player(world, 'tidebound', {}, 81.5);
     world.useSkill(a.id, 'chargedStrike', 0);

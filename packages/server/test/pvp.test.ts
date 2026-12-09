@@ -107,19 +107,19 @@ describe('野外阵营战斗', () => {
     world.tick(20 + DROP_PICKUP_DELAY_MS);
     world.tick(20 + DROP_PICKUP_DELAY_MS + 50);
     expect(pending).toHaveLength(1);
-    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:gold', count: 80 });
+    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:gold:0', count: 80 });
     expect(winner.messages.filter((msg) => msg.t === 'inv')).toHaveLength(1);
     pending.shift()!.confirm('gold', 700);
     world.tick(750);
     const next = pending.shift()!;
-    expect(next.change).toEqual({ kind: 'pickup', key: 'death:potion', before: 2, count: 1 });
+    expect(next.change).toEqual({ kind: 'pickup', key: 'death:potion:1', before: 2, count: 1 });
     next.confirm('second', 760);
     expect(dropCount(spectator.messages, 'potion')).toBe(1);
     expect(world.getPlayer(winner.id)?.items).toEqual({ gold: 80, potion: 800 });
     expect(world.getPlayer(spectator.id)?.items).toEqual({});
 
     world.tick(20 + PVP_LOOT_EXCLUSIVE_MS);
-    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:potion', before: 1, count: 1 });
+    expect(pending[0].change).toMatchObject({ kind: 'pickup', key: 'death:potion:1', before: 1, count: 1 });
     pending.shift()!.confirm('public', 20 + PVP_LOOT_EXCLUSIVE_MS);
     expect(world.getPlayer(spectator.id)?.items).toEqual({ potion: 1 });
     expect(world.dropCount).toBe(0);

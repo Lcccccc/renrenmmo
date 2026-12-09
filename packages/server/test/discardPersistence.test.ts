@@ -3,7 +3,7 @@ import { Client } from 'pg';
 import { expect, it } from 'vitest';
 import { CharacterStore } from '../src/characters';
 import type { CharacterState } from '../src/characters';
-import { loadLootStacks, writeLootTransfer } from '../src/pvpLoot';
+import { loadLootStacks, lootKey, writeLootTransfer } from '../src/pvpLoot';
 
 it.runIf(process.env.MMO_TEST_DATABASE_URL)('丢弃提交后丢失回执可重试，两名角色竞争同一掉落不会复制物品', async () => {
   const url = process.env.MMO_TEST_DATABASE_URL!;
@@ -40,7 +40,7 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('丢弃提交后丢失回执可重�
     await store.flush();
     expect(ids[0]).toBe(ids[1]);
     expect(confirmed).toBe(1);
-    const dropKey = `${ids[0]}:potion`;
+    const dropKey = lootKey(ids[0]!, 'potion');
     const drops = (await loadLootStacks(second, Date.now())).filter(d => d.key === dropKey);
     expect(drops).toHaveLength(1);
     expect(drops[0]!.count).toBe(2);
@@ -55,7 +55,7 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('丢弃提交后丢失回执可重�
     expect(totals.rows.reduce((n, r) => n + (r.items.potion ?? 0), 0)).toBe(3);
     expect((await first.query('SELECT count FROM pvp_drops WHERE id=$1', [dropKey])).rows[0].count).toBe(0);
   } finally {
-    await first.query('DELETE FROM pvp_drops WHERE id = ANY($1::text[])', [ids.map(id => `${id}:potion`)]);
+    await first.query('DELETE FROM pvp_drops WHERE id = ANY($1::text[])', [ids.map(id => lootKey(id, 'potion'))]);
     await first.query('DELETE FROM accounts WHERE id = ANY($1::int[])', [accounts]);
     await Promise.all([first.end(), second.end()]);
   }
