@@ -182,7 +182,8 @@ export class Hud {
     this.duel = new DuelPanel(msg => this.onDuel?.(msg) ?? false,
       () => !this.el.hidden && !this.panelOpen && !this.editingActions, open => this.setExternalPanel(open));
     this.party.onOpen = () => { this.setExternalPanel(true); this.onPartySync?.(); };
-    this.party.onClose = () => this.setExternalPanel(false);
+    this.party.onClose = () => { this.setExternalPanel(false); };
+    this.party.onAction = msg => this.onPartyAction?.(msg);
     const gold = document.createElement('div');
     gold.className = 'hud-gold';
     gold.setAttribute('aria-label', ITEMS.gold.name);
