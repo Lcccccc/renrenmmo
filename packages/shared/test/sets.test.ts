@@ -125,4 +125,21 @@ describe('按人物阶级的套装', () => {
     expect(equipmentDrop(30, () => 0.99, seq(0.0047, 0))).toBe('dragonspawn_head');
     expect(equipmentDrop(30, () => 0.99, seq(0.0049, 0))).toBeNull();
   });
+
+  it('拓荒者和守备军按 10 倍判定，5–6 级的 1 阶叠加仍高于 7–9 级', () => {
+    const seq = (...values: number[]) => {
+      let index = 0;
+      return () => values[Math.min(index++, values.length - 1)]!;
+    };
+    // 1 级：只有 1 阶 10%，20% × 10 倍 = 20%。
+    expect(equipmentDrop(1, () => 0.99, seq(0.199, 0))).toBe('pioneer_head');
+    expect(equipmentDrop(1, () => 0.99, seq(0.201, 0))).toBeNull();
+    // 4 级：1 阶 10% + 2 阶 3% = 13%，20% × 10 倍 = 26%。
+    expect(equipmentDrop(4, () => 0.99, seq(0.259, 0))).toBe('pioneer_head');
+    expect(equipmentDrop(4, () => 0.99, seq(0.261, 0))).toBeNull();
+    // 5 级仍有 1 阶叠加，26%；7 级只剩 2 阶 3%，20% × 10 倍 = 6%。
+    expect(equipmentDrop(5, () => 0.99, seq(0.259, 0))).toBe('garrison_head');
+    expect(equipmentDrop(7, () => 0.99, seq(0.059, 0))).toBe('garrison_head');
+    expect(equipmentDrop(7, () => 0.99, seq(0.061, 0))).toBeNull();
+  });
 });
