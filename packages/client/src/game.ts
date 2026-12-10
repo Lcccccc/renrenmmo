@@ -52,6 +52,7 @@ import type {
   ServerMsg,
   SkillHitFx,
   Village,
+  WarehouseBagChange,
 } from '@mmo/shared';
 import { AppearanceEditor } from './appearanceEditor';
 import { CameraRig } from './camera';
@@ -83,7 +84,7 @@ import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode, SpaceAction } from './settings';
 import { WorldScene } from './scene';
-import { distanceVolume, inventorySound } from './sound';
+import { distanceVolume, inventoryFeedbackDelta, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
 import type { SoundId } from './synth';
 import { Targeting } from './targeting';
@@ -628,7 +629,7 @@ export class Game {
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {});
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.warehouseChange);
         break;
       }
       case 'discardError':
@@ -1175,10 +1176,10 @@ export class Game {
 
   /**
    * 服务器发来的背包和手里的武器。和上一次比，多出来的就是刚捡到的，在自己头上提示一下；
-   * 扣除确认丢弃的数量后，再判断是否喝了药水并开始冷却。
+   * 扣除确认丢弃和仓库存取的数量后，再判断是否喝了药水并开始冷却。
    */
   private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt,
-    affixes: AffixMap = {}): void {
+    affixes: AffixMap = {}, warehouseChange?: WarehouseBagChange): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
@@ -1192,7 +1193,7 @@ export class Game {
     // 第一次是进入世界时的背包，不算捡到。
     if (!before) return;
 
-    const cue = inventorySound(before, gearBefore, items, gear, discarded);
+    const cue = inventorySound(before, gearBefore, items, gear, discarded, warehouseChange);
     if (cue && !forged) this.sound.play(cue);
     if (cue === 'drink') {
       this.potionReadyAt = performance.now() + POTION_COOLDOWN_MS;
@@ -1204,7 +1205,7 @@ export class Game {
     const oldTotal = carriedItems(before, gearBefore), newTotal = carriedItems(items, gear);
     for (const id of ITEM_IDS) {
       // 手里的那一件也算进去，这样把武器拿起来、收回去不会被当成丢了或者捡到一件。
-      const gained = (newTotal[id] ?? 0) - (oldTotal[id] ?? 0);
+      const gained = inventoryFeedbackDelta(oldTotal, newTotal, id, warehouseChange);
       if (gained <= 0) continue;
       // 从名字和血条的上方冒出来，不和它们叠在一起。
       const y = this.selfView.headY + 0.9 + line++ * LOOT_TEXT_GAP;

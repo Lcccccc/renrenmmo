@@ -74,6 +74,20 @@ describe('服务器端套装效果', () => {
     expect(setHits[0]!.damage).toBeGreaterThan(0);
   });
 
+  it('主攻击被闪避时不会触发猎风者追加斩击或消耗其冷却', () => {
+    const s = setup({
+      head: 'windstalker_head', chest: 'windstalker_chest', hands: 'windstalker_hands',
+      legs: 'windstalker_legs', feet: 'windstalker_feet',
+    });
+    s.enemy.dodgeUntil = 1_000;
+    const hp = s.enemy.hp;
+    s.world.setTarget(s.id, s.otherId);
+    s.world.tick(50);
+    expect(s.enemy.hp).toBe(hp);
+    expect(hits(s.messages).some(hit => hit.skillFx?.set === 'windExtra')).toBe(false);
+    expect(s.player.setRuntime.windExtraReadyAt).toBe(0);
+  });
+
   it('套装追加伤害遵守安全区和护盾判定', () => {
     const s = setup({});
     const hp = s.enemy.hp;
@@ -190,5 +204,18 @@ describe('服务器端套装效果', () => {
     s.world.setTarget(s.id, target.id);
     s.internals.playerAttack(s.player, 1_000);
     expect(other.brokenArmorUntil).toBeGreaterThan(1_000);
+  });
+
+  it('破军者主攻击被闪避时不会扩散破甲', () => {
+    const s = setup({
+      head: 'breaker_head', chest: 'breaker_chest', hands: 'breaker_hands',
+      legs: 'breaker_legs', feet: 'breaker_feet',
+    }, () => 0);
+    const other = s.spawn(52);
+    s.enemy.brokenArmorUntil = 5_000;
+    s.enemy.dodgeUntil = 5_000;
+    s.world.setTarget(s.id, s.otherId);
+    s.internals.playerAttack(s.player, 1_000);
+    expect(other.brokenArmorUntil ?? 0).toBe(0);
   });
 });

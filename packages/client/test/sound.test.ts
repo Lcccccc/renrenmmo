@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { distanceVolume, HEARING_DISTANCE, inventorySound, SoundThrottle } from '../src/sound';
+import { distanceVolume, HEARING_DISTANCE, inventoryFeedbackDelta, inventorySound, SoundThrottle } from '../src/sound';
 
 describe('distanceVolume', () => {
   it('脚边最响，越远越小，到听不见的距离正好是 0', () => {
@@ -25,6 +25,25 @@ describe('distanceVolume', () => {
 });
 
 describe('inventorySound', () => {
+  it('仓库存药和取药不触发饮用冷却或拾取反馈，同批真正变化仍保留', () => {
+    const deposit = { item: 'potion', amount: -1 } as const;
+    const withdraw = { item: 'potion', amount: 1 } as const;
+    expect(inventorySound({ potion: 2 }, {}, { potion: 1 }, {}, undefined, deposit)).toBeNull();
+    expect(inventorySound({ potion: 1 }, {}, { potion: 2 }, {}, undefined, withdraw)).toBeNull();
+    expect(inventorySound({ potion: 2 }, {}, { potion: 2 }, {}, undefined, deposit)).toBe('pickup');
+    expect(inventorySound({ potion: 2 }, {}, {}, {}, undefined, deposit)).toBe('drink');
+    expect(inventoryFeedbackDelta({ potion: 1 }, { potion: 2 }, 'potion', withdraw)).toBe(0);
+    expect(inventoryFeedbackDelta({ potion: 2 }, { potion: 2 }, 'potion', deposit)).toBe(1);
+  });
+  it('仓库金币存取与扩容不冒充捡金币或买卖，同批真正拾取仍有反馈', () => {
+    expect(inventorySound({ gold: 100 }, {}, { gold: 70 }, {}, undefined,
+      { item: 'gold', amount: -30 })).toBeNull();
+    expect(inventorySound({ gold: 70 }, {}, { gold: 100 }, {}, undefined,
+      { item: 'gold', amount: 30 })).toBeNull();
+    expect(inventorySound({ gold: 200 }, {}, { gold: 100, potion: 1 }, {}, undefined,
+      { item: 'gold', amount: -100 })).toBe('pickup');
+    expect(inventoryFeedbackDelta({ gold: 70 }, { gold: 100 }, 'gold', { item: 'gold', amount: 30 })).toBe(0);
+  });
   it('确认丢弃药水不当成饮用，实际使用或额外拾取仍有反馈', () => {
     const discarded = { item: 'potion', count: 2 } as const;
     expect(inventorySound({ potion: 3 }, {}, { potion: 1 }, {}, discarded)).toBeNull();
