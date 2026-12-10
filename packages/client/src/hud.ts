@@ -49,6 +49,7 @@ export interface HudData {
 }
 
 const UPDATE_MS = 500;
+const BANNER_NOTICE_MS = 4000;
 
 export type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
   | { kind: 'player'; id: number; portrait: AvatarModel; faction?: Faction; hostile: boolean; duelling?: boolean };
@@ -190,7 +191,9 @@ export class Hud {
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
+  private readonly bannerIcon = uiIcon('skull');
   private readonly bannerText = uiText('banner-text', '');
+  private bannerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly boss = document.createElement('section');
   private readonly bossName = uiText('boss-status-name', '');
   private readonly bossText = uiText('boss-status-text', '');
@@ -372,13 +375,25 @@ export class Hud {
     panelLayer.append(panels);
 
     this.banner.setAttribute('role', 'status');
-    this.banner.append(uiIcon('skull'), this.bannerText);
+    this.banner.append(this.bannerIcon, this.bannerText);
     this.quest.className = 'quest-tracker';
     this.quest.setAttribute('aria-label', '冒险日志');
     this.quest.hidden = true;
     const bottom = document.createElement('div');
     bottom.className = 'hud-bottom';
     dock.append(this.castBar);
+    // 动作栏不参与 Tab 导航。等浏览器处理完按下再释放焦点，避免打断原生拖拽的初始化。
+    for (const control of dock.querySelectorAll<HTMLElement>('button, [tabindex]')) control.tabIndex = -1;
+    dock.addEventListener('focusin', event => {
+      const control = event.target;
+      if (control instanceof HTMLElement) setTimeout(() => control.blur(), 0);
+    });
+    const releaseDockFocus = (): void => {
+      const control = document.activeElement;
+      if (control instanceof HTMLElement && dock.contains(control)) control.blur();
+    };
+    // 在打开窗口前释放入口焦点，防止 dialog 关闭时将它恢复到动作栏。
+    for (const type of ['click', 'contextmenu']) dock.addEventListener(type, releaseDockFocus, true);
     bottom.append(this.chat.element, status, dock);
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
     new PartyLayout(el, this.party.element);
@@ -440,7 +455,6 @@ export class Hud {
     this.chat.setHudVisible(false);
   }
 
-  get warehouseButton(): HTMLButtonElement { return this.shop.warehouse; }
   setOwnHonor(text: string): void { this.bag.setHonor(text); }
   setSetState(view: SetStateView, serverNow: number): void {
     this.setStatus.setState(view);
@@ -465,7 +479,6 @@ export class Hud {
 
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
-    this.party.selfName = name;
     this.actionBar.setCharacter(name, this.classId);
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
@@ -592,10 +605,10 @@ export class Hud {
   }
 
   setPartyState(state: PartyState | null): void { this.party.setState(state); }
+  setPartyError(): void { this.party.error(); }
   setPartyRecruit(posts: PartyRecruitPost[]): void { this.party.setRecruit(posts); }
   setPartyApplications(postId: number, applicants: PartyRecruitApplicant[]): void { this.party.setApplications(postId, applicants); }
   setPartyInvite(invitation: import('@mmo/shared').PartyInvitation): void { this.party.showInvitation(invitation); }
-  partyChat(from: string, text: string): void { this.party.appendChat(from, text); }
 
   toggleBag(): void {
     if (this.menuOpen) return;
@@ -624,10 +637,8 @@ export class Hud {
 
   closeBag(): void {
     if (!this.bag.open) return;
-    const hadFocus = this.bag.element.contains(document.activeElement);
     this.bag.hide();
     this.syncPanels();
-    if (hadFocus) this.bagButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }
 
@@ -669,7 +680,6 @@ export class Hud {
   private closeMenu(): void {
     this.menu.hide();
     this.syncPanels();
-    this.menuButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }
 
@@ -679,11 +689,9 @@ export class Hud {
       return;
     }
     if (!this.bag.open && !this.shop.open) return;
-    const hadFocus = this.bag.element.contains(document.activeElement) || this.shop.element.contains(document.activeElement);
     this.bag.hide();
     this.shop.hide();
     this.syncPanels();
-    if (hadFocus) this.bagButton.focus({ preventScroll: true });
     this.onPanelSound?.();
   }
 
@@ -747,11 +755,16 @@ export class Hud {
     return this.currentWeapon;
   }
 
-  setBanner(text: string | null): void {
+  setBanner(text: string | null, kind: 'notice' | 'death' = 'notice'): void {
+    if (this.bannerTimer !== null) clearTimeout(this.bannerTimer);
+    this.bannerTimer = null;
     const next = text ?? '';
-    if (next === this.bannerText.textContent) return;
-    this.bannerText.textContent = next;
+    if (next !== this.bannerText.textContent) this.bannerText.textContent = next;
     this.banner.hidden = !next;
+    this.bannerIcon.style.display = kind === 'death' ? '' : 'none';
+    if (next && kind === 'notice') {
+      this.bannerTimer = setTimeout(() => this.setBanner(null), BANNER_NOTICE_MS);
+    }
   }
 
   showDropTooltip(id: number, item: ItemId, count: number, x: number, y: number): void {

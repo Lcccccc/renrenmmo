@@ -1,13 +1,13 @@
 import {
-  MAX_LEVEL, PARTY_ACTIVITIES, PARTY_CHAT_TEXT_LIMIT, PARTY_INVITE_MS, PARTY_SHARE_MIN_MS, PARTY_OFFLINE_GRACE_MS,
+  MAX_LEVEL, PARTY_ACTIVITIES, PARTY_INVITE_MS, PARTY_SHARE_MIN_MS, PARTY_OFFLINE_GRACE_MS,
   PARTY_RECRUIT_APPLICANT_LIMIT, PARTY_RECRUIT_COOLDOWN_MS, PARTY_RECRUIT_MS,
-  PARTY_SIZE, LOOT_MODES, readChatText, readPartyRecruitNote,
+  PARTY_SIZE, LOOT_MODES, readPartyRecruitNote,
 } from '@mmo/shared';
 import type { ClientMsg, Faction, LootMode, PartyActivity, PartyErrorReason, PartyRecruitApplicant, PartyRecruitPost, PartyState } from '@mmo/shared';
 import type { Player } from './entity';
 
 type PartyRequest = Extract<ClientMsg, {
-  t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat'
+  t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide'
   | 'lootMode';
 }>;
@@ -60,14 +60,13 @@ export class Parties {
   private readonly byCharacter = new Map<number, number>();
   private readonly invites = new Map<number, Invite>();
   private readonly outgoing = new Map<number, number>();
-  private readonly lastChatAt = new Map<number, number>();
 
   constructor(private readonly host: PartyHost) {}
 
   /** 登录/重连时把成员从离线状态接回来；没有队伍的角色不做事。 */
   sync(p: Player): void {
     const party = this.partyOf(p.characterId);
-    p.conn.send({ t: 'partyState', state: party ? this.state(party) : null });
+    p.conn.send({ t: 'partyState', state: party ? this.state(party, p.characterId) : null });
     if (p.faction && p.trialId === undefined) p.conn.send({ t: 'partyRecruit', posts: this.recruitPosts(p.faction) });
     if (party?.recruit && party.leaderId === p.characterId) {
       p.conn.send({ t: 'partyApplications', postId: party.recruit.postId, applicants: this.applicants(party.recruit) });
@@ -88,6 +87,7 @@ export class Parties {
 
   /** 世界移除玩家时只标记离线，90 秒内重连仍能回到原队。 */
   offline(p: Player, now: number): void {
+    this.removeApplicantFromPosts(p.characterId);
     const party = this.partyOf(p.characterId);
     if (!party) return;
     const member = party.members.find(m => m.characterId === p.characterId);
@@ -144,12 +144,12 @@ export class Parties {
   request(p: Player, msg: PartyRequest, now: number): void {
     switch (msg.t) {
       case 'partySync': return this.sync(p);
+      case 'partyCreate': return this.create(p, now);
       case 'partyInvite': return this.invite(p, msg.targetId, now);
       case 'partyReply': return this.reply(p, msg.inviteId, msg.accept, now);
       case 'partyLeave': return this.leave(p, now);
       case 'partyKick': return this.kick(p, msg.characterId, now);
       case 'partyTransfer': return this.transfer(p, msg.characterId, now);
-      case 'partyChat': return this.chat(p, msg.text, msg.requestId, now);
       case 'partyRecruitCreate': return this.createRecruit(p, msg, now);
       case 'partyRecruitCancel': return this.cancelRecruit(p, now);
       case 'partyRecruitApply': return this.applyRecruit(p, msg.postId, now);
@@ -168,6 +168,13 @@ export class Parties {
     party.lootMode = mode;
     this.notice(party, mode === 'random' ? '掉落分配改为随机分配。' : '掉落分配改为全员拾取。');
     this.publish(party, now);
+  }
+
+  private create(p: Player, now: number): void {
+    if (!this.available(p)) return this.error(p, 'unavailable');
+    if (!p.faction) return this.error(p, 'sameFactionOnly');
+    if (this.partyOf(p.characterId)) return this.error(p, 'alreadyInParty');
+    this.createParty(p, now);
   }
 
   tick(now: number): void {
@@ -299,23 +306,15 @@ export class Parties {
     if (party.leaderId !== p.characterId) return this.error(p, 'notLeader');
     if (characterId === p.characterId) return this.error(p, 'unavailable');
     const member = party.members.find(m => m.characterId === characterId);
-    if (!member) return this.error(p, 'unavailable');
+    const nextLeader = this.host.playerByCharacter(characterId);
+    if (!member || member.offlineAt !== null || !nextLeader || nextLeader.disconnectedUntil !== null) {
+      return this.error(p, 'unavailable');
+    }
     party.leaderId = member.characterId;
     this.notice(party, `${member.name} 成为新的队长。`);
     this.publish(party, now);
-  }
-
-  private chat(p: Player, text: string, requestId: number, now: number): void {
-    const party = this.partyOf(p.characterId);
-    if (!party) return this.error(p, 'notInParty');
-    const clean = readChatText(text);
-    if (!clean || clean.length > PARTY_CHAT_TEXT_LIMIT) return this.error(p, 'badText');
-    if (now < (this.lastChatAt.get(p.characterId) ?? 0)) return this.error(p, 'unavailable');
-    this.lastChatAt.set(p.characterId, now + 1_000);
-    for (const member of party.members) {
-      const target = this.host.playerByCharacter(member.characterId);
-      target?.conn.send({ t: 'partyChat', id: requestId, time: Date.now(), from: p.name, text: clean });
-    }
+    this.updateRecruit(party);
+    this.sendApplications(party);
   }
 
   private createRecruit(p: Player, msg: Extract<PartyRequest, { t: 'partyRecruitCreate' }>, now: number): void {
@@ -359,11 +358,11 @@ export class Parties {
     if (p.level < post.minLevel) return this.error(p, 'recruitLevel');
     if (this.partyOf(p.characterId)) return this.error(p, 'alreadyInParty');
     if (post.open) return this.joinRecruit(p, postId, now);
+    if (this.pruneApplicants(post)) this.sendApplications(this.parties.get(post.partyId)!);
     if (post.applicants.includes(p.characterId)) return this.error(p, 'recruitBusy');
     if (post.applicants.length >= PARTY_RECRUIT_APPLICANT_LIMIT) return this.error(p, 'recruitFull');
     post.applicants.push(p.characterId);
-    const leader = this.host.playerByCharacter(this.parties.get(post.partyId)?.leaderId ?? 0);
-    leader?.conn.send({ t: 'partyApplications', postId: post.postId, applicants: this.applicants(post) });
+    this.sendApplications(this.parties.get(post.partyId)!);
     p.conn.send({ t: 'partyNotice', text: '已提交入队申请，等待队长审批。' });
   }
 
@@ -386,8 +385,10 @@ export class Parties {
     if (party.leaderId !== p.characterId) return this.error(p, 'notLeader');
     const post = party.recruit;
     if (!post || post.postId !== postId || post.expiresAt <= now) return this.error(p, 'recruitExpired');
+    if (this.pruneApplicants(post)) this.sendApplications(party);
     if (!post.applicants.includes(applicantId)) return this.error(p, 'recruitExpired');
     post.applicants = post.applicants.filter(id => id !== applicantId);
+    this.sendApplications(party);
     if (!accept) {
       const applicant = this.host.playerByCharacter(applicantId);
       applicant?.conn.send({ t: 'partyNotice', text: '队长拒绝了你的入队申请。' });
@@ -401,18 +402,18 @@ export class Parties {
       this.addMember(party, applicant, now);
       this.notice(party, `${applicant.name} 通过了招募审批。`);
     }
-    const leader = this.host.playerByCharacter(party.leaderId);
-    leader?.conn.send({ t: 'partyApplications', postId, applicants: this.applicants(post) });
   }
 
   private addMember(party: Party, p: Player, now: number): void {
     party.members.push({ characterId: p.characterId, name: p.name, level: p.level, joinedAt: now, offlineAt: null });
     this.byCharacter.set(p.characterId, party.id);
     p.partyId = party.id;
+    this.removeApplicantFromPosts(p.characterId);
     party.lastStateAt = 0;
-    p.conn.send({ t: 'partyState', state: this.state(party) });
+    p.conn.send({ t: 'partyState', state: this.state(party, p.characterId) });
     this.publish(party, now);
     this.updateRecruit(party);
+    this.sendApplications(party);
   }
 
   private removeMember(party: Party, member: Member, now: number): void {
@@ -431,6 +432,7 @@ export class Parties {
     }
     this.publish(party, now);
     this.updateRecruit(party);
+    this.sendApplications(party);
   }
 
   private nextLeader(party: Party, excluding: number): Member | undefined {
@@ -447,7 +449,8 @@ export class Parties {
     party.members.push({ characterId: leader.characterId, name: leader.name, level: leader.level, joinedAt: now, offlineAt: null });
     this.byCharacter.set(leader.characterId, party.id);
     leader.partyId = party.id;
-    leader.conn.send({ t: 'partyState', state: this.state(party) });
+    this.removeApplicantFromPosts(leader.characterId);
+    leader.conn.send({ t: 'partyState', state: this.state(party, leader.characterId) });
     return party;
   }
 
@@ -465,15 +468,17 @@ export class Parties {
 
   private publish(party: Party, now: number): void {
     party.lastStateAt = now;
-    const state = this.state(party);
     for (const member of party.members) {
-      this.host.playerByCharacter(member.characterId)?.conn.send({ t: 'partyState', state });
+      this.host.playerByCharacter(member.characterId)?.conn.send({
+        t: 'partyState', state: this.state(party, member.characterId),
+      });
     }
   }
 
-  private state(party: Party): PartyState {
+  private state(party: Party, selfCharacterId: number): PartyState {
     return {
       partyId: party.id,
+      selfCharacterId,
       leaderId: party.leaderId,
       createdAt: party.createdAt,
       lootMode: party.lootMode,
@@ -528,6 +533,33 @@ export class Parties {
     });
   }
 
+  private sendApplications(party: Party): void {
+    if (!party.recruit) return;
+    const leader = this.host.playerByCharacter(party.leaderId);
+    if (leader?.disconnectedUntil === null) leader.conn.send({
+      t: 'partyApplications', postId: party.recruit.postId, applicants: this.applicants(party.recruit),
+    });
+  }
+
+  private removeApplicantFromPosts(characterId: number): void {
+    for (const party of this.parties.values()) {
+      const post = party.recruit;
+      if (!post?.applicants.includes(characterId)) continue;
+      post.applicants = post.applicants.filter(id => id !== characterId);
+      this.sendApplications(party);
+    }
+  }
+
+  private pruneApplicants(post: Recruit): boolean {
+    const count = post.applicants.length;
+    post.applicants = post.applicants.filter(id => {
+      const player = this.host.playerByCharacter(id);
+      return !!player && player.disconnectedUntil === null && !this.partyOf(id) && player.faction === post.faction &&
+        player.level >= post.minLevel;
+    });
+    return post.applicants.length !== count;
+  }
+
   private updateRecruit(party: Party): void {
     const post = party.recruit;
     if (!post) return;
@@ -538,7 +570,9 @@ export class Parties {
       return;
     }
     post.missing = missing;
-    post.leaderName = this.host.playerByCharacter(party.leaderId)?.name ?? post.leaderName;
+    const leader = this.host.playerByCharacter(party.leaderId);
+    post.leaderName = leader?.name ?? post.leaderName;
+    post.leaderLevel = leader?.level ?? post.leaderLevel;
     this.broadcastRecruit();
   }
 

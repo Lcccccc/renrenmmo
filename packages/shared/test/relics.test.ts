@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BAG_SIZE, ITEMS, MERIT_OFFERS, bagTotals, decodeClientMsg, exchangeMerit, honorTitle, readBag, warehouseTransfer } from '../src';
+import { BAG_SIZE, ITEMS, MERIT_OFFERS, WAREHOUSE_BASE_SIZE, WAREHOUSE_MAX_SIZE, bagCapacity, bagTotals, decodeClientMsg, exchangeMerit, honorTitle, putInBag, readBag, warehouseCategory, warehouseSlotPrice, warehouseTransfer, warehouseUpgradeProblem } from '../src';
 
 describe('个人仓库与战团功勋', () => {
   it('存取按原格和原物品，金币分列，容量不足整笔取消', () => {
@@ -34,8 +34,28 @@ describe('个人仓库与战团功勋', () => {
     const gold = { t:'warehouse', direction:'deposit', item:'gold', count:88 };
     expect(read(gold)).toEqual(gold);
     for (const m of [{ ...gold,index:0 }, { ...gold,count:0 }, { ...gold,count:1.5 }, { ...gold,item:'sword' },
-      { ...gold,item:'potion',index:40 }, { t:'relic',action:'take',x:2 }, { t:'relic',action:'pickup',cargo:'X' },
+      { ...gold,item:'potion',index:120 }, { t:'relic',action:'take',x:2 }, { t:'relic',action:'pickup',cargo:'X' },
       { t:'meritExchange',offer:'dragon_blade' }, { t:'systemNotice',channel:'system',text:'伪造' },
       { t:'chatSend',channel:'system',requestId:1,text:'伪造' }]) expect(read(m)).toBeNull();
+    expect(read({ t:'buyWarehouseSlot' })).toEqual({ t:'buyWarehouseSlot' });
+    expect(read({ t:'buyWarehouseSlot', slot:1 })).toBeNull();
+  });
+  it('仓库默认 60 格，按真实容量装填，扩容第一格 100 金币并逐格递增', () => {
+    const bank = readBag({}, [], WAREHOUSE_BASE_SIZE);
+    expect(bagCapacity(bank)).toBe(60);
+    const full = readBag({}, Array.from({ length: WAREHOUSE_BASE_SIZE }, () => ({ item: 'sword', count: 1 })), WAREHOUSE_BASE_SIZE);
+    expect(putInBag(full, 'potion', 1)).toBe(0);
+    expect(putInBag(readBag({}, [], WAREHOUSE_BASE_SIZE), 'potion', 1)).toBe(1);
+    expect([60, 61, 62, 119].map(warehouseSlotPrice)).toEqual([100, 200, 300, 6000]);
+    expect(warehouseUpgradeProblem(99, 60)).toBe('gold');
+    expect(warehouseUpgradeProblem(100, 60)).toBeNull();
+    expect(warehouseUpgradeProblem(999999, WAREHOUSE_MAX_SIZE)).toBe('max');
+  });
+  it('仓库分类覆盖武器、护甲、补给和战利品，金币不参与分类', () => {
+    expect(warehouseCategory('blade_2')).toBe('weapon');
+    expect(warehouseCategory('shield_1')).toBe('armor');
+    expect(warehouseCategory('potion')).toBe('supply');
+    expect(warehouseCategory('battle_sigil')).toBe('supply');
+    expect(warehouseCategory('iron_key')).toBe('loot');
   });
 });

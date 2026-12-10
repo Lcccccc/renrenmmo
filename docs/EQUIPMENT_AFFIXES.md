@@ -77,7 +77,7 @@
 | `index.ts` | `case 'runeRoll'` / `'runeChoose'` / `'runeSocket'` / `'runeUnsocket'` |
 | `migrations/017_equipment_affixes.sql` | `characters.equipment_affixes jsonb`、`pvp_drops.affixes jsonb` |
 | `migrations/018_dragon_reward_affixes.sql` | `dragon_rewards.equipment_affixes jsonb`，旧场次的巨龙装备词条随凭据保存（新场次不再抽词条） |
-| `migrations/021_runes.sql` | `characters.runes jsonb`，符文袋 |
+| `migrations/022_runes.sql` | `characters.runes jsonb`，符文袋 |
 
 ### client
 
@@ -89,7 +89,7 @@
 
 ## 存档与版本
 
-- 上线前必须先执行迁移 `017_equipment_affixes.sql` 与 `021_runes.sql`，并与代码同批发布。
+- 上线前必须先执行迁移 `017_equipment_affixes.sql` 与 `022_runes.sql`，并与代码同批发布。
 - 旧存档零迁移：`readAffixes` 缺字段返回空数组；没有 `bag_slots` 的旧档展开为无词条装备；旧角色没有 `runes` 列时按空符文袋处理。
 - `lootKey` 必须带序号：同一笔交易里同种装备可能有多件（词条不同），否则会撞键。
 - 符文上线时协议 27 → 28（`GAME_PROTOCOL_VERSION`），不修改地图布局版本。仇恨系统上线时协议 28 → 29，同样不动地图布局版本。

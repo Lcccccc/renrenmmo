@@ -186,7 +186,7 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 
 ## 11. 实现记录（与本文的偏差）
 
-1. **掉落表需要迁移**：本文原先以为 `pvp_loot_transfers` 的 stacks 是 JSON 列，实际掉落是展开写进 `pvp_drops` 的固定列，所以新增 `migrations/020_loot_party.sql`（`pvp_drops.party jsonb`）。名单和窗口按距结算时刻的毫秒保存，读库时换算成绝对时间，重启按剩余时间恢复。
+1. **掉落表需要迁移**：本文原先以为 `pvp_loot_transfers` 的 stacks 是 JSON 列，实际掉落是展开写进 `pvp_drops` 的固定列，所以新增 `migrations/021_loot_party.sql`（`pvp_drops.party jsonb`）。名单和窗口按距结算时刻的毫秒保存，读库时换算成绝对时间，重启按剩余时间恢复。
 2. **巨龙装备用新的事务类型落地**：`kind: 'dragon'` 要求该角色有未领取的本场凭据，会和金币、徽记的领取抢同一行，所以改成不带前置条件的 `kind: 'dragonLoot'`，挂在任意在线角色的存档事务上；没有在线角色时只放在内存里。装备在整场结算确认之后才落地，避免整场没写进数据库就先把装备放出去。
 3. **旧凭据保留装备**：`dragon_rewards.equipment` 里升级前未领取的装备仍按老规则直接进背包，新场次不再写这一列，`DragonReward.equipment` / `equipmentAffixes` 因此保留为可选字段。
 4. **客户端提示不带名字**：`DropInfo.reservedFor` 只有角色编号和截止时间，客户端显示「仅归属人可拾取 N 秒」，不解析归属人名字。

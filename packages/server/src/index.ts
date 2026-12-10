@@ -541,12 +541,12 @@ async function main(): Promise<void> {
           if (client.player) world.weeklyRefresh(client.player.playerId);
           break;
         case 'partySync':
+        case 'partyCreate':
         case 'partyInvite':
         case 'partyReply':
         case 'partyLeave':
         case 'partyKick':
         case 'partyTransfer':
-        case 'partyChat':
         case 'partyRecruitCreate':
         case 'partyRecruitCancel':
         case 'partyRecruitApply':
@@ -594,6 +594,7 @@ async function main(): Promise<void> {
         case 'relic':
         case 'warehouse':
         case 'openWarehouse':
+        case 'buyWarehouseSlot':
         case 'meritExchange':
           if (client.player) world.villageAction(client.player.playerId, msg, now);
           break;

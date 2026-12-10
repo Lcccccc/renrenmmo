@@ -11,7 +11,6 @@ export const PARTY_INVITE_MS = 60_000;
 export const PARTY_OFFLINE_GRACE_MS = 90_000;
 export const PARTY_RECRUIT_MS = 10 * 60_000;
 export const PARTY_RECRUIT_COOLDOWN_MS = 5 * 60_000;
-export const PARTY_CHAT_TEXT_LIMIT = 120;
 export const PARTY_RECRUIT_NOTE_LIMIT = 40;
 export const PARTY_RECRUIT_APPLICANT_LIMIT = 4;
 
@@ -45,6 +44,8 @@ export interface PartyMemberState {
 
 export interface PartyState {
   partyId: number;
+  /** 当前接收者的永久角色编号，用于识别队长和自身成员。 */
+  selfCharacterId: number;
   leaderId: number;
   members: PartyMemberState[];
   /** 队伍创建后的毫秒时间戳，只用于显示。 */
@@ -82,14 +83,6 @@ export interface PartyRecruitApplicant {
   characterId: number;
   name: string;
   level: number;
-}
-
-export interface PartyChatMessage {
-  t: 'partyChat';
-  id: number;
-  time: number;
-  from: string;
-  text: string;
 }
 
 export type PartyErrorReason =

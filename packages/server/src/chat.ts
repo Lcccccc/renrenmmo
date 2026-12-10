@@ -1,5 +1,5 @@
 import { CHAT_NEARBY_RADIUS, CHAT_VERSION, CHAT_WINDOW_LIMIT, CHAT_WINDOW_MS } from '@mmo/shared';
-import type { ChatDestination, ChatMessage, ChatSend, Faction, SystemNotice } from '@mmo/shared';
+import type { ChatDelivery, ChatMessage, ChatSend, Faction, SystemNotice } from '@mmo/shared';
 import type { AoiGrid } from './aoi';
 import type { Player } from './entity';
 import { errorText } from './errors';
@@ -28,12 +28,16 @@ function reachable(player?: Player): player is Player & { faction: Faction } {
 
 /** 与世界共用角色和空间索引。只保留投递所需的在线索引、冷却和计数。 */
 export class WorldChat {
-  readonly stats = { nearby: 0, world: 0, whisper: 0, unavailable: 0, rateLimited: 0 };
+  readonly stats = { nearby: 0, world: 0, party: 0, alliance: 0, whisper: 0, unavailable: 0, notInParty: 0, rateLimited: 0 };
   private readonly characters = new Map<number, Player>();
   private readonly windows = new Map<number, { times: number[]; worldAt: number }>();
   private nextId = 1;
 
-  constructor(private readonly players: ReadonlyMap<number, Player>, private readonly aoi: AoiGrid) {}
+  constructor(
+    private readonly players: ReadonlyMap<number, Player>,
+    private readonly aoi: AoiGrid,
+    private readonly partyMembers: (characterId: number) => { id: number; members: readonly Player[] } | null,
+  ) {}
 
   /** 系统公告与玩家发言共用编号，客户端按到达顺序去重并分别保留频道历史。 */
   systemNotice(text: string): SystemNotice {
@@ -52,6 +56,12 @@ export class WorldChat {
     const sender = this.players.get(id);
     if (!reachable(sender)) return;
     const { channel, requestId, text } = request;
+    const party = channel === 'party' ? this.partyMembers(sender.characterId) : null;
+    if (channel === 'party' && !party?.members.some(member => member === sender)) {
+      this.stats.notInParty++;
+      sender.conn.send({ t: 'chatError', reason: 'notInParty', requestId });
+      return;
+    }
     const retryMs = this.reserve(accountId, channel === 'world', now);
     if (retryMs > 0) {
       this.stats.rateLimited++;
@@ -60,7 +70,7 @@ export class WorldChat {
     }
 
     let target: Player | undefined;
-    let destination: ChatDestination;
+    let destination: ChatDelivery;
     if (request.channel === 'whisper') {
       const connection = sender.conn;
       const characterId = await resolveRecipient(request.to, findCharacter);
@@ -73,7 +83,9 @@ export class WorldChat {
         return;
       }
       destination = { channel: 'whisper', to: target.name };
-    } else destination = { channel: request.channel };
+    } else if (request.channel === 'party' && party) destination = { channel: 'party', partyId: party.id };
+    else if (request.channel !== 'party') destination = { channel: request.channel };
+    else return;
 
     const message: ChatMessage = {
       ...destination, t: 'chatMessage', id: this.nextId++, time: Date.now(), from: sender.name, faction: sender.faction, text,
@@ -82,9 +94,17 @@ export class WorldChat {
     sender.conn.send({ ...message, requestId });
     if (target) {
       if (target !== sender) target.conn.send(message);
+    } else if (channel === 'party') {
+      for (const member of party!.members) {
+        if (member !== sender && reachable(member)) member.conn.send(message);
+      }
     } else if (channel === 'world') {
       for (const other of this.players.values()) {
         if (other !== sender && reachable(other)) other.conn.send(message);
+      }
+    } else if (channel === 'alliance') {
+      for (const other of this.players.values()) {
+        if (other !== sender && reachable(other) && other.faction === sender.faction) other.conn.send(message);
       }
     } else {
       const cell = this.aoi.cellOf(id);

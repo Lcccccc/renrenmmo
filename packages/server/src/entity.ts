@@ -2,7 +2,7 @@ import type { CharacterClass, MageCast } from '@mmo/shared';
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
-  DiscardReceipt, CombatMotion, ThreatTable,
+  DiscardReceipt, CombatMotion, ThreatTable, WarehouseBagChange,
 } from '@mmo/shared';
 import type { Affix, AffixMap, RunePouch } from '@mmo/shared';
 import type { DragonReward } from './dragonChallenge';
@@ -111,6 +111,8 @@ export interface Player extends EntityBase {
   battleFuryUntil: number;
   /** 背包写入期间的任务通知合并到最后一笔确认，重连也走同一顺序。 */
   questUpdatePending: boolean;
+  /** 跨天刷新若发生在背包写入期间，确认后还需补存任务状态。 */
+  questCheckpointPending: boolean;
   lootWrites: number;
   /** 当前队伍编号；无队伍时省略。 */
   partyId?: number;
@@ -122,6 +124,8 @@ export interface Player extends EntityBase {
   nextDiscardAt: number;
   /** 只随已确认的完整背包发布一次；其他排队事务结束前保留。 */
   discarded?: DiscardReceipt;
+  /** 仓库事务确认后随下一份完整背包发布一次，排除误判的用药与拾取反馈。 */
+  warehouseChange?: WarehouseBagChange;
   /** 倒地时保留死因，重连的玩家也能收到 PvP 战败提示。 */
   diedInPvp: boolean;
   targetSeq?: number;

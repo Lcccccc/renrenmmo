@@ -263,10 +263,14 @@ wss.on('connection', (ws) => {
       case 'contract': if (id !== null) world.contract(id, msg.action, msg.offerId); break;
       case 'weekly': if (id !== null) world.weekly(id, msg.action, msg.offerId); break;
       case 'weeklyRefresh': if (id !== null) world.weeklyRefresh(id); break;
-      case 'partySync': case 'partyInvite': case 'partyReply': case 'partyLeave': case 'partyKick':
-      case 'partyTransfer': case 'partyChat': case 'partyRecruitCreate': case 'partyRecruitCancel':
+      case 'partySync': case 'partyCreate': case 'partyInvite': case 'partyReply': case 'partyLeave': case 'partyKick':
+      case 'partyTransfer': case 'partyRecruitCreate': case 'partyRecruitCancel':
       case 'partyRecruitApply': case 'partyRecruitJoin': case 'partyRecruitDecide': case 'lootMode':
         if (id !== null) world.party(id, msg, now);
+        break;
+      case 'chatSend':
+        // 预览没有账号库：私聊查不到收件人，其余频道照常投递。
+        if (id !== null) void world.chat.send(id, id, msg, now, async () => undefined);
         break;
       case 'relic': case 'warehouse': case 'openWarehouse': case 'meritExchange':
         if (id !== null) world.villageAction(id, msg, now);

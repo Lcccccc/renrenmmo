@@ -23,7 +23,67 @@ function lastError(messages: ServerMsg[]) {
 }
 
 describe('组队基础', () => {
-  it('邀请、接受、拒绝、满员和队伍聊天', () => {
+  it('可先建立单人队伍再发布招募，队友加入后同步各自角色编号', () => {
+    const { world, add, state } = setup();
+    const leader = add('队长'), recruit = add('队友');
+    world.party(leader.id, { t: 'partyCreate' }, 0);
+    expect(state(leader)).toMatchObject({
+      selfCharacterId: leader.p.characterId, leaderId: leader.p.characterId,
+      members: [{ characterId: leader.p.characterId, leader: true }],
+    });
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1,
+      minLevel: 1, note: '找队友', open: true }, 1);
+    const post = recruit.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1);
+    expect(post).toMatchObject({ partyId: state(leader)?.partyId, missing: 1 });
+    world.party(recruit.id, { t: 'partyRecruitJoin', postId: post!.postId }, 2);
+    expect(state(leader)?.members).toHaveLength(2);
+    expect(state(recruit)).toMatchObject({
+      selfCharacterId: recruit.p.characterId, leaderId: leader.p.characterId,
+    });
+    expect(recruit.p.partyId).toBe(leader.p.partyId);
+    world.party(recruit.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1,
+      minLevel: 1, note: '', open: true }, 3);
+    expect(lastError(recruit.messages)).toMatchObject({ reason: 'notLeader' });
+  });
+
+  it('重复建队和倒地建队被拒，单人离队会下架招募并解散', () => {
+    const { world, add, state } = setup();
+    const leader = add('队长'), observer = add('旁观者');
+    leader.p.dead = true;
+    world.party(leader.id, { t: 'partyCreate' }, 0);
+    expect(lastError(leader.messages)).toMatchObject({ reason: 'unavailable' });
+    expect(state(leader)).toBeUndefined();
+    leader.p.dead = false;
+    world.party(leader.id, { t: 'partyCreate' }, 1);
+    const partyId = state(leader)?.partyId;
+    world.party(leader.id, { t: 'partyCreate' }, 2);
+    expect(lastError(leader.messages)).toMatchObject({ reason: 'alreadyInParty' });
+    expect(state(leader)?.partyId).toBe(partyId);
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'elite', missing: 3,
+      minLevel: 1, note: '', open: false }, 3);
+    expect(observer.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)?.partyId).toBe(partyId);
+    world.party(leader.id, { t: 'partyLeave' }, 4);
+    expect(state(leader)).toBeNull();
+    expect(observer.messages.filter(m => m.t === 'partyRecruit').at(-1)).toMatchObject({ posts: [] });
+    world.party(leader.id, { t: 'partyCreate' }, 5);
+    expect(state(leader)?.partyId).not.toBe(partyId);
+  });
+
+  it('先发邀请再创建单人队伍，接受邀请会加入原队', () => {
+    const { world, add, state } = setup();
+    const leader = add('队长'), friend = add('好友');
+    world.party(leader.id, { t: 'partyInvite', targetId: friend.id }, 0);
+    const invite = friend.messages.find(m => m.t === 'partyInvite');
+    if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+    expect(invite.invitation.partyId).toBe(0);
+    world.party(leader.id, { t: 'partyCreate' }, 1);
+    const partyId = state(leader)?.partyId;
+    world.party(friend.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 2);
+    expect(state(friend)?.partyId).toBe(partyId);
+    expect(state(leader)?.members).toHaveLength(2);
+  });
+
+  it('邀请、接受、拒绝和满员', () => {
     const { world, add, state } = setup();
     const a = add('甲'), b = add('乙'), c = add('丙'), d = add('丁'), e = add('戊');
     world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
@@ -47,9 +107,6 @@ describe('组队基础', () => {
     world.party(a.id, { t: 'partyInvite', targetId: e.id }, 0);
     expect(lastError(a.messages)).toMatchObject({ reason: 'partyFull' });
 
-    world.party(a.id, { t: 'partyChat', requestId: 9, text: '出发' }, 10);
-    expect(b.messages.some(m => m.t === 'partyChat' && m.text === '出发')).toBe(true);
-    expect(c.messages.some(m => m.t === 'partyChat' && m.text === '出发')).toBe(true);
   });
 
   it('队长离队自动转让，踢人和转让只能由队长操作', () => {
@@ -79,17 +136,23 @@ describe('组队基础', () => {
 
   it('队长掉线 90 秒后转给下一位在线成员，重连可回原队', () => {
     const { world, add, state } = setup();
-    const a = add('甲'), b = add('乙');
+    const a = add('甲'), b = add('乙'), applicant = add('申请人');
     world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
     const invite = b.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    const post = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
+    world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
     world.disconnect(a.id, 0);
     world.leave(a.id);
     expect(state(b)?.leaderId).toBe(a.p.characterId);
     world.tick(90_000);
     expect(state(b)?.leaderId).toBe(b.p.characterId);
     expect(state(b)?.members.map(m => m.name)).toEqual(['乙']);
+    expect(b.messages.filter(m => m.t === 'partyApplications').at(-1)).toMatchObject({
+      postId: post.postId, applicants: [{ name: '申请人' }],
+    });
   });
 
   it('附近队友让实际造成伤害的人获得最多 +15% 经验', () => {
@@ -293,6 +356,73 @@ describe('招募板', () => {
     expect(applications).toMatchObject({ postId: post.postId, applicants: [{ name: '丙' }] });
     world.party(a.id, { t: 'partyRecruitDecide', postId: post.postId, applicantId: c.p.characterId, accept: true }, 10);
     expect(state(a)?.members.map(m => m.name)).toEqual(['甲', '乙', '丙']);
+  });
+
+  it('离线申请及时移除，倒地在线申请保留，队长收到更新', () => {
+    const { world, add } = setup();
+    const leader = add('队长'), mate = add('队员');
+    const applicants = ['甲', '乙', '丙', '丁', '戊'].map(name => add(name));
+    world.party(leader.id, { t: 'partyInvite', targetId: mate.id }, 0);
+    const invite = mate.messages.find(m => m.t === 'partyInvite');
+    if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    const post = leader.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
+    for (const applicant of applicants.slice(0, 4)) {
+      world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
+    }
+    world.disconnect(applicants[0]!.id, 2);
+    world.leave(applicants[0]!.id);
+    const afterOffline = leader.messages.filter(m => m.t === 'partyApplications').at(-1);
+    expect(afterOffline?.t === 'partyApplications' ? afterOffline.applicants.map(a => a.name) : []).toEqual(['乙', '丙', '丁']);
+    applicants[1]!.p.dead = true;
+    world.party(applicants[4]!.id, { t: 'partyRecruitApply', postId: post.postId }, 3);
+    expect(lastError(applicants[4]!.messages)).toBeUndefined();
+    const afterApply = leader.messages.filter(m => m.t === 'partyApplications').at(-1);
+    expect(afterApply?.t === 'partyApplications' ? afterApply.applicants.map(a => a.name) : []).toEqual(['乙', '丙', '丁', '戊']);
+  });
+
+  it('申请人进入其他队伍后释放名额', () => {
+    const { world, add } = setup();
+    const leader = add('队长'), mate = add('队员'), applicant = add('申请人'), other = add('其他队长');
+    world.party(leader.id, { t: 'partyInvite', targetId: mate.id }, 0);
+    const invite = mate.messages.find(m => m.t === 'partyInvite');
+    if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    const post = leader.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
+    world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
+    world.party(other.id, { t: 'partyInvite', targetId: applicant.id }, 2);
+    const otherInvite = applicant.messages.find(m => m.t === 'partyInvite');
+    if (otherInvite?.t !== 'partyInvite') throw new Error('missing invite');
+    world.party(applicant.id, { t: 'partyReply', inviteId: otherInvite.invitation.inviteId, accept: true }, 2);
+    const afterJoin = leader.messages.filter(m => m.t === 'partyApplications').at(-1);
+    expect(afterJoin?.t === 'partyApplications' ? afterJoin.applicants : []).toEqual([]);
+  });
+
+  it('不能转让给离线成员，转让后新队长收到现有申请', () => {
+    const { world, add, state } = setup();
+    const leader = add('甲'), next = add('乙'), offline = add('丙'), applicant = add('丁');
+    for (const member of [next, offline]) {
+      world.party(leader.id, { t: 'partyInvite', targetId: member.id }, 0);
+      const invite = member.messages.find(m => m.t === 'partyInvite');
+      if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+      world.party(member.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    }
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1, minLevel: 1, note: '', open: false }, 0);
+    const post = leader.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
+    world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
+    world.disconnect(offline.id, 2);
+    world.leave(offline.id);
+    world.party(leader.id, { t: 'partyTransfer', characterId: offline.p.characterId }, 3);
+    expect(lastError(leader.messages)).toMatchObject({ reason: 'unavailable' });
+    expect(state(leader)?.leaderId).toBe(leader.p.characterId);
+    world.party(leader.id, { t: 'partyTransfer', characterId: next.p.characterId }, 4);
+    expect(state(next)?.leaderId).toBe(next.p.characterId);
+    const applications = next.messages.filter(m => m.t === 'partyApplications').at(-1);
+    expect(applications).toMatchObject({ postId: post.postId, applicants: [{ name: '丁' }] });
+    const updated = next.messages.filter(m => m.t === 'partyRecruit').at(-1);
+    expect(updated?.t === 'partyRecruit' ? updated.posts[0]?.leaderName : undefined).toBe('乙');
   });
 
   it('招募按等级和冷却校验，满员队伍不能发布', () => {

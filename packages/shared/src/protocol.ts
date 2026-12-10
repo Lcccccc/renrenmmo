@@ -45,6 +45,9 @@ export type CharacterKind = 'player' | 'monster';
 /** drop 是掉在地上的物品。 */
 export type EntityKind = CharacterKind | 'drop';
 
+/** 已确认的仓库存取或扩容对行囊的增减量；只用于扣除背包差分反馈。 */
+export interface WarehouseBagChange { item: ItemId; amount: number }
+
 /** 实体在快照里的状态。 */
 export const STATE_IDLE = 0;
 export const STATE_MOVING = 1;
@@ -174,10 +177,16 @@ export function decodeSnapshot(bytes: Uint8Array): SnapshotFrame | null {
   return { time, seq, base, entities };
 }
 
-export type ChatDestination = { channel: 'nearby' | 'world' } | { channel: 'whisper'; to: string };
+export type ChatDestination =
+  | { channel: 'nearby' } | { channel: 'world' } | { channel: 'party' } | { channel: 'alliance' }
+  | { channel: 'whisper'; to: string };
 export type ChatChannel = ChatDestination['channel'] | 'system';
 export type ChatSend = ChatDestination & { t: 'chatSend'; requestId: number; text: string };
-export type ChatMessage = ChatDestination & {
+/** 队伍编号由服务器附上，客户端不能指定接收队伍。 */
+export type ChatDelivery = { channel: 'nearby' | 'world' | 'alliance' }
+  | { channel: 'whisper'; to: string }
+  | { channel: 'party'; partyId: number };
+export type ChatMessage = ChatDelivery & {
   t: 'chatMessage'; id: number; time: number; from: string; faction: Faction; text: string;
   /** 只有发给发送者的回显带请求号，用于确认相应的草稿。 */
   requestId?: number;
@@ -187,7 +196,7 @@ export interface SystemNotice {
 }
 export type ChatEntry = ChatMessage | SystemNotice;
 export type ChatError = { t: 'chatError'; requestId: number } & (
-  { reason: 'unavailable' } | { reason: 'rateLimited'; retryMs: number }
+  { reason: 'unavailable' | 'notInParty' } | { reason: 'rateLimited'; retryMs: number }
 );
 
 /** 单行纯文本，按码点计数，保留表情的连接符，避免方向控制字符伪造署名。 */
@@ -217,12 +226,12 @@ export type ClientMsg =
   | { t: 'syncReady' }
   | ChatSend
   | { t: 'partySync' }
+  | { t: 'partyCreate' }
   | { t: 'partyInvite'; targetId: number }
   | { t: 'partyReply'; inviteId: number; accept: boolean }
   | { t: 'partyLeave' }
   | { t: 'partyKick'; characterId: number }
   | { t: 'partyTransfer'; characterId: number }
-  | { t: 'partyChat'; requestId: number; text: string }
   | { t: 'partyRecruitCreate'; activity: PartyActivity; missing: number; minLevel: number; note: string; open: boolean }
   | { t: 'partyRecruitCancel' }
   | { t: 'partyRecruitApply'; postId: number }
@@ -291,7 +300,6 @@ export type ServerMsg =
   | { t: 'partyInvite'; invitation: PartyInvitation }
   | { t: 'partyNotice'; text: string }
   | { t: 'partyError'; reason: PartyErrorReason }
-  | { t: 'partyChat'; id: number; time: number; from: string; text: string }
   | { t: 'partyRecruit'; posts: PartyRecruitPost[] }
   | { t: 'partyApplications'; postId: number; applicants: PartyRecruitApplicant[] }
   | { t: 'createCharacter' }
@@ -327,7 +335,8 @@ export type ServerMsg =
   /** 一次回血。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number; source?: 'potion' | 'lifesteal' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
-  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; runes?: RunePouch; lostInPvp?: true; discarded?: DiscardReceipt }
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; runes?: RunePouch; lostInPvp?: true;
+      discarded?: DiscardReceipt; warehouseChange?: WarehouseBagChange }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
   | { t: 'treasureHint'; x: number; z: number; until: number }
   | { t: 'useError'; item: ItemId; reason: 'noTreasure' }
@@ -369,7 +378,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'duelSurrender':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.duelId) && (m.duelId as number) > 0
         ? { t: m.t, duelId: m.duelId as number } : null;
-    case 'openWarehouse': return Object.keys(m).length === 1 ? { t: m.t } : null;
+    case 'openWarehouse':
+    case 'buyWarehouseSlot': return Object.keys(m).length === 1 ? { t: m.t } : null;
     case 'warehouse': {
       const r = m as Partial<WarehouseRequest>;
       return Object.keys(m).length === (m.item === 'gold' ? 4 : 5) && validWarehouse(r) ? r as WarehouseRequest : null;
@@ -399,6 +409,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return Object.keys(m).length === 1 ? { t: 'reload' } : null;
     case 'partySync':
       return Object.keys(m).length === 1 ? { t: 'partySync' } : null;
+    case 'partyCreate':
+      return Object.keys(m).length === 1 ? { t: 'partyCreate' } : null;
     case 'partyInvite':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0
         ? { t: 'partyInvite', targetId: m.targetId as number } : null;
@@ -411,12 +423,6 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'partyTransfer':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0
         ? { t: m.t, characterId: m.characterId as number } : null;
-    case 'partyChat': {
-      const text = readChatText(m.text);
-      const requestId = m.requestId;
-      if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
-      return Object.keys(m).length === 3 ? { t: 'partyChat', requestId, text } : null;
-    }
     case 'partyRecruitCreate': {
       if (Object.keys(m).length !== 6 || !PARTY_ACTIVITIES.includes(m.activity as PartyActivity)) return null;
       if (!Number.isSafeInteger(m.missing) || (m.missing as number) < 1 || (m.missing as number) > 3) return null;
@@ -443,7 +449,7 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       const text = readChatText(m.text);
       const requestId = m.requestId;
       if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
-      if ((m.channel === 'nearby' || m.channel === 'world') && m.to === undefined) {
+      if ((m.channel === 'nearby' || m.channel === 'world' || m.channel === 'party' || m.channel === 'alliance') && m.to === undefined) {
         return { t: 'chatSend', channel: m.channel, requestId, text };
       }
       if (m.channel !== 'whisper' || typeof m.to !== 'string') return null;

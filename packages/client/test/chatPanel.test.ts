@@ -254,3 +254,30 @@ it('软键盘尚未收起时，下拉控件获得焦点仍保留聊天避让位�
   window.visualViewport!.dispatchEvent(new Event('resize'));
   expect(parent.classes.has('chat-keyboard')).toBe(false);
 });
+
+it('队伍频道未组队显示提示，入队后可发送且队伍未读进入左下角聊天', () => {
+  const { chat, controls, channel, body, edit, sent, render, Control } = setup();
+  channel.value = 'party'; channel.onchange!();
+  expect(body.hidden).toBe(true);
+  expect(controls.get('.chat-system-hint')!.textContent).toBe('加入队伍后可发送');
+  chat.setParty(7);
+  expect(body.hidden).toBe(false);
+  edit('队伍集合');
+  const form = controls.get('form')! as unknown as HTMLFormElement;
+  form.onsubmit!(new Event('submit', { cancelable: true }) as SubmitEvent);
+  expect(sent[0]).toMatchObject({ channel: 'party', text: '队伍集合' });
+  chat.receive({ t: 'chatMessage', channel: 'party', partyId: 7, id: 1, time: 1000,
+    from: '队友', faction: 'stonewatch', text: '收到' });
+  render();
+  expect(controls.get('.chat-unread')!.textContent).toContain('未读队伍消息');
+  const rows = controls.get('.chat-log')!.children as InstanceType<typeof Control>[];
+  expect(rows[0].children[1]).toMatchObject({ textContent: '[队伍]' });
+  chat.setParty(null); render();
+  expect(body.hidden).toBe(true);
+  expect(controls.get('.chat-log')!.children).toHaveLength(0);
+  channel.value = 'alliance'; channel.onchange!();
+  expect(body.hidden).toBe(false);
+  edit('同盟集合');
+  form.onsubmit!(new Event('submit', { cancelable: true }) as SubmitEvent);
+  expect(sent.at(-1)).toMatchObject({ channel: 'alliance', text: '同盟集合' });
+});

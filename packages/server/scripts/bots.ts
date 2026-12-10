@@ -469,10 +469,10 @@ class Bot {
   act(now: number): void {
     if (!this.ready || !map) return;
     if (now >= this.nextChatAt) {
-      const channel = (['nearby', 'world', 'whisper'] as const)[this.chatSeq % 3];
+      const channel = (['nearby', 'world', 'whisper', 'alliance'] as const)[this.chatSeq % 4];
       const dest = channel === 'whisper' ? { channel, to: values.prefix + (OFFSET + (this.index - OFFSET + 1) % COUNT + 1) } : { channel };
       this.send({ ...dest, t: 'chatSend', requestId: ++this.chatSeq, text: '机器人通信测试' });
-      this.nextChatAt = now + Math.ceil(CHAT_WINDOW_MS / 3) + 250;
+      this.nextChatAt = now + Math.ceil(CHAT_WINDOW_MS / 4) + 250;
     }
     if (this.dead) return;
     this.drink(now);

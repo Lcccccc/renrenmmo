@@ -50,6 +50,12 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"join","token":"abc123"}')).toEqual({ t: 'join', token: 'abc123' });
   });
 
+  it('建队请求只接受无参数的意图', () => {
+    expect(decodeClientMsg(encode({ t: 'partyCreate' }))).toEqual({ t: 'partyCreate' });
+    expect(decodeClientMsg('{"t":"partyCreate","leaderId":1}')).toBeNull();
+    expect(decodeClientMsg('{"t":"partyCreate","partyId":2}')).toBeNull();
+  });
+
   it('已删除的战地急救请求会被拒绝', () => {
     expect(decodeClientMsg('{"t":"skill","skill":"firstAid"}')).toBeNull();
   });

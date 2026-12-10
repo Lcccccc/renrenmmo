@@ -12,8 +12,14 @@ export type BagSlots = (BagStack | null)[];
 export interface Bag {
   gold: number;
   slots: BagSlots;
+  /** 这个容器的格子数；省略时按行囊的 BAG_SIZE 处理。仓库用它表示 60–120 格。 */
+  capacity?: number;
 }
 
+/** 行囊固定 40 格；仓库在创建时写入 capacity。 */
+export function bagCapacity(bag: Bag): number {
+  return bag.capacity ?? BAG_SIZE;
+}
 export function bagTotals({ gold, slots }: Bag): Inventory {
   const total: Inventory = gold ? { gold } : {};
   for (const stack of slots) if (stack) total[stack.item] = (total[stack.item] ?? 0) + stack.count;
@@ -22,7 +28,7 @@ export function bagTotals({ gold, slots }: Bag): Inventory {
 export function bagRoom(bag: Bag, item: ItemId): number {
   if (item === 'gold') return ITEMS.gold.maxCount - bag.gold;
   const size = ITEMS[item].stackSize;
-  let room = BAG_SIZE * size;
+  let room = bagCapacity(bag) * size;
   for (const stack of bag.slots) if (stack) room -= stack.item === item ? stack.count : size;
   return room;
 }
@@ -36,7 +42,7 @@ export function putInBag(bag: Bag, item: ItemId, count: number, affixes?: readon
   }
   if (affixes?.length) {
     if (count !== 1 || !ITEMS[item].slot) return 0;
-    for (let i = 0; i < BAG_SIZE; i++) {
+    for (let i = 0; i < bagCapacity(bag); i++) {
       if (bag.slots[i]) continue;
       bag.slots[i] = { item, count: 1, affixes: [...affixes] };
       return 1;
@@ -52,7 +58,7 @@ export function putInBag(bag: Bag, item: ItemId, count: number, affixes?: readon
     stack.count += moved;
     left -= moved;
   }
-  for (let i = 0; i < BAG_SIZE && left; i++) {
+  for (let i = 0; i < bagCapacity(bag) && left; i++) {
     if (bag.slots[i]) continue;
     const moved = Math.min(left, size);
     bag.slots[i] = { item, count: moved };
@@ -85,11 +91,12 @@ export function takeFromBag(bag: Bag, item: ItemId, count: number, index?: numbe
   }
   return true;
 }
-export function readBag(items: unknown, slots?: unknown): Bag {
+export function readBag(items: unknown, slots?: unknown, capacity = BAG_SIZE): Bag {
   const counts = sanitizeInventory(items);
-  const bag: Bag = { gold: counts.gold ?? 0, slots: [] };
+  const size = Number.isSafeInteger(capacity) ? Math.max(1, Math.min(capacity, 1000)) : BAG_SIZE;
+  const bag: Bag = { gold: counts.gold ?? 0, slots: [], ...(size === BAG_SIZE ? {} : { capacity: size }) };
   if (Array.isArray(slots)) {
-    bag.slots = slots.slice(0, BAG_SIZE).map((s: unknown) => {
+    bag.slots = slots.slice(0, size).map((s: unknown) => {
       const stack = s as Partial<BagStack> | null;
       if (
         !stack ||

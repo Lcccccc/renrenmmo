@@ -55,7 +55,7 @@
 ## 存档与版本
 
 - 上线前必须先执行迁移 `016_dragon_schedule.sql`，并与代码同批发布。
-- 装备落地需要迁移 `020_loot_party.sql`（`pvp_drops.party jsonb`）：达标者名单、公开时间和归属人窗口随掉落一起保存，重启按剩余时间恢复，不重抽。升级前已经写进 `dragon_rewards.equipment` 的未领装备仍按老规则直接进背包。
+- 装备落地需要迁移 `021_loot_party.sql`（`pvp_drops.party jsonb`）：达标者名单、公开时间和归属人窗口随掉落一起保存，重启按剩余时间恢复，不重抽。升级前已经写进 `dragon_rewards.equipment` 的未领装备仍按老规则直接进背包。
 - 基于 `develop` 的协议 20 → 21（`BossStatus` 形状变化，旧页面会被要求刷新），游戏版本 v0.17.0，README 版本号同步（`documentation.test.ts` 会校验）。
 
 ## 测试

@@ -4,7 +4,7 @@ import type { VillageAssets } from '@mmo/shared';
 import { writeRelicChange } from './relicStore';
 import type { RelicChange } from './relicStore';
 import { randomUUID } from 'node:crypto';
-import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readAffixMap, readBag, readEquipment, readAppearance, readExpedition, readQuestState, readRunePouch, sanitizeInventory, sanitizeXp } from '@mmo/shared';
+import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readAffixMap, readBag, readEquipment, readAppearance, readExpedition, readQuestState, readRunePouch, sanitizeInventory, sanitizeXp, WAREHOUSE_BASE_SIZE, WAREHOUSE_MAX_SIZE } from '@mmo/shared';
 import type { AffixMap, Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState, RunePouch } from '@mmo/shared';
 import { ChestConflictError, writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
@@ -216,7 +216,7 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, mana, class_id, items, weapon, faction, appearance, expedition, bag_slots, equipment, equipment_affixes, runes, xp, quests, warehouse_slots, warehouse_gold, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
+      const res = await this.db.query('SELECT x, z, hp, mana, class_id, items, weapon, faction, appearance, expedition, bag_slots, equipment, equipment_affixes, runes, xp, quests, warehouse_slots, warehouse_gold, warehouse_size, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
       const storedAppearance = readAppearance(row?.appearance);
       const pendingAppearance = this.appearances.get(characterId) ?? this.flushingAppearances?.get(characterId);
@@ -242,6 +242,9 @@ export class CharacterStore {
       const equipment = readEquipment(row.equipment, row.weapon);
       const equipmentAffixes = readAffixMap(row.equipment_affixes, equipment);
       const xp = sanitizeXp(row.xp);
+      const warehouseSize = Number.isSafeInteger(row.warehouse_size)
+        ? Math.max(WAREHOUSE_BASE_SIZE, Math.min(WAREHOUSE_MAX_SIZE, Number(row.warehouse_size)))
+        : WAREHOUSE_BASE_SIZE;
       return {
         x: moving?.x ?? row.x,
         z: moving?.z ?? row.z,
@@ -249,7 +252,7 @@ export class CharacterStore {
         hp: moving?.hp ?? (typeof row.hp === 'number' ? row.hp : null),
         // 库里存的是 JSON，这里只留下认识的物品和合法的数量。
         items: bagTotals(bag),
-        ...(row.warehouse_slots !== undefined && { assets: { bank: readBag({ gold: row.warehouse_gold }, row.warehouse_slots),
+        ...(row.warehouse_slots !== undefined && { assets: { bank: readBag({ gold: row.warehouse_gold }, row.warehouse_slots, warehouseSize),
           merit: Number(row.merit), earned: Number(row.lifetime_merit) } }),
         // 物品表里已经没有这种武器（或者它不再是武器）时，当作空手。
         weapon: equipment.mainHand ?? null,

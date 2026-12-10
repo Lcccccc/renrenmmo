@@ -106,6 +106,55 @@ describe('聊天投递', () => {
     expect(enemy.chats()).toEqual([]); expect(b.chats()).toEqual([]);
   });
 
+  it('同盟消息覆盖本阵营全图在线玩家，不投递给敌方、断线或旧版连接', async () => {
+    const { world, join } = room();
+    const sender = join('石溪队长', 32), far = join('远处同盟', 220);
+    const enemy = join('晨潮玩家', 33, 'tidebound');
+    const offline = join('离线同盟', 34), old = join('旧连接', 35, 'stonewatch', false);
+    world.disconnect(offline.id);
+    for (const p of [sender, far, enemy, offline, old]) p.messages.splice(0);
+    await sender.say({ channel: 'alliance' });
+    expect(sender.chats()[0]).toMatchObject({ channel: 'alliance', from: '石溪队长', requestId: 1 });
+    expect(far.chats()[0]).toMatchObject({ channel: 'alliance', from: '石溪队长' });
+    expect(enemy.chats()).toEqual([]);
+    expect(offline.chats()).toEqual([]);
+    expect(old.chats()).toEqual([]);
+  });
+
+  it('队伍消息只发给当前在线成员，离队立即失去权限且不占用未组队者的配额', async () => {
+    const { world, join } = room();
+    const a = join('队长', 32), b = join('队友', 200), outsider = join('同盟路人', 33);
+    const enemy = join('敌人', 33, 'tidebound');
+    await a.say({ channel: 'party' });
+    expect(a.chats()[0]).toMatchObject({ reason: 'notInParty', requestId: 1 });
+    world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
+    const invitation = b.messages.find(m => m.t === 'partyInvite');
+    if (invitation?.t !== 'partyInvite') throw new Error('缺少组队邀请');
+    world.party(b.id, { t: 'partyReply', inviteId: invitation.invitation.inviteId, accept: true }, 0);
+    for (const p of [a, b, outsider, enemy]) p.messages.splice(0);
+    await a.say({ channel: 'party' }, 10);
+    expect(a.chats()[0]).toMatchObject({ channel: 'party', from: '队长', requestId: 2 });
+    const received = b.chats()[0];
+    expect(received).toMatchObject({ channel: 'party', from: '队长' });
+    expect(received).not.toHaveProperty('requestId');
+    expect(outsider.chats()).toEqual([]); expect(enemy.chats()).toEqual([]);
+    world.disconnect(b.id);
+    b.messages.splice(0);
+    await a.say({ channel: 'party' }, 1000);
+    expect(b.chats()).toEqual([]);
+    world.reconnect(b.id, b.conn, 2000);
+    b.messages.splice(0);
+    await a.say({ channel: 'party' }, 2001);
+    expect(b.chats()).toHaveLength(1);
+    world.party(b.id, { t: 'partyLeave' }, 3000);
+    b.messages.splice(0);
+    await a.say({ channel: 'party' }, 3001);
+    expect(b.chats()).toEqual([]);
+    await b.say({ channel: 'party' }, 3002);
+    expect(b.chats()[0]).toMatchObject({ reason: 'notInParty' });
+    expect(world.chat.stats).toMatchObject({ party: 4, notInParty: 2 });
+  });
+
   it('倒地时仍能与队友交流，断线留场后立即停止投递', async () => {
     const { world, join } = room();
     const fallen = join('斥候', 70, 'stonewatch', true, 70, 1);
@@ -129,7 +178,7 @@ describe('聊天投递', () => {
     expect(fallen.chats()).toEqual([]);
   });
 
-  it('三个频道共用滚动配额，世界单独冷却，账号重新进场也不能重置', async () => {
+  it('各玩家频道共用滚动配额，世界单独冷却，账号重新进场也不能重置', async () => {
     const { world, join } = room();
     const a = join('旅行者', 32);
     await a.say({ channel: 'world' }, 100);
@@ -145,7 +194,24 @@ describe('聊天投递', () => {
     expect(again.chats()[0]).toMatchObject({ channel: 'world' });
     await again.say({ channel: 'nearby' }, CHAT_WINDOW_MS + 100);
     expect(again.chats()[0]).toMatchObject({ reason: 'rateLimited', retryMs: 1 });
-    expect(world.chat.stats).toEqual({ world: 2, nearby: CHAT_WINDOW_LIMIT - 1, whisper: 0, unavailable: 0, rateLimited: 3 });
+    expect(world.chat.stats).toEqual({ world: 2, nearby: CHAT_WINDOW_LIMIT - 1, party: 0, alliance: 0,
+      whisper: 0, unavailable: 0, notInParty: 0, rateLimited: 3 });
+  });
+
+  it('同盟和队伍频道与附近、私聊、世界共用五条总配额', async () => {
+    const { world, join } = room();
+    const a = join('队长', 32), b = join('同伴', 160);
+    world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
+    const invitation = b.messages.find(m => m.t === 'partyInvite');
+    if (invitation?.t !== 'partyInvite') throw new Error('缺少组队邀请');
+    world.party(b.id, { t: 'partyReply', inviteId: invitation.invitation.inviteId, accept: true }, 0);
+    a.messages.splice(0);
+    for (const channel of ['world', 'alliance', 'party', 'nearby'] as const) await a.say({ channel }, 100);
+    await a.say({ channel: 'whisper', to: '同伴' }, 100);
+    expect(a.chats()).toHaveLength(CHAT_WINDOW_LIMIT);
+    await a.say({ channel: 'alliance' }, 101);
+    expect(a.chats()[0]).toMatchObject({ reason: 'rateLimited', retryMs: CHAT_WINDOW_MS - 1 });
+    expect(world.chat.stats).toMatchObject({ world: 1, alliance: 1, party: 1, nearby: 1, whisper: 1, rateLimited: 1 });
   });
 
   it('查名期间被顶号时，旧请求不会交给新连接或收件人', async () => {

@@ -4,6 +4,7 @@ import {
   totalXpForLevel, WEEKLY_CLEAR_EMBER, WEEKLY_CLEAR_MERIT, WEEKLY_REFRESH_COSTS, weeklyOffers, weeklyReward,
 } from '@mmo/shared';
 import type { QuestState, ServerMsg, WeeklyOffer } from '@mmo/shared';
+import type { LootTransfer } from '../src/pvpLoot';
 import { World } from '../src/world';
 import type { WorldPersistence } from '../src/world';
 
@@ -58,6 +59,42 @@ function boardOffer(p: TestPlayer): WeeklyOffer {
 }
 
 describe('每周悬赏', () => {
+  it('背包事务跨周时在最后确认后补发并保存新一周的任务', () => {
+    const pending: Parameters<WorldPersistence['transfer']>[] = [];
+    const saved: Parameters<WorldPersistence['save']>[] = [];
+    const persistence: WorldPersistence = {
+      save: (...args) => { saved.push(args); },
+      transfer: (...args) => { pending.push(args); },
+    };
+    const world = new World(map, () => .99, persistence), conn = new Conn();
+    const id = world.join('跨周验证', conn, 0, officer, undefined, {}, null, profile());
+    const p = player(world, id);
+    // 进场时修复悬赏板会存一次档，这里只关心之后的写入。
+    saved.length = 0;
+    p.quests.weekly.week = '2000-01-03';
+    const internals = world as unknown as {
+      tickCount: number;
+      transferLoot(player: unknown, change: LootTransfer, now: number, onCommit: (id: string, at: number) => void): void;
+    };
+    internals.transferLoot(p, { kind: 'inventory' }, 0, () => {});
+    internals.transferLoot(p, { kind: 'inventory' }, 0, () => {});
+    expect(pending).toHaveLength(2);
+    const before = conn.messages.filter(message => message.t === 'quests').length;
+    internals.tickCount = 59;
+    world.tick(50);
+    expect(p.quests.weekly.week).not.toBe('2000-01-03');
+    expect(conn.messages.filter(message => message.t === 'quests')).toHaveLength(before);
+    expect(saved).toHaveLength(0);
+    pending[0]![3]('inventory-confirmed', 50);
+    expect(conn.messages.filter(message => message.t === 'quests')).toHaveLength(before);
+    expect(saved).toHaveLength(0);
+    pending[1]![3]('inventory-confirmed-again', 50);
+    expect(conn.messages.filter(message => message.t === 'quests').at(-1)).toMatchObject({
+      state: { weekly: { week: p.quests.weekly.week } },
+    });
+    expect(saved.at(-1)?.[1].quests).toMatchObject({ weekly: { week: p.quests.weekly.week } });
+  });
+
   it('接取后交付直接发奖，功勋、经验和背包随同一笔事务确认', () => {
     const pending: Parameters<WorldPersistence['transfer']>[] = [];
     const persistence: WorldPersistence = {

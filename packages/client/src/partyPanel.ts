@@ -1,14 +1,13 @@
 import {
-  PARTY_ACTIVITY_NAMES, PARTY_ACTIVITIES, PARTY_SIZE, PARTY_CHAT_TEXT_LIMIT, PARTY_RECRUIT_NOTE_LIMIT, MAX_LEVEL,
+  PARTY_ACTIVITY_NAMES, PARTY_ACTIVITIES, PARTY_SIZE, PARTY_RECRUIT_NOTE_LIMIT, MAX_LEVEL,
 } from '@mmo/shared';
 import type {
   ClientMsg, PartyActivity, PartyInvitation, PartyMemberState, PartyRecruitApplicant, PartyRecruitPost, PartyState,
 } from '@mmo/shared';
 import { GameSelect } from './gameSelect';
-import { partyMessageVisible } from './partyChatVisibility';
 
 export type PartyRequest = Extract<ClientMsg, {
-  t: 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat'
+  t: 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide'
   | 'lootMode';
 }>;
@@ -22,7 +21,6 @@ interface RecruitRow { element: HTMLElement; title: HTMLElement; meta: HTMLEleme
 /** 头像下的常驻折叠面板；保留 DOM，血量与招募更新不打断输入、菜单或滚动。 */
 export class PartyPanel {
   readonly element = node('section', 'party-panel');
-  selfName = '';
   onAction: ((msg: PartyRequest) => void) | null = null;
   onOpen: (() => void) | null = null;
   onClose: (() => void) | null = null;
@@ -32,6 +30,7 @@ export class PartyPanel {
   private applicationPostId = 0;
   private tab: 'party' | 'recruit' = 'party';
   private invitation: PartyInvitation | null = null;
+  private creating = false;
   private readonly toggleButton = actionButton('', () => this.toggle(), 'party-toggle');
   private readonly count = node('span', 'party-count');
   private readonly notice = node('span', 'party-notice');
@@ -43,19 +42,15 @@ export class PartyPanel {
   private readonly recruitBody = node('div', 'party-body');
   private readonly invitationCard = node('div', 'party-invitation');
   private readonly invitationText = node('span');
-  private readonly empty = node('p', 'party-empty', '在玩家头像菜单邀请同阵营玩家，或到招募板寻找队友。');
+  private readonly empty = node('div', 'party-start');
+  private readonly createButton = actionButton('创建队伍', () => this.createParty(), 'primary');
+  private readonly publishShortcut = actionButton('发布招募', () => this.openPublish(), 'primary party-publish-shortcut');
   private readonly members = node('div', 'party-members');
   private readonly lootMode = actionButton('', () => this.toggleLootMode(), 'party-loot-mode');
   private readonly memberRows = new Map<number, MemberRow>();
   private readonly footer = node('div', 'party-footer');
-  private readonly chat = node('details', 'party-chat');
-  private readonly chatTitle = node('summary', 'party-chat-label', '队伍频道');
-  private readonly chatLog = node('div', 'party-chat-log');
-  private readonly chatInput = node('input');
-  private unread = 0;
-  private readFrame = 0;
   private composing = false;
-  private readonly recruitHint = node('p', 'party-empty', '加入队伍后，由队长发布招募。这里只显示本阵营的队伍。');
+  private readonly recruitHint = node('p', 'party-empty', '想发布招募？先在“我的队伍”创建队伍。下方可申请加入本阵营队伍。');
   private readonly formDetails = node('details', 'party-publish');
   private readonly form = node('form', 'party-recruit-form');
   private readonly activity = new GameSelect('活动类型');
@@ -104,7 +99,7 @@ export class PartyPanel {
     }
     this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); });
     this.element.addEventListener('pointerdown', ev => {
-      // 在点击完成前保留软键盘，防止发送按钮随键盘收起而移出手指位置。
+      // 在点击完成前保留软键盘，防止招募表单按钮随键盘收起而移出手指位置。
       if (ev.target instanceof Element && ev.target.closest('button') &&
           document.activeElement instanceof HTMLInputElement && this.element.contains(document.activeElement)) ev.preventDefault();
     });
@@ -115,34 +110,11 @@ export class PartyPanel {
     const inviteActions = node('div', 'party-inline-actions');
     inviteActions.append(actionButton('接受', () => this.reply(true)), actionButton('拒绝', () => this.reply(false), 'danger'));
     this.invitationCard.append(this.invitationText, inviteActions);
+    const startActions = node('div', 'party-inline-actions');
+    startActions.append(this.createButton, actionButton('查看招募', () => { this.selectTab('recruit'); this.show(); }));
+    this.empty.append(node('p', 'party-empty', '先创建队伍，再邀请伙伴或发布招募。'), startActions);
     this.footer.append(actionButton('离开队伍', () => this.onAction?.({ t: 'partyLeave' }), 'danger'));
-    this.chatInput.type = 'text';
-    this.chatInput.maxLength = PARTY_CHAT_TEXT_LIMIT;
-    this.chatInput.placeholder = '发送队伍消息';
-    this.chatInput.setAttribute('aria-label', '队伍消息');
-    this.chatInput.onkeydown = ev => {
-      if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || this.composing) return;
-      ev.preventDefault(); this.sendChat();
-    };
-    this.chatLog.setAttribute('role', 'log');
-    this.chatLog.setAttribute('aria-label', '队伍聊天记录');
-    const inputRow = node('div', 'party-chat-input');
-    inputRow.append(this.chatInput, actionButton('发送', () => this.sendChat()));
-    this.chat.append(this.chatTitle, this.chatLog, inputRow);
-    this.chat.addEventListener('toggle', () => {
-      if (this.chat.open) this.chatLog.scrollTop = this.chatLog.scrollHeight;
-      this.scheduleChatRead();
-    });
-    this.chatLog.addEventListener('scroll', this.scheduleChatRead);
-    this.partyBody.addEventListener('scroll', this.scheduleChatRead);
-    window.addEventListener('resize', this.scheduleChatRead);
-    window.visualViewport?.addEventListener('resize', this.scheduleChatRead);
-    window.visualViewport?.addEventListener('scroll', this.scheduleChatRead);
-    document.addEventListener('visibilitychange', this.scheduleChatRead);
-    const chatSizes = new ResizeObserver(this.scheduleChatRead);
-    for (const element of [this.element, this.partyBody, this.chatLog]) chatSizes.observe(element);
-    new MutationObserver(this.scheduleChatRead).observe(this.element, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
-    this.partyBody.append(this.invitationCard, this.empty, this.members, this.lootMode, this.footer, this.chat);
+    this.partyBody.append(this.invitationCard, this.empty, this.members, this.lootMode, this.publishShortcut, this.footer);
 
     this.activity.setOptions(PARTY_ACTIVITIES.map(value => ({ value, label: PARTY_ACTIVITY_NAMES[value] })));
     this.activity.value = PARTY_ACTIVITIES[0];
@@ -159,7 +131,7 @@ export class PartyPanel {
     row.append(this.activity.element, this.missing.element);
     const levelLabel = node('label', 'party-level-label', '最低等级');
     levelLabel.append(this.minLevel);
-    const publish = actionButton('发布招募', () => {});
+    const publish = actionButton('发布招募', () => {}, 'primary');
     publish.type = 'submit';
     this.form.append(row, levelLabel, this.note, openLabel, publish);
     this.form.onsubmit = ev => {
@@ -179,7 +151,7 @@ export class PartyPanel {
   get open(): boolean { return !this.content.hidden; }
   show(): void {
     if (this.open || this.element.hidden) return;
-    this.content.hidden = false; this.renderHeader(); this.scheduleChatRead(); this.onOpen?.();
+    this.content.hidden = false; this.renderHeader(); this.onOpen?.();
   }
   hide(): void {
     this.closeControls();
@@ -192,19 +164,24 @@ export class PartyPanel {
   setVisible(visible: boolean): void {
     if (!visible) this.closeControls();
     this.element.hidden = !visible;
-    if (visible) this.scheduleChatRead();
   }
   reset(): void {
     this.hide(); this.state = null; this.invitation = null; this.posts = []; this.applications = [];
-    this.applicationPostId = 0; this.selfName = ''; this.clearDrafts(); this.selectTab('party'); this.render();
+    this.applicationPostId = 0; this.creating = false; this.clearDrafts(); this.selectTab('party'); this.render();
   }
   setState(state: PartyState | null): void {
+    const created = this.creating && !!state;
     if (state?.partyId !== this.state?.partyId) {
       this.clearDrafts(); this.applications = []; this.applicationPostId = 0;
     }
     this.state = state;
-    if (state) this.invitation = null;
+    if (state) { this.invitation = null; this.creating = false; }
     this.render();
+    if (created) this.openPublish();
+  }
+  error(): void {
+    if (!this.creating) return;
+    this.creating = false; this.render();
   }
   setRecruit(posts: PartyRecruitPost[]): void { this.posts = posts; this.renderRecruit(); this.renderHeader(); }
   setApplications(postId: number, applicants: PartyRecruitApplicant[]): void {
@@ -218,29 +195,18 @@ export class PartyPanel {
       this.invitation = null; this.renderInvitation(); this.renderHeader();
     }
   }
-  appendChat(from: string, text: string): void {
-    const atBottom = this.chatAtBottom();
-    const row = node('div', 'party-chat-line');
-    row.append(node('strong', '', from), document.createTextNode(`：${text}`));
-    this.chatLog.append(row);
-    if (this.chatLog.childElementCount > 80) this.chatLog.firstElementChild!.remove();
-    this.unread = Math.min(80, this.unread + 1);
-    if (this.chatVisible() && atBottom) this.chatLog.scrollTop = this.chatLog.scrollHeight;
-    this.renderHeader();
-    this.scheduleChatRead();
-  }
-
   private selectTab(tab: 'party' | 'recruit'): void {
     if (this.tab !== tab) this.closeControls();
     this.tab = tab;
     this.partyBody.hidden = tab !== 'party'; this.recruitBody.hidden = tab !== 'recruit';
     this.partyTab.setAttribute('aria-pressed', String(tab === 'party'));
     this.recruitTab.setAttribute('aria-pressed', String(tab === 'recruit'));
-    this.scheduleChatRead();
   }
   private render(): void {
     this.renderInvitation(); this.empty.hidden = !!this.state;
-    this.members.hidden = this.lootMode.hidden = this.footer.hidden = this.chat.hidden = !this.state;
+    this.createButton.disabled = this.creating;
+    this.createButton.textContent = this.creating ? '创建中…' : '创建队伍';
+    this.members.hidden = this.lootMode.hidden = this.footer.hidden = !this.state;
     const mode = this.state?.lootMode ?? 'random';
     this.lootMode.textContent = mode === 'random' ? '掉落：随机分配' : '掉落：全员拾取';
     this.lootMode.disabled = !this.isLeader();
@@ -253,14 +219,13 @@ export class PartyPanel {
     this.count.textContent = this.state ? `${this.state.members.length}/${PARTY_SIZE}` : '未组队';
     const applications = this.isLeader() && this.posts.some(p => p.partyId === this.state?.partyId && p.postId === this.applicationPostId)
       ? this.applications.length : 0;
-    const alerts = [this.invitation ? '邀请' : '', applications ? `申请 ${applications}` : '', this.unread ? `消息 ${this.unread}` : ''].filter(Boolean);
-    this.notice.textContent = alerts.length ? String(Number(!!this.invitation) + applications + this.unread) : '';
+    const alerts = [this.invitation ? '邀请' : '', applications ? `申请 ${applications}` : ''].filter(Boolean);
+    this.notice.textContent = alerts.length ? String(Number(!!this.invitation) + applications) : '';
     this.notice.hidden = !alerts.length; this.notice.setAttribute('aria-label', alerts.join('，'));
     this.toggleButton.title = `${this.open ? '收起' : '展开'}队伍${alerts.length ? ` · ${alerts.join('，')}` : ''}`;
     this.toggleButton.setAttribute('aria-label', this.toggleButton.title);
     this.toggleButton.setAttribute('aria-expanded', String(this.open));
     this.element.classList.toggle('expanded', this.open);
-    this.chatTitle.textContent = this.unread ? `队伍频道 · ${this.unread} 条新消息` : '队伍频道';
     this.partyTab.textContent = this.invitation ? '我的队伍 · 邀请' : '我的队伍';
     this.recruitTab.textContent = applications ? `招募板 · ${applications}` : '招募板';
   }
@@ -296,13 +261,14 @@ export class PartyPanel {
     row.badge.textContent = [member.leader ? '队长' : '', member.dead ? '倒地' : !member.online ? '离线' : ''].filter(Boolean).join(' · ');
     row.element.classList.toggle('offline', !member.online); row.element.classList.toggle('dead', member.dead);
     row.health.style.width = `${Math.max(0, Math.min(100, member.hp / Math.max(1, member.maxHp) * 100))}%`;
-    row.menu.hidden = !this.isLeader() || member.name === this.selfName;
+    row.menu.hidden = !this.isLeader() || member.characterId === this.state?.selfCharacterId;
     if (row.menu.hidden) row.menu.open = false;
     row.transfer.disabled = !member.online;
   }
   private renderRecruit(): void {
     const own = this.posts.find(p => p.partyId === this.state?.partyId);
     const capacity = PARTY_SIZE - (this.state?.members.length ?? 0);
+    this.publishShortcut.hidden = !this.isLeader() || !!own || capacity <= 0;
     if (capacity !== this.capacity) {
       this.capacity = capacity;
       const previous = Number(this.missing.value) || 1;
@@ -348,39 +314,23 @@ export class PartyPanel {
     });
   }
   private isLeader(): boolean {
-    return !!this.state && this.state.members.some(m => m.name === this.selfName && m.characterId === this.state!.leaderId);
+    return !!this.state && this.state.selfCharacterId === this.state.leaderId;
   }
   /** 只提交意图，模式以服务器随 partyState 下发的为准。 */
   private toggleLootMode(): void {
     if (!this.state || !this.isLeader()) return;
     this.onAction?.({ t: 'lootMode', mode: this.state.lootMode === 'random' ? 'free' : 'random' });
   }
-  private sendChat(): void {
-    const text = this.chatInput.value.trim();
-    if (!text || !this.state || this.composing) return;
-    this.onAction?.({ t: 'partyChat', requestId: Date.now(), text });
-    this.chatInput.value = '';
+  private createParty(): void {
+    if (this.state || this.creating || !this.onAction) return;
+    this.creating = true;
+    this.render();
+    this.onAction({ t: 'partyCreate' });
   }
-  private chatVisible(): boolean { return this.open && !this.element.hidden && this.tab === 'party' && this.chat.open; }
-  private chatAtBottom(): boolean { return this.chatLog.scrollHeight - this.chatLog.clientHeight - this.chatLog.scrollTop <= 2; }
-  private readonly scheduleChatRead = (): void => {
-    if (!this.unread || this.readFrame) return;
-    this.readFrame = requestAnimationFrame(() => { this.readFrame = 0; this.readChat(); });
-  };
-  private readChat(): void {
-    if (!this.unread || !this.chatVisible() || document.visibilityState !== 'visible' ||
-        getComputedStyle(this.element).visibility === 'hidden') return;
-    const latest = this.chatLog.lastElementChild;
-    if (!latest) return;
-    const vp = window.visualViewport;
-    const viewport = { left: vp?.offsetLeft ?? 0, top: vp?.offsetTop ?? 0,
-      right: (vp?.offsetLeft ?? 0) + (vp?.width ?? innerWidth), bottom: (vp?.offsetTop ?? 0) + (vp?.height ?? innerHeight) };
-    const clips = [this.chatLog, this.partyBody, this.element].map(el => el.getBoundingClientRect());
-    if (partyMessageVisible(this.chatAtBottom(), latest.getBoundingClientRect(), [...clips, viewport],
-      parseFloat(getComputedStyle(this.chatLog).lineHeight) || 16)) {
-      this.unread = 0;
-      this.renderHeader();
-    }
+  private openPublish(): void {
+    if (!this.isLeader()) return;
+    this.selectTab('recruit'); this.show();
+    if (!this.formDetails.hidden) this.formDetails.open = true;
   }
   private closeControls(): void {
     this.activity.close(); this.missing.close();
@@ -388,8 +338,6 @@ export class PartyPanel {
     if (this.content.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   }
   private clearDrafts(): void {
-    cancelAnimationFrame(this.readFrame); this.readFrame = 0;
-    this.chatInput.value = ''; this.chatLog.replaceChildren(); this.chat.open = false; this.unread = 0;
     this.note.value = ''; this.minLevel.value = '1'; this.directJoin.checked = false;
     this.activity.value = PARTY_ACTIVITIES[0]; this.missing.value = '1'; this.formDetails.open = false;
     this.closeControls();

@@ -62,6 +62,12 @@ import {
   MOVE_SPEED,
   runningJumpWaypoint,
   merchantPosition,
+  warehousePosition,
+  warehouseSlotPrice,
+  warehouseUpgradeProblem,
+  WAREHOUSE_BASE_SIZE,
+  WAREHOUSE_MAX_SIZE,
+  WAREHOUSE_RANGE,
   Pathfinder,
   PICKUP_RADIUS,
   pickupRadiusFor,
@@ -324,6 +330,8 @@ export class World {
   private readonly monsterPathfinder: Pathfinder;
   private readonly villages: Village[];
   private readonly merchants: Point[];
+  /** 每个村庄安全区的仓库管理员；和商人一样是固定位置，不是网络实体。 */
+  private readonly warehouses: Point[];
   private readonly questSites: ReturnType<typeof patrolSites>;
   private readonly aoi: AoiGrid;
   /** 驻点与怪物当前位置分开索引，追击离家后也不能让另一只怪占据它的家。 */
@@ -375,17 +383,21 @@ export class World {
     this.lootRandom = lootRandom;
     this.villages = villagePositions(map.size);
     this.merchants = this.villages.map(({ faction }) => merchantPosition(map.size, faction));
+    this.warehouses = this.villages.map(({ faction }) => warehousePosition(map.size, faction));
     this.questSites = patrolSites(map);
     this.storySites = map.sites?.story ?? placeStorySites(map);
     this.pathfinder = new Pathfinder(map);
     this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.monsterHomes = new AoiGrid(map.size, AOI_CELL_SIZE);
-    this.chat = new WorldChat(this.players, this.aoi);
     this.parties = new Parties({
       player: id => this.players.get(id),
       playerByCharacter: characterId => this.characters.get(characterId),
       players: () => this.players.values(),
+    });
+    this.chat = new WorldChat(this.players, this.aoi, characterId => {
+      const party = this.parties.partyOf(characterId);
+      return party ? { id: party.id, members: this.parties.members(characterId) } : null;
     });
     this.duels = new Duels({
       player: id => this.players.get(id),
@@ -599,6 +611,7 @@ export class World {
       guardUntil: 0,
       battleFuryUntil: 0,
       questUpdatePending: false,
+      questCheckpointPending: false,
       lootWrites: 0,
       dragonClaims: new Set(),
       nextDiscardAt: now,
@@ -754,8 +767,8 @@ export class World {
     if (p) this.duels.request(p, request, now);
   }
 
-  /** 队伍邀请、招募板、队聊与掉落分配模式入口。 */
-  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' | 'lootMode' }>, now = this.clock): void {
+  /** 队伍邀请、招募板与掉落分配模式入口。 */
+  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' | 'lootMode' }>, now = this.clock): void {
     const p = this.players.get(id);
     if (p) this.parties.request(p, request, now);
   }
@@ -1813,19 +1826,39 @@ export class World {
       });
       return;
     }
-    const merchant = merchantPosition(this.map.size, p.faction);
-    if (Math.hypot(p.x - merchant.x, p.z - merchant.z) > SHOP_RANGE) { hint('请到本村商人身边使用仓库。'); return; }
+    const warehouse = this.warehouses.find(
+      (w) => Math.hypot(p.x - w.x, p.z - w.z) <= WAREHOUSE_RANGE,
+    );
+    if (!warehouse) { hint('请到仓库管理员身边使用仓库。'); return; }
     const sendBank = () => p.conn.send({ t: 'warehouseState', bank: copyBag(p.assets.bank) });
     if (msg.t === 'openWarehouse') {
       if (p.lootWrites) p.awaitingWarehouse = true;
       else sendBank();
       return;
     }
+    if (msg.t === 'buyWarehouseSlot') {
+      const capacity = p.assets.bank.capacity ?? WAREHOUSE_BASE_SIZE;
+      const problem = warehouseUpgradeProblem(p.bag.gold, capacity);
+      if (problem === 'max') { hint(`仓库已达到 ${WAREHOUSE_MAX_SIZE} 格上限。`); return; }
+      if (problem === 'gold') { hint(`金币不足，扩容下一格需要 ${warehouseSlotPrice(capacity)} 金币。`); return; }
+      const price = warehouseSlotPrice(capacity);
+      p.bag.gold -= price;
+      p.assets = { ...p.assets, bank: { ...p.assets.bank, capacity: capacity + 1 } };
+      this.transferLoot(p, { kind: 'village', assets: p.assets }, now, () => {
+        p.warehouseChange = { item: 'gold', amount: -price };
+        sendBank();
+        hint(`仓库扩容成功，当前 ${capacity + 1} 格。`);
+      });
+      return;
+    }
     const next = warehouseTransfer(p.bag, p.assets.bank, msg);
     if (!next) { hint('格子内容已变动，或剩余容量不足。'); return; }
     p.bag = next.bag;
     p.assets = { ...p.assets, bank: next.bank };
-    this.transferLoot(p, { kind: 'village', assets: p.assets }, now, sendBank);
+    this.transferLoot(p, { kind: 'village', assets: p.assets }, now, () => {
+      p.warehouseChange = { item: msg.item, amount: msg.direction === 'deposit' ? -msg.count : msg.count };
+      sendBank();
+    });
   }
 
   private publishMerit(p: Player): void {
@@ -2180,9 +2213,13 @@ export class World {
       const wallNow = Date.now();
       for (const p of this.players.values()) {
         if (!refreshWeeklyState(p.quests.weekly, p.level, wallNow)) continue;
-        p.questUpdatePending = true;
-        this.sendQuests(p);
-        if (p.lootWrites === 0) this.checkpoint(p);
+        if (p.lootWrites > 0) {
+          p.questUpdatePending = true;
+          p.questCheckpointPending = true;
+        } else {
+          this.sendQuests(p);
+          this.checkpoint(p);
+        }
       }
     }
     if (this.tickCount % SNAPSHOT_EVERY_TICKS === 0) this.sendSnapshots(now);
@@ -2622,28 +2659,28 @@ export class World {
       ambush = true;
       skillFx.set = 'ambush';
     }
-    let extraDamage = 0;
-    if (crit && !pistol && target.hp > 0 && this.setActive(p, 'windstalker', 5) &&
-      now >= p.setRuntime.windExtraReadyAt) {
-      const chance = pvpTarget ? SET_WIND_EXTRA_PVP_CHANCE : SET_WIND_EXTRA_CHANCE;
-      if (this.setRandom() < chance) {
-        extraDamage = Math.max(1, Math.round(damage * SET_WIND_EXTRA_DAMAGE_MULTIPLIER));
-        p.setRuntime.windExtraReadyAt = now + (pvpTarget ? SET_WIND_EXTRA_PVP_COOLDOWN_MS : SET_WIND_EXTRA_COOLDOWN_MS);
-      }
-    }
     if (pistol) {
       p.firearm.rounds--;
       this.stats.pistolShots++;
       this.sendFirearmState(p);
     }
-    this.dealDamage(p, target, damage, now, pistol ? {
+    const hpBefore = target.hp;
+    const landed = this.dealDamage(p, target, damage, now, pistol ? {
       origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
     } : undefined, skillFx, pistol ? 'ranged' : 'melee');
+    if (!landed) return;
     if (ambush) this.setFx(p, 'pioneer', 'ambush', damage, true);
-    this.spreadBreakerArmor(p, target, now);
-    if (extraDamage > 0 && !target.dead) {
-      this.applySetDamage(p, target, extraDamage, now, 'windExtra');
-      this.setFx(p, 'windstalker', 'windExtra', extraDamage, true);
+    if (target.hp < hpBefore) this.spreadBreakerArmor(p, target, now);
+    if (crit && !pistol && !target.dead && this.setActive(p, 'windstalker', 5) &&
+      now >= p.setRuntime.windExtraReadyAt) {
+      const chance = pvpTarget ? SET_WIND_EXTRA_PVP_CHANCE : SET_WIND_EXTRA_CHANCE;
+      if (this.setRandom() < chance) {
+        const extraDamage = Math.max(1, Math.round(damage * SET_WIND_EXTRA_DAMAGE_MULTIPLIER));
+        p.setRuntime.windExtraReadyAt = now + (pvpTarget ? SET_WIND_EXTRA_PVP_COOLDOWN_MS : SET_WIND_EXTRA_COOLDOWN_MS);
+        if (this.applySetDamage(p, target, extraDamage, now, 'windExtra') > 0) {
+          this.setFx(p, 'windstalker', 'windExtra', extraDamage, true);
+        }
+      }
     }
   }
 
@@ -3496,6 +3533,10 @@ export class World {
         this.villageAction(p.id, { t: 'openWarehouse' });
       }
       if (p.questUpdatePending) this.sendQuests(p);
+      if (p.questCheckpointPending) {
+        p.questCheckpointPending = false;
+        this.checkpoint(p);
+      }
       if (EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot]
         || !sameAffixes(p.equipmentAffixes[slot], p.publishedAffixes[slot]))) {
         p.publishedEquipment = { ...p.equipment };
@@ -3634,8 +3675,10 @@ export class World {
     p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment },
       ...(Object.keys(p.equipmentAffixes).length ? { equipmentAffixes: { ...p.equipmentAffixes } } : {}),
       ...(Object.keys(p.runes).length ? { runes: { ...p.runes } } : {}),
-      ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}) });
+      ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}),
+      ...(p.warehouseChange ? { warehouseChange: p.warehouseChange } : {}) });
     p.discarded = undefined;
+    p.warehouseChange = undefined;
     this.sendMana(p);
   }
 

@@ -38,7 +38,7 @@ export class ActionBar {
     this.edit.onclick = () => this.openEditor();
     this.editor.className = 'action-editor game-panel';
     this.editor.setAttribute('aria-label', '设置快捷栏');
-    this.editor.addEventListener('close', () => { this.pending = undefined; this.edit.focus(); });
+    this.editor.addEventListener('close', () => { this.pending = undefined; });
     this.editor.addEventListener('click', e => { if (e.target === this.editor) this.editor.close(); });
     for (let i = 0; i < ACTION_SLOT_COUNT; i++) {
       const button = document.createElement('button'); button.type = 'button';

@@ -1,10 +1,11 @@
 import { bagRoom, cloneSlots, putInBag, takeFromBag } from './bag';
 import type { Bag } from './bag';
-import { BAG_SIZE, ITEM_IDS, ITEMS, isItemId } from './items';
+import { ITEM_IDS, ITEMS, isItemId } from './items';
 import { SCAVENGER_ITEMS } from './sets';
 import type { ItemId } from './items';
 import type { Point } from './pathfinding';
 import type { Faction } from './villages';
+import { WAREHOUSE_BASE_SIZE, WAREHOUSE_MAX_SIZE } from './constants';
 
 export const RELIC = {
   minLevel: 15, stock: 2, refillMs: 300_000, warningMs: 30_000, guardLevel: 18,
@@ -13,8 +14,12 @@ export const RELIC = {
 } as const;
 
 export interface VillageAssets { bank: Bag; merit: number; earned: number }
-export function newVillageAssets(): VillageAssets { return { bank: { gold: 0, slots: [] }, merit: 0, earned: 0 }; }
-export function copyBag(bag: Bag): Bag { return { gold: bag.gold, slots: cloneSlots(bag.slots) }; }
+export function newVillageAssets(): VillageAssets {
+  return { bank: { gold: 0, slots: [], capacity: WAREHOUSE_BASE_SIZE }, merit: 0, earned: 0 };
+}
+export function copyBag(bag: Bag): Bag {
+  return { gold: bag.gold, slots: cloneSlots(bag.slots), ...(bag.capacity !== undefined ? { capacity: bag.capacity } : {}) };
+}
 export function honorTitle(earned: number): string {
   return earned >= 800 ? '裂隙守卫' : earned >= 300 ? '战团先锋' : earned >= 100 ? '遗迹行者' : '';
 }
@@ -23,7 +28,7 @@ export function validWarehouse(r: Partial<WarehouseRequest>): boolean {
   return (r.direction === 'deposit' || r.direction === 'withdraw') && isItemId(r.item) &&
     Number.isSafeInteger(r.count) && r.count! >= 1 && r.count! <= (r.item === 'gold' ? ITEMS.gold.maxCount : ITEMS[r.item].stackSize) &&
     (r.item === 'gold' ? r.index === undefined :
-      Number.isInteger(r.index) && r.index! >= 0 && r.index! < BAG_SIZE);
+      Number.isInteger(r.index) && r.index! >= 0 && r.index! < WAREHOUSE_MAX_SIZE);
 }
 export function warehouseTransfer(bag: Bag, bank: Bag, r: WarehouseRequest): { bag: Bag; bank: Bag } | null {
   if (!validWarehouse(r)) return null;
@@ -70,4 +75,4 @@ export interface RelicStatus {
   stock: number; guard: boolean; nextRefill: number; ground: RelicGround[];
 }
 export interface CarrierMarker extends Point { faction: Faction }
-export type VillageMessage = WarehouseRequest | RelicRequest | { t: 'openWarehouse' } | { t: 'meritExchange'; offer: string };
+export type VillageMessage = WarehouseRequest | RelicRequest | { t: 'openWarehouse' } | { t: 'buyWarehouseSlot' } | { t: 'meritExchange'; offer: string };
