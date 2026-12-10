@@ -480,7 +480,6 @@ export class Game {
       case 'partyInvite': this.hud.setPartyInvite(msg.invitation); break;
       case 'partyNotice': this.hud.setBanner(msg.text); break;
       case 'partyError': this.hud.setBanner(PARTY_ERRORS[msg.reason]); break;
-      case 'partyChat': this.hud.partyChat(msg.from, msg.text); break;
       case 'partyRecruit': this.hud.setPartyRecruit(msg.posts); break;
       case 'partyApplications': this.hud.setPartyApplications(msg.postId, msg.applicants); break;
       case 'restPose': {

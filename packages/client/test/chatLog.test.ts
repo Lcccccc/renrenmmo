@@ -53,3 +53,13 @@ it('定位未读按实际行高滚动，只有进入可视区域的消息算读�
   list.clientHeight = 0; expect(history.isVisible(3)).toBe(false);
   history.reset(); expect(history.following).toBe(true); expect(list.scrollHeight).toBe(0);
 });
+
+it('队伍栏把聊天记录压到不足一行时，不会把边缘露出的未读消息算作已读', () => {
+  const { history, list, render } = viewport();
+  list.clientHeight = 4;
+  render([1, 2]);
+  expect(history.isVisible(2)).toBe(false);
+  list.clientHeight = 18;
+  history.goToLatest();
+  expect(history.isVisible(2)).toBe(true);
+});

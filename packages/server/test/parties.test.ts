@@ -23,7 +23,7 @@ function lastError(messages: ServerMsg[]) {
 }
 
 describe('组队基础', () => {
-  it('邀请、接受、拒绝、满员和队伍聊天', () => {
+  it('邀请、接受、拒绝和满员', () => {
     const { world, add, state } = setup();
     const a = add('甲'), b = add('乙'), c = add('丙'), d = add('丁'), e = add('戊');
     world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
@@ -47,9 +47,6 @@ describe('组队基础', () => {
     world.party(a.id, { t: 'partyInvite', targetId: e.id }, 0);
     expect(lastError(a.messages)).toMatchObject({ reason: 'partyFull' });
 
-    world.party(a.id, { t: 'partyChat', requestId: 9, text: '出发' }, 10);
-    expect(b.messages.some(m => m.t === 'partyChat' && m.text === '出发')).toBe(true);
-    expect(c.messages.some(m => m.t === 'partyChat' && m.text === '出发')).toBe(true);
   });
 
   it('队长离队自动转让，踢人和转让只能由队长操作', () => {

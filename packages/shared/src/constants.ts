@@ -44,7 +44,7 @@ export const MOVE_SPEED = 6;
 /** AOI 格子边长。每个玩家能看到自己所在格和周围 8 格。 */
 export const AOI_CELL_SIZE = 32;
 
-export const CHAT_VERSION = 2;
+export const CHAT_VERSION = 3;
 export const CHAT_NEARBY_RADIUS = 32;
 export const CHAT_TEXT_LIMIT = 160;
 export const CHAT_HISTORY_LIMIT = 100;

@@ -196,6 +196,8 @@ function enterWorld(): void {
       auth.setMessage('角色暂时无法保存，请重试。', 'error');
       return;
     }
+    // 队伍状态先于随后到达的队聊进入聊天会话，场景加载时也保持这个顺序。
+    if (msg.t === 'partyState') hud.chat.setParty(msg.state?.partyId ?? null);
     if (msg.t === 'chatMessage' || msg.t === 'chatError') {
       const accepted = hud.chat.receive(msg);
       if (accepted?.channel === 'nearby' && !document.hidden) game?.showNearbySpeech(accepted.from, accepted.text);

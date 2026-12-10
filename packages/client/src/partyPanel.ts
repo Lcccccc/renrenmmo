@@ -1,14 +1,13 @@
 import {
-  PARTY_ACTIVITY_NAMES, PARTY_ACTIVITIES, PARTY_SIZE, PARTY_CHAT_TEXT_LIMIT, PARTY_RECRUIT_NOTE_LIMIT, MAX_LEVEL,
+  PARTY_ACTIVITY_NAMES, PARTY_ACTIVITIES, PARTY_SIZE, PARTY_RECRUIT_NOTE_LIMIT, MAX_LEVEL,
 } from '@mmo/shared';
 import type {
   ClientMsg, PartyActivity, PartyInvitation, PartyMemberState, PartyRecruitApplicant, PartyRecruitPost, PartyState,
 } from '@mmo/shared';
 import { GameSelect } from './gameSelect';
-import { partyMessageVisible } from './partyChatVisibility';
 
 export type PartyRequest = Extract<ClientMsg, {
-  t: 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat'
+  t: 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide';
 }>;
 
@@ -46,12 +45,6 @@ export class PartyPanel {
   private readonly members = node('div', 'party-members');
   private readonly memberRows = new Map<number, MemberRow>();
   private readonly footer = node('div', 'party-footer');
-  private readonly chat = node('details', 'party-chat');
-  private readonly chatTitle = node('summary', 'party-chat-label', '队伍频道');
-  private readonly chatLog = node('div', 'party-chat-log');
-  private readonly chatInput = node('input');
-  private unread = 0;
-  private readFrame = 0;
   private composing = false;
   private readonly recruitHint = node('p', 'party-empty', '加入队伍后，由队长发布招募。这里只显示本阵营的队伍。');
   private readonly formDetails = node('details', 'party-publish');
@@ -102,7 +95,7 @@ export class PartyPanel {
     }
     this.element.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); });
     this.element.addEventListener('pointerdown', ev => {
-      // 在点击完成前保留软键盘，防止发送按钮随键盘收起而移出手指位置。
+      // 在点击完成前保留软键盘，防止招募表单按钮随键盘收起而移出手指位置。
       if (ev.target instanceof Element && ev.target.closest('button') &&
           document.activeElement instanceof HTMLInputElement && this.element.contains(document.activeElement)) ev.preventDefault();
     });
@@ -114,33 +107,7 @@ export class PartyPanel {
     inviteActions.append(actionButton('接受', () => this.reply(true)), actionButton('拒绝', () => this.reply(false), 'danger'));
     this.invitationCard.append(this.invitationText, inviteActions);
     this.footer.append(actionButton('离开队伍', () => this.onAction?.({ t: 'partyLeave' }), 'danger'));
-    this.chatInput.type = 'text';
-    this.chatInput.maxLength = PARTY_CHAT_TEXT_LIMIT;
-    this.chatInput.placeholder = '发送队伍消息';
-    this.chatInput.setAttribute('aria-label', '队伍消息');
-    this.chatInput.onkeydown = ev => {
-      if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229 || this.composing) return;
-      ev.preventDefault(); this.sendChat();
-    };
-    this.chatLog.setAttribute('role', 'log');
-    this.chatLog.setAttribute('aria-label', '队伍聊天记录');
-    const inputRow = node('div', 'party-chat-input');
-    inputRow.append(this.chatInput, actionButton('发送', () => this.sendChat()));
-    this.chat.append(this.chatTitle, this.chatLog, inputRow);
-    this.chat.addEventListener('toggle', () => {
-      if (this.chat.open) this.chatLog.scrollTop = this.chatLog.scrollHeight;
-      this.scheduleChatRead();
-    });
-    this.chatLog.addEventListener('scroll', this.scheduleChatRead);
-    this.partyBody.addEventListener('scroll', this.scheduleChatRead);
-    window.addEventListener('resize', this.scheduleChatRead);
-    window.visualViewport?.addEventListener('resize', this.scheduleChatRead);
-    window.visualViewport?.addEventListener('scroll', this.scheduleChatRead);
-    document.addEventListener('visibilitychange', this.scheduleChatRead);
-    const chatSizes = new ResizeObserver(this.scheduleChatRead);
-    for (const element of [this.element, this.partyBody, this.chatLog]) chatSizes.observe(element);
-    new MutationObserver(this.scheduleChatRead).observe(this.element, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
-    this.partyBody.append(this.invitationCard, this.empty, this.members, this.footer, this.chat);
+    this.partyBody.append(this.invitationCard, this.empty, this.members, this.footer);
 
     this.activity.setOptions(PARTY_ACTIVITIES.map(value => ({ value, label: PARTY_ACTIVITY_NAMES[value] })));
     this.activity.value = PARTY_ACTIVITIES[0];
@@ -177,7 +144,7 @@ export class PartyPanel {
   get open(): boolean { return !this.content.hidden; }
   show(): void {
     if (this.open || this.element.hidden) return;
-    this.content.hidden = false; this.renderHeader(); this.scheduleChatRead(); this.onOpen?.();
+    this.content.hidden = false; this.renderHeader(); this.onOpen?.();
   }
   hide(): void {
     this.closeControls();
@@ -190,7 +157,6 @@ export class PartyPanel {
   setVisible(visible: boolean): void {
     if (!visible) this.closeControls();
     this.element.hidden = !visible;
-    if (visible) this.scheduleChatRead();
   }
   reset(): void {
     this.hide(); this.state = null; this.invitation = null; this.posts = []; this.applications = [];
@@ -216,29 +182,16 @@ export class PartyPanel {
       this.invitation = null; this.renderInvitation(); this.renderHeader();
     }
   }
-  appendChat(from: string, text: string): void {
-    const atBottom = this.chatAtBottom();
-    const row = node('div', 'party-chat-line');
-    row.append(node('strong', '', from), document.createTextNode(`：${text}`));
-    this.chatLog.append(row);
-    if (this.chatLog.childElementCount > 80) this.chatLog.firstElementChild!.remove();
-    this.unread = Math.min(80, this.unread + 1);
-    if (this.chatVisible() && atBottom) this.chatLog.scrollTop = this.chatLog.scrollHeight;
-    this.renderHeader();
-    this.scheduleChatRead();
-  }
-
   private selectTab(tab: 'party' | 'recruit'): void {
     if (this.tab !== tab) this.closeControls();
     this.tab = tab;
     this.partyBody.hidden = tab !== 'party'; this.recruitBody.hidden = tab !== 'recruit';
     this.partyTab.setAttribute('aria-pressed', String(tab === 'party'));
     this.recruitTab.setAttribute('aria-pressed', String(tab === 'recruit'));
-    this.scheduleChatRead();
   }
   private render(): void {
     this.renderInvitation(); this.empty.hidden = !!this.state;
-    this.members.hidden = this.footer.hidden = this.chat.hidden = !this.state;
+    this.members.hidden = this.footer.hidden = !this.state;
     reconcile(this.members, this.memberRows, this.state?.members ?? [], m => m.characterId,
       m => this.createMember(m.characterId), (row, member) => this.updateMember(row, member));
     this.renderRecruit(); this.selectTab(this.tab); this.renderHeader();
@@ -247,14 +200,13 @@ export class PartyPanel {
     this.count.textContent = this.state ? `${this.state.members.length}/${PARTY_SIZE}` : '未组队';
     const applications = this.isLeader() && this.posts.some(p => p.partyId === this.state?.partyId && p.postId === this.applicationPostId)
       ? this.applications.length : 0;
-    const alerts = [this.invitation ? '邀请' : '', applications ? `申请 ${applications}` : '', this.unread ? `消息 ${this.unread}` : ''].filter(Boolean);
-    this.notice.textContent = alerts.length ? String(Number(!!this.invitation) + applications + this.unread) : '';
+    const alerts = [this.invitation ? '邀请' : '', applications ? `申请 ${applications}` : ''].filter(Boolean);
+    this.notice.textContent = alerts.length ? String(Number(!!this.invitation) + applications) : '';
     this.notice.hidden = !alerts.length; this.notice.setAttribute('aria-label', alerts.join('，'));
     this.toggleButton.title = `${this.open ? '收起' : '展开'}队伍${alerts.length ? ` · ${alerts.join('，')}` : ''}`;
     this.toggleButton.setAttribute('aria-label', this.toggleButton.title);
     this.toggleButton.setAttribute('aria-expanded', String(this.open));
     this.element.classList.toggle('expanded', this.open);
-    this.chatTitle.textContent = this.unread ? `队伍频道 · ${this.unread} 条新消息` : '队伍频道';
     this.partyTab.textContent = this.invitation ? '我的队伍 · 邀请' : '我的队伍';
     this.recruitTab.textContent = applications ? `招募板 · ${applications}` : '招募板';
   }
@@ -344,41 +296,12 @@ export class PartyPanel {
   private isLeader(): boolean {
     return !!this.state && this.state.members.some(m => m.name === this.selfName && m.characterId === this.state!.leaderId);
   }
-  private sendChat(): void {
-    const text = this.chatInput.value.trim();
-    if (!text || !this.state || this.composing) return;
-    this.onAction?.({ t: 'partyChat', requestId: Date.now(), text });
-    this.chatInput.value = '';
-  }
-  private chatVisible(): boolean { return this.open && !this.element.hidden && this.tab === 'party' && this.chat.open; }
-  private chatAtBottom(): boolean { return this.chatLog.scrollHeight - this.chatLog.clientHeight - this.chatLog.scrollTop <= 2; }
-  private readonly scheduleChatRead = (): void => {
-    if (!this.unread || this.readFrame) return;
-    this.readFrame = requestAnimationFrame(() => { this.readFrame = 0; this.readChat(); });
-  };
-  private readChat(): void {
-    if (!this.unread || !this.chatVisible() || document.visibilityState !== 'visible' ||
-        getComputedStyle(this.element).visibility === 'hidden') return;
-    const latest = this.chatLog.lastElementChild;
-    if (!latest) return;
-    const vp = window.visualViewport;
-    const viewport = { left: vp?.offsetLeft ?? 0, top: vp?.offsetTop ?? 0,
-      right: (vp?.offsetLeft ?? 0) + (vp?.width ?? innerWidth), bottom: (vp?.offsetTop ?? 0) + (vp?.height ?? innerHeight) };
-    const clips = [this.chatLog, this.partyBody, this.element].map(el => el.getBoundingClientRect());
-    if (partyMessageVisible(this.chatAtBottom(), latest.getBoundingClientRect(), [...clips, viewport],
-      parseFloat(getComputedStyle(this.chatLog).lineHeight) || 16)) {
-      this.unread = 0;
-      this.renderHeader();
-    }
-  }
   private closeControls(): void {
     this.activity.close(); this.missing.close();
     for (const row of this.memberRows.values()) row.menu.open = false;
     if (this.content.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   }
   private clearDrafts(): void {
-    cancelAnimationFrame(this.readFrame); this.readFrame = 0;
-    this.chatInput.value = ''; this.chatLog.replaceChildren(); this.chat.open = false; this.unread = 0;
     this.note.value = ''; this.minLevel.value = '1'; this.directJoin.checked = false;
     this.activity.value = PARTY_ACTIVITIES[0]; this.missing.value = '1'; this.formDetails.open = false;
     this.closeControls();

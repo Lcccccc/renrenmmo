@@ -364,11 +364,14 @@ export class World {
     this.monsterPathfinder = new Pathfinder(withSafeZonesBlocked(map, this.villages));
     this.aoi = new AoiGrid(map.size, AOI_CELL_SIZE);
     this.monsterHomes = new AoiGrid(map.size, AOI_CELL_SIZE);
-    this.chat = new WorldChat(this.players, this.aoi);
     this.parties = new Parties({
       player: id => this.players.get(id),
       playerByCharacter: characterId => this.characters.get(characterId),
       players: () => this.players.values(),
+    });
+    this.chat = new WorldChat(this.players, this.aoi, characterId => {
+      const party = this.parties.partyOf(characterId);
+      return party ? { id: party.id, members: this.parties.members(characterId) } : null;
     });
     this.duels = new Duels({
       player: id => this.players.get(id),
@@ -728,8 +731,8 @@ export class World {
     if (p) this.duels.request(p, request, now);
   }
 
-  /** 队伍邀请、招募板与队聊入口。 */
-  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' }>, now = this.clock): void {
+  /** 队伍邀请与招募板入口。 */
+  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' }>, now = this.clock): void {
     const p = this.players.get(id);
     if (p) this.parties.request(p, request, now);
   }

@@ -3002,13 +3002,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .party-inline-actions > button { flex: 1; }
 .party-member-menu .party-inline-actions { padding: 3px 0; }
 .party-footer { display: flex; justify-content: flex-end; }
-.party-chat { border-top: 1px solid #8c764966; }
-.party-chat-label, .party-section-label { color: var(--gold); }
-.party-chat-log { max-height: 108px; min-height: 24px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding: 3px 0; scrollbar-width: thin; }
-.party-chat-line + .party-chat-line { margin-top: 3px; }
-.party-chat-line strong { color: #ddc98d; font-weight: 500; }
-.party-chat-input { display: flex; gap: 4px; padding-top: 5px; }
-.party-chat-input input { flex: 1; }
+.party-section-label { color: var(--gold); }
 .party-panel input:not([type='checkbox']) { min-width: 0; width: 100%; min-height: 28px; padding: 4px 6px; border: 1px solid #8c764980; border-radius: 2px; background: #0b161bcc; color: var(--cream); font: inherit; }
 .party-publish, .party-recruit-own, .party-invitation { padding: 4px 6px; border: 1px solid #b89d5a80; background: #b49b4a09; }
 .party-recruit-form { display: grid; gap: 6px; padding: 4px 0; }
