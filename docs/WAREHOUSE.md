@@ -89,6 +89,8 @@
 
 * 扩容消息为 `buyWarehouseSlot`，只允许在任一仓库管理员身边执行。服务器用 `warehouseUpgradeProblem` 校验满级和金币，用 `warehouseSlotPrice` 计算价格，再通过 `transferLoot` 的 `village` 事务保存金币、容量和仓库内容。
 
+* 仓库交互与扩容使用游戏协议版本 27；旧页面连接时需刷新，避免沿用旧的仓库消息格式。
+
 * 仓库与行囊的金币、格子和容量在同一个角色存档事务中提交，避免扩容只成功一半。
 
 ## 验收记录
