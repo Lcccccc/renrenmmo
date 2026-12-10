@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   defaultAppearance, emptyMap, ITEMS, readQuestState, THORNS_ARMOR_BREAK_MS, totalXpForLevel,
 } from '@mmo/shared';
-import type { AffixMap, BagSlots, Equipment, GameMap, ServerMsg } from '@mmo/shared';
+import type { AffixMap, BagSlots, Equipment, GameMap, RunePouch, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 
 const map = emptyMap(256);
@@ -19,7 +19,7 @@ function conn() {
   const messages: ServerMsg[] = [];
   return { messages, send(msg: ServerMsg) { messages.push(msg); } };
 }
-interface Extra { equipment?: Equipment; equipmentAffixes?: AffixMap; slots?: BagSlots }
+interface Extra { equipment?: Equipment; equipmentAffixes?: AffixMap; slots?: BagSlots; runes?: RunePouch }
 const profile = (characterId: number, xp = 0, extra: Extra = {}) => ({
   characterId, xp, faction: 'stonewatch' as const, appearance: defaultAppearance('male'),
   quests: readQuestState(undefined, 1), ...extra,
@@ -29,23 +29,14 @@ const world = (lootRandom: () => number = () => 0.5, affixRandom: () => number =
   critRandom: () => number = () => 1, source: GameMap = map) =>
   new World(source, lootRandom, undefined, undefined, Math.random, affixRandom, critRandom);
 
-describe('装备掉落与词条', () => {
-  it('掉落的装备带词条，词条随机源与掉落随机源互不干扰', () => {
+describe('装备掉落不再带词条', () => {
+  it('掉落的装备不带词条，词条只来自符文', () => {
     const w = world(() => 0);
     const id = w.spawnMonster(100.5, 100.5, 'slime', 4);
     w['dropLoot'](w['monsters'].find((m) => m.id === id)!, 0);
     const equipment = [...w['drops'].values()].filter((drop) => ITEMS[drop.item].slot);
     expect(equipment.length).toBeGreaterThan(0);
-    for (const drop of equipment) expect(drop.affixes?.length).toBeGreaterThan(0);
-
-    // 换一个词条随机源，掉落的物品种类不变，只有词条不同。
-    const other = world(() => 0, () => 0.9);
-    const otherId = other.spawnMonster(100.5, 100.5, 'slime', 4);
-    other['dropLoot'](other['monsters'].find((m) => m.id === otherId)!, 0);
-    expect([...other['drops'].values()].map((drop) => drop.item))
-      .toEqual([...w['drops'].values()].map((drop) => drop.item));
-    expect([...other['drops'].values()].map((drop) => drop.affixes))
-      .not.toEqual([...w['drops'].values()].map((drop) => drop.affixes));
+    for (const drop of equipment) expect(drop.affixes).toBeUndefined();
   });
 });
 
@@ -199,30 +190,124 @@ describe('吸血与反甲', () => {
   });
 });
 
-describe('铁匠洗练', () => {
-  it('重洗词条并扣除金币与材料', () => {
-    const w = world(() => 0.5, () => 0.9, () => 1, forgeMap);
-    const id = w.join('铁匠学徒', conn(), 0, { x: 50, z: 52.5 }, undefined, { gold: 500 }, null,
-      profile(1, totalXpForLevel(30), { slots: [
-        { item: 'blade_5', count: 1, affixes: [{ kind: 'critRate', tier: 1 }] },
-        { item: 'whetstone', count: 2 },
-        { item: 'chain', count: 1 },
-        { item: 'refined_iron', count: 1 },
-      ] }));
-    expect(w.reforge(id, 'forge_test', 0, 'blade_5', 0)).toBe(true);
+describe('铁匠符文', () => {
+  /** 符文随机源固定为 0：三个候选依次是锋锐、裂伤、汲血，档位都落在各配方的第一档。 */
+  const runeWorld = (runeRandom: () => number = () => 0) => world(() => 0.5, runeRandom, () => 1, forgeMap);
+  const apprentice = (w: ReturnType<typeof world>, c: ReturnType<typeof conn>, slots: BagSlots, xp = totalXpForLevel(30)) =>
+    w.join('铁匠学徒', c, 0, { x: 50, z: 52.5 }, undefined, { gold: 2000 }, null, profile(1, xp, { slots }));
+
+  it('刻符文扣一次材料并给出三个候选，三选一后存进符文袋', () => {
+    const w = runeWorld();
+    const c = conn();
+    const id = apprentice(w, c, [{ item: 'whetstone', count: 3 }, { item: 'chain', count: 2 }]);
+    expect(w.runeRoll(id, 'forge_test', 'rune_rough', 0)).toBe(true);
     const player = w['players'].get(id)!;
-    expect(player.bag.gold).toBe(380);
-    expect(player.bag.slots[0]?.affixes).not.toEqual([{ kind: 'critRate', tier: 1 }]);
-    expect(player.bag.slots.filter((slot) => slot?.item === 'whetstone')).toHaveLength(0);
+    expect(player.bag.gold).toBe(1850);
+    expect(player.bag.slots.filter((slot) => slot?.item === 'whetstone' || slot?.item === 'chain')).toHaveLength(0);
+    const offered = c.messages.filter((m) => m.t === 'runeOffer').at(-1);
+    expect(offered).toMatchObject({ recipe: 'rune_rough', candidates: [
+      { kind: 'critRate', tier: 1 }, { kind: 'critDamage', tier: 1 }, { kind: 'lifesteal', tier: 1 }] });
+    const offerId = offered?.t === 'runeOffer' ? offered.offerId : 0;
+    expect(offerId).toBeGreaterThan(0);
+    expect(w.runeChoose(id, offerId, 0)).toBe(true);
+    // 候选已经作废，同一轮不能再选第二枚。
+    expect(w.runeChoose(id, offerId, 1)).toBe(false);
+    expect(player.runes).toEqual({ critRate_1: 1 });
+    expect(c.messages.filter((m) => m.t === 'runeOffer').at(-1)).toMatchObject({ offerId: 0, candidates: [] });
+    expect(c.messages.filter((m) => m.t === 'inv').at(-1)).toMatchObject({ runes: { critRate_1: 1 } });
   });
 
-  it('材料或金币不足、非装备、格子错位都拒绝', () => {
-    const w = world(() => 0.5, () => 0, () => 1, forgeMap);
-    const id = w.join('穷学徒', conn(), 0, { x: 50, z: 52.5 }, undefined, { gold: 10 }, null,
-      profile(1, totalXpForLevel(30), { slots: [{ item: 'blade_5', count: 1 }] }));
-    expect(w.reforge(id, 'forge_test', 0, 'blade_5', 0)).toBe(false);
-    expect(w['players'].get(id)!.bag.gold).toBe(10);
-    expect(w.reforge(id, 'forge_test', 5, 'blade_5', 0)).toBe(false);
-    expect(w.reforge(id, 'forge_test', 0, 'potion', 0)).toBe(false);
+  it('重新刻会作废上一轮候选，材料不退', () => {
+    const w = runeWorld();
+    const c = conn();
+    const id = apprentice(w, c, [{ item: 'whetstone', count: 6 }, { item: 'chain', count: 4 }]);
+    expect(w.runeRoll(id, 'forge_test', 'rune_rough', 0)).toBe(true);
+    const first = c.messages.filter((m) => m.t === 'runeOffer').at(-1);
+    expect(w.runeRoll(id, 'forge_test', 'rune_rough', 0)).toBe(true);
+    const player = w['players'].get(id)!;
+    expect(player.bag.gold).toBe(1700);
+    const second = c.messages.filter((m) => m.t === 'runeOffer').at(-1);
+    const firstId = first?.t === 'runeOffer' ? first.offerId : 0;
+    const secondId = second?.t === 'runeOffer' ? second.offerId : 0;
+    expect(firstId).toBeGreaterThan(0);
+    expect(secondId).toBeGreaterThan(firstId);
+    // 旧编号已经失效。
+    expect(w.runeChoose(id, firstId, 0)).toBe(false);
+  });
+
+  it('镶嵌与拆卸都免费，槽位、同件种类与品质档位都受校验', () => {
+    const w = runeWorld();
+    const c = conn();
+    const id = w.join('镶嵌者', c, 0, { x: 50, z: 52.5 }, undefined, { gold: 100 }, null,
+      profile(1, 0, { slots: [{ item: 'blade_1', count: 1 }, { item: 'blade_5', count: 1 }],
+        runes: { critRate_1: 1, critRate_3: 1 } }));
+    const player = w['players'].get(id)!;
+    // 普通品质只能镶Ⅰ档。
+    expect(w.runeSocket(id, { item: 'blade_1', index: 0 }, { kind: 'critRate', tier: 3 })).toBe(false);
+    expect(w.runeSocket(id, { item: 'blade_1', index: 0 }, { kind: 'critRate', tier: 1 })).toBe(true);
+    expect(player.bag.slots[0]?.affixes).toEqual([{ kind: 'critRate', tier: 1 }]);
+    // 同一件不能再镶同种符文；袋里的Ⅰ档已经用掉。
+    expect(w.runeSocket(id, { item: 'blade_1', index: 0 }, { kind: 'critRate', tier: 1 })).toBe(false);
+    // 稀有装备可以镶Ⅲ档。
+    expect(w.runeSocket(id, { item: 'blade_5', index: 1 }, { kind: 'critRate', tier: 3 })).toBe(true);
+    expect(w.runeUnsocket(id, { item: 'blade_1', index: 0 }, { kind: 'critRate', tier: 1 })).toBe(true);
+    expect(player.bag.slots[0]?.affixes).toBeUndefined();
+    expect(player.runes).toEqual({ critRate_1: 1 });
+    expect(player.bag.gold).toBe(100);
+  });
+
+  it('已穿戴的装备同样可以镶嵌和拆卸，镶嵌后战斗属性随之更新', () => {
+    const w = runeWorld();
+    const c = conn();
+    const id = w.join('穿戴者', c, 0, { x: 50, z: 52.5 }, undefined, {}, null,
+      profile(1, 0, { equipment: { mainHand: 'blade_5' }, runes: { thorns_2: 1 } }));
+    const player = w['players'].get(id)!;
+    expect(player.stats.thorns).toBe(0);
+    expect(w.runeSocket(id, { item: 'blade_5', slot: 'mainHand' }, { kind: 'thorns', tier: 2 })).toBe(true);
+    expect(player.equipmentAffixes.mainHand).toEqual([{ kind: 'thorns', tier: 2 }]);
+    expect(player.stats.thorns).toBeCloseTo(0.05);
+    expect(w.runeUnsocket(id, { item: 'blade_5', slot: 'mainHand' }, { kind: 'thorns', tier: 2 })).toBe(true);
+    expect(player.equipmentAffixes.mainHand).toBeUndefined();
+    expect(player.runes).toEqual({ thorns_2: 1 });
+  });
+
+  it('打造时原装备上的符文跟着新装备走，不会丢', () => {
+    const w = runeWorld();
+    const c = conn();
+    const id = w.join('打造者', c, 0, { x: 50, z: 52.5 }, undefined, { gold: 1000 }, null,
+      profile(1, totalXpForLevel(30), { slots: [
+        { item: 'cloth_head_2', count: 1, affixes: [{ kind: 'critRate', tier: 1 }, { kind: 'thorns', tier: 1 }] },
+        { item: 'refined_iron', count: 3 },
+        { item: 'guard_bone', count: 1 },
+      ] }));
+    expect(w.forge(id, 'forge_test', 'scavenger_head', 0, 'cloth_head_2', 0)).toBe(true);
+    const player = w['players'].get(id)!;
+    expect(player.bag.slots[0]).toMatchObject({ item: 'scavenger_head', affixes: [
+      { kind: 'critRate', tier: 1 }, { kind: 'thorns', tier: 1 }] });
+    expect(player.runes).toEqual({});
+  });
+
+  it('材料、等级、距离或候选编号不对都拒绝，原背包不变', () => {
+    const w = runeWorld();
+    const c = conn();
+    const poor = apprentice(w, c, [{ item: 'whetstone', count: 1 }]);
+    expect(w.runeRoll(poor, 'forge_test', 'rune_rough', 0)).toBe(false);
+    expect(w['players'].get(poor)!.bag.slots[0]?.count).toBe(1);
+    expect(c.messages.at(-1)).toMatchObject({ t: 'runeError', reason: 'materials' });
+
+    const noviceConn = conn();
+    const novice = w.join('新手', noviceConn, 0, { x: 50, z: 52.5 }, undefined, { gold: 2000 }, null,
+      profile(2, 0, { slots: [{ item: 'whetstone', count: 3 }, { item: 'chain', count: 2 }] }));
+    expect(w.runeRoll(novice, 'forge_test', 'rune_rough', 0)).toBe(false);
+    expect(noviceConn.messages.at(-1)).toMatchObject({ t: 'runeError', reason: 'level' });
+
+    const farConn = conn();
+    const far = w.join('远处的人', farConn, 0, { x: 120, z: 120 }, undefined, { gold: 2000 }, null,
+      profile(3, totalXpForLevel(30), { slots: [{ item: 'whetstone', count: 3 }, { item: 'chain', count: 2 }] }));
+    expect(w.runeRoll(far, 'forge_test', 'rune_rough', 0)).toBe(false);
+    expect(farConn.messages.at(-1)).toMatchObject({ t: 'interactionError', reason: 'distance' });
+
+    expect(w.runeChoose(poor, 12345, 0)).toBe(false);
+    expect(w['players'].get(poor)!.runes).toEqual({});
   });
 });

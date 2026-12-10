@@ -2,7 +2,7 @@ import type { CharacterClass } from './classes';
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
   EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
-import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList, rollAffixList } from './affixes';
+import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList } from './affixes';
 import type { Affix } from './affixes';
 import { EQUIPMENT_SETS, SET_PIECE_SLOTS, setStatBonuses } from './sets';
 import type { SetId } from './sets';
@@ -422,10 +422,6 @@ export type AffixMap = Partial<Record<EquipSlot, readonly Affix[]>>;
 export function affixMaxTier(item: ItemId): 1 | 2 | 3 {
   const quality = ITEMS[item].quality;
   return quality === 'common' ? 1 : quality === 'fine' ? 2 : 3;
-}
-/** 生成装备时抽词条；非装备不抽。套装件最多 1 条。 */
-export function rollAffixes(item: ItemId, random: () => number): Affix[] {
-  return ITEMS[item].slot ? rollAffixList(affixMaxTier(item), random, ITEMS[item].maxAffixes) : [];
 }
 /** 读存档或协议里的词条；非装备、非法值与超量一律丢弃。 */
 export function readAffixes(value: unknown, item: ItemId): Affix[] {

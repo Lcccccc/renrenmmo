@@ -54,7 +54,11 @@ export async function writeDragonBattle(db: Queryable, id: string, battle: Drago
           items jsonb, story boolean, equipment text, "equipmentAffixes" jsonb)
     )
     SELECT 1 AS done FROM advanced`,
-    [battle.worldKey, battle.encounter, id, JSON.stringify(battle.rewards), battle.defeatedAt]);
+    [battle.worldKey, battle.encounter, id,
+      JSON.stringify(battle.rewards.map(reward => ({
+        ...reward, equipment: reward.equipment ?? null, equipmentAffixes: reward.equipmentAffixes ?? [],
+      }))),
+      battle.defeatedAt]);
   if (rows.length) return;
   // 上一请求可能刚释放行锁，新语句才能看见它提交的凭据。
   const { rows: [prior] } = await db.query(`SELECT 1 AS done

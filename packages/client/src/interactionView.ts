@@ -9,8 +9,9 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ITEMS, prepareForge, prepareReforge } from '@mmo/shared';
+import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ITEMS, RUNE_ERRORS, prepareForge } from '@mmo/shared';
 import type {
+  Affix,
   Bag,
   ChestState,
   ClientMsg,
@@ -20,10 +21,12 @@ import type {
   GameMap,
   InteractionError,
   InteractionState,
-  ItemId,
+  RuneErrorReason,
+  RunePouch,
   WorldObject,
 } from '@mmo/shared';
 import type { Hud } from './hud';
+import type { RuneOffer } from './forgePanel';
 import type { WorldReflections } from './daylight';
 import { itemIcon } from './ui';
 
@@ -104,6 +107,10 @@ export class InteractionView {
   private forgeAwaitingInventory = false;
   private forgeEligible = false;
   private returningFromBag = false;
+  private pouch: RunePouch = {};
+  private offer: RuneOffer | null = null;
+  private runePending = false;
+  private runePendingAt = 0;
   constructor(
     private readonly map: GameMap,
     private readonly scene: THREE.Scene,
@@ -117,7 +124,8 @@ export class InteractionView {
     this.forgePanel = new ForgePanel(hud.itemTooltip);
     this.forgePanel.onClose = () => this.close();
     this.forgePanel.onForge = (recipe, index) => this.forge(recipe, index);
-    this.forgePanel.onReforge = (item, index) => this.reforge(item, index);
+    this.forgePanel.onRollRunes = recipe => this.rollRunes(recipe);
+    this.forgePanel.onChooseRune = (offerId, pick) => this.chooseRune(offerId, pick);
     this.forgePanel.onBag = item => {
       if (!this.forgeEligible || this.attempt) return;
       this.returningFromBag = true;
@@ -451,6 +459,7 @@ export class InteractionView {
   }
   private syncForge(): void {
     this.forgePanel.activity(this.forgePhase, !!this.state || !this.forgeEligible);
+    this.forgePanel.runes(this.pouch, this.offer, this.runePending);
   }
   private forge(recipe: ForgeRecipe, index: number): void {
     if (!this.selected || this.selected.kind !== 'forge' || !this.forgeEligible || this.pending || this.attempt || this.state) return;
@@ -466,15 +475,42 @@ export class InteractionView {
     this.syncForge();
     this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
   }
-  /** 洗练：重洗选中那件装备的词条。服务器决定成败，结果通过下一次背包更新体现。 */
-  private reforge(item: ItemId, index: number): void {
-    if (!this.selected || this.selected.kind !== 'forge' || !this.forgeEligible || this.pending || this.attempt || this.state) return;
-    if (prepareReforge(this.bag, index, item, Math.random).problem) return;
-    this.forgeAwaitingInventory = false;
-    this.pending = true;
-    this.pendingAt = performance.now();
+  /** 刻符文：服务器决定扣费与候选，材料落库确认后才把候选发过来。 */
+  private rollRunes(recipe: string): void {
+    if (!this.selected || this.selected.kind !== 'forge' || !this.forgeEligible || this.pending || this.attempt || this.state || this.runePending) return;
+    this.runePending = true;
+    this.runePendingAt = performance.now();
     this.syncForge();
-    this.send({ t: 'reforge', id: this.selected.id, index, item });
+    this.send({ t: 'runeRoll', id: this.selected.id, recipe });
+  }
+  /** 三选一：选中的候选存进符文袋，其余作废。 */
+  private chooseRune(offerId: number, pick: number): void {
+    if (this.runePending || !this.offer || this.offer.offerId !== offerId) return;
+    this.runePending = true;
+    this.runePendingAt = performance.now();
+    this.syncForge();
+    this.send({ t: 'runeChoose', offerId, pick });
+  }
+  /** 服务器确认的符文袋与候选；offerId 为 0 表示没有候选。 */
+  runes(pouch: RunePouch): void {
+    this.pouch = pouch;
+    this.syncForge();
+  }
+  runeOffer(offerId: number, recipe: string, candidates: readonly Affix[]): void {
+    this.runePending = false;
+    this.offer = offerId > 0 && candidates.length ? { offerId, recipe, candidates } : null;
+    const object = this.selected?.kind === 'forge' ? this.selected : undefined;
+    // 声效和火花跟随已确认的候选，不跟随请求。
+    if (this.offer && object) {
+      this.cue('forge', object);
+      this.effects.forge(object);
+    }
+    this.syncForge();
+  }
+  runeError(reason: RuneErrorReason): void {
+    this.runePending = false;
+    this.forgePanel.runeFeedback(RUNE_ERRORS[reason], false);
+    this.syncForge();
   }
   systemNotice(text: string): void {
     const line = document.createElement('div');
@@ -615,6 +651,11 @@ export class InteractionView {
           this.syncForge();
         }
       } else this.error('busy');
+    }
+    if (this.runePending && performance.now() - this.runePendingAt > 8000) {
+      this.runePending = false;
+      this.forgePanel.runeFeedback('等待时间较长，请核对符文袋和候选后再试。', false);
+      this.syncForge();
     }
     const o = this.selected;
     if (!o) return;

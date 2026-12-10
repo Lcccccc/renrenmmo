@@ -154,7 +154,7 @@ export function unequipToBag(bag: Bag, gear: Equipment, affixes: AffixMap, slot:
   delete affixes[slot];
   return true;
 }
-/** 整格取出并保留词条（仓库、丢弃、洗练共用）。 */
+/** 整格取出并保留词条（仓库、丢弃共用）。 */
 export function takeStackFromBag(bag: Bag, index: number): BagStack | null {
   const stack = bag.slots[index];
   if (!stack) return null;

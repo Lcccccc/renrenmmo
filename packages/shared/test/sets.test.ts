@@ -9,7 +9,7 @@ import {
   activeSetBonuses,
   equipmentDrop,
   readAffixes,
-  rollAffixes,
+  runeSockets,
   setCounts,
   setForItem,
   setForLevel,
@@ -88,9 +88,9 @@ describe('按人物阶级的套装', () => {
     expect(setForLevel(0)).toBe('pioneer');
   });
 
-  it('套装件最多保留一条词条，普通装备不受影响', () => {
-    expect(rollAffixes('dragonspawn_head', () => 0.9)).toHaveLength(1);
-    expect(rollAffixes('blade_5', () => 0.9)).toHaveLength(2);
+  it('套装件只有一个镶嵌槽，普通装备有两个', () => {
+    expect(runeSockets('dragonspawn_head')).toBe(1);
+    expect(runeSockets('blade_5')).toBe(2);
     const input = [
       { kind: 'critRate', tier: 1 },
       { kind: 'thorns', tier: 2 },

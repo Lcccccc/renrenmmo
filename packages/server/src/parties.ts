@@ -1,14 +1,15 @@
 import {
   MAX_LEVEL, PARTY_ACTIVITIES, PARTY_CHAT_TEXT_LIMIT, PARTY_INVITE_MS, PARTY_SHARE_MIN_MS, PARTY_OFFLINE_GRACE_MS,
   PARTY_RECRUIT_APPLICANT_LIMIT, PARTY_RECRUIT_COOLDOWN_MS, PARTY_RECRUIT_MS,
-  PARTY_SIZE, readChatText, readPartyRecruitNote,
+  PARTY_SIZE, LOOT_MODES, readChatText, readPartyRecruitNote,
 } from '@mmo/shared';
-import type { ClientMsg, Faction, PartyActivity, PartyErrorReason, PartyRecruitApplicant, PartyRecruitPost, PartyState } from '@mmo/shared';
+import type { ClientMsg, Faction, LootMode, PartyActivity, PartyErrorReason, PartyRecruitApplicant, PartyRecruitPost, PartyState } from '@mmo/shared';
 import type { Player } from './entity';
 
 type PartyRequest = Extract<ClientMsg, {
   t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat'
-  | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide';
+  | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide'
+  | 'lootMode';
 }>;
 
 interface Member {
@@ -27,6 +28,8 @@ interface Party {
   nextRecruitAt: number;
   recruit: Recruit | null;
   lastStateAt: number;
+  /** 精锐、试炼场和巨龙装备的分配模式；建队时默认随机分配。 */
+  lootMode: LootMode;
 }
 
 interface Invite {
@@ -133,6 +136,11 @@ export class Parties {
     return this.partyOf(characterId)?.leaderId === characterId;
   }
 
+  /** 结算时读取归属队伍的分配模式；没有队伍时返回 null，归属人改按伤害加权抽。 */
+  lootModeOf(characterId: number): LootMode | null {
+    return this.partyOf(characterId)?.lootMode ?? null;
+  }
+
   request(p: Player, msg: PartyRequest, now: number): void {
     switch (msg.t) {
       case 'partySync': return this.sync(p);
@@ -147,7 +155,19 @@ export class Parties {
       case 'partyRecruitApply': return this.applyRecruit(p, msg.postId, now);
       case 'partyRecruitJoin': return this.joinRecruit(p, msg.postId, now);
       case 'partyRecruitDecide': return this.decideRecruit(p, msg.postId, msg.applicantId, msg.accept, now);
+      case 'lootMode': return this.setLootMode(p, msg.mode, now);
     }
+  }
+
+  private setLootMode(p: Player, mode: LootMode, now: number): void {
+    const party = this.partyOf(p.characterId);
+    if (!party) return this.error(p, 'notInParty');
+    if (party.leaderId !== p.characterId) return this.error(p, 'notLeader');
+    if (!LOOT_MODES.includes(mode)) return this.error(p, 'unavailable');
+    if (party.lootMode === mode) return;
+    party.lootMode = mode;
+    this.notice(party, mode === 'random' ? '掉落分配改为随机分配。' : '掉落分配改为全员拾取。');
+    this.publish(party, now);
   }
 
   tick(now: number): void {
@@ -421,7 +441,7 @@ export class Parties {
   private createParty(leader: Player, now: number): Party {
     const party: Party = {
       id: this.nextPartyId++, leaderId: leader.characterId, createdAt: now, members: [],
-      nextRecruitAt: 0, recruit: null, lastStateAt: 0,
+      nextRecruitAt: 0, recruit: null, lastStateAt: 0, lootMode: 'random',
     };
     this.parties.set(party.id, party);
     party.members.push({ characterId: leader.characterId, name: leader.name, level: leader.level, joinedAt: now, offlineAt: null });
@@ -456,6 +476,7 @@ export class Parties {
       partyId: party.id,
       leaderId: party.leaderId,
       createdAt: party.createdAt,
+      lootMode: party.lootMode,
       members: party.members.map(member => {
         const p = this.host.playerByCharacter(member.characterId);
         return {

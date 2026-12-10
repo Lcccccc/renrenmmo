@@ -131,6 +131,14 @@ describe('protocol', () => {
     }
   });
 
+  it('掉落分配模式只接受两个枚举值', () => {
+    expect(decodeClientMsg('{"t":"lootMode","mode":"random"}')).toEqual({ t: 'lootMode', mode: 'random' });
+    expect(decodeClientMsg('{"t":"lootMode","mode":"free"}')).toEqual({ t: 'lootMode', mode: 'free' });
+    expect(decodeClientMsg('{"t":"lootMode","mode":"need"}')).toBeNull();
+    expect(decodeClientMsg('{"t":"lootMode","mode":1}')).toBeNull();
+    expect(decodeClientMsg('{"t":"lootMode","mode":"free","extra":1}')).toBeNull();
+  });
+
   it('解码时丢掉多余的字段', () => {
     expect(decodeClientMsg('{"t":"moveTo","x":1,"z":2,"speed":999}')).toEqual({ t: 'moveTo', x: 1, z: 2 });
     expect(decodeClientMsg('{"t":"unequip","slot":"mainHand","item":"sword","speed":999}')).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
@@ -206,6 +214,15 @@ describe('protocol', () => {
     expect(decodeServerMsg('{"t":"leave","ids":[1]}')).toEqual({ t: 'leave', ids: [1] });
     expect(decodeServerMsg('{oops')).toBeNull();
     expect(decodeServerMsg('{"ids":[1]}')).toBeNull();
+  });
+
+  it('仇恨消息的字段不合法时整条丢弃', () => {
+    expect(decodeServerMsg(JSON.stringify({ t: 'monsterTarget', id: 3, targetId: 7 }))).toEqual({ t: 'monsterTarget', id: 3, targetId: 7 });
+    expect(decodeServerMsg(JSON.stringify({ t: 'monsterTarget', id: 3, targetId: null }))).toEqual({ t: 'monsterTarget', id: 3, targetId: null });
+    for (const bad of [{ t: 'monsterTarget', id: 0, targetId: 7 }, { t: 'monsterTarget', id: 3, targetId: 'x' },
+      { t: 'monsterTarget', id: 3 }, { t: 'monsterTarget', id: 1.5, targetId: 7 }]) {
+      expect(decodeServerMsg(JSON.stringify(bad))).toBeNull();
+    }
   });
 
   it('sanitizeName 去掉控制字符、截断并提供默认名', () => {

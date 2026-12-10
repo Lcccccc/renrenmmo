@@ -1,5 +1,5 @@
 import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS,
-  rollAffixes } from '@mmo/shared';
+  pickDamageOwner } from '@mmo/shared';
 import type { Affix, BossStatus, ItemId } from '@mmo/shared';
 
 const RARE_EQUIPMENT = [
@@ -36,9 +36,9 @@ export interface DragonReward {
   /** 达标者每人一份的锻造材料。 */
   items: readonly { item: ItemId; count: number }[];
   story: boolean;
-  equipment: ItemId | null;
-  /** 在击败时抽出并随领奖凭据持久化；重连与重试不能重新随机。 */
-  equipmentAffixes: readonly Affix[];
+  /** 改成落地分配之前留在凭据里的装备，按老规则直接进背包；新场次不再写。 */
+  equipment?: ItemId | null;
+  equipmentAffixes?: readonly Affix[];
 }
 
 export interface DragonBattle {
@@ -47,6 +47,13 @@ export interface DragonBattle {
   /** 击败时的墙钟时间，必须随本场凭据固定，不能用数据库确认时间代替。 */
   defeatedAt: number;
   rewards: DragonReward[];
+  /** 本场掉落的装备：结算确认后落地，按队伍模式分配，不进任何人的背包。 */
+  equipment: ItemId;
+  equipmentAffixes: readonly Affix[];
+  /** 达标者及其贡献伤害，用来抽归属人。 */
+  candidates: { characterId: number; damage: number }[];
+  /** 结算时抽出的归属人；全员拾取时为 null，由世界按队伍模式写入。 */
+  ownerCharacterId: number | null;
 }
 
 interface Contribution {
@@ -101,27 +108,26 @@ export class DragonChallenge {
   }
 
   finish(now: number, random: () => number, currentStory: (characterId: number) => boolean | undefined,
-    defeatedAt: number, affixRandom: () => number): DragonBattle {
+    defeatedAt: number): DragonBattle {
     const { level } = this.status;
     const stats = dragonStats(level);
-    const active = [...this.damage.values()].filter(entry => now - entry.lastAt <= MONSTER_CONTRIBUTION_WINDOW_MS);
+    const window = MONSTER_CONTRIBUTION_WINDOW_MS;
+    const active = [...this.damage.values()].filter(entry => now - entry.lastAt <= window);
+    if (!active.length) throw new Error('巨龙击败时缺少有效贡献');
+    // 达标：伤害达到 1% 生命。
     const eligible = active.filter(entry => entry.damage >= stats.maxHp * ANCIENT_DRAGON.reward.contributionRatio);
-    // 百人以上可能无人达标，末击也是普通的一次有效命中。
-    const candidates = eligible.length ? eligible : active;
-    if (!candidates.length) throw new Error('巨龙击败时缺少有效贡献');
-    let roll = random() * candidates.reduce((sum, entry) => sum + entry.damage, 0);
-    let winner = candidates[candidates.length - 1]!;
-    for (const entry of candidates) {
-      if (roll < entry.damage) {
-        winner = entry;
-        break;
-      }
-      roll -= entry.damage;
+    let fallback: number | null = null;
+    if (!eligible.length) {
+      // 百人以上可能无人达标，末击也是普通的一次有效命中：只给伤害加权抽到的那一位发零奖励。
+      fallback = pickDamageOwner(active.map(entry =>
+        ({ characterId: entry.characterId, damage: entry.damage, canEquip: true })), random());
     }
+    const candidates = eligible.length ? eligible : [active.find(entry => entry.characterId === fallback)!];
     const equipment = rollEquipment(level, random());
-    const equipmentAffixes = rollAffixes(equipment, affixRandom);
+    // 新掉落不带词条：词条只来自符文。旧场次留在库里的词条照常发放。
+    const equipmentAffixes: readonly Affix[] = [];
     const encounter = this.defeats + 1;
-    const rewards = (eligible.length ? eligible : [winner]).map(entry => ({
+    const rewards: DragonReward[] = candidates.map(entry => ({
       worldKey: this.worldKey, encounter, characterId: entry.characterId,
       xp: eligible.length ? stats.xp : 0,
       gold: eligible.length ? stats.goldMin + Math.floor(random() * (stats.goldMax - stats.goldMin + 1)) : 0,
@@ -129,12 +135,12 @@ export class DragonChallenge {
       embers: eligible.length ? ANCIENT_DRAGON.reward.embers : 0,
       items: eligible.length ? ANCIENT_DRAGON.reward.materials : [],
       story: eligible.length > 0 && (currentStory(entry.characterId) ?? entry.story),
-      equipment: entry === winner ? equipment : null,
-      equipmentAffixes: entry === winner ? equipmentAffixes : [],
     }));
     this.damage.clear();
     this.status = { level, defeats: this.defeats, phase: 'settling' };
-    return { worldKey: this.worldKey, encounter, defeatedAt, rewards };
+    return { worldKey: this.worldKey, encounter, defeatedAt, rewards, equipment, equipmentAffixes,
+      candidates: candidates.map(entry => ({ characterId: entry.characterId, damage: entry.damage })),
+      ownerCharacterId: null };
   }
 
   confirm(encounter: number, nextSpawnAt: number): void {

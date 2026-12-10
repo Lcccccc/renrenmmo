@@ -1,3 +1,4 @@
+import type { LootMode } from './loot';
 import type { Faction } from './villages';
 
 export const PARTY_SIZE = 4;
@@ -21,13 +22,13 @@ export function readPartyRecruitNote(value: unknown): string | null {
   return Array.from(note).length <= PARTY_RECRUIT_NOTE_LIMIT ? note : null;
 }
 
-export type PartyActivity = 'trial' | 'elite' | 'daily' | 'other';
-export const PARTY_ACTIVITIES: readonly PartyActivity[] = ['trial', 'elite', 'daily', 'other'];
+export type PartyActivity = 'trial' | 'elite' | 'weekly' | 'other';
+export const PARTY_ACTIVITIES: readonly PartyActivity[] = ['trial', 'elite', 'weekly', 'other'];
 
 export const PARTY_ACTIVITY_NAMES: Record<PartyActivity, string> = {
   trial: '小队试炼',
   elite: '精英怪',
-  daily: '日常',
+  weekly: '周悬赏',
   other: '其他',
 };
 
@@ -48,6 +49,8 @@ export interface PartyState {
   members: PartyMemberState[];
   /** 队伍创建后的毫秒时间戳，只用于显示。 */
   createdAt: number;
+  /** 精锐、试炼场和巨龙装备的分配模式；只有队长能改。 */
+  lootMode: LootMode;
 }
 
 export interface PartyInvitation {

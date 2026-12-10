@@ -7,9 +7,11 @@ import {
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   ITEMS,
+  LOOT_RESERVE_MS,
   MAP_LAYOUT_VERSION,
   GAME_PROTOCOL_VERSION,
   MONSTER_RESPAWN_MAX_MS,
+  PARTY_LOOT_PRIORITY_MS,
   PICKUP_RADIUS,
   PLAYER_MAX_HP,
   PLAYER_RESPAWN_MS,
@@ -130,14 +132,13 @@ describe('怪物掉落', () => {
     expect(world.dropCount).toBe(2);
   });
 
-  it('运气很好时掉一把剑，落在和金币、药水都不同的方向上', () => {
+  it('运气很好时掉一把剑，落在和金币、药水都不同的方向上；掉落不带词条', () => {
     // 依次是：金币数量、方向、金币的距离、是否掉药水、药水的距离、是否掉剑、剑的距离。
     const { world, conn } = killMonster(sequence(0, 0.5, 0.5, 0.1, 0.5, SWORD_DROP_CHANCE - 0.001, 0.5));
     expect(enteredDrops(conn.take())).toEqual([
       { id: expect.any(Number), kind: 'drop', x: 99.65, z: 100.5, item: 'gold', count: GOLD_DROP_MIN },
       { id: expect.any(Number), kind: 'drop', x: 101.35, z: 100.5, item: 'potion', count: 1 },
-      { id: expect.any(Number), kind: 'drop', x: 100.5, z: 99.65, item: 'sword', count: 1,
-        affixes: [{ kind: 'critRate', tier: 1 }] },
+      { id: expect.any(Number), kind: 'drop', x: 100.5, z: 99.65, item: 'sword', count: 1 },
     ]);
     expect(world.dropCount).toBe(3);
   });
@@ -356,6 +357,70 @@ describe('拾取', () => {
     world.moveTo(farId, 60.5, 40.5);
     sim.runMs(2000);
     expect(leftIds(far.take())).toContain(dropId);
+  });
+
+  it('两个人同时够得着时，离得近的人先捡', () => {
+    const { world, sim } = setup();
+    // 先入场的人排在遍历顺序前面；按距离决定先后之后，他离得远就捡不到。
+    const farId = world.join('far', new FakeConn(), 0, { x: 39.8, z: 40.5 });
+    const nearId = world.join('near', new FakeConn(), 0, { x: 40.2, z: 40.5 });
+    world.spawnDrop('gold', 5, 40.5, 40.5, sim.now);
+    sim.runMs(DROP_PICKUP_DELAY_MS + TICK_MS);
+
+    expect(world.getPlayer(farId)!.items.gold ?? 0).toBe(0);
+    expect(world.getPlayer(nearId)!.items.gold).toBe(5);
+    expect(world.dropCount).toBe(0);
+  });
+
+  it('归属人独占窗口、达标者名单和公开时间按顺序生效', () => {
+    const { world, sim } = setup();
+    const ownerId = world.join('owner', new FakeConn(), 0, { x: 40.5, z: 40.5 });
+    const mateId = world.join('mate', new FakeConn(), 0, { x: 40.5, z: 40.5 });
+    const outsiderId = world.join('outsider', new FakeConn(), 0, { x: 40.5, z: 40.5 });
+    const eligible = [ownerId, mateId].map(id => world['players'].get(id)!.characterId);
+    // 归属人先站远，让队友和名单外的人先够得着。
+    Object.assign(world['players'].get(ownerId)!, { x: 60.5 });
+    world.spawnDrop('gold', 5, 40.5, 40.5, sim.now, undefined, false, eligible,
+      { characterId: eligible[0]!, until: sim.now + LOOT_RESERVE_MS });
+    sim.runMs(DROP_PICKUP_DELAY_MS + TICK_MS);
+    expect(world.dropCount).toBe(1);
+
+    Object.assign(world['players'].get(ownerId)!, { x: 40.5 });
+    sim.tick();
+    expect(world.dropCount).toBe(0);
+    expect(world.getPlayer(ownerId)!.items.gold).toBe(5);
+
+    // 到点后名单里的队友能捡，名单外的人还不行。
+    Object.assign(world['players'].get(ownerId)!, { x: 60.5 });
+    world.spawnDrop('gold', 3, 40.5, 40.5, sim.now, undefined, false, eligible,
+      { characterId: eligible[0]!, until: sim.now + LOOT_RESERVE_MS });
+    sim.runMs(LOOT_RESERVE_MS + TICK_MS);
+    expect(world.dropCount).toBe(0);
+    expect(world.getPlayer(mateId)!.items.gold).toBe(3);
+
+    // 名单外的人要等 30 秒后。
+    Object.assign(world['players'].get(mateId)!, { x: 60.5 });
+    world.spawnDrop('gold', 2, 40.5, 40.5, sim.now, undefined, false, eligible);
+    sim.runMs(PARTY_LOOT_PRIORITY_MS - TICK_MS);
+    expect(world.dropCount).toBe(1);
+    sim.tick();
+    expect(world.dropCount).toBe(0);
+    expect(world.getPlayer(outsiderId)!.items.gold).toBe(2);
+  });
+
+  it('同一 tick 多人够得着时，归属人优先于距离', () => {
+    const { world, sim } = setup();
+    const farId = world.join('far', new FakeConn(), 0, { x: 39.8, z: 40.5 });
+    const nearId = world.join('near', new FakeConn(), 0, { x: 40.2, z: 40.5 });
+    const farCharacter = world['players'].get(farId)!.characterId;
+    world.spawnDrop('gold', 5, 40.5, 40.5, sim.now, undefined, false,
+      [farCharacter, world['players'].get(nearId)!.characterId],
+      { characterId: farCharacter, until: sim.now + LOOT_RESERVE_MS });
+    sim.runMs(DROP_PICKUP_DELAY_MS + TICK_MS);
+
+    expect(world.getPlayer(nearId)!.items.gold ?? 0).toBe(0);
+    expect(world.getPlayer(farId)!.items.gold).toBe(5);
+    expect(world.dropCount).toBe(0);
   });
 });
 

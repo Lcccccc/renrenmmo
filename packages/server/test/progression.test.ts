@@ -266,16 +266,17 @@ describe('生态、贡献和世界首领', () => {
     expect(world.dropCount).toBe(6);
     const ownerDrops = ownerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
       .filter((entity) => entity.kind === 'drop');
+    // 装备落地按队伍模式分配：这里没有队伍，归属人按伤害加权抽，独占 10 秒，30 秒后对外公开。
     expect(ownerDrops).toMatchObject([
+      { item: 'hammer_5', count: 1, reservedFor: { characterId: 31 } },
       { item: 'battle_sigil', count: 6, ownerOnly: true },
       { item: 'dragon_ember', count: 1, ownerOnly: true },
       { item: 'refined_iron', count: 2, ownerOnly: true },
       { item: 'rift_crystal', count: 3, ownerOnly: true },
       { item: 'guard_bone', count: 3, ownerOnly: true },
-      { item: 'hammer_5', count: 1, ownerOnly: true },
     ]);
     expect(observerConn.messages.flatMap((message) => message.t === 'enter' ? message.entities : [])
-      .filter((entity) => entity.kind === 'drop')).toEqual([]);
+      .filter((entity) => entity.kind === 'drop')).toMatchObject([{ item: 'hammer_5', count: 1 }]);
     expect(ownerConn.messages).toContainEqual({
       t: 'bossStatus', status: { phase: 'cooldown', level: 20, defeats: 1, nextSpawnAt },
     });

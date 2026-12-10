@@ -47,6 +47,7 @@ import type {
   MonsterKind,
   Point,
   QuestSnapshot,
+  RunePouch,
   ServerMsg,
   SkillHitFx,
   Village,
@@ -399,6 +400,12 @@ export class Game {
     this.hud.onUnequip = (slot, item) => {
       if (!this.selfDead) this.net.send({ t: 'unequip', slot, item });
     };
+    this.hud.onRuneSocket = (target, rune) => {
+      if (!this.selfDead) this.net.send({ t: 'runeSocket', target, rune });
+    };
+    this.hud.onRuneUnsocket = (target, rune) => {
+      if (!this.selfDead) this.net.send({ t: 'runeUnsocket', target, rune });
+    };
     this.hud.onSort = () => { if (!this.selfDead) this.net.send({ t: 'sortBag' }); };
     this.hud.onSwap = (from, to) => {
       if (!this.selfDead) this.net.send({ t: 'swapBag', from, to });
@@ -501,6 +508,11 @@ export class Game {
         }
         break;
       case 'interactionError': this.interactions.error(msg.reason); break;
+      case 'runeOffer': this.interactions.runeOffer(msg.offerId, msg.recipe, msg.candidates); break;
+      case 'runeError':
+        this.interactions.runeError(msg.reason);
+        this.hud.runeError(msg.reason);
+        break;
       case 'enter':
         for (const info of msg.entities) {
           if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.faction;
@@ -583,6 +595,13 @@ export class Game {
         if (remote) remote.combatTargetId = msg.targetId;
         break;
       }
+      case 'monsterTarget': {
+        const remote = this.remotes.get(msg.id);
+        if (!remote) break;
+        remote.combatTargetId = msg.targetId ?? undefined;
+        if (msg.id === this.selectedId) this.showTargetAttacker(remote);
+        break;
+      }
       case 'retaliationHint':
         // 兼容旧服务的提示；主动选敌只看当前状态，迟到的受击通知不再触发战斗。
         break;
@@ -611,8 +630,9 @@ export class Game {
         break;
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
+        this.interactions.runes(msg.runes ?? {});
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {});
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.runes ?? {});
         break;
       }
       case 'discardError':
@@ -642,6 +662,9 @@ export class Game {
         break;
       case 'storyError':
         this.quest?.dialog.error(msg.chapter, msg.reason);
+        break;
+      case 'weeklyError':
+        this.quest?.weeklyError(msg.reason);
         break;
       case 'combatMotion':
         this.applyCombatMotion(msg.id, msg.motion);
@@ -765,6 +788,8 @@ export class Game {
     this.hud.onSkill = null;
     this.hud.onEquip = null;
     this.hud.onUnequip = null;
+    this.hud.onRuneSocket = null;
+    this.hud.onRuneUnsocket = null;
     this.hud.onBuy = null;
     this.hud.onSell = null;
     this.hud.onEditAppearance = null;
@@ -836,7 +861,8 @@ export class Game {
           this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
-            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact());
+            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact(),
+            () => this.relics.level);
           this.quest.mountActivity(this.relics.journal);
           this.quest.dialog.meritButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('exchange'); };
           this.quest.dialog.deliverButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('deliver'); };
@@ -1161,13 +1187,13 @@ export class Game {
    * 扣除确认丢弃的数量后，再判断是否喝了药水并开始冷却。
    */
   private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt,
-    affixes: AffixMap = {}): void {
+    affixes: AffixMap = {}, runes: RunePouch = {}): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
     this.inventory = items;
     this.equipment = gear;
-    this.hud.setInventory(bag, gear, discarded, affixes);
+    this.hud.setInventory(bag, gear, discarded, affixes, runes);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;
@@ -1720,9 +1746,17 @@ export class Game {
       duelling: this.duelSession.opponentId === id,
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
     this.hud.setTargetHonor(remote.honor ?? '');
+    this.showTargetAttacker(remote);
     if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
-      ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
-      image => this.hud.setTargetPortrait(image));
+        ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
+        image => this.hud.setTargetPortrait(image));
+  }
+
+  /** 目标框里显示这只怪正在打谁；看的不是怪物时什么都不显示。 */
+  private showTargetAttacker(remote: Remote): void {
+    const id = remote.kind === 'monster' ? remote.combatTargetId ?? 0 : 0;
+    this.hud.setTargetAttacker(id === 0 ? null : id === this.selfId ? '正在攻击：你'
+      : `正在攻击：${this.remotes.get(id)?.name ?? '其他玩家'}`);
   }
 
   /**

@@ -10,7 +10,7 @@ function setup(kind: WorldObject['kind'] = 'chest', chest: ChestKind = 'supply')
     x: 11, z: 20, at: { x: 10, z: 20 },
   };
   const other: WorldObject = { ...object, id: 'object_b', x: 31, at: { x: 30, z: 20 } };
-  const panel = { open: false, hide: vi.fn(() => { panel.open = false; }), activity: vi.fn(), feedback: vi.fn() };
+  const panel = { open: false, hide: vi.fn(() => { panel.open = false; }), activity: vi.fn(), feedback: vi.fn(), runes: vi.fn() };
   const prompt = { hidden: true }, action = { disabled: false }, progress = { hidden: true };
   const send = vi.fn(), move = vi.fn(), cue = vi.fn();
   const hud = { setExternalPanel: vi.fn(), clearForgeReturn: vi.fn(), panelOpen: false };

@@ -2,9 +2,9 @@ import type { CharacterClass, MageCast } from '@mmo/shared';
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
-  DiscardReceipt, CombatMotion,
+  DiscardReceipt, CombatMotion, ThreatTable,
 } from '@mmo/shared';
-import type { Affix, AffixMap } from '@mmo/shared';
+import type { Affix, AffixMap, RunePouch } from '@mmo/shared';
 import type { DragonReward } from './dragonChallenge';
 import type { MonsterHabitat } from './monsterSpawns';
 
@@ -144,6 +144,10 @@ export interface Player extends EntityBase {
   lastCombatAt: number;
   nextRegenAt: number;
   bag: Bag;
+  /** 符文袋：按「种类_档位」计数，不占背包格子。 */
+  runes: RunePouch;
+  /** 铁匠刚刻出的候选符文；保存一枚或重新刻之后清空。 */
+  runeOffer?: { id: number; recipe: string; candidates: readonly Affix[] };
   equipment: Equipment;
   /** 装备位的随机词条，与 equipment 平行保存。 */
   equipmentAffixes: AffixMap;
@@ -191,6 +195,15 @@ export interface Monster extends EntityBase {
   readonly separationRadius: number;
   /** 普通怪按场内实体累计伤害。巨龙另按永久角色编号结算。 */
   readonly contributions: Map<number, { damage: number; lastAt: number }>;
+  /** 仇恨表：玩家 id → 仇恨与最近产生时刻。只存在内存，不落库、不进快照。 */
+  threat: ThreatTable;
+  /** 玩家 id → 最近被这只怪造成伤害的时刻，用来判断治疗仇恨的档位。 */
+  lastAttacked: Map<number, number>;
+  /** 上次因仇恨切换目标的时刻。 */
+  threatSwitchAt: number;
+  /** 嘲讽强制目标的截止时间与玩家 id；没被嘲讽时分别是 0 和 null。 */
+  tauntUntil: number;
+  tauntBy: number | null;
   bossCast: BossCast | null;
   nextBossSkillAt: number;
   nextBossSkill: 'breath' | 'slam';
@@ -228,6 +241,8 @@ export interface Drop {
   /** 击杀时取得资格的永久角色编号；之后入队者不追溯获得资格。 */
   partyEligibleIds?: readonly number[];
   partyPublicAt?: number;
+  /** 随机分配的归属人独占窗口；到点之前只有他能捡。 */
+  reservedFor?: { characterId: number; until: number };
 }
 
 /** 会走会打的实体。 */

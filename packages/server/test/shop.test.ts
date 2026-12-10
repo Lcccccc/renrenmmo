@@ -80,7 +80,7 @@ describe('向商人买东西', () => {
 
     expect(world.buy(id, 'sword', 1)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { sword: 1 }, weapon: null });
-    expect(conn.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1, affixes: [{ kind: 'critRate', tier: 1 }] }], equipment: {} }]);
+    expect(conn.take()).toEqual([{ t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }], equipment: {} }]);
     expect(other.take()).toEqual([]);
     // 买来的剑和捡来的一样可以装备。
     expect(world.equip(id, 'sword')).toBe(true);

@@ -1,7 +1,7 @@
 import { storedChange } from './relicStore';
 import type { RelicChange } from './relicStore';
 import type { VillageAssets } from '@mmo/shared';
-import { isItemId, readAffixMap, readAffixes, readBag, readEquipment, sanitizeXp } from '@mmo/shared';
+import { isItemId, readAffixMap, readAffixes, readBag, readEquipment, readRunePouch, sanitizeXp } from '@mmo/shared';
 import type { Affix, ChestState, ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
 import { DragonConflictError } from './dragonStore';
@@ -17,6 +17,17 @@ export interface LootStack {
   /** 省略时使用普通 PvP 掉落窗口；首领私有奖励用更长的存活时间。 */
   exclusiveMs?: number;
   lifetimeMs?: number;
+  /** 队伍分配名单与窗口；落库时按距结算时刻的毫秒保存。 */
+  party?: LootParty;
+}
+
+/** 落地后的队伍名单与窗口。结算时刻由数据库确认，所以只保存相对时长。 */
+export interface LootParty {
+  eligibleIds: readonly number[];
+  /** 距结算时刻多少毫秒后对名单外的人公开。 */
+  publicMs: number;
+  /** 归属人独占窗口；省略表示没有独占。 */
+  reserved?: { characterId: number; reservedMs: number };
 }
 
 export interface SavedLootStack extends LootStack {
@@ -24,10 +35,15 @@ export interface SavedLootStack extends LootStack {
   settledAt: number;
   publicAt?: number;
   expiresAt?: number;
+  /** 读库时把队伍窗口换算成的绝对时间；世界内部统一使用服务器时钟。 */
+  partyEligibleIds?: number[];
+  partyPublicAt?: number;
+  reservedFor?: { characterId: number; until: number };
 }
 
 export type LootTransfer =
   | { kind: 'dragon'; worldKey: string; encounter: number; stacks: readonly LootStack[] }
+  | { kind: 'dragonLoot'; stacks: readonly LootStack[] }
   | { kind: 'chest'; worldKey: string; objectId: string; generation: number; cooldownMs: number; stacks: readonly LootStack[] }
   | { kind: 'inventory' }
   | { kind: 'village'; assets: VillageAssets }
@@ -62,6 +78,7 @@ export async function writeLootTransfer(
         ...stack, id: lootKey(id, stack.item, index), owner_id: stack.ownerId,
         affixes: stack.affixes ?? null,
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
+        party: stack.party ?? null,
       }))
     : [];
   const assets = 'assets' in transfer ? transfer.assets : undefined;
@@ -87,18 +104,19 @@ export async function writeLootTransfer(
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
          expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb,
-         equipment_affixes = $28::jsonb, mana = $29,
+         equipment_affixes = $28::jsonb, mana = $29, runes = $30::jsonb,
          xp = $15, quests = $16::jsonb, updated_at = now(),
          warehouse_slots = COALESCE($24::jsonb, warehouse_slots), warehouse_gold = COALESCE($25::int, warehouse_gold),
          merit = COALESCE($26::int, merit), lifetime_merit = COALESCE($27::int, lifetime_merit)
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
      ), created AS (
-       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at)
+       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at, party)
        SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, d.affixes, applied.settled_at,
          applied.settled_at + make_interval(secs => COALESCE(d.exclusive_ms, 30000) / 1000.0),
-         applied.settled_at + make_interval(secs => COALESCE(d.lifetime_ms, 60000) / 1000.0)
-       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, affixes jsonb, exclusive_ms float8, lifetime_ms float8)
+         applied.settled_at + make_interval(secs => COALESCE(d.lifetime_ms, 60000) / 1000.0),
+         d.party
+       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, affixes jsonb, exclusive_ms float8, lifetime_ms float8, party jsonb)
        CROSS JOIN applied CROSS JOIN saved
      ), chest_saved AS (
        UPDATE world_chests SET generation = generation + 1,
@@ -124,6 +142,7 @@ export async function writeLootTransfer(
       transfer.kind === 'relic' ? storedChange(transfer.change) : null,
       assets ? JSON.stringify(assets.bank.slots) : null, assets?.bank.gold ?? null, assets?.merit ?? null, assets?.earned ?? null,
       JSON.stringify(readAffixMap(state.equipmentAffixes, readEquipment(state.equipment, state.weapon))), state.mana ?? 0,
+      JSON.stringify(readRunePouch(state.runes)),
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
@@ -150,7 +169,7 @@ export async function writeLootTransfer(
 
 export async function loadLootStacks(db: Queryable, now: number): Promise<SavedLootStack[]> {
   const result = await db.query(
-    `SELECT id, owner_id, item, count, x, z, affixes,
+    `SELECT id, owner_id, item, count, x, z, affixes, party,
        extract(epoch FROM settled_at)::float8 * 1000 AS settled_at,
        extract(epoch FROM public_at)::float8 * 1000 AS public_at,
        extract(epoch FROM expires_at)::float8 * 1000 AS expires_at
@@ -159,17 +178,36 @@ export async function loadLootStacks(db: Queryable, now: number): Promise<SavedL
     [now],
   );
   const stacks: SavedLootStack[] = [];
-  for (const { id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at } of result.rows) {
+  for (const { id, owner_id, item, count, x, z, affixes, party: stored, settled_at, public_at, expires_at } of result.rows) {
     if (isItemId(item) && typeof id === 'string' && typeof owner_id === 'number' &&
       typeof count === 'number' && typeof x === 'number' && typeof z === 'number' && typeof settled_at === 'number' &&
       typeof public_at === 'number' && typeof expires_at === 'number') {
       const rolled = readAffixes(affixes, item);
+      const party = readLootParty(stored);
       stacks.push({ key: id, ownerId: owner_id, item, count, x, z,
         ...(rolled.length ? { affixes: rolled } : {}),
-        settledAt: settled_at, publicAt: public_at, expiresAt: expires_at });
+        settledAt: settled_at, publicAt: public_at, expiresAt: expires_at,
+        ...(party ? { partyEligibleIds: [...party.eligibleIds], partyPublicAt: settled_at + party.publicMs,
+          ...(party.reserved ? { reservedFor: {
+            characterId: party.reserved.characterId, until: settled_at + party.reserved.reservedMs,
+          } } : {}) } : {}) });
     }
   }
   return stacks;
+}
+
+/** 名单或窗口写坏时按没有队伍限制处理，不能因为一条脏数据让整批掉落读不出来。 */
+function readLootParty(value: unknown): LootParty | null {
+  if (!value || typeof value !== 'object') return null;
+  const { eligibleIds, publicMs, reserved } = value as { eligibleIds?: unknown; publicMs?: unknown; reserved?: unknown };
+  const ids = Array.isArray(eligibleIds) && eligibleIds.every(id => typeof id === 'number' && Number.isSafeInteger(id))
+    ? [...eligibleIds] as number[] : null;
+  if (!ids || typeof publicMs !== 'number' || !Number.isFinite(publicMs) || publicMs < 0) return null;
+  if (reserved === undefined || reserved === null) return { eligibleIds: ids, publicMs };
+  const { characterId, reservedMs } = reserved as { characterId?: unknown; reservedMs?: unknown };
+  if (typeof characterId !== 'number' || !Number.isSafeInteger(characterId) ||
+    typeof reservedMs !== 'number' || !Number.isFinite(reservedMs) || reservedMs < 0) return null;
+  return { eligibleIds: ids, publicMs, reserved: { characterId, reservedMs } };
 }
 
 export class ChestConflictError extends Error {

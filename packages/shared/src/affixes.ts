@@ -1,6 +1,6 @@
 /**
  * 装备词条：随机生成、存档读取与战斗结算用的纯规则。
- * 这里不依赖物品表，物品相关的包装（rollAffixes / readAffixes）在 items.ts 里。
+ * 这里不依赖物品表，物品相关的包装（readAffixes）在 items.ts 里，符文规则在 runes.ts 里。
  */
 export type AffixKind = 'critRate' | 'critDamage' | 'lifesteal' | 'thorns';
 export interface Affix {
@@ -38,18 +38,6 @@ export function affixValue(affix: Affix): number {
 export function sameAffixes(left: readonly Affix[] | undefined, right: readonly Affix[] | undefined): boolean {
   const a = left ?? [], b = right ?? [];
   return a.length === b.length && a.every((affix, i) => affix.kind === b[i]!.kind && affix.tier === b[i]!.tier);
-}
-
-/** 随机抽 1–2 条不重复的词条；档位不超过 maxTier。套装件可以传入 maxCount=1。 */
-export function rollAffixList(maxTier: 1 | 2 | 3, random: () => number, maxCount = MAX_AFFIXES): Affix[] {
-  const count = random() < 0.5 ? 1 : Math.min(MAX_AFFIXES, Math.max(1, maxCount));
-  const kinds = [...AFFIX_KINDS];
-  const affixes: Affix[] = [];
-  for (let i = 0; i < count && kinds.length; i++) {
-    const kind = kinds.splice(Math.floor(random() * kinds.length), 1)[0]!;
-    affixes.push({ kind, tier: Math.min(maxTier, 1 + Math.floor(random() * maxTier)) as 1 | 2 | 3 });
-  }
-  return affixes;
 }
 
 /** 读存档或协议里的词条：非法种类、非法档位、重复与超量一律丢弃，档位夹到 maxTier。 */

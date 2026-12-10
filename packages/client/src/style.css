@@ -372,6 +372,15 @@ button, input, select, summary {
   font: 600 11px/1.35 var(--font-ui);
   word-break: keep-all;
 }
+.target-attacker {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  overflow: hidden;
+  color: #f0d9a8;
+  font: 600 11px/1.35 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .unit-target.friendly :is(.unit-name, .target-faction) { color: #bde1c1; }
 
 .unit-health {
@@ -600,29 +609,26 @@ button, input, select, summary {
   cursor: pointer; pointer-events: auto;
 }
 .quest-row button:disabled, .quest-story-action:disabled { opacity: .48; cursor: default; }
-.quest-daily { margin-top: 6px; padding-top: 5px; border-top: 1px solid #b1936144; }
-.quest-daily-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
-.quest-daily-head span { color: #b9b9a1; font-size: 9px; }
-.quest-daily-rows { display: grid; gap: 4px; margin-top: 4px; }
-.quest-row.daily { align-items: start; }
-.quest-row.daily.claimed { opacity: .68; }
-.quest-daily-body { display: grid; gap: 1px; min-width: 0; }
-.quest-row .quest-daily-title { color: #efd49a; font-weight: 600; }
-.quest-row .quest-daily-detail { color: #bfc4ad; font-size: 9px; }
-.quest-row .quest-daily-reward { color: #d9b978; font-size: 9px; }
-.quest-daily-bonus { margin: 4px 0 0; color: #cdbc8f; font-size: 9px; line-height: 1.4; }
-.quest-bounty { margin-top: 7px; padding-top: 5px; border-top: 1px solid #b1936144; }
-.quest-bounty-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
-.quest-bounty-head strong { color: #e8ca8a; font-size: 11px; }
-.quest-bounty-head span { color: #b9b9a1; font-size: 9px; }
-.quest-bounty-bar { height: 3px; margin-top: 3px; background: #3c3728; border-radius: 2px; overflow: hidden; }
-.quest-bounty-fill { display: block; height: 100%; background: linear-gradient(90deg, #8d6b35, #e0bd72); }
-.quest-bounty-rows { display: grid; gap: 2px; margin-top: 3px; }
-.quest-bounty-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
-.quest-bounty-row span { color: #cfc6a8; font-size: 9px; }
-.quest-bounty-row button { min-height: 19px; padding: 1px 4px; border: 1px solid #947342; border-radius: 2px; background: linear-gradient(#584326, #2b281c); color: #ffe2a4; font-size: 9px; cursor: pointer; }
-.quest-bounty-row button:disabled { opacity: .48; cursor: default; }
-.quest-bounty-hint { margin: 3px 0 0; color: #9f9d89; font-size: 9px; line-height: 1.4; }
+.quest-weekly { margin-top: 6px; padding-top: 5px; border-top: 1px solid #b1936144; }
+.quest-weekly-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.quest-weekly-head strong { color: #e8ca8a; font-size: 11px; }
+.quest-weekly-head span { color: #b9b9a1; font-size: 9px; }
+.quest-weekly-rows { display: grid; gap: 4px; margin-top: 4px; }
+.quest-row.weekly { align-items: start; }
+.quest-row.weekly.done { opacity: .68; }
+.quest-weekly-body { display: grid; gap: 1px; min-width: 0; }
+.quest-row .quest-weekly-title { color: #efd49a; font-weight: 600; }
+.quest-row .quest-weekly-detail { color: #bfc4ad; font-size: 9px; }
+.quest-row .quest-weekly-reward { color: #d9b978; font-size: 9px; }
+.quest-weekly-actions { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; }
+.quest-weekly-bonus { margin: 4px 0 0; color: #cdbc8f; font-size: 9px; line-height: 1.4; }
+.quest-weekly-refresh {
+  margin-top: 4px; min-height: 22px; padding: 2px 4px; border: 1px solid #947342; border-radius: 2px;
+  background: linear-gradient(#584326, #2b281c); color: #ffe2a4; box-shadow: var(--inset);
+  font-size: 9px; cursor: pointer; pointer-events: auto;
+}
+.quest-weekly-refresh:disabled { opacity: .48; cursor: default; }
+.quest-weekly-notice { margin: 3px 0 0; color: #f0b7a0; font-size: 9px; line-height: 1.4; }
 .quest-instruction { margin: 3px 0 0; color: #c6c9af; }
 
 #hud.panel-open .quest-tracker { visibility: hidden; }
@@ -2378,8 +2384,31 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .forge-submit[aria-disabled="true"] { color: #aaa18b; border-color: #665c46; background: linear-gradient(#3b3e32,#2b3028); box-shadow: inset 0 1px #ffffff0c; cursor: default; }
 .forge-guarantee { display: block; padding-top: 7px; text-align: center; font-size: 10px; color: #a39d86; }
 .forge-return { flex: none; align-self: start; margin: 0 0 8px; }
+.forge-pages { display: flex; gap: 6px; flex: none; padding-top: 10px; }
+.forge-page-tab { min-height: var(--control-height); padding: var(--control-padding-block) 14px; border: 1px solid #665b4480; border-radius: 2px; color: #bfb69f; background: #10171385; font-size: var(--control-font-size); }
+.forge-page-tab[aria-pressed="true"] { border-color: #af8f59; background: linear-gradient(#6b5337,#3c3326); color: #ffe3a5; box-shadow: inset 0 1px #e3c08040; }
+.forge-runes { display: none; grid-column: 1 / -1; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 2px 8px 12px 2px; scrollbar-width: thin; scrollbar-color: #7f6c4a #121713; }
+.forge-panel[data-page="runes"] :is(.forge-sidebar, .forge-right) { display: none; }
+.forge-panel[data-page="runes"] .forge-runes { display: flex; }
+.forge-runes-intro { display: block; font-size: 12px; line-height: 1.5; color: #b9bea9; }
+.forge-rune-recipes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.forge-rune-recipe { display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid #62573e60; border-radius: 3px; background: linear-gradient(110deg,#32362c75,#171d1880); }
+.forge-rune-recipe-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.forge-rune-recipe-note { font-size: 11px; color: #a6a693; line-height: 1.45; }
+.forge-rune-recipe .forge-submit { margin: 4px 0 0; }
+.forge-rune-offer, .forge-rune-pouch { display: grid; gap: 7px; }
+.forge-rune-candidates { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.forge-rune-candidate { display: grid; gap: 5px; padding: 9px; border: 1px solid #c5a46480; border-radius: 3px; background: radial-gradient(ellipse at 50% 0,#ae7e2820,transparent 70%), #0d14134d; }
+.forge-rune-pouch-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.rune-chip { padding: 4px 8px; border: 1px solid #6c6d4960; border-radius: 2px; background: #0a131145; font-size: 12px; color: #e4dcc6; }
+.rune-name { font-size: 13px; font-weight: 650; color: #f0dcb0; }
+.rune-effect { font-size: 12px; color: #a9c79a; }
+.rune-sockets { display: grid; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #83714e44; }
+.rune-sockets-title { font-size: 12px; color: #cdb583; }
+.rune-row { display: flex; align-items: center; gap: 8px; }
+.rune-row .rune-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; }
 @media (pointer: coarse) {
-  .forge-header .panel-close, .forge-filter { min-height: 44px; min-width: 44px; }
+  .forge-header .panel-close, .forge-filter, .forge-page-tab { min-height: 44px; min-width: 44px; }
 }
 @media (max-width: 699px) {
   .game-panel.forge-panel { width: calc(100vw - 16px); height: min(800px, calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)))); padding: 8px; border-width: 8px; border-image-width: 8px; }
@@ -2395,6 +2424,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .forge-filter { font-size: 13px; }
   .forge-recipe { min-height: 79px; }
   .forge-panel[data-page="list"] .forge-right, .forge-panel[data-page="detail"] .forge-sidebar { display: none; }
+  .forge-runes { flex: 1; padding-right: 3px; }
   .forge-back { display: block; align-self: start; flex: none; margin-bottom: 6px; }
   .forge-detail { padding-right: 3px; }
   .forge-hero { padding: 9px 2px 11px; }

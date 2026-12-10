@@ -156,11 +156,11 @@ describe('玩家攻击', () => {
     expect(world.getMonster(monsterId)!.hp).toBe(hp);
     world.setTarget(playerId, monsterId, 3, false, true);
     world.attackInput(playerId, true, sim.now);
-    const afterReselect = world.getMonster(monsterId)!.hp;
     world.disconnect(playerId);
     world.attackInput(playerId, true, sim.now);
     sim.runMs(PLAYER_ATTACK_INTERVAL_MS);
-    expect(world.getMonster(monsterId)!.hp).toBe(afterReselect);
+    // 断线的玩家从仇恨表里删掉，怪物没有别的目标就脱战回满血。
+    expect(world.getMonster(monsterId)!.hp).toBe(MONSTER_MAX_HP);
   });
 
   it('没有选中目标时不会攻击', () => {
