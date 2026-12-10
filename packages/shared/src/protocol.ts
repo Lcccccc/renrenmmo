@@ -36,6 +36,7 @@ import type { PartyActivity, PartyErrorReason, PartyInvitation, PartyRecruitAppl
 import { LOOT_MODES } from './loot';
 import type { LootMode } from './loot';
 import { RUNE_CANDIDATES, RUNE_RECIPES, readRune, readRuneTarget } from './runes';
+import { THREAT_STATE_TOP } from './threat';
 import type { RuneErrorReason, RunePouch, RuneTarget } from './runes';
 import type { SetFxKind, SetId } from './sets';
 
@@ -272,6 +273,9 @@ export type ServerMsg =
   | { t: 'combatTarget'; id: number; targetId: number }
   /** 怪物的攻击目标变了；可靠投递，targetId 为 null 表示它已经脱战。 */
   | { t: 'monsterTarget'; id: number; targetId: number | null }
+  /** 选中怪物的仇恨概况；不可靠，只发给当前选中它的玩家。 */
+  | { t: 'threatState'; id: number; targetId: number | null;
+      top: { playerId: number; share: number }[]; you: { threat: number; share: number } | null }
   | { t: 'chests'; states: ChestState[] }
   | { t: 'interaction'; state: InteractionState | null }
   | { t: 'interactionError'; reason: InteractionError }
@@ -582,14 +586,35 @@ function readServerMsg(value: unknown): ServerMsg | null {
     return isEntityId(m.id) && (m.targetId === null || isEntityId(m.targetId))
       ? { t: 'monsterTarget', id: m.id as number, targetId: m.targetId as number | null } : null;
   }
+  if (m.t === 'threatState') {
+    if (!isEntityId(m.id) || !(m.targetId === null || isEntityId(m.targetId)) || !Array.isArray(m.top)) return null;
+    const top = m.top.slice(0, THREAT_STATE_TOP).map(entry => {
+      const { playerId, share } = (entry ?? {}) as { playerId?: unknown; share?: unknown };
+      return isEntityId(playerId) && isShare(share) ? { playerId, share } : null;
+    });
+    if (top.some(entry => entry === null)) return null;
+    const you = m.you === null ? null : readThreatOwn(m.you);
+    if (m.you !== null && !you) return null;
+    return { t: 'threatState', id: m.id as number, targetId: m.targetId as number | null,
+      top: top as { playerId: number; share: number }[], you };
+  }
   return value as ServerMsg;
 }
 
+function readThreatOwn(value: unknown): { threat: number; share: number } | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { threat, share } = value as { threat?: unknown; share?: unknown };
+  return typeof threat === 'number' && Number.isFinite(threat) && threat >= 0 && isShare(share)
+    ? { threat, share } : null;
+}
 
 function isEntityId(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
+function isShare(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
 
 /** 同一次模拟产生的控制消息可合成一次写入，单条消息沿用原格式与顺序。 */
 export function decodeServerPacket(raw: string): ServerMsg[] {

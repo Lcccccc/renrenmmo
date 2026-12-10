@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addThreat, chooseThreatTarget, decayThreat,
+  addThreat, chooseThreatTarget, decayThreat, lootOwnerParty, pickBlendOwner,
   THREAT_DECAY_DELAY_MS, THREAT_MAX, THREAT_SWITCH_FLAT,
   THREAT_SWITCH_MIN_MS, THREAT_SWITCH_MARGIN, threatShare, validThreatIds,
 } from '../src';
-import type { ThreatTable } from '../src';
+import type { ThreatLootCandidate, ThreatTable } from '../src';
 
 const table = (...entries: [number, number, number][]): ThreatTable =>
   new Map(entries.map(([playerId, threat, lastAt]) => [playerId, { threat, lastAt }]));
@@ -96,4 +96,45 @@ describe('仇恨占比', () => {
   });
 });
 
+describe('掉落归属', () => {
+  const candidate = (characterId: number, damage: number, threat: number, canEquip = true): ThreatLootCandidate =>
+    ({ characterId, damage, threat, canEquip });
+  const sequence = (...values: number[]) => {
+    let i = 0;
+    return () => values[Math.min(i++, values.length - 1)]!;
+  };
+
+  it('没有候选时返回 null；没有可装备者时退回全体', () => {
+    expect(pickBlendOwner([], sequence(0))).toBeNull();
+    expect(pickBlendOwner([candidate(1, 10, 10, false), candidate(2, 90, 90, false)], sequence(0.99))).toBe(2);
+  });
+
+  it('优先在能装备的人里抽：伤害和仇恨各占一份权重，只读一次随机数', () => {
+    // 第 2 个伤害和仇恨都最高，但不能装备，被排除。
+    expect(pickBlendOwner([candidate(1, 0, 0), candidate(2, 100, 100, false)], sequence(0.99))).toBe(1);
+    const random = sequence(0.3, 0.9);
+    expect(pickBlendOwner([candidate(1, 100, 0), candidate(2, 0, 100)], random)).toBe(1);
+    expect(random()).toBe(0.9);
+  });
+
+  it('伤害和仇恨都按占比混合：同伤害时仇恨高的人更容易抽到', () => {
+    const candidates = [candidate(1, 50, 10), candidate(2, 50, 90)];
+    // 两人权重都是 0.35 + 0.3 × 占比：第 1 个 0.38，第 2 个 0.62。
+    expect(pickBlendOwner(candidates, sequence(0.37))).toBe(1);
+    expect(pickBlendOwner(candidates, sequence(0.39))).toBe(2);
+  });
+
+  it('伤害和仇恨全为 0 时退化为等概率', () => {
+    const candidates = [candidate(1, 0, 0), candidate(2, 0, 0), candidate(3, 0, 0)];
+    expect(pickBlendOwner(candidates, sequence(0))).toBe(1);
+    expect(pickBlendOwner(candidates, sequence(0.5))).toBe(2);
+    expect(pickBlendOwner(candidates, sequence(0.99))).toBe(3);
+  });
+
+  it('归属队伍取队伍仇恨总和最高者，平局取队伍编号小者；没有队伍时返回 null', () => {
+    expect(lootOwnerParty([])).toBeNull();
+    expect(lootOwnerParty([{ partyId: 3, threat: 100 }, { partyId: 2, threat: 250 }, { partyId: 1, threat: 250 }])).toBe(1);
+    expect(lootOwnerParty([{ partyId: 4, threat: 0 }, { partyId: 5, threat: 1 }])).toBe(5);
+  });
+});
 

@@ -31,6 +31,8 @@ import {
   SKILLS,
   STATE_DEAD,
   STATE_MOVING,
+  THREAT_OT_MARGIN,
+  THREAT_OT_MIN_MS,
   villageAt,
   villagePvpProblem,
   villagePositions,
@@ -602,6 +604,7 @@ export class Game {
         if (msg.id === this.selectedId) this.showTargetAttacker(remote);
         break;
       }
+      case 'threatState': this.onThreatState(msg); break;
       case 'retaliationHint':
         // 兼容旧服务的提示；主动选敌只看当前状态，迟到的受击通知不再触发战斗。
         break;
@@ -1422,6 +1425,8 @@ export class Game {
   /** 显式改点优先于旧路线。超时后先恢复普通移动，迟到的确认仍能识别这次改点。 */
   private jumpInput: 'none' | 'pending' | 'sent' = 'none';
   private lastSelfMotionStart = -Infinity;
+  /** 自己的仇恨占比从什么时候开始超过当前目标；不满足时清空。 */
+  private otSince?: number;
 
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
@@ -1747,9 +1752,14 @@ export class Game {
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
     this.hud.setTargetHonor(remote.honor ?? '');
     this.showTargetAttacker(remote);
-    if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
+    if (changed) {
+      // 换目标后仇恨占比要等这只怪的新消息，旧条的 OT 计时也一并作废。
+      this.otSince = undefined;
+      this.hud.setThreat(null, false);
+      this.portraits.queue.bind('target', remote.kind === 'player'
         ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
         image => this.hud.setTargetPortrait(image));
+    }
   }
 
   /** 目标框里显示这只怪正在打谁；看的不是怪物时什么都不显示。 */
@@ -1757,6 +1767,16 @@ export class Game {
     const id = remote.kind === 'monster' ? remote.combatTargetId ?? 0 : 0;
     this.hud.setTargetAttacker(id === 0 ? null : id === this.selfId ? '正在攻击：你'
       : `正在攻击：${this.remotes.get(id)?.name ?? '其他玩家'}`);
+  }
+
+  /** 自己的仇恨占比超过当前目标的 1.1 倍并持续半秒，才提示它即将转过来攻击自己。 */
+  private onThreatState(msg: Extract<ServerMsg, { t: 'threatState' }>): void {
+    if (msg.id !== this.selectedId) return;
+    const held = msg.top.find(entry => entry.playerId === msg.targetId)?.share ?? 0;
+    const now = performance.now();
+    const overtaking = !!msg.you && msg.you.share > 0 && msg.you.share >= THREAT_OT_MARGIN * held;
+    this.otSince = overtaking ? this.otSince ?? now : undefined;
+    this.hud.setThreat(msg.you?.share ?? null, overtaking && now - this.otSince! >= THREAT_OT_MIN_MS);
   }
 
   /**

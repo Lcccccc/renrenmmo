@@ -1,10 +1,16 @@
 /**
- * 怪物身上的仇恨表：清空、单条删除，以及治疗档位判定。
+ * 怪物身上的仇恨表：清空、单条删除、击杀瞬间的冻结快照，以及治疗档位判定。
  * 纯规则在 shared/src/threat.ts，这里只操作 Monster 上的字段。
  */
 import { THREAT_ATTACKED_MS } from '@mmo/shared';
-import type { Monster } from './entity';
+import type { ThreatTable } from '@mmo/shared';
+import type { Monster, Player } from './entity';
 
+/** 击杀瞬间冻结的仇恨表：与怪物身上的表脱钩，并记下玩家 id 对应的永久角色编号。 */
+export interface ThreatSnapshot {
+  table: ThreatTable;
+  characterIds: Map<number, number>;
+}
 
 /** 脱战、死亡、重生时清空整张表，连同受击记录和嘲讽状态。 */
 export function clearThreat(m: Monster): void {
@@ -20,6 +26,17 @@ export function forgetThreat(m: Monster, playerId: number): void {
   m.lastAttacked.delete(playerId);
 }
 
+/** 冻结快照：只保留还在场的玩家。结算和重试都读它，不再读怪物身上后来变化的表。 */
+export function freezeThreat(m: Monster, findPlayer: (id: number) => Player | undefined): ThreatSnapshot {
+  const table: ThreatTable = new Map(), characterIds = new Map<number, number>();
+  for (const [id, entry] of m.threat) {
+    const p = findPlayer(id);
+    if (!p) continue;
+    table.set(id, { ...entry });
+    characterIds.set(id, p.characterId);
+  }
+  return { table, characterIds };
+}
 
 /** 这只怪最近是否在打这名玩家；治疗仇恨按它分两档。 */
 export function isAttackedBy(m: Monster, playerId: number, now: number): boolean {

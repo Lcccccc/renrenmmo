@@ -381,6 +381,36 @@ button, input, select, summary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.target-threat {
+  position: relative;
+  grid-column: 1 / -1;
+  grid-row: 5;
+  height: 14px;
+  padding: 1px;
+  border: 1px solid #121712;
+  border-radius: 2px;
+  background: linear-gradient(#1b1513, #2b211d);
+  box-shadow: 0 0 0 1px #817051, inset 0 1px 4px #000;
+  overflow: hidden;
+}
+.target-threat-fill {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: linear-gradient(90deg, #8a4b1f, #d98a3a 75%, #f6c36b);
+  transition: width 0.2s linear;
+}
+.target-threat.ot .target-threat-fill { background: linear-gradient(90deg, #8a2a1f, #e0563a 75%, #ff9d6b); }
+.target-threat-value {
+  position: absolute;
+  inset: 0;
+  color: #fffbea;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
 .unit-target.friendly :is(.unit-name, .target-faction) { color: #bde1c1; }
 
 .unit-health {

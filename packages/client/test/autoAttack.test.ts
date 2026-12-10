@@ -124,7 +124,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   local.place(self.x, self.z);
   const remote = { ...target, x: 110.4, name: '灰脊狼', monsterKind: 'wolf', hp: 100, maxHp: 100,
     view: { root: { position: { x: 110.4, z: self.z } } } };
-  const messages: ClientMsg[] = [], hud = { setTargetHonor: vi.fn(), showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), setTargetAttacker: vi.fn(), closePanels: vi.fn(), chat: { collapse: vi.fn() },
+  const messages: ClientMsg[] = [], hud = { setTargetHonor: vi.fn(), showTarget: vi.fn(), hideTarget: vi.fn(), setTargetPortrait: vi.fn(), setTargetAttacker: vi.fn(), setThreat: vi.fn(), closePanels: vi.fn(), chat: { collapse: vi.fn() },
     skillReadyAt: vi.fn(() => 0), duel: { receive: vi.fn(), error: vi.fn() } };
   const game: Game = Object.create(Game.prototype), serverNow = vi.fn(() => 0);
   Object.assign(game, {

@@ -269,19 +269,20 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 交付在背包副本上整笔完成（征集先扣、奖励做容量校验），功勋、经验、任务和背包随同一笔事务确认，确认前不发布。读档严格清洗 `weekly`，结构非法或周键不符一律重建；旧档的 `daily`、`bounty` 字段忽略即可。
 
 ## 组队掉落分配（v0.21.0）
-- 模式、独占窗口和抽签纯函数在 `shared/src/loot.ts`（`LOOT_MODES`、`LOOT_RESERVE_MS`、`pickRandomOwner`、`pickDamageOwner`）。改规则只改这一处，并同步 `docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md) 和 [巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md)。
+
 - 模式、独占窗口和抽签纯函数在 `shared/src/loot.ts`（`LOOT_MODES`、`LOOT_RESERVE_MS`、`pickRandomOwner`、`pickDamageOwner`），无队伍时的伤害加仇恨加权抽在 `shared/src/threat.ts` 的 `pickBlendOwner`。改规则只改这两处，并同步 `docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md) 和 [巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md)。
-- 达标者名单按击杀瞬间的永久角色编号冻结（精锐 = 击杀者 + 队友，试炼场 = 击杀者本人，巨龙 = 60 秒窗口内伤害达到 1% 生命）。归属队伍是伤害最高者所在的队伍；没有队伍时归属人按伤害加权抽，其余与随机分配相同。结算后换队长或改模式不影响已落地的掉落。
+- 只有两种模式，由队长用 `lootMode` 切换并随 `partyState.lootMode` 同步，非队长返回 `notLeader`。随机分配（默认）每次击杀或结算只抽一次归属人，优先能装备本次掉落的人，结果写进该次所有堆的 `reservedFor`（落地 + 10 秒），到点自动变成全员拾取；全员拾取不写 `reservedFor`。两种模式都写 `partyEligibleIds` 和 `partyPublicAt`（落地 + 30 秒）。
 - 达标者名单按击杀瞬间的永久角色编号冻结（精锐 = 击杀者 + 队友 + 仇恨占比 ≥ 5% 的在场玩家，试炼场 = 击杀者本人，巨龙 = 60 秒窗口内伤害达到 1% 生命或仇恨占比 ≥ 5%）。归属队伍是队伍仇恨总和最高的一队；没有队伍时归属人按伤害和仇恨加权抽，其余与随机分配相同。结算后换队长或改模式不影响已落地的掉落。
 - `dropLoot` 先按原有顺序读随机数把整批掉落定下来，再抽归属人，最后一起 `spawnDrop`；新增掉落必须放在原有读取顺序之后，否则旧测试和既有概率都会变。
 - 巨龙装备不再进任何人的背包：整场结算确认后由 `dropDragonEquipment` 走 `dragonLoot` 事务落地，名单、公开时间和归属人窗口随 `pvp_drops.party` 落库，重启按剩余时间恢复，不重抽。升级前留在 `dragon_rewards.equipment` 里的装备仍按老规则直接进背包。
 
 ## 仇恨系统
-- 常量与纯函数都在 `shared/src/threat.ts`（`addThreat`、`decayThreat`、`validThreatIds`、`chooseThreatTarget`、`threatShare`）；怪物身上的表由 `server/src/threat.ts` 封装（`clearThreat`、`forgetThreat`、`isAttackedBy`）。改数值只改这一处，并同步 `docs/THREAT_SYSTEM_PLAN.md`、`README.md` 和 `docs/PLAYER_CATALOG.md`。
+- 常量与纯函数都在 `shared/src/threat.ts`（`addThreat`、`decayThreat`、`validThreatIds`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty`）；怪物身上的表由 `server/src/threat.ts` 封装（`clearThreat`、`forgetThreat`、`freezeThreat`、`isAttackedBy`）。改数值只改这一处，并同步 `docs/THREAT_SYSTEM_PLAN.md`、`README.md`、`docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md)、[巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md) 和 `docs/PLAYER_CATALOG.md`。
 - 常量与纯函数都在 `shared/src/threat.ts`（`addThreat`、`decayThreat`、`validThreatIds`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty`、`threatRuneBonus`）；怪物身上的表由 `server/src/threat.ts` 封装（`clearThreat`、`forgetThreat`、`freezeThreat`、`isAttackedBy`、`applyTaunt`）。改数值只改这一处，并同步 `docs/THREAT_SYSTEM_PLAN.md`、`README.md`、`docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md)、[巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md)、`docs/EQUIPMENT_AFFIXES.md` 和 `docs/PLAYER_CATALOG.md`。
 - 产生：实际扣血 × `THREAT_PER_DAMAGE` × 来源倍率（震退 1.5、奥术爆破 0.8 优先，其余在坚守期间 1.3）；有效治疗按被治疗者是否正被这只怪攻击分 0.6 / 0.2 两档。入口是 `World.dealDamage`、`applyReflectedDamage`、`applySetDamage`、药水／绷带和吸血；怪物打玩家、玩家互打、单挑、脱战回血、营火、行军口粮和守誓者免死不产生。
 - 选目标：取有效条目里仇恨最高者（平局取实体编号小者），候选要达到「当前 × 1.1 + 5」并间隔 1.5 秒才换，当前目标失效时直接换，没有有效条目就 `return`。有效 = 在场、存活、已连接、不在安全区、未超出追击范围。玩家死亡、离场、断线立即删条目，进安全区由每 10 tick 的 `pruneThreat` 删。位移期间不换目标，结束后立刻重选。
 - 选目标：嘲讽生效中强制 `tauntBy`；否则取有效条目里仇恨最高者（平局取实体编号小者），候选要达到「当前 × 1.1 + 5」并间隔 1.5 秒才换，当前目标失效时直接换，没有有效条目就 `return`。有效 = 在场、存活、已连接、不在安全区、未超出追击范围。玩家死亡、离场、断线立即删条目，进安全区由每 10 tick 的 `pruneThreat` 删。位移期间不换目标，结束后立刻重选。
-- 协议 28 → 29：新增可靠 `monsterTarget`。怪物进入视野时 `CharacterInfo.combatTargetId` 带上当前目标。不新增上行消息，`decodeServerMsg` 校验新消息的字段。
-- 客户端目标框显示「它正在打谁」。
+- 巨龙同样按仇恨选目标（范围是它的仇恨半径），不被嘲讽；表里没有有效条目时退回最近的玩家并写初始仇恨。
+- 协议 28 → 29：新增可靠 `monsterTarget` 和不可靠 `threatState`（2 Hz，只发给当前选中这只怪的玩家）。怪物进入视野时 `CharacterInfo.combatTargetId` 带上当前目标。不新增上行消息，`decodeServerMsg` 校验两条新消息的字段。
+- 客户端目标框显示「它正在打谁」、自己的仇恨占比条和 OT 提示（占比 ≥ 当前目标 × 1.1 并持续 0.5 秒）。
 - 客户端目标框显示「它正在打谁」、自己的仇恨占比条和 OT 提示（占比 ≥ 当前目标 × 1.1 并持续 0.5 秒）；嘲讽复用现有攻击动作，没有新素材。

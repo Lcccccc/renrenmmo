@@ -132,7 +132,7 @@ describe('组队基础', () => {
     const internals = world as unknown as {
       monsters: Monster[];
       drops: Map<number, Drop>;
-      dropLoot(monster: Monster, now: number): void;
+      dropLoot(monster: Monster, now: number, threat: { table: Map<number, { threat: number; lastAt: number }>; characterIds: Map<number, number> }): void;
       pickUpNearby(player: Player, now: number): void;
     };
     const kill = (marks: { elite?: true; trialId?: number }) => {
@@ -140,7 +140,10 @@ describe('组队基础', () => {
       const monster = internals.monsters.find(m => m.id === monsterId)!;
       monster.contributions.set(a.id, { damage: monster.maxHp, lastAt: 0 });
       Object.assign(monster, marks);
-      internals.dropLoot(monster, 0);
+      // 击杀瞬间冻结的仇恨：伤害和仇恨都记在击杀者名下。
+      const threat = { table: new Map([[a.id, { threat: monster.maxHp, lastAt: 0 }]]),
+        characterIds: new Map([[a.id, a.p.characterId]]) };
+      internals.dropLoot(monster, 0, threat);
       return [...internals.drops.values()].filter(drop => drop.item === 'gold').at(-1)!;
     };
     const standOn = (who: { p: Player }, drop: Drop) => Object.assign(who.p, { x: drop.x, z: drop.z });

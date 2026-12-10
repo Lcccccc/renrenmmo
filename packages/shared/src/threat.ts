@@ -1,8 +1,9 @@
 /**
- * 仇恨：怪物按仇恨选目标。
- * 这里只有常量和纯函数，服务器的世界与怪物 AI 共用同一份。
+ * 仇恨：怪物按仇恨选目标，掉落归属队伍、归属人和达标资格也按仇恨计算。
+ * 这里只有常量和纯函数，服务器的世界与怪物 AI、客户端的仇恨条共用同一份。
  * 数值只在本文件改；改完要同步 docs/THREAT_SYSTEM_PLAN.md 和 README。
  */
+import type { LootCandidate } from './loot';
 
 /** 总开关。关掉后怪物退回「最近 + 受击即切换」，掉落归属和资格回到伤害口径。 */
 export const THREAT_ENABLED = true;
@@ -34,6 +35,18 @@ export const THREAT_SWITCH_MIN_MS = 1500;
 export const THREAT_INITIAL = 1;
 /** 单条仇恨上限。 */
 export const THREAT_MAX = 1e9;
+/** OT 判定：自己的占比要达到当前目标占比的这个倍率。 */
+export const THREAT_OT_MARGIN = 1.1;
+/** OT 提示需要持续的时间。 */
+export const THREAT_OT_MIN_MS = 500;
+/** 仇恨占比达到这个比例也算达标。 */
+export const THREAT_ELIGIBLE_RATIO = 0.05;
+/** 无队伍归属人的伤害权重。 */
+export const LOOT_BLEND_DAMAGE = 0.7;
+/** 无队伍归属人的仇恨权重。 */
+export const LOOT_BLEND_THREAT = 0.3;
+/** threatState 里最多带几条仇恨排名。 */
+export const THREAT_STATE_TOP = 3;
 
 /** 仇恨表里的一条：累计仇恨和最近一次产生仇恨的时刻。 */
 export interface ThreatEntry { threat: number; lastAt: number }
@@ -101,4 +114,41 @@ export function threatShare(table: ThreatTable, playerId: number, now: number, w
   return total > 0 ? own / total : 0;
 }
 
+/** 归属人抽签的候选：达标者、能不能装备本次掉落、本场伤害和本场仇恨。 */
+export type ThreatLootCandidate = LootCandidate & { threat: number };
+
+/**
+ * 无队伍时抽归属人：伤害和仇恨各占一份权重，只读一次随机数。
+ * 优先在能装备本次掉落的候选里抽；伤害和仇恨都为 0 时退化为等概率。
+ */
+export function pickBlendOwner(candidates: readonly ThreatLootCandidate[], random: () => number): number | null {
+  if (!candidates.length) return null;
+  const able = candidates.filter(candidate => candidate.canEquip);
+  const pool = able.length ? able : candidates;
+  const damage = pool.reduce((sum, candidate) => sum + Math.max(0, candidate.damage), 0);
+  const threat = pool.reduce((sum, candidate) => sum + Math.max(0, candidate.threat), 0);
+  const weights = pool.map(candidate =>
+    (damage > 0 ? LOOT_BLEND_DAMAGE * Math.max(0, candidate.damage) / damage : 0) +
+    (threat > 0 ? LOOT_BLEND_THREAT * Math.max(0, candidate.threat) / threat : 0));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  if (!(total > 0)) return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!.characterId;
+  let left = random() * total;
+  for (let i = 0; i < pool.length; i++) {
+    if (left < weights[i]!) return pool[i]!.characterId;
+    left -= weights[i]!;
+  }
+  return pool[pool.length - 1]!.characterId;
+}
+
+/** 一支队伍的仇恨总和。 */
+export interface PartyThreat { partyId: number; threat: number }
+
+/** 归属队伍：队伍仇恨总和最高者，平局取队伍编号小者；没有候选队伍时返回 null。 */
+export function lootOwnerParty(parties: readonly PartyThreat[]): number | null {
+  let best: PartyThreat | null = null;
+  for (const party of parties) {
+    if (!best || party.threat > best.threat || (party.threat === best.threat && party.partyId < best.partyId)) best = party;
+  }
+  return best?.partyId ?? null;
+}
 

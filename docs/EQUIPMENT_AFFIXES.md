@@ -55,6 +55,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `affixes.ts`（新增） | `AffixKind` / `Affix`、`AFFIX_VALUES`、`AFFIX_CAPS`、`BASE_CRIT_RATE` / `BASE_CRIT_DAMAGE`、`MAX_AFFIXES`、`LIFESTEAL_CAP_PER_HIT`、`THORNS_CAP_PER_HIT`、`THORNS_ARMOR_BREAK_MS`、`PVP_AFFIX_FACTOR`、`affixValue`、`sameAffixes`、`readAffixList`、`lifestealHeal`、`thornsDamage` |
+| `threat.ts`（新增） | 仇恨常量与纯函数：`addThreat`、`decayThreat`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty` |
 | `runes.ts`（新增） | `RuneId` / `RunePouch`、`runeId` / `parseRuneId`、`readRune` / `readRunePouch`、`runeSockets`、`RUNE_RECIPES`、`runeRollProblem` / `payRuneRoll`、`rollRuneCandidates`、`socketProblem` / `unsocketProblem` / `socketRune` / `unsocketRune`、`addRune`、`runesCarriedByForge`、`RuneTarget` / `readRuneTarget`、`RUNE_ERRORS` |
 | `items.ts` | `AffixMap`、`affixMaxTier`、`readAffixes`、`readAffixMap`、`equipmentAffixesWithItem`、`combatStats(gear, affixes)` |
 | `bag.ts` | `BagStack.affixes`、`putInBag(bag, item, count, affixes?)`、`prepareEquipFromBag` / `equipFromBag` / `unequipToBag` 传词条、`takeStackFromBag`、`cloneSlots` 深拷贝、**`sortBag` 改为按格子排序** |
@@ -89,7 +90,7 @@
 - 上线前必须先执行迁移 `017_equipment_affixes.sql` 与 `021_runes.sql`，并与代码同批发布。
 - 旧存档零迁移：`readAffixes` 缺字段返回空数组；没有 `bag_slots` 的旧档展开为无词条装备；旧角色没有 `runes` 列时按空符文袋处理。
 - `lootKey` 必须带序号：同一笔交易里同种装备可能有多件（词条不同），否则会撞键。
-- 符文上线时协议 27 → 28（`GAME_PROTOCOL_VERSION`），不修改地图布局版本。
+- 符文上线时协议 27 → 28（`GAME_PROTOCOL_VERSION`），不修改地图布局版本。仇恨系统上线时协议 28 → 29，同样不动地图布局版本。
 
 ## 测试
 

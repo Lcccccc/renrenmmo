@@ -2,6 +2,7 @@
 
 开发基线 v0.21.0，协议 26 → 27。P0（普通怪自由拾取）与 P1 都已实现，实现时与本文的三处偏差记在第 11 节；每阶段的代码、协议、测试和文档放在同一个提交里。调研过程与出处已删除，需要时查 git 历史。
 
+仇恨系统上线后，归属队伍、归属人和达标资格改按 [仇恨系统实施规格](THREAT_SYSTEM_PLAN.md) 第 7 节执行，本文对应条目已同步。
 
 ## 1. 规则总表
 
@@ -35,12 +36,12 @@
 
 | 来源 | 达标者名单 | 备注 |
 |---|---|---|
-| 精锐 | 击杀瞬间的击杀者 + 其队伍成员 | 按永久角色编号冻结，退队或后来入队都不改变 |
+| 精锐 | 击杀瞬间的击杀者 + 其队伍成员，加上仇恨占比 ≥ 5% 的在场玩家 | 按永久角色编号冻结，退队或后来入队都不改变 |
 | 试炼场 | 击杀者本人 | 试炼场不与队友共享，名单只有一人 |
-| 巨龙 | 60 秒窗口内伤害达到 1% 生命 | 沿用现有兜底“末击也是一次有效命中” |
+| 巨龙 | 60 秒窗口内伤害达到 1% 生命，或窗口内有仇恨且仇恨占比 ≥ 5% | 沿用现有兜底“末击也是一次有效命中” |
 
-- 模式取结算时刻归属队伍的 `lootMode`；只有队长能改，随 `partyState.lootMode` 同步。归属队伍是伤害最高者所在的队伍。
-- 没有队伍时：归属人按伤害加权抽（`pickDamageOwner`），其余与随机分配相同。
+- 模式取结算时刻归属队伍的 `lootMode`；只有队长能改，随 `partyState.lootMode` 同步。归属队伍是队伍仇恨总和最高的那一队，平局取队伍编号小者。
+- 没有队伍时：归属人按伤害和仇恨加权抽（`pickBlendOwner`，伤害 0.7、仇恨 0.3），其余与随机分配相同。
 - 结算后换队长或改模式不影响已落地的掉落。
 
 ## 3. 常量与纯函数（新建 `shared/src/loot.ts`）
@@ -61,12 +62,13 @@ export interface LootCandidate {
 
 /** 等概率抽归属人：优先 canEquip，全员不能装备时退回全体。roll ∈ [0,1)。 */
 export function pickRandomOwner(candidates: readonly LootCandidate[], roll: number): number | null;
-/** 伤害加权抽归属人（无队伍时的兜底），与现有巨龙规则一致。 */
+/** 伤害加权抽归属人（仇恨系统关闭时的无队伍兜底），与现有巨龙规则一致。 */
 export function pickDamageOwner(candidates: readonly LootCandidate[], roll: number): number | null;
 ```
 
 - 两个函数都是纯函数，不碰浏览器和服务器接口；`candidates` 为空返回 `null`。
 - 随机源沿用 `World` 构造参数里的掉落随机函数，读取顺序固定在归属人抽签那一步。
+- 仇恨系统启用后，无队伍时改用 `shared/src/threat.ts` 的 `pickBlendOwner(candidates, random)`：候选多带一个 `threat` 字段，伤害和仇恨各占一份权重，只读一次随机数。
 
 ## 4. 数据结构改动
 
@@ -98,21 +100,21 @@ if (drop.reservedFor && now < drop.reservedFor.until && p.characterId !== drop.r
 private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): number | null
 ```
 
-- `mode === 'free'` → `null`；`mode === null`（无队伍）→ `pickDamageOwner`；`mode === 'random'` → `pickRandomOwner`。
+- `mode === 'free'` → `null`；`mode === null`（无队伍）→ `pickBlendOwner`；`mode === 'random'` → `pickRandomOwner`。
 - 候选人的 `canEquip` 由 `lootCandidates` 预先算好（没有装备掉落时都算能装备），抽签只发生一次，抽完把结果写进该次掉落的所有堆。
 
 ### 5.3 精锐与试炼场（[dropLoot](file:///D:/renrenmmo/packages/server/src/world.ts#L3032-L3042)）
 
-- `eligibleIds` 沿用现有 P0 规则：精锐 = 击杀者 + 队友，试炼场 = 击杀者本人，按击杀瞬间冻结。
+- `eligibleIds` 在现有 P0 规则（精锐 = 击杀者 + 队友，试炼场 = 击杀者本人）的基础上，精锐再加上击杀瞬间仇恨占比 ≥ 5% 的在场玩家；名单和仇恨表都在击杀瞬间冻结。
 - 在此基础上按 §5.2 抽归属人；`spawnDrop` 增加 `reservedFor` 参数，随 `partyEligibleIds` / `partyPublicAt` 一起写入。
 - 普通怪不变：不写名单、不写 `reservedFor`。
 - 这些掉落只在内存里，不落库；服务器重启后消失，与普通掉落一致。
 
 ### 5.4 巨龙结算与落库（[finish](file:///D:/renrenmmo/packages/server/src/dragonChallenge.ts#L103-L138) 与 `world.ts`）
 
-1. 资格判定沿用“60 秒窗口 + 1% 生命门槛”。金币、徽记、余烬、材料凭据不变。
+1. 资格判定在“60 秒窗口 + 1% 生命门槛”之外增加一条：窗口内有仇恨且仇恨占比 ≥ 5% 也达标（只靠治疗或少量伤害的人同样算）。金币、徽记、余烬、材料凭据不变；仇恨第一名额外 +1 龙心余烬，平局取实体编号小者。
 2. 装备不再写进任何人的 `rewards[].equipment`；`finish()` 的返回值改为带 `equipment`、`equipmentAffixes` 和 `ownerCharacterId`。
-3. 归属人按 §5.2 抽：`random` 用 `pickRandomOwner`，无队伍用 `pickDamageOwner`，`free` 不抽。
+3. 归属人按 §5.2 抽：`random` 用 `pickRandomOwner`，无队伍用 `pickBlendOwner`，`free` 不抽。
 4. `grantDragonReward` 不再发放新场次的装备。装备在结算确认后走 `transferLoot`（`kind: 'dragonLoot'`，不占用任何人的领奖凭据）+ `restoreLoot` 落地，保证重启可恢复：
    - `random`：`persistent.ownerId = 归属人`、`persistent.publicAt = 落地 + 10 秒`（让 [DropGrid](file:///D:/renrenmmo/packages/server/src/drops.ts#L19-L90) 按归属人分桶），同时写 `reservedFor`、`partyEligibleIds`、`partyPublicAt`；
    - `free`：`persistent.ownerId = 贡献最高者`（只作为落库归属的锚点）、`persistent.publicAt = 落地`（立即公开），不写 `reservedFor`，只写名单。
@@ -120,7 +122,7 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 
 ### 5.5 归属队伍
 
-结算时刻取伤害最高者所在的队伍；归属只用来读 `lootMode`，不改变资格判定。
+结算时刻取队伍仇恨总和最高的队伍（成员仇恨相加，平局取队伍编号小者，见[仇恨系统实施规格](THREAT_SYSTEM_PLAN.md)）；`THREAT_ENABLED` 关闭时取伤害最高者所在的队伍。归属只用来读 `lootMode`，不改变资格判定。
 
 ## 6. 客户端
 
@@ -143,7 +145,7 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 |---|---|
 | 归属人 10 秒内没捡（走开、背包满、掉线） | 到点自动变全员拾取，不补偿 |
 | 归属人背包满 | 按剩余容量部分拾取，余量留地，窗口照常计时 |
-| 结算时队伍已解散 | 按无队伍处理：伤害加权定归属人 |
+| 结算时队伍已解散 | 按无队伍处理：伤害和仇恨加权定归属人 |
 | 结算后换队长或改模式 | 不影响已落地的掉落 |
 | 达标者都不能装备 | 在全体达标者里抽 |
 | 本次没有装备掉落 | 所有达标者都算能装备 |
@@ -168,7 +170,7 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 3. 两种模式掉落都落地；随机分配抽一名归属人独占 10 秒，到点自动变全员拾取。
 4. 全员拾取：达标者 30 秒内可捡，之后对外公开。
 5. 精锐、试炼场的掉落也走这两种模式；达标者名单沿用现有规则（精锐 = 击杀者队伍，试炼场 = 击杀者本人）。
-6. 无队伍时归属人按伤害加权抽，其余与随机分配相同。
+6. 无队伍时归属人按伤害和仇恨加权抽，其余与随机分配相同。
 7. 巨龙的金币、徽记、余烬、材料保持进背包，只有装备走模式。
 8. 不做 Need/Greed Roll、队长指定受益人、队内竞拍、坏运气保护和分配会话。
 
@@ -188,3 +190,4 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 2. **巨龙装备用新的事务类型落地**：`kind: 'dragon'` 要求该角色有未领取的本场凭据，会和金币、徽记的领取抢同一行，所以改成不带前置条件的 `kind: 'dragonLoot'`，挂在任意在线角色的存档事务上；没有在线角色时只放在内存里。装备在整场结算确认之后才落地，避免整场没写进数据库就先把装备放出去。
 3. **旧凭据保留装备**：`dragon_rewards.equipment` 里升级前未领取的装备仍按老规则直接进背包，新场次不再写这一列，`DragonReward.equipment` / `equipmentAffixes` 因此保留为可选字段。
 4. **客户端提示不带名字**：`DropInfo.reservedFor` 只有角色编号和截止时间，客户端显示「仅归属人可拾取 N 秒」，不解析归属人名字。
+5. **归属队伍按队伍仇恨总和**：仇恨系统上线后，`World.ownerPartyMode` 按击杀瞬间冻结的仇恨表求各队总和，取最高的一队读模式；没有队伍有仇恨时按无队伍处理。

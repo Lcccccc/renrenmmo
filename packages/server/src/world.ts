@@ -1,7 +1,7 @@
 import { MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
 import type { MageSpell } from '@mmo/shared';
-import { LOOT_RESERVE_MS, pickDamageOwner, pickRandomOwner } from '@mmo/shared';
-import type { LootMode, LootCandidate } from '@mmo/shared';
+import { LOOT_RESERVE_MS, lootOwnerParty, pickBlendOwner, pickDamageOwner, pickRandomOwner } from '@mmo/shared';
+import type { LootMode, ThreatLootCandidate } from '@mmo/shared';
 import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchangeMerit } from '@mmo/shared';
 import type { VillageAssets, VillageMessage } from '@mmo/shared';
 import { RelicTransport } from './relicTransport';
@@ -125,11 +125,12 @@ import {
 import { addRune, readRunePouch, socketProblem, socketRune, unsocketProblem, unsocketRune } from '@mmo/shared';
 import type { RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import {
-  addThreat, chooseThreatTarget, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER,
-  THREAT_ENABLED, THREAT_INITIAL, THREAT_MULTIPLIER_BLAST, THREAT_MULTIPLIER_GUARD,
-  THREAT_MULTIPLIER_KNOCKBACK, THREAT_PER_DAMAGE, validThreatIds,
+  addThreat, chooseThreatTarget, decayThreat, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER,
+  THREAT_ELIGIBLE_RATIO, THREAT_ENABLED, THREAT_INITIAL, THREAT_MULTIPLIER_BLAST, THREAT_MULTIPLIER_GUARD,
+  THREAT_MULTIPLIER_KNOCKBACK, THREAT_PER_DAMAGE, THREAT_STATE_TOP, threatShare, validThreatIds,
 } from '@mmo/shared';
-import { clearThreat, forgetThreat, isAttackedBy } from './threat';
+import { clearThreat, forgetThreat, freezeThreat, isAttackedBy } from './threat';
+import type { ThreatSnapshot } from './threat';
 import type {
   Appearance, CharacterProfile, ClientMsg, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason, Affix, AffixMap,
   CharacterInfo,
@@ -2103,7 +2104,7 @@ export class World {
     this.updateDragonSchedule(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
-    if (this.tickCount % 10 === 0) this.pruneThreat();
+    if (this.tickCount % 10 === 0) { this.pruneThreat(); this.sendThreatStates(now); }
     this.dropGrid.publishDue(now);
     this.planPickUps(now);
 
@@ -2723,6 +2724,33 @@ export class World {
     }
   }
 
+  /** 2 Hz 把选中怪物的仇恨概况发给本人：它在打谁、仇恨前三名和自己的仇恨占比。 */
+  private sendThreatStates(now: number): void {
+    for (const p of this.players.values()) {
+      if (p.disconnectedUntil !== null || p.targetId === 0) continue;
+      const m = this.monstersById.get(p.targetId);
+      if (!m || m.dead || !m.inWorld || !m.threat.size) continue;
+      let total = 0;
+      const ranked: { playerId: number; threat: number }[] = [];
+      for (const [playerId, entry] of m.threat) {
+        const threat = decayThreat(entry, now);
+        total += threat;
+        ranked.push({ playerId, threat });
+      }
+      ranked.sort((a, b) => b.threat - a.threat || a.playerId - b.playerId);
+      const share = (threat: number): number => total > 0 ? threat / total : 0;
+      const top = ranked.slice(0, THREAT_STATE_TOP).map(entry => ({ playerId: entry.playerId, share: share(entry.threat) }));
+      // 当前目标不在前三名时，用它换掉最后一名，客户端才能比较自己和它的占比。
+      const held = ranked.find(entry => entry.playerId === m.targetId);
+      if (held && !top.some(entry => entry.playerId === m.targetId)) {
+        top[top.length - 1] = { playerId: held.playerId, share: share(held.threat) };
+      }
+      const own = m.threat.get(p.id);
+      p.conn.send({ t: 'threatState', id: m.id, targetId: m.targetId || null, top,
+        you: own ? { threat: decayThreat(own, now), share: share(decayThreat(own, now)) } : null });
+    }
+  }
+
   private dealDamage(attacker: Character, target: Character, amount: number, now: number,
     shot?: Extract<ServerMsg, { t: 'hit' }>['shot'],
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
@@ -3016,15 +3044,17 @@ export class World {
       if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
       this.forgetThreat(e.id);
     } else {
+      // 名单和仇恨在击杀瞬间冻结，结算重试沿用这份快照，不再读怪物身上后来变化的表。
+      const threat = freezeThreat(e, id => this.players.get(id));
       this.ai.onDeath(e, now);
       if (e.bossCast) this.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
       if (this.relics.guardDied(e.id)) { e.contributions.clear(); return; }
       if (e.monsterKind === 'ancientDragon') {
-        this.settleDragon(e, now);
+        this.settleDragon(e, now, threat);
       } else {
         this.rewardRegularMonster(e, now);
-        this.dropLoot(e, now);
+        this.dropLoot(e, now, threat);
         e.contributions.clear();
       }
     }
@@ -3090,17 +3120,18 @@ export class World {
     return Math.min(PARTY_XP_BONUS_MAX, count * PARTY_XP_BONUS);
   }
 
-  private settleDragon(boss: Monster, now: number): void {
+  private settleDragon(boss: Monster, now: number, threat: ThreatSnapshot): void {
     const battle = this.dragon.finish(now, this.lootRandom, characterId => {
       const p = this.characters.get(characterId);
       return p && onDragonChapter(p);
-    }, this.wallClock());
-    // 归属队伍只用来读分配模式，不改变资格判定；取伤害最高者所在的队伍。
+    }, this.wallClock(), threat);
+    // 归属队伍只用来读分配模式，不改变资格判定；按队伍仇恨总和选，开关关闭时退回伤害最高者所在的队伍。
     const damage = new Map(battle.candidates.map(entry => [entry.characterId, entry.damage]));
+    const frozen = new Map(battle.candidates.map(entry => [entry.characterId, entry.threat]));
     battle.ownerCharacterId = this.lootOwner(
       this.lootCandidates(battle.candidates.map(entry => entry.characterId), [battle.equipment],
-        characterId => damage.get(characterId) ?? 0),
-      this.parties.lootModeOf(this.topDamage(battle).characterId));
+        characterId => damage.get(characterId) ?? 0, characterId => frozen.get(characterId) ?? 0),
+      this.ownerPartyMode(threat, now, this.topDamage(battle).characterId));
     this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     this.dragon.remember(battle.rewards);
     // 固定钟点刷新：击败后不再单独计时，等下一个刷新钟点。
@@ -3276,17 +3307,18 @@ export class World {
   // ---- 掉落和拾取 ----
 
   /** 怪物死后掉东西：金币必掉，药水和剑看运气。普通怪的掉落谁都能捡，先到先得。 */
-  private dropLoot(m: Monster, now: number): void {
+  private dropLoot(m: Monster, now: number, threat: ThreatSnapshot): void {
     let killerId = 0, killerDamage = 0;
     for (const [id, contribution] of m.contributions) {
       if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killerId = id; }
     }
     const killer = this.players.get(killerId);
     // 普通怪的掉落谁先走到谁捡；精锐和试炼场怪按队伍模式分配，名单按击杀瞬间冻结。
-    // 精锐的名单是击杀者和他的队友。
+    // 精锐的名单是击杀者和他的队友，再加上击杀瞬间仇恨占比达标的在场玩家。
     const eligibleIds = !killer || (!m.elite && m.trialId === undefined) ? undefined
       : m.trialId !== undefined ? [killer.characterId]
-        : [...new Set([killer.characterId, ...this.parties.memberCharacterIds(killer.characterId)])];
+        : [...new Set([killer.characterId, ...this.parties.memberCharacterIds(killer.characterId),
+          ...this.threatEligibleIds(threat, now)])];
     // 先按原有顺序把整批掉落定下来，再抽归属人：归属人必须和整批掉落一起确定。
     const batch: { item: ItemId; count: number; x: number; z: number }[] = [];
     const add = (item: ItemId, count: number, angle: number): void => {
@@ -3323,14 +3355,18 @@ export class World {
 
     let reservedFor: { characterId: number; until: number } | undefined;
     if (killer && eligibleIds) {
-      const damage = new Map<number, number>();
+      const damage = new Map<number, number>(), frozen = new Map<number, number>();
       for (const [id, contribution] of m.contributions) {
         const p = this.players.get(id);
         if (p) damage.set(p.characterId, (damage.get(p.characterId) ?? 0) + contribution.damage);
       }
+      for (const [playerId, characterId] of threat.characterIds) {
+        const entry = threat.table.get(playerId);
+        if (entry) frozen.set(characterId, decayThreat(entry, now));
+      }
       const gear = batch.map(entry => entry.item).filter(item => ITEMS[item].slot);
-      const owner = this.lootOwner(this.lootCandidates(eligibleIds, gear, id => damage.get(id) ?? 0),
-        this.parties.lootModeOf(killer.characterId));
+      const owner = this.lootOwner(this.lootCandidates(eligibleIds, gear, id => damage.get(id) ?? 0, id => frozen.get(id) ?? 0),
+        this.ownerPartyMode(threat, now, killer.characterId));
       if (owner !== null) reservedFor = { characterId: owner, until: now + LOOT_RESERVE_MS };
     }
     for (const { item, count, x, z } of batch) {
@@ -3338,38 +3374,64 @@ export class World {
     }
   }
 
-  /** 物品落在尸体旁边 angle 方向上的位置。那里是墙或者被墙隔开时，就落在尸体的位置。 */
-  private scatterPoint(m: Monster, angle: number): { x: number; z: number } {
-    const r = DROP_SCATTER_MIN + this.lootRandom() * (DROP_SCATTER_RADIUS - DROP_SCATTER_MIN);
-    const x = m.x + Math.cos(angle) * r;
-    const z = m.z + Math.sin(angle) * r;
-    if (isWalkable(this.map, x, z) && this.pathfinder.lineOfSight(m.x, m.z, x, z)) {
-      return { x, z };
+  /** 击杀瞬间仇恨占比达到达标线的在场玩家，按永久角色编号返回。 */
+  private threatEligibleIds(threat: ThreatSnapshot, now: number): number[] {
+    if (!THREAT_ENABLED) return [];
+    const ids: number[] = [];
+    for (const [playerId, characterId] of threat.characterIds) {
+      if (threatShare(threat.table, playerId, now) >= THREAT_ELIGIBLE_RATIO) ids.push(characterId);
     }
-    return { x: m.x, z: m.z };
+    return ids;
+  }
+
+  /**
+   * 归属队伍的分配模式：按队伍仇恨总和选队伍，平局取队伍编号小者；没有队伍时返回 null，归属人按伤害和仇恨加权抽。
+   * 开关关闭时退回伤害最高者（fallbackCharacterId）所在的队伍。
+   */
+  private ownerPartyMode(threat: ThreatSnapshot, now: number, fallbackCharacterId: number): LootMode | null {
+    if (!THREAT_ENABLED) return this.parties.lootModeOf(fallbackCharacterId);
+    const sums = new Map<number, number>();
+    for (const [playerId, entry] of threat.table) {
+      const p = this.players.get(playerId);
+      if (p?.partyId === undefined) continue;
+      sums.set(p.partyId, (sums.get(p.partyId) ?? 0) + decayThreat(entry, now));
+    }
+    const partyId = lootOwnerParty([...sums].map(([id, sum]) => ({ partyId: id, threat: sum })));
+    if (partyId === null) return null;
+    for (const p of this.players.values()) if (p.partyId === partyId) return this.parties.lootModeOf(p.characterId);
+    return null;
   }
 
   /**
    * 达标者名单 + 模式 → 归属人；全员拾取和无达标者返回 null。
-   * 无队伍时按伤害加权抽，有队伍时按模式抽，抽签只发生一次并写进该次掉落的所有堆。
+   * 无队伍时按伤害和仇恨加权抽，有队伍时按模式抽，抽签只发生一次并写进该次掉落的所有堆。
    */
-  private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): number | null {
+  private lootOwner(candidates: readonly ThreatLootCandidate[], mode: LootMode | null): number | null {
     if (!candidates.length || mode === 'free') return null;
     if (mode === 'random') return pickRandomOwner(candidates, this.lootRandom());
-    return pickDamageOwner(candidates, this.lootRandom());
+    return THREAT_ENABLED ? pickBlendOwner(candidates, this.lootRandom) : pickDamageOwner(candidates, this.lootRandom());
   }
 
-  /** 达标者配上能不能装备本次掉落里的装备和本场伤害；没有装备掉落时都算能装备。 */
+  /** 达标者配上能不能装备本次掉落里的装备、本场伤害和本场仇恨；没有装备掉落时都算能装备。 */
   private lootCandidates(eligibleIds: readonly number[], equipment: readonly ItemId[],
-    damageOf: (characterId: number) => number): LootCandidate[] {
+    damageOf: (characterId: number) => number, threatOf: (characterId: number) => number): ThreatLootCandidate[] {
     return eligibleIds.map(characterId => {
       const p = this.characters.get(characterId);
       return {
         characterId,
         canEquip: !equipment.length || (!!p && equipment.every(item => canEquipClass(p.classId, item))),
         damage: damageOf(characterId),
+        threat: threatOf(characterId),
       };
     });
+  }
+
+  /** 物品落在尸体旁边 angle 方向上的位置。那里是墙或者被墙隔开时，就落在尸体的位置。 */
+  private scatterPoint(m: Monster, angle: number): { x: number; z: number } {
+    const r = DROP_SCATTER_MIN + this.lootRandom() * (DROP_SCATTER_RADIUS - DROP_SCATTER_MIN);
+    const x = m.x + Math.cos(angle) * r;
+    const z = m.z + Math.sin(angle) * r;
+    return isWalkable(this.map, x, z) && this.pathfinder.lineOfSight(m.x, m.z, x, z) ? { x, z } : { x: m.x, z: m.z };
   }
 
   private dropPlayerLoot(victim: Player, ownerId: number, now: number): void {

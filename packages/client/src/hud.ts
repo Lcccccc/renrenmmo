@@ -155,6 +155,10 @@ export class Hud {
   private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 地面移动可取消');
   /** 目标怪物正在打谁。 */
   private readonly targetAttacker = uiText('target-attacker', '');
+  /** 自己在目标怪物仇恨里的占比条。 */
+  private readonly threatBar = document.createElement('div');
+  private readonly threatFill = document.createElement('span');
+  private readonly threatValue = uiText('target-threat-value', '');
   private readonly minimap = new Minimap();
   private readonly setStatus = new SetStatusPanel();
   readonly itemTooltip = new ItemTooltip();
@@ -241,7 +245,15 @@ export class Hud {
     this.target.portrait.dataset.portrait = 'monster';
     this.targetAutoAttack.hidden = true;
     this.targetAttacker.hidden = true;
-    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack, this.targetAttacker);
+    this.threatBar.className = 'target-threat';
+    this.threatBar.hidden = true;
+    this.threatBar.setAttribute('role', 'meter');
+    this.threatBar.setAttribute('aria-label', '仇恨占比');
+    this.threatBar.setAttribute('aria-valuemin', '0');
+    this.threatBar.setAttribute('aria-valuemax', '100');
+    this.threatFill.className = 'target-threat-fill';
+    this.threatBar.append(this.threatFill, this.threatValue);
+    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack, this.targetAttacker, this.threatBar);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
@@ -522,12 +534,23 @@ export class Hud {
     this.targetAttacker.hidden = text === null;
   }
 
+  /** 自己在目标怪物仇恨里的占比；null 表示还没有仇恨。ot 为 true 时提示它即将转过来攻击自己。 */
+  setThreat(share: number | null, ot: boolean): void {
+    this.threatBar.hidden = share === null;
+    this.threatBar.classList.toggle('ot', ot);
+    if (share === null) return;
+    const percent = Math.round(Math.min(1, Math.max(0, share)) * 100);
+    this.threatFill.style.width = `${percent}%`;
+    this.threatValue.textContent = ot ? `仇恨 ${percent}% · 它即将攻击你` : `仇恨 ${percent}%`;
+    this.threatBar.setAttribute('aria-valuenow', String(percent));
+  }
 
   hideTarget(): void {
     this.targetMenu.setTarget(null);
     this.target.element.hidden = true;
     this.targetAutoAttack.hidden = true;
     this.setTargetAttacker(null);
+    this.setThreat(null, false);
     this.setTargetPortrait(null);
     delete this.target.portrait.dataset.monsterKind;
   }

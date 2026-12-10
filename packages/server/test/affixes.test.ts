@@ -33,7 +33,7 @@ describe('装备掉落不再带词条', () => {
   it('掉落的装备不带词条，词条只来自符文', () => {
     const w = world(() => 0);
     const id = w.spawnMonster(100.5, 100.5, 'slime', 4);
-    w['dropLoot'](w['monsters'].find((m) => m.id === id)!, 0);
+    w['dropLoot'](w['monsters'].find((m) => m.id === id)!, 0, { table: new Map(), characterIds: new Map() });
     const equipment = [...w['drops'].values()].filter((drop) => ITEMS[drop.item].slot);
     expect(equipment.length).toBeGreaterThan(0);
     for (const drop of equipment) expect(drop.affixes).toBeUndefined();

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultAppearance, emptyMap, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER,
+  defaultAppearance, emptyMap, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER, LOOT_RESERVE_MS,
   MONSTER_RESPAWN_MAX_MS, POTION_HEAL, readQuestState,
   THREAT_MULTIPLIER_BLAST, THREAT_MULTIPLIER_GUARD, THREAT_MULTIPLIER_KNOCKBACK, TICK_MS, totalXpForLevel,
 } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
+import { DragonChallenge } from '../src/dragonChallenge';
 import type { Character, Monster, Player } from '../src/entity';
+import { freezeThreat } from '../src/threat';
 import { World } from '../src/world';
 
 const bridge = { x: 176, z: 125, w: 8, d: 6 };
@@ -188,4 +190,93 @@ describe('目标选择', () => {
 });
 
 
+describe('掉落与奖励', () => {
+  it('精锐名单加上仇恨占比达标的人，归属队伍按队伍仇恨总和决定分配模式', () => {
+    const { world, players, messages } = setup(4);
+    const [a, b, c, d] = players;
+    const party = (leader: Player, mate: Player, mateInbox: ServerMsg[]): void => {
+      world.party(leader.id, { t: 'partyInvite', targetId: mate.id }, 0);
+      const invite = mateInbox.find(m => m.t === 'partyInvite');
+      if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+      world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    };
+    party(a, b, messages[1]!);
+    party(c, d, messages[3]!);
+    const threat = {
+      table: new Map([[a.id, { threat: 10, lastAt: 1000 }], [b.id, { threat: 10, lastAt: 1000 }],
+        [c.id, { threat: 100, lastAt: 1000 }], [d.id, { threat: 100, lastAt: 1000 }]]),
+      characterIds: new Map([[a.id, a.characterId], [b.id, b.characterId], [c.id, c.characterId], [d.id, d.characterId]]),
+    };
+    const kill = (): void => {
+      const monster = world['monstersById'].get(world.spawnMonster(100.5, 100.5))!;
+      monster.contributions.set(a.id, { damage: monster.maxHp, lastAt: 1000 });
+      Object.assign(monster, { elite: true });
+      world['dropLoot'](monster, 1000, threat);
+    };
+    const gold = (): { partyEligibleIds?: readonly number[]; reservedFor?: { characterId: number; until: number } } =>
+      [...world['drops'].values()].filter(drop => drop.item === 'gold').at(-1)!;
+    kill();
+    // 击杀者和队友在名单里；另两个人仇恨占比 45%，也达标。
+    expect(gold().partyEligibleIds).toEqual([a.characterId, b.characterId, c.characterId, d.characterId]);
+    // 归属队伍是仇恨总和 200 的那一队，按它的随机分配抽归属人。
+    expect(gold().reservedFor).toEqual({ characterId: c.characterId, until: 1000 + LOOT_RESERVE_MS });
+    world.party(c.id, { t: 'lootMode', mode: 'free' }, 0);
+    kill();
+    expect(gold().reservedFor).toBeUndefined();
+  });
 
+  it('冻结快照与怪物身上的表脱钩', () => {
+    const { world, monster, players } = setup(1);
+    const [a] = players;
+    hit(world, a, monster, 10, 1000);
+    const snapshot = freezeThreat(monster, id => world['players'].get(id));
+    monster.threat.get(a.id)!.threat = 999;
+    monster.threat.clear();
+    expect(snapshot.table.get(a.id)).toEqual({ threat: 10, lastAt: 1000 });
+    expect(snapshot.characterIds.get(a.id)).toBe(a.characterId);
+  });
+
+  it('巨龙：只靠仇恨也能达标，仇恨第一名额外 +1 龙心余烬，结算后改快照不影响结果', () => {
+    const now = 80_000;
+    const snapshot = (entries: [number, number, number][]): { table: Map<number, { threat: number; lastAt: number }>; characterIds: Map<number, number> } =>
+      ({ table: new Map(entries.map(([playerId, threat]) => [playerId, { threat, lastAt: now }])),
+        characterIds: new Map(entries.map(([playerId, , characterId]) => [playerId, characterId])) });
+    const fight = (threat: ReturnType<typeof snapshot>) => {
+      const dragon = new DragonChallenge('test');
+      dragon.awaken(20);
+      dragon.hit(1, 800, now, false);
+      dragon.hit(2, 10, now, false);
+      return dragon.finish(now, () => .5, () => false, 0, threat);
+    };
+    // 第 2 名伤害不到 1%，但仇恨占比 90% 达标；仇恨第一名也是他。
+    const battle = fight(snapshot([[11, 100, 1], [12, 900, 2]]));
+    expect(battle.rewards.map(r => [r.characterId, r.embers])).toEqual([[1, 1], [2, 2]]);
+    expect(battle.candidates).toEqual([
+      { characterId: 1, damage: 800, threat: 100 }, { characterId: 2, damage: 10, threat: 900 },
+    ]);
+    // 平局取实体编号小者。
+    expect(fight(snapshot([[12, 200, 2], [11, 200, 1]])).rewards.map(r => r.embers)).toEqual([2, 1]);
+    // 结算之后再改快照，已经定下的结果不变。
+    const frozen = snapshot([[11, 100, 1], [12, 900, 2]]);
+    const settled = fight(frozen);
+    frozen.table.get(12)!.threat = 1;
+    expect(settled.rewards.map(r => r.embers)).toEqual([1, 2]);
+  });
+});
+
+describe('客户端同步', () => {
+  it('选中交战中的怪物时每 0.5 秒收到一次 threatState，只发给选中它的人', () => {
+    const { world, sim, monster, players, messages } = setup(2);
+    const [a, b] = players;
+    hit(world, a, monster, 30, sim.now);
+    hit(world, b, monster, 10, sim.now);
+    world.setTarget(a.id, monster.id);
+    sim.runMs(600);
+    const states = messages[0]!.filter(m => m.t === 'threatState');
+    expect(states.length).toBeGreaterThan(0);
+    expect(states[0]).toEqual({ t: 'threatState', id: monster.id, targetId: a.id,
+      top: [{ playerId: a.id, share: 0.75 }, { playerId: b.id, share: 0.25 }],
+      you: { threat: 30, share: 0.75 } });
+    expect(messages[1]!.some(m => m.t === 'threatState')).toBe(false);
+  });
+});

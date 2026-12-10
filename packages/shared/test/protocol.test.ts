@@ -223,6 +223,20 @@ describe('protocol', () => {
       { t: 'monsterTarget', id: 3 }, { t: 'monsterTarget', id: 1.5, targetId: 7 }]) {
       expect(decodeServerMsg(JSON.stringify(bad))).toBeNull();
     }
+    const state = { t: 'threatState', id: 3, targetId: 7,
+      top: [{ playerId: 7, share: 0.75 }, { playerId: 8, share: 0.25 }], you: { threat: 30, share: 0.75 } };
+    expect(decodeServerMsg(JSON.stringify(state))).toEqual(state);
+    expect(decodeServerMsg(JSON.stringify({ ...state, you: null }))).toEqual({ ...state, you: null });
+    for (const bad of [
+      { ...state, id: -1 }, { ...state, top: 'x' }, { ...state, top: [{ playerId: 0, share: 0.5 }] },
+      { ...state, top: [{ playerId: 7, share: 1.5 }] }, { ...state, you: { threat: -1, share: 0.5 } },
+      { ...state, you: { threat: 1, share: 'x' } }, { ...state, you: 5 },
+    ]) {
+      expect(decodeServerMsg(JSON.stringify(bad))).toBeNull();
+    }
+    // 排名最多三条，多出来的截掉。
+    const long = { ...state, top: [1, 2, 3, 4].map((playerId) => ({ playerId, share: 0.25 })) };
+    expect(decodeServerMsg(JSON.stringify(long))).toEqual({ ...long, top: long.top.slice(0, 3) });
   });
 
   it('sanitizeName 去掉控制字符、截断并提供默认名', () => {
