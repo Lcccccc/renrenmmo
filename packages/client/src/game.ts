@@ -24,6 +24,7 @@ import {
   warehousePosition,
   MONSTERS,
   Pathfinder,
+  patrolSites,
   PLAYER_MAX_HP,
   playerMaxHp,
   PLAYER_RESPAWN_MS,
@@ -134,6 +135,13 @@ const MIN_PICK_RADIUS = 22;
 const USE_RETRY_MS = 500;
 /** 同时捡到几样东西时，每一行提示文字之间的间隔。 */
 const LOOT_TEXT_GAP = 0.4;
+/** 首领栏只在离中桥这么近或与巨龙交战时显示，避免常驻遮挡画面。 */
+const BOSS_STATUS_RANGE = 30;
+
+/** 首领栏的显示条件：靠近中桥，或正与巨龙交战（选中它、被它攻击）。 */
+export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged: boolean): boolean {
+  return engaged || Math.hypot(bridge.x - x, bridge.z - z) <= BOSS_STATUS_RANGE;
+}
 /** 靠近商人或火台时停在前面，避免模型叠在一起。 */
 const INTERACT_STAND_DISTANCE = 1.6;
 /** 商店打开之后，走到比打开的距离再远这么多才关上，免得站在边上时开开关关。 */
@@ -254,7 +262,8 @@ export class Game {
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
   private bossStatus: BossStatus | null = null;
-  private bossCountdownSeconds = -1;
+  /** 巨龙固定守在中桥；首领栏按与它的距离决定是否显示。 */
+  private readonly dragonPoint: Point;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
   /** 服务器最近一次发来的背包。还没收到过时为 null。 */
@@ -288,6 +297,7 @@ export class Game {
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = generateMap(seed);
     this.map = map;
+    this.dragonPoint = patrolSites(map).middleBridge;
     this.villages = villagePositions(map.size);
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
@@ -743,7 +753,6 @@ export class Game {
         break;
       case 'bossStatus':
         this.bossStatus = msg.status;
-        this.bossCountdownSeconds = -1;
         this.updateBossStatus();
         if (msg.notice) this.interactions.systemNotice(msg.notice.text);
         break;
@@ -1182,6 +1191,15 @@ export class Game {
   private updateBossStatus(): void {
     const status = this.bossStatus;
     if (!status) return;
+    let engaged = false;
+    for (const [id, remote] of this.remotes) {
+      if (remote.monsterKind !== 'ancientDragon') continue;
+      if (id === this.targeting.targetId || id === this.selectedId || remote.combatTargetId === this.selfId) engaged = true;
+    }
+    if (!bossStatusRelevant(this.local.x, this.local.z, this.dragonPoint, engaged)) {
+      this.hud.setBossStatus(null);
+      return;
+    }
     const title = `远古巨龙 · 已击败 ${status.defeats} 场`;
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
@@ -1194,8 +1212,6 @@ export class Game {
       return;
     }
     const seconds = Math.max(0, Math.ceil((status.nextSpawnAt - this.net.serverNow()) / 1000));
-    if (seconds === this.bossCountdownSeconds) return;
-    this.bossCountdownSeconds = seconds;
     const pad = (value: number) => String(value).padStart(2, '0');
     const remaining = seconds
       ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)} 后刷新`
@@ -2144,7 +2160,7 @@ export class Game {
     this.firearmEffects.update(dt);
     this.hud.setFirearm(this.firearm, this.net.serverNow(), this.local.moving);
     this.telegraphs.update(this.net.serverNow());
-    if (this.bossStatus?.phase === 'cooldown') this.updateBossStatus();
+    this.updateBossStatus();
     this.rig.update(display.x, display.z, dt);
     this.combatFeedback?.update(this.rig.camera, now, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
     this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,
