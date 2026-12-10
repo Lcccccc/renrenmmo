@@ -2854,22 +2854,46 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .relic-journal p { margin: 5px 0; line-height: 1.5; }
 .relic-journal progress { width: 100%; height: 8px; accent-color: #dcc077; }
 .armory-honor { color: #d3b279; font-size: .85em; }
-.village-panel { width: min(32rem, calc(100vw - 24px)); max-height: min(80dvh, 38rem); gap: 8px; }
+.game-panel.story-dialog.village-panel { width: min(46rem, calc(100vw - 24px)); max-height: min(86dvh, 44rem); gap: 8px; overflow: visible; }
 .village-panel .panel-header { flex: none; display: flex; justify-content: space-between; align-items: center; }
 .village-tabs, .village-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .village-categories { border-top: 1px solid #82704c55; padding-top: 6px; }
+.village-storage { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; overflow: hidden; }
+.village-store { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 6px; border: 1px solid #5f563f; border-radius: 3px; background: linear-gradient(145deg, #1d261f, #121914); }
+.village-store-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+.village-store-copy { min-width: 0; display: grid; gap: 1px; }
+.village-store-title { color: #e7d7ac; font: 600 15px var(--font-display); }
+.village-store-meta { color: #aeb39d; font-size: 11px; }
+.village-gold { display: inline-flex; align-items: center; gap: 4px; max-width: 9em; padding: 3px 5px; color: #f3dea7; background: #1d261e; border: 1px solid #6f6145; border-radius: 3px; font-size: 11px; }
+.village-gold .item-icon { width: 16px; height: 16px; flex: none; }
+.village-gold[aria-pressed=true] { outline: 2px solid #f5cf82; outline-offset: 1px; }
+.village-gold.drag-source { opacity: .48; }
+.village-grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(8, minmax(0, 1fr)); padding: 1px 3px 4px; }
+.village-grid .pack-cell { min-height: 0; aspect-ratio: 1; padding: 2px; }
+.village-grid .pack-cell .item-icon { width: 100%; height: 100%; }
+.village-store.drag-target { outline: 2px solid #a9dc8b; outline-offset: -2px; filter: brightness(1.12); }
+.village-store.drag-target .village-grid { background: #526b3c22; }
+.village-side-tabs { display: none; }
 .village-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; display: grid; gap: 4px; overscroll-behavior: contain; }
 .village-list button, .village-tabs button, .village-transfer button, .shop-header > button { color: var(--cream); background: #283129; border: 1px solid #82704c; border-radius: 3px; padding: 4px 8px; }
 .shop-header > .shop-close { padding: 0; }
 .village-list button { display: flex; align-items: center; gap: 8px; text-align: left; }
 .village-list .item-icon { width: 28px; height: 28px; flex: none; }
-.village-panel [aria-pressed=true] { border-color: #e8c57e; background: #4c4732; }
+.village-tabs button[aria-pressed=true], .village-gold[aria-pressed=true] { border-color: #e8c57e; background: #4c4732; }
 .village-panel button:disabled { opacity: .55; }
 .village-panel input { max-width: 8em; background: #151f1a; color: var(--cream); border: 1px solid #82704c; padding: 4px; }
 .village-panel .story-dialog-status { margin: 0; flex: none; }
-.village-transfer[hidden], .village-categories[hidden] { display: none; }
+.village-panel [hidden] { display: none; }
+@media (max-width: 700px) {
+  .village-side-tabs { display: flex; }
+  .village-storage { display: flex; flex-direction: column; overflow: hidden; }
+  .village-store { display: none; flex: 1 1 auto; min-height: 0; }
+  .village-storage[data-side="deposit"] .village-store[data-side="deposit"],
+  .village-storage[data-side="withdraw"] .village-store[data-side="withdraw"] { display: flex; }
+  .village-grid { flex: 1 1 auto; max-height: none; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
 @media (pointer: coarse) { .village-panel button, .village-panel input { min-height: 44px; } }
-@media (pointer: coarse) and (orientation: landscape) { .village-panel { max-height: calc(100dvh - 16px); } }
+@media (pointer: coarse) and (orientation: landscape) { .game-panel.story-dialog.village-panel { max-height: calc(100dvh - 16px); } }
 
 .world-bulletin { top: 13%; text-align: center; }
 @media (pointer: coarse) and (orientation: landscape) { .world-bulletin { top: 2%; } }
