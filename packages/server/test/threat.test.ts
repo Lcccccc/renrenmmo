@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   defaultAppearance, emptyMap, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER, LOOT_RESERVE_MS,
-  MONSTER_RESPAWN_MAX_MS, POTION_HEAL, readQuestState,
+  MONSTER_RESPAWN_MAX_MS, POTION_HEAL, readQuestState, TAUNT_COOLDOWN_MS, TAUNT_FLAT, TAUNT_MARGIN, TAUNT_MS,
   THREAT_MULTIPLIER_BLAST, THREAT_MULTIPLIER_GUARD, THREAT_MULTIPLIER_KNOCKBACK, TICK_MS, totalXpForLevel,
 } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
@@ -41,7 +41,7 @@ class Sim {
 
 /**
  * 一只打不死的怪和几名站在 10 米外的玩家：超出索敌范围，怪物不会自己找上门，
- * 只会因为挨打进入战斗。
+ * 只会因为挨打或被嘲讽进入战斗。
  */
 function setup(count = 2) {
   const world = new World(map, () => 0.5);
@@ -111,6 +111,13 @@ describe('仇恨产生', () => {
     expect(threatOf(monster, b.id)).toBeCloseTo(POTION_HEAL * HEAL_THREAT_RATIO_OTHER);
   });
 
+  it('玩家自己的仇恨符文乘在它产生的全部仇恨上', () => {
+    const { world, monster, players } = setup(1);
+    const [a] = players;
+    a.equipmentAffixes = { mainHand: [{ kind: 'thorns', tier: 3 }, { kind: 'threat', tier: 3 }] };
+    hit(world, a, monster, 10, 1000);
+    expect(threatOf(monster, a.id)).toBeCloseTo(13);
+  });
 });
 
 describe('目标选择', () => {
@@ -189,6 +196,44 @@ describe('目标选择', () => {
   });
 });
 
+describe('嘲讽', () => {
+  it('把仇恨拉到「当前最高 × 1.1」与「自身 + 50」里较大的一个，并强制目标 3 秒', () => {
+    const { world, sim, monster, players } = setup(2);
+    const [a, b] = players;
+    hit(world, a, monster, 100, sim.now);
+    world.setTarget(b.id, monster.id);
+    expect(world.useSkill(b.id, 'taunt', sim.now)).toBe(true);
+    expect(threatOf(monster, b.id)).toBeCloseTo(Math.max(100 * TAUNT_MARGIN, TAUNT_FLAT));
+    expect(monster.tauntBy).toBe(b.id);
+    expect(monster.tauntUntil).toBe(sim.now + TAUNT_MS);
+    sim.tick();
+    expect(monster.targetId).toBe(b.id);
+    // 嘲讽期间别人打出再高的仇恨也不换；结束后才按仇恨换回去。
+    hit(world, a, monster, 500, sim.now);
+    sim.runMs(TAUNT_MS - 200);
+    expect(monster.targetId).toBe(b.id);
+    expect(sim.runUntil(() => monster.targetId === a.id, 2000)).toBe(true);
+  });
+
+  it('冷却 12 秒，巨龙免疫，没有目标或在安全区里都不能用', () => {
+    const { world, sim, monster, players, messages } = setup(1);
+    const [a] = players;
+    expect(world.useSkill(a.id, 'taunt', sim.now)).toBe(false);
+    expect(messages[0]).toContainEqual({ t: 'skillError', skill: 'taunt', reason: 'target' });
+    world.setTarget(a.id, monster.id);
+    expect(world.useSkill(a.id, 'taunt', sim.now)).toBe(true);
+    expect(world.useSkill(a.id, 'taunt', sim.now + 1)).toBe(false);
+    expect(messages[0]).toContainEqual({ t: 'skillError', skill: 'taunt', reason: 'cooldown' });
+    expect(world.useSkill(a.id, 'taunt', sim.now + TAUNT_COOLDOWN_MS)).toBe(true);
+    const bossId = world.spawnWorldBoss()!;
+    world.setTarget(a.id, bossId);
+    expect(world.useSkill(a.id, 'taunt', sim.now + TAUNT_COOLDOWN_MS * 2)).toBe(false);
+    expect(messages[0]).toContainEqual({ t: 'skillError', skill: 'taunt', reason: 'target' });
+    Object.assign(a, { x: 128.5, z: 128.5 });
+    world.setTarget(a.id, monster.id);
+    expect(world.useSkill(a.id, 'taunt', sim.now + TAUNT_COOLDOWN_MS * 3)).toBe(false);
+  });
+});
 
 describe('掉落与奖励', () => {
   it('精锐名单加上仇恨占比达标的人，归属队伍按队伍仇恨总和决定分配模式', () => {

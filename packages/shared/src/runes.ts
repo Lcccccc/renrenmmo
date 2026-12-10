@@ -23,10 +23,10 @@ export const RUNE_POUCH_LIMIT = 999;
 export const RUNE_CANDIDATES = 3;
 
 export const RUNE_KIND_NAMES: Readonly<Record<AffixKind, string>> = {
-  critRate: '锋锐', critDamage: '裂伤', lifesteal: '汲血', thorns: '棘甲',
+  critRate: '锋锐', critDamage: '裂伤', lifesteal: '汲血', thorns: '棘甲', threat: '威慑',
 };
 export const RUNE_KIND_EFFECTS: Readonly<Record<AffixKind, string>> = {
-  critRate: '暴击率', critDamage: '暴击伤害', lifesteal: '吸血', thorns: '反甲',
+  critRate: '暴击率', critDamage: '暴击伤害', lifesteal: '吸血', thorns: '反甲', threat: '仇恨',
 };
 const TIER_MARKS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ'] as const;
 

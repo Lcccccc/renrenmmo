@@ -2,10 +2,12 @@
 
 基线：v0.21.0 + 符文系统（`GAME_PROTOCOL_VERSION` 28）。本文是实施规格，只写要做什么和判定标准，不写设计理由；数值、公式、文件路径以本文为准。
 
-**状态：P0–P1 已实现，协议 28 → 29。** 规格没有写死的几处按下面处理：
+**状态：P0–P2 已实现，协议 28 → 29。** 规格没有写死的几处按下面处理：
 
+- 嘲讽的解锁等级定为 5 级（规格只给了名字、消耗和冷却）。
 - 怪物进入视野时 `CharacterInfo.combatTargetId` 带上当前目标，中途进场也能看到它正在打谁。
 - `threatState.top` 最多三条（`THREAT_STATE_TOP`）；当前目标不在前三时用它换掉最后一条，客户端才能比较自己和它的占比。
+- `THREAT_LINK_*` 和 `PARTY_THREAT_SHARE` 只留常量开关，默认关闭，没有实现联动与队友分摊。
 - 单测在 `shared/test/threat.test.ts` 和 `server/test/threat.test.ts`。机器人压测、真实界面和声效没有验证。
 
 ## 1. 范围

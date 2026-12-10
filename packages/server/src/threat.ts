@@ -1,8 +1,8 @@
 /**
- * 怪物身上的仇恨表：清空、单条删除、击杀瞬间的冻结快照，以及治疗档位判定。
+ * 怪物身上的仇恨表：清空、单条删除、击杀瞬间的冻结快照，以及嘲讽和治疗档位判定。
  * 纯规则在 shared/src/threat.ts，这里只操作 Monster 上的字段。
  */
-import { THREAT_ATTACKED_MS } from '@mmo/shared';
+import { decayThreat, TAUNT_FLAT, TAUNT_MARGIN, TAUNT_MS, THREAT_ATTACKED_MS, THREAT_MAX } from '@mmo/shared';
 import type { ThreatTable } from '@mmo/shared';
 import type { Monster, Player } from './entity';
 
@@ -43,3 +43,16 @@ export function isAttackedBy(m: Monster, playerId: number, now: number): boolean
   return m.targetId === playerId || (m.lastAttacked.get(playerId) ?? -Infinity) >= now - THREAT_ATTACKED_MS;
 }
 
+/** 嘲讽：把仇恨拉到「当前最高 × 1.1」与「自身 + 50」里较大的一个，并强制目标一段时间。 */
+export function applyTaunt(m: Monster, p: Player, now: number, validIds: readonly number[]): void {
+  let top = 0;
+  for (const id of validIds) {
+    const entry = m.threat.get(id);
+    if (entry) top = Math.max(top, decayThreat(entry, now));
+  }
+  const own = m.threat.get(p.id);
+  const threat = Math.max(top * TAUNT_MARGIN, (own ? decayThreat(own, now) : 0) + TAUNT_FLAT);
+  m.threat.set(p.id, { threat: Math.min(THREAT_MAX, threat), lastAt: now });
+  m.tauntBy = p.id;
+  m.tauntUntil = now + TAUNT_MS;
+}

@@ -2,21 +2,24 @@
  * 装备词条：随机生成、存档读取与战斗结算用的纯规则。
  * 这里不依赖物品表，物品相关的包装（readAffixes）在 items.ts 里，符文规则在 runes.ts 里。
  */
-export type AffixKind = 'critRate' | 'critDamage' | 'lifesteal' | 'thorns';
+import { THREAT_RUNE_VALUES } from './threat';
+
+export type AffixKind = 'critRate' | 'critDamage' | 'lifesteal' | 'thorns' | 'threat';
 export interface Affix {
   readonly kind: AffixKind;
   readonly tier: 1 | 2 | 3;
 }
 
-export const AFFIX_KINDS: readonly AffixKind[] = ['critRate', 'critDamage', 'lifesteal', 'thorns'];
+export const AFFIX_KINDS: readonly AffixKind[] = ['critRate', 'critDamage', 'lifesteal', 'thorns', 'threat'];
 /** 每种词条三个档位的数值。 */
 export const AFFIX_VALUES: Readonly<Record<AffixKind, readonly [number, number, number]>> = {
   critRate: [0.02, 0.04, 0.06],
   critDamage: [0.1, 0.2, 0.3],
   lifesteal: [0.02, 0.03, 0.04],
   thorns: [0.03, 0.05, 0.07],
+  threat: THREAT_RUNE_VALUES,
 };
-/** 汇总后的安全上限；现有装备量下到不了，只防极端叠加。 */
+/** 汇总后的安全上限；现有装备量下到不了，只防极端叠加。仇恨不进战斗属性，上限在 threat.ts。 */
 export const AFFIX_CAPS = { critRate: 0.5, critDamage: 2.5, lifesteal: 0.15, thorns: 0.3 } as const;
 /** 全员自带的基础暴击。 */
 export const BASE_CRIT_RATE = 0.05;

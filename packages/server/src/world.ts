@@ -127,9 +127,9 @@ import type { RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import {
   addThreat, chooseThreatTarget, decayThreat, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER,
   THREAT_ELIGIBLE_RATIO, THREAT_ENABLED, THREAT_INITIAL, THREAT_MULTIPLIER_BLAST, THREAT_MULTIPLIER_GUARD,
-  THREAT_MULTIPLIER_KNOCKBACK, THREAT_PER_DAMAGE, THREAT_STATE_TOP, threatShare, validThreatIds,
+  THREAT_MULTIPLIER_KNOCKBACK, THREAT_PER_DAMAGE, THREAT_STATE_TOP, threatRuneBonus, threatShare, validThreatIds,
 } from '@mmo/shared';
-import { clearThreat, forgetThreat, freezeThreat, isAttackedBy } from './threat';
+import { applyTaunt, clearThreat, forgetThreat, freezeThreat, isAttackedBy } from './threat';
 import type { ThreatSnapshot } from './threat';
 import type {
   Appearance, CharacterProfile, ClientMsg, BagSlots, Equipment, EquipSlot, DiscardRequest, DiscardErrorReason, Affix, AffixMap,
@@ -1368,6 +1368,16 @@ export class World {
         Math.hypot(target.x - p.x, target.z - p.z) > REPEL_RANGE + (target.kind === 'monster' ? target.combatRadius : 0) ||
         !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
     }
+    if (skill === 'taunt') {
+      target = this.attackTarget(p, p.targetId, now);
+      if (target && this.evadingMonster(target)) {
+        this.rejectTarget(p, target.id, 'evading');
+        return false;
+      }
+      // 巨龙不被嘲讽；自己在安全区里也拉不到怪。
+      if (!THREAT_ENABLED || !target || target.kind !== 'monster' || target.monsterKind === 'ancientDragon' ||
+        this.inSafeZone(p.x, p.z)) return reject('target');
+    }
     if (definition.cost && !takeFromBag(p.bag, 'battle_sigil', definition.cost)) return reject('missingItem');
     this.interactions.cancel(p);
     this.relics.cancel(p);
@@ -1386,6 +1396,14 @@ export class World {
         this.sendSetState(p, now);
       }
       this.startCombatMotion(p, destination!, 'dodge', now);
+    } else if (skill === 'taunt') {
+      const monster = target as Monster;
+      applyTaunt(monster, p, now, validThreatIds(monster.threat, playerId => {
+        const other = this.players.get(playerId);
+        return !!other && !other.dead && other.disconnectedUntil === null && !this.inSafeZone(other.x, other.z);
+      }));
+      // 下个 tick 立刻按新的仇恨重选目标。
+      monster.nextThinkAt = 0;
     } else if (target) {
       p.repelUntil = now + SKILLS.repel.durationMs;
       this.dealDamage(p, target, Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * REPEL_DAMAGE_MULTIPLIER)), now, undefined, { repel: true });
@@ -2677,10 +2695,10 @@ export class World {
     this.broadcastNear(m.id, { t: 'monsterTarget', id: m.id, targetId: m.targetId || null });
   }
 
-  /** 给怪记一笔仇恨。 */
+  /** 给怪记一笔仇恨；玩家自己的仇恨符文乘在它产生的全部仇恨上。 */
   private addThreat(m: Monster, p: Player, amount: number, now: number): void {
     if (!THREAT_ENABLED || m.dead || !(amount > 0)) return;
-    addThreat(m.threat, p.id, amount, now);
+    addThreat(m.threat, p.id, amount * (1 + threatRuneBonus(p.equipmentAffixes)), now);
     this.stats.threatEntries++;
   }
 

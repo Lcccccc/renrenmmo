@@ -3,6 +3,7 @@
  * 这里只有常量和纯函数，服务器的世界与怪物 AI、客户端的仇恨条共用同一份。
  * 数值只在本文件改；改完要同步 docs/THREAT_SYSTEM_PLAN.md 和 README。
  */
+import type { AffixMap } from './items';
 import type { LootCandidate } from './loot';
 
 /** 总开关。关掉后怪物退回「最近 + 受击即切换」，掉落归属和资格回到伤害口径。 */
@@ -39,12 +40,32 @@ export const THREAT_MAX = 1e9;
 export const THREAT_OT_MARGIN = 1.1;
 /** OT 提示需要持续的时间。 */
 export const THREAT_OT_MIN_MS = 500;
+/** 嘲讽后的仇恨至少是当前最高的这个倍率。 */
+export const TAUNT_MARGIN = 1.1;
+/** 嘲讽的保底加成。 */
+export const TAUNT_FLAT = 50;
+/** 嘲讽强制目标的时间。 */
+export const TAUNT_MS = 3000;
+/** 嘲讽冷却。 */
+export const TAUNT_COOLDOWN_MS = 12000;
 /** 仇恨占比达到这个比例也算达标。 */
 export const THREAT_ELIGIBLE_RATIO = 0.05;
 /** 无队伍归属人的伤害权重。 */
 export const LOOT_BLEND_DAMAGE = 0.7;
 /** 无队伍归属人的仇恨权重。 */
 export const LOOT_BLEND_THREAT = 0.3;
+/** 仇恨符文三档的加成。 */
+export const THREAT_RUNE_VALUES: readonly [number, number, number] = [0.1, 0.2, 0.3];
+/** 仇恨符文汇总上限。 */
+export const THREAT_RUNE_CAP = 0.5;
+/** 队友仇恨记给队友的比例；0 为关。 */
+export const PARTY_THREAT_SHARE = 0;
+/** 群体联动开关，默认关。 */
+export const THREAT_LINK_ENABLED = false;
+/** 群体联动半径。 */
+export const THREAT_LINK_RADIUS = 10;
+/** 群体联动复制比例。 */
+export const THREAT_LINK_RATIO = 0.3;
 /** threatState 里最多带几条仇恨排名。 */
 export const THREAT_STATE_TOP = 3;
 
@@ -152,3 +173,11 @@ export function lootOwnerParty(parties: readonly PartyThreat[]): number | null {
   return best?.partyId ?? null;
 }
 
+/** 仇恨符文加成：各装备位的仇恨符文之和，夹到上限。不进战斗属性。 */
+export function threatRuneBonus(affixes: AffixMap): number {
+  let sum = 0;
+  for (const list of Object.values(affixes)) for (const affix of list ?? []) {
+    if (affix.kind === 'threat') sum += THREAT_RUNE_VALUES[affix.tier - 1]!;
+  }
+  return Math.min(THREAT_RUNE_CAP, sum);
+}

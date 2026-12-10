@@ -195,14 +195,15 @@ export class MonsterAi {
   }
 
   private think(m: Monster, now: number): void {
-    // 只有停留、闲逛和巡逻状态才索敌。
-    if (m.ai === 'idle' || m.ai === 'wander' || m.ai === 'patrol') {
-      const target = this.findTarget(m);
+    // 嘲讽能把还在返家的怪拉回来；其余时候只有停留、闲逛和巡逻状态才索敌。
+    const taunt = this.tauntTarget(m, now);
+    if (taunt || m.ai === 'idle' || m.ai === 'wander' || m.ai === 'patrol') {
+      const target = taunt ?? this.findTarget(m);
       if (!target) return;
       m.ai = 'chase';
       m.path = null; m.moving = false; m.nextPathAt = 0;
       this.setTarget(m, target.id, now);
-      // 索敌命中时写入初始仇恨。
+      // 索敌命中时写入初始仇恨；嘲讽拉过来的目标已经有仇恨，不能再叠加。
       if (!m.threat.has(target.id)) addThreat(m.threat, target.id, THREAT_INITIAL, now);
     }
     if (m.ai === 'chase') this.thinkChase(m, now);
@@ -261,8 +262,13 @@ export class MonsterAi {
       distance(m.x, m.z, target.x, target.z) <= MONSTER_LOSE_RADIUS ? target : null;
   }
 
-  /** 按仇恨表选目标，候选必须在场、存活、不在安全区且没有跑出追击范围。 */
+  /** 嘲讽期间强制目标；否则按仇恨表选，候选必须在场、存活、不在安全区且没有跑出追击范围。 */
   private threatTarget(m: Monster, now: number): Player | null {
+    const taunt = this.tauntTarget(m, now);
+    if (taunt) {
+      this.setTarget(m, taunt.id, now);
+      return taunt;
+    }
     const id = chooseThreatTarget(m.threat, validThreatIds(m.threat, playerId => this.chaseable(m, playerId)),
       now, m.targetId, m.threatSwitchAt);
     const target = id ? this.host.findPlayer(id) : undefined;
@@ -275,6 +281,12 @@ export class MonsterAi {
     const p = this.host.findPlayer(playerId);
     return !!p && !p.dead && !this.host.inSafeZone(p.x, p.z) &&
       distance(m.x, m.z, p.x, p.z) <= MONSTER_LOSE_RADIUS;
+  }
+
+  private tauntTarget(m: Monster, now: number): Player | null {
+    if (m.tauntBy === null || m.tauntUntil <= now) return null;
+    const p = this.host.findPlayer(m.tauntBy);
+    return p && !p.dead && !this.host.inSafeZone(p.x, p.z) ? p : null;
   }
 
   /** 每个 tick 都检查：贴近目标就站住，够得着就打。 */

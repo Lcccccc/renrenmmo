@@ -1454,6 +1454,10 @@ export class Game {
     } else if (skill === 'dodge' && sent) {
       this.local.display.prepareDodge(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startDodgePrediction(now);
+    } else if (skill === 'taunt' && sent) {
+      // 嘲讽没有命中消息，朝目标挥一下现有攻击动作。
+      const target = this.remotes.get(this.targeting.targetId);
+      if (target) this.selfView.attack(target.x, target.z);
     }
   }
 

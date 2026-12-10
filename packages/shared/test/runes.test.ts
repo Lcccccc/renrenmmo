@@ -15,7 +15,7 @@ const recipe = (id: string) => RUNE_RECIPES.find((entry) => entry.id === id)!;
 describe('符文候选', () => {
   it('每次刻出三个种类不重复的候选，档位按配方权重', () => {
     // 读取顺序固定：第一个候选的种类、档位，第二个候选的种类、档位……
-    // 候选池是四种（锋锐、裂伤、汲血、棘甲），每次去掉已抽中的种类。
+    // 候选池是五种（锋锐、裂伤、汲血、棘甲、威慑），每次去掉已抽中的种类。
     expect(rollRuneCandidates(recipe('rune_rough'), sequence(0, 0, 0, 0.99, 0, 0.5))).toEqual([
       { kind: 'critRate', tier: 1 }, { kind: 'critDamage', tier: 2 }, { kind: 'lifesteal', tier: 1 },
     ]);

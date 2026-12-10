@@ -65,7 +65,7 @@ export interface ItemTooltipRequest {
   affixes?: readonly Affix[];
 }
 
-const AFFIX_LABELS = { critRate: '暴击率', critDamage: '暴击伤害', lifesteal: '吸血', thorns: '反甲' } as const;
+const AFFIX_LABELS = { critRate: '暴击率', critDamage: '暴击伤害', lifesteal: '吸血', thorns: '反甲', threat: '仇恨' } as const;
 
 /** 装备槽显示试穿候选时，浮层必须跟随画面里的物品，而不是仍读取实际装备。 */
 export function equipmentSlotTooltipRequest(

@@ -2,6 +2,7 @@ import { isMageSpell } from './classes';
 import type { CharacterClass } from './classes';
 import { PLAYER_MAX_HP } from './constants';
 import type { Point } from './pathfinding';
+import { TAUNT_COOLDOWN_MS, TAUNT_MS } from './threat';
 
 export const MAX_LEVEL = 30;
 export const MAX_TOTAL_XP = 95_700;
@@ -48,7 +49,7 @@ export function levelDamage(damage: number, level: number): number {
   return Math.max(1, Math.round(damage * levelMultiplier(level)));
 }
 
-export const SKILL_IDS = ['chargedStrike', 'guard', 'battleFury', 'dodge', 'armorBreak', 'repel', 'jump', 'fireBolt', 'frostBolt', 'arcaneShield', 'arcaneBurst'] as const;
+export const SKILL_IDS = ['chargedStrike', 'guard', 'battleFury', 'dodge', 'armorBreak', 'repel', 'taunt', 'jump', 'fireBolt', 'frostBolt', 'arcaneShield', 'arcaneBurst'] as const;
 export type SkillId = (typeof SKILL_IDS)[number];
 
 export interface SkillDefinition {
@@ -73,6 +74,7 @@ export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
   jump: { name: '跳跃', level: 1, cost: 0, cooldownMs: 1_000, durationMs: 800 },
   armorBreak: { name: '破甲打击', level: 10, cost: 1, cooldownMs: 12_000, durationMs: 5_000 },
   repel: { name: '震退', level: 12, cost: 1, cooldownMs: 18_000, durationMs: 300 },
+  taunt: { name: '嘲讽', level: 5, cost: 1, cooldownMs: TAUNT_COOLDOWN_MS, durationMs: TAUNT_MS },
 };
 
 export const JUMP_HEIGHT = 2.2;
@@ -113,6 +115,7 @@ export const SKILL_DESCRIPTIONS: Record<SkillId, string> = {
   jump: `最高跃起 ${JUMP_HEIGHT} 米，沿面朝或跑动方向前进最多 ${JUMP_DISTANCE} 米。腾空时可躲避近战与巨龙震地。`,
   armorBreak: '5 秒内下一次近战命中破甲 6 秒：玩家护甲降低 35%，怪物受到伤害增加 15%。',
   repel: '近距离攻击当前目标，造成 60% 伤害并推开最多 3 米；巨龙免疫位移。',
+  taunt: '强制当前目标攻击自己 3 秒，并把仇恨拉到最高；巨龙免疫。',
 };
 export const DODGE_DISTANCE = 3;
 export const DODGE_IMMUNITY_MS = 250;

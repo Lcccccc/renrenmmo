@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addThreat, chooseThreatTarget, decayThreat, lootOwnerParty, pickBlendOwner,
-  THREAT_DECAY_DELAY_MS, THREAT_MAX, THREAT_SWITCH_FLAT,
-  THREAT_SWITCH_MIN_MS, THREAT_SWITCH_MARGIN, threatShare, validThreatIds,
+  addThreat, AFFIX_KINDS, chooseThreatTarget, combatStats, decayThreat, lootOwnerParty, pickBlendOwner, RUNE_CANDIDATES,
+  rollRuneCandidates, RUNE_RECIPES, THREAT_DECAY_DELAY_MS, THREAT_MAX, THREAT_RUNE_CAP, THREAT_SWITCH_FLAT,
+  THREAT_SWITCH_MIN_MS, THREAT_SWITCH_MARGIN, threatRuneBonus, threatShare, validThreatIds,
 } from '../src';
 import type { ThreatLootCandidate, ThreatTable } from '../src';
 
@@ -138,3 +138,30 @@ describe('掉落归属', () => {
   });
 });
 
+describe('仇恨符文', () => {
+  it('各装备位的仇恨符文相加，并夹到上限', () => {
+    expect(threatRuneBonus({})).toBe(0);
+    expect(threatRuneBonus({ mainHand: [{ kind: 'threat', tier: 1 }], chest: [{ kind: 'threat', tier: 3 }, { kind: 'thorns', tier: 3 }] }))
+      .toBeCloseTo(0.4, 10);
+    const all = Object.fromEntries(AFFIX_KINDS.map(kind => [kind, [{ kind: 'threat' as const, tier: 3 as const }]]));
+    expect(threatRuneBonus(all)).toBe(THREAT_RUNE_CAP);
+  });
+
+  it('仇恨符文不进战斗属性', () => {
+    const stats = combatStats({ mainHand: 'blade_5' }, { mainHand: [{ kind: 'threat', tier: 3 }] });
+    expect(stats).toMatchObject({ critRate: 0.05, critDamage: 1.5, lifesteal: 0, thorns: 0 });
+  });
+
+  it('候选池多了仇恨符文，仍然每次三个且种类不重复', () => {
+    expect(AFFIX_KINDS).toContain('threat');
+    const recipe = RUNE_RECIPES.find(entry => entry.id === 'rune_dragon')!;
+    let sawThreat = false;
+    for (let i = 0; i < 300; i++) {
+      const candidates = rollRuneCandidates(recipe, Math.random);
+      expect(candidates).toHaveLength(RUNE_CANDIDATES);
+      expect(new Set(candidates.map(entry => entry.kind)).size).toBe(RUNE_CANDIDATES);
+      if (candidates.some(entry => entry.kind === 'threat')) sawThreat = true;
+    }
+    expect(sawThreat).toBe(true);
+  });
+});

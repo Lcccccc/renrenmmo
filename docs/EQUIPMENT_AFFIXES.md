@@ -1,6 +1,6 @@
-# 装备随机词条：吸血 / 暴击 / 反甲（开发说明）
+# 装备词条与符文：吸血 / 暴击 / 反甲 / 仇恨（开发说明）
 
-对应 PR：`feat/equipment-affixes`。给装备加随机词条与铁匠洗练，并落地暴击、吸血、反甲三种战斗效果。
+对应 PR：`feat/equipment-affixes`。给装备加词条与铁匠洗练，并落地暴击、吸血、反甲三种战斗效果。词条来源后来改成符文：掉落不再自带词条，铁匠按配方刻符文，玩家自行镶嵌。仇恨系统上线后多了第四种效果「威慑」，它只影响怪物目标，不进战斗属性。
 
 ## 为什么做
 
@@ -16,6 +16,7 @@
 | 暴击伤害 | +10% | +20% | +30% | 250% | — |
 | 吸血 | +2% | +3% | +4% | 15% | 自身最大生命 4% |
 | 反甲 | +3% | +5% | +7% | 30% | 自身最大生命 5% |
+| 仇恨 | +10% | +20% | +30% | 50%（`THREAT_RUNE_CAP`） | — |
 
 - 每件装备 **2 个镶嵌槽**（六套阶级套装件 1 个，沿用 `maxAffixes`），同一件不能镶两枚同种符文。
 - 档位上限由品质决定：普通 1 档、精良 2 档、稀有与传说 3 档（`affixMaxTier`）。
@@ -46,7 +47,8 @@
 - **刻符文**：铁匠「符文工坊」按 `RUNE_RECIPES` 收一次材料（`runeRollProblem` / `payRuneRoll`），`rollRuneCandidates` 抽三个种类互不相同的候选，服务器在材料落库确认后才发 `runeOffer`；玩家三选一（`runeChoose`）存进符文袋，其余作废。重新刻会作废当前候选，材料不退。
 - **镶嵌与拆卸**：免费、随时可换，规则在 `socketProblem` / `unsocketProblem` / `socketRune` / `unsocketRune`；目标可以是背包格或已穿戴部位（`RuneTarget`）。结果随已确认的 `inv` 与 `equipment` 一起发布。
 - **符文袋**：`RunePouch` 按「种类_档位」计数，不占背包格子，随角色物品事务一起落库（`characters.runes`）。
-- **四种符文**：锋锐、裂伤、汲血、棘甲。每次仍抽三个种类互不相同的候选。
+- **五种符文**：锋锐、裂伤、汲血、棘甲、威慑。候选池从 4 种变成 5 种后，每次仍抽三个种类互不相同的候选，所以指定某一种出现的单次概率从 3/4 降到 3/5。
+- **威慑（仇恨）符文**：数值在 `shared/src/threat.ts` 的 `THREAT_RUNE_VALUES`，汇总用 `threatRuneBonus(affixes)` 并夹到 `THREAT_RUNE_CAP`；它乘在玩家产生的全部仇恨上（伤害和治疗），不进 `combatStats`。
 
 ## 代码地图
 
@@ -54,8 +56,8 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `affixes.ts`（新增） | `AffixKind` / `Affix`、`AFFIX_VALUES`、`AFFIX_CAPS`、`BASE_CRIT_RATE` / `BASE_CRIT_DAMAGE`、`MAX_AFFIXES`、`LIFESTEAL_CAP_PER_HIT`、`THORNS_CAP_PER_HIT`、`THORNS_ARMOR_BREAK_MS`、`PVP_AFFIX_FACTOR`、`affixValue`、`sameAffixes`、`readAffixList`、`lifestealHeal`、`thornsDamage` |
-| `threat.ts`（新增） | 仇恨常量与纯函数：`addThreat`、`decayThreat`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty` |
+| `affixes.ts`（新增） | `AffixKind` / `Affix`（含 `threat`）、`AFFIX_VALUES`（`threat` 取 `THREAT_RUNE_VALUES`）、`AFFIX_CAPS`、`BASE_CRIT_RATE` / `BASE_CRIT_DAMAGE`、`MAX_AFFIXES`、`LIFESTEAL_CAP_PER_HIT`、`THORNS_CAP_PER_HIT`、`THORNS_ARMOR_BREAK_MS`、`PVP_AFFIX_FACTOR`、`affixValue`、`sameAffixes`、`readAffixList`、`lifestealHeal`、`thornsDamage` |
+| `threat.ts`（新增） | 仇恨常量与纯函数：`THREAT_RUNE_VALUES`、`THREAT_RUNE_CAP`、`threatRuneBonus`、`addThreat`、`decayThreat`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty` |
 | `runes.ts`（新增） | `RuneId` / `RunePouch`、`runeId` / `parseRuneId`、`readRune` / `readRunePouch`、`runeSockets`、`RUNE_RECIPES`、`runeRollProblem` / `payRuneRoll`、`rollRuneCandidates`、`socketProblem` / `unsocketProblem` / `socketRune` / `unsocketRune`、`addRune`、`runesCarriedByForge`、`RuneTarget` / `readRuneTarget`、`RUNE_ERRORS` |
 | `items.ts` | `AffixMap`、`affixMaxTier`、`readAffixes`、`readAffixMap`、`equipmentAffixesWithItem`、`combatStats(gear, affixes)` |
 | `bag.ts` | `BagStack.affixes`、`putInBag(bag, item, count, affixes?)`、`prepareEquipFromBag` / `equipFromBag` / `unequipToBag` 传词条、`takeStackFromBag`、`cloneSlots` 深拷贝、**`sortBag` 改为按格子排序** |
@@ -95,6 +97,7 @@
 ## 测试
 
 - 新增 `shared/test/affixes.test.ts`（13 项）与 `server/test/affixes.test.ts`（10 项，含「切磋中的反甲只判负，不会真的击杀对手」）。
+- 仇恨符文与候选池在 `shared/test/threat.test.ts`（加成、上限 0.5、不进战斗属性、三个候选种类不重复）与 `server/test/threat.test.ts`（符文乘在伤害仇恨上）。
 - `armory` / `firearms` / `combat` / `combatSkills` / `equip` / `loot` / `shop` / `pvp` / `skillVisuals` / `progression` 等既有测试已适配新签名并注入固定随机源。
 - 全量 `npx vitest run`、`pnpm typecheck`、`pnpm build`。
 

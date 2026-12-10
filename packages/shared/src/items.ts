@@ -524,7 +524,8 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
       if (affix.kind === 'critRate') critRate += value;
       else if (affix.kind === 'critDamage') critDamage += value;
       else if (affix.kind === 'lifesteal') lifesteal += value;
-      else thorns += value;
+      // 仇恨符文只影响怪物目标，不进战斗属性。
+      else if (affix.kind === 'thorns') thorns += value;
     }
   }
   armor = Math.round(armor * setStats.armorMultiplier);
