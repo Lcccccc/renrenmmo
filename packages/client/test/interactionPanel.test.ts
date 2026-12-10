@@ -100,7 +100,8 @@ describe('手动操作取消旧场景对话框', () => {
     const requestMove = vi.fn(() => true), pickAt = vi.fn(() => 7), selectTarget = vi.fn(), visitMerchant = vi.fn();
     Object.assign(game, {
       relics: { interrupt: vi.fn(), select: vi.fn(() => false) }, interactions: s.view, selfView: {}, selfDead: false, requestMove, pickAt, selectTarget, visitMerchant,
-      quest: { interrupt: vi.fn(), select: vi.fn(() => false) }, merchants: [],
+      quest: { interrupt: vi.fn(), select: vi.fn(() => false) }, merchants: [], warehouses: [],
+      headingToShop: null, headingToWarehouse: null,
       drops: new Map(), remotes: new Map([[7, {}]]),
     });
     const call = (method: string, ...args: unknown[]) => Reflect.apply(Reflect.get(game, method), game, args);

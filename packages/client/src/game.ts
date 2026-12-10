@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
   ANCIENT_DRAGON, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems, attackProfile, isPistol,
-  CLIENT_SHOP_RANGE, dragonLegendaryPercent,
+  CLIENT_SHOP_RANGE, CLIENT_WAREHOUSE_RANGE, dragonLegendaryPercent,
   generateMap,
   INTERP_DELAY_MS,
   isWalkable,
@@ -20,6 +20,8 @@ import {
   ITEMS,
   MERCHANT_NAME,
   merchantPosition,
+  WAREHOUSE_NPC_NAME,
+  warehousePosition,
   MONSTERS,
   Pathfinder,
   PLAYER_MAX_HP,
@@ -112,6 +114,11 @@ interface Remote {
 
 interface Merchant {
   faction: Faction;
+  id: number;
+  at: Point;
+  view: EntityView;
+}
+interface Warehouse {
   id: number;
   at: Point;
   view: EntityView;
@@ -221,8 +228,11 @@ export class Game {
   private attackDirection: Point | undefined;
   /** 安全区里的商人。他们的位置是共享规则的一部分。 */
   private readonly merchants: Merchant[];
+  /** 每个安全区一个仓库管理员，和商人是分开的固定 NPC。 */
+  private readonly warehouses: Warehouse[];
   /** 点了商人、正在朝他走过去；走到跟前就打开商店。中途点了别的就作罢。 */
   private headingToShop: Merchant | null = null;
+  private headingToWarehouse: Warehouse | null = null;
   private activeShop: Merchant | null = null;
   private selfFaction: Faction | undefined;
   private selfAppearance: Appearance | undefined;
@@ -306,6 +316,15 @@ export class Game {
       this.world.scene.add(view.root);
       return { id, at, view, faction: village.faction };
     });
+    this.warehouses = this.villages.map((village, index) => {
+      const id = -30 - index;
+      const at = warehousePosition(map.size, village.faction);
+      const view = new EntityView({ id, kind: 'npc', name: WAREHOUSE_NPC_NAME, hp: 1, maxHp: 1 }, false, assets, itemAssets, this.world.reflections);
+      view.place(at.x, at.z);
+      view.turnTo(village.x, village.z);
+      this.world.scene.add(view.root);
+      return { id, at, view };
+    });
 
     this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => {
       if (msg.t === 'interact' || msg.t === 'forge') this.clearTarget(true, 'manual');
@@ -321,17 +340,15 @@ export class Game {
     });
     this.relics = new RelicView(map, this.world.scene, hud, this.interactions, pathfinder, m => net.send(m),
       (x,z) => this.requestMove(x,z), () => this.clearTarget(true, 'stop'), () => {
-        this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+        this.headingToShop = null; this.headingToWarehouse = null; this.quest?.interrupt(); this.interactions.close();
       });
     this.interactions.onRelicBagReady = () => {
       if (this.relics.carriedUntil) this.showCarrier(this.selfId,this.relics.carriedUntil);
       for (const [id,r] of this.remotes) if (r.relicUntil) this.showCarrier(id,r.relicUntil);
     };
-    hud.warehouseButton.onclick = () => {
-      if (this.activeShop?.faction === this.selfFaction) this.relics.panel.open('bank');
-    };
     this.hud.onBeforePanelOpen = () => {
       this.cancelKeyboard(); this.relics.interrupt(); this.interactions.closeForge(); this.quest?.interrupt();
+      this.headingToWarehouse = null;
     };
     this.quality.setMode(qualityMode);
     this.applyQuality();
@@ -391,7 +408,7 @@ export class Game {
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
       if (open) { this.input.cancelRotation(); this.cancelKeyboard(); }
-      if (this.hud.menuOpen) this.headingToShop = null;
+      if (this.hud.menuOpen) { this.headingToShop = null; this.headingToWarehouse = null; }
     };
     this.hud.onEquip = (item, index) => {
       if (!this.selfDead) this.net.send({ t: 'equip', item, index });
@@ -442,7 +459,7 @@ export class Game {
         const state = msg.state;
         if (state.phase === 'active') {
           this.clearTarget(false, 'stop'); this.resetKeyboardState();
-          this.moveGoal = null; this.jumpInput = 'none'; this.headingToShop = null;
+          this.moveGoal = null; this.jumpInput = 'none'; this.headingToShop = null; this.headingToWarehouse = null;
           this.quest?.interrupt(); this.relics.interrupt(); this.interactions.close();
           const remote = this.remotes.get(state.opponentId);
           if (remote) this.showSelectedTarget(state.opponentId, remote);
@@ -775,13 +792,13 @@ export class Game {
     this.hud.setBossStatus(null);
     this.hud.hideTarget();
     this.hud.hide();
-    this.hud.warehouseButton.onclick = null;
     this.relics.dispose();
     this.interactions.dispose();
     this.quest?.dispose();
     for (const remote of this.remotes.values()) remote.view.dispose();
     for (const drop of this.drops.values()) drop.dispose();
     for (const merchant of this.merchants) merchant.view.dispose();
+    for (const warehouse of this.warehouses) warehouse.view.dispose();
     this.selfView?.dispose();
     this.portraits.dispose();
     this.hud.setPlayerPortrait(null);
@@ -1002,6 +1019,7 @@ export class Game {
         this.jumpInput = 'none'; this.moveGoal = null;
         this.clearTarget(false);
         this.headingToShop = null;
+        this.headingToWarehouse = null;
         this.hud.closeShop();
         this.respawnAt = performance.now() +
           (respawnAt !== undefined ? Math.max(0, respawnAt - this.net.serverNow()) : PLAYER_RESPAWN_MS);
@@ -1247,6 +1265,7 @@ export class Game {
     this.net.send({ t: 'target', id: this.targeting.targetId, seq: ++this.targetSeq, stopMove: true,
       manual: this.manualTarget || undefined });
     this.headingToShop = null;
+    this.headingToWarehouse = null;
     this.relics.interrupt();
     this.interactions.close();
     this.net.send({ t: 'cancelInteraction' });
@@ -1371,6 +1390,7 @@ export class Game {
       this.net.send({t:'cancelInteraction'});
       this.hud.chat.collapse();
       this.headingToShop = null;
+      this.headingToWarehouse = null;
       this.hud.closePanels();
     }
   }
@@ -1411,7 +1431,7 @@ export class Game {
       Math.atan2(next.x - this.local.x, next.z - this.local.z) : this.selfView.root.rotation.y;
     if (skill === 'dodge') this.autoAttack.delayAcquire(now);
     if (skill === 'dodge') {
-      this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+      this.headingToShop = null; this.headingToWarehouse = null; this.quest?.interrupt(); this.interactions.close();
     }
     const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
     if (skill === 'arcaneBurst' && sent) this.castRequestedUntil = now + 1500;
@@ -1468,7 +1488,7 @@ export class Game {
         this.local.findMovePath(goal.x, goal.z, motion.to);
       if (!resume || (this.jumpInput !== 'sent' && !this.net.send({ t: 'moveTo', ...goal }))) {
         this.moveGoal = null;
-        this.headingToShop = null; this.quest?.interrupt(); this.interactions.close();
+        this.headingToShop = null; this.headingToWarehouse = null; this.quest?.interrupt(); this.interactions.close();
       }
       this.jumpInput = 'none';
       if (this.local.display.awaitingReply && (motion.skill !== 'jump' || motion.until <= serverNow))
@@ -1498,6 +1518,7 @@ export class Game {
     this.yieldKeyboard();
     if (!this.moveToward(x, z)) return false;
     this.headingToShop = null;
+    this.headingToWarehouse = null;
     this.marker.show(x, z);
     return true;
   }
@@ -1566,6 +1587,9 @@ export class Game {
     for (const { id, at, view } of this.merchants) {
       if (view.root.visible) add(id, at.x, at.z, view.height);
     }
+    for (const { id, at, view } of this.warehouses) {
+      if (view.root.visible) add(id, at.x, at.z, view.height);
+    }
     for (const site of this.quest?.landmarks ?? []) {
       if (site.mesh.visible) add(site.pickId, site.x, site.z, 1.7);
     }
@@ -1598,11 +1622,19 @@ export class Game {
     this.interactions.close();
     const merchant = this.merchants.find((shop) => shop.id === id);
     if (merchant) {
+      this.headingToWarehouse = null;
       this.visitMerchant(merchant);
+      return true;
+    }
+    const warehouse = this.warehouses.find((npc) => npc.id === id);
+    if (warehouse) {
+      this.headingToShop = null;
+      this.visitWarehouse(warehouse);
       return true;
     }
     if (this.quest?.select(id)) return true;
     this.headingToShop = null;
+    this.headingToWarehouse = null;
     const remote = this.remotes.get(id);
     if (!remote) return false;
     this.selectTarget(id, remote, false);
@@ -1628,6 +1660,7 @@ export class Game {
     this.relics.interrupt();
     this.interactions.close();
     this.headingToShop = null;
+    this.headingToWarehouse = null;
     this.selectTarget(nearestId, nearest, false);
     return true;
   }
@@ -1737,8 +1770,8 @@ export class Game {
       this.clearTarget(true, 'manual');
       this.moveGoal = null; this.jumpInput = 'none';
       this.headingToShop = null;
+      this.headingToWarehouse = null;
       this.activeShop = merchant;
-      this.hud.warehouseButton.hidden = merchant.faction !== this.selfFaction;
       this.hud.openShop();
       return;
     }
@@ -1759,13 +1792,45 @@ export class Game {
         if (this.headingToShop === merchant && distance <= CLIENT_SHOP_RANGE) {
           this.headingToShop = null;
           this.activeShop = merchant;
-          this.hud.warehouseButton.hidden = merchant.faction !== this.selfFaction;
           this.hud.openShop();
         }
         if (this.activeShop === merchant && this.hud.shopOpen) {
           if (distance > CLIENT_SHOP_RANGE + SHOP_CLOSE_MARGIN) this.hud.closeShop();
           else view.turnTo(this.local.x, this.local.z);
         }
+      }
+      if (view.root.visible) view.update(dt, this.rig.screenUp);
+    }
+  }
+
+  /** 点了仓库管理员：先走到跟前，再由仓库面板向服务器请求打开。 */
+  private visitWarehouse(npc: Warehouse): void {
+    const at = npc.at;
+    const dx = this.local.x - at.x;
+    const dz = this.local.z - at.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance <= CLIENT_WAREHOUSE_RANGE) {
+      this.clearTarget(true, 'manual');
+      this.moveGoal = null; this.jumpInput = 'none';
+      this.headingToWarehouse = null;
+      this.relics.openWarehouse(at);
+      return;
+    }
+    const x = at.x + (dx / distance) * INTERACT_STAND_DISTANCE;
+    const z = at.z + (dz / distance) * INTERACT_STAND_DISTANCE;
+    if (!this.moveToward(x, z)) return;
+    this.headingToWarehouse = npc;
+  }
+
+  /** 每帧调用：走到仓库管理员跟前时打开仓库，远得看不见时不画他。 */
+  private updateWarehouse(dt: number): void {
+    for (const npc of this.warehouses) {
+      const { at, view } = npc;
+      const distance = Math.hypot(this.local.x - at.x, this.local.z - at.z);
+      view.root.visible = distance <= MERCHANT_VISIBLE_DISTANCE;
+      if (!this.selfDead && this.headingToWarehouse === npc && distance <= CLIENT_WAREHOUSE_RANGE) {
+        this.headingToWarehouse = null;
+        this.relics.openWarehouse(at);
       }
       if (view.root.visible) view.update(dt, this.rig.screenUp);
     }
@@ -2002,6 +2067,7 @@ export class Game {
     }
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
     this.updateMerchant(dt);
+    this.updateWarehouse(dt);
     this.relics.update(this.local, this.local.hasMovement, this.selfDead, this.net.serverNow());
     if (this.quest?.dialog.open && this.selfFaction) {
       const at = mentorPosition(this.map.size, this.selfFaction);
