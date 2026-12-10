@@ -112,6 +112,10 @@ export class QuestView {
   private readonly clueText = document.createElement('p');
   private readonly weekly = document.createElement('div');
   private readonly weeklyNotice = document.createElement('p');
+  /** 未接悬赏的板面；只在悬赏官身边展开。 */
+  private weeklyBoard: HTMLElement | null = null;
+  /** 日志里有没有自己的条目：已接的、上周遗留的或已交付标记。 */
+  private weeklyMine = false;
   private readonly active = document.createElement('div');
   private readonly offers = document.createElement('div');
   private readonly hint = document.createElement('p');
@@ -365,6 +369,7 @@ export class QuestView {
       this.storyButton.hidden = true;
       this.inspectButton.hidden = this.reviewButton.hidden = this.clueDetails.hidden = true;
       this.weekly.replaceChildren();
+      this.weeklyBoard = null; this.weeklyMine = false; this.weekly.hidden = true;
       this.active.replaceChildren();
       this.offers.replaceChildren();
       return;
@@ -488,17 +493,23 @@ export class QuestView {
     const date = document.createElement('span');
     date.textContent = `${weekly.week} 起 · 每周一 0 点（北京时间）刷新 · 已交付 ${weekly.delivered.length}/${WEEKLY_SLOTS}`;
     head.append(title, date);
+    // 日志里只留自己的条目：已接的、上周遗留的和已交付标记；一条都没有就整块收起。
+    const mine = document.createElement('div');
+    mine.className = 'quest-weekly-rows quest-weekly-mine';
+    // 未接的板面只在悬赏官身边展开，走开就收起。
+    const board = document.createElement('div');
+    board.className = 'quest-weekly-board';
     const rows = document.createElement('div');
     rows.className = 'quest-weekly-rows';
     const acceptedBySlot = new Map(weekly.accepted.map((entry) => [entry.slot, entry]));
     let free = 0;
     for (let slot = 0; slot < WEEKLY_SLOTS; slot++) {
-      if (weekly.delivered.some((id) => (id - 1) % WEEKLY_SLOTS === slot)) { rows.append(this.weeklyDoneRow('已交付')); continue; }
+      if (weekly.delivered.some((id) => (id - 1) % WEEKLY_SLOTS === slot)) { mine.append(this.weeklyDoneRow('已交付')); continue; }
       if (weekly.abandoned.includes(slot)) { rows.append(this.weeklyDoneRow('已放弃 · 本周不再补')); continue; }
       const offer = weekly.offers[slot];
       if (!offer) continue;
       const progress = acceptedBySlot.get(slot);
-      if (progress) rows.append(this.weeklyRow(offer, progress));
+      if (progress) mine.append(this.weeklyRow(offer, progress));
       else { free++; rows.append(this.weeklyRow(offer, undefined)); }
     }
     for (const entry of weekly.carried) {
@@ -511,7 +522,7 @@ export class QuestView {
       if (detail) detail.textContent = '已达成未交付；本周交付按 Ⅰ 档发奖，不占名额、不计全清。';
       const reward = row.querySelector('.quest-weekly-reward');
       if (reward) reward.textContent = '';
-      rows.append(row);
+      mine.append(row);
     }
     const bonus = document.createElement('p');
     bonus.className = 'quest-weekly-bonus';
@@ -534,7 +545,10 @@ export class QuestView {
     lock.textContent = this.level() < WEEKLY_UNLOCK_LEVEL || state.storyChapter < WEEKLY_UNLOCK_STORY
       ? `需要 ${WEEKLY_UNLOCK_LEVEL} 级并完成主线第 1 章才能接取。` : '';
     lock.hidden = lock.textContent === '';
-    this.weekly.replaceChildren(head, rows, bonus, refresh, lock);
+    board.append(rows, bonus, refresh, lock);
+    this.weeklyBoard = board;
+    this.weeklyMine = mine.childElementCount > 0;
+    this.weekly.replaceChildren(head, mine, board);
   }
 
   private weeklyDoneRow(text: string): HTMLElement {
@@ -565,6 +579,9 @@ export class QuestView {
       const accepted = offer ? state?.active.some((entry) => entry.offerId === offer.id) : false;
       button.disabled = !this.nearBoard || !offer || accepted || (state?.active.length ?? 0) >= MAX_ACTIVE_CONTRACTS;
     });
+    // 远离悬赏官时只留自己的条目，一条都没有就整块收起；板面只在悬赏官身边展开。
+    if (this.weeklyBoard) this.weeklyBoard.hidden = !this.nearOfficer;
+    this.weekly.hidden = !this.nearOfficer && !this.weeklyMine;
     this.weekly.querySelectorAll<HTMLButtonElement>('button[data-weekly-action]').forEach((button) => {
       button.disabled = !this.nearOfficer || this.moving || button.dataset.ready !== '1';
     });

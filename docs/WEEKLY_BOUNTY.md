@@ -81,9 +81,8 @@
 
 冒险日志在主线与委托之间显示「本周悬赏」：
 
-- 6 条任务的档位、目标、进度与奖励；「接取」「交付」「放弃」按钮状态。
-- 上周遗留条目显示「上周遗留 · Ⅰ 档」。
-- 全清奖励提示与失效说明、刷新按钮与剩余免费次数、解锁条件提示。
+- 平时只列自己的条目：已接任务的档位、目标、进度与奖励（「交付」「放弃」按钮）、「已交付」标记、「上周遗留 · Ⅰ 档」条目；一条都没有就整块不显示。
+- 走到悬赏官身边（`CLIENT_WEEKLY_RANGE`）才在同一位置展开完整板面：未接的条目与「接取」按钮、已放弃的槽位、全清奖励提示与失效说明、刷新按钮与剩余免费次数、解锁条件提示；走开自动收起。
 - 服务端拒绝时在面板下方显示原因，不改变任何任务状态。
 - 巡查任务把未走完的巡查点加入地图任务标记。
 
@@ -93,4 +92,4 @@
 - 协议：`packages/shared/src/protocol.ts`
 - 服务端：`packages/server/src/world.ts`、`packages/server/src/index.ts`、`packages/server/src/relicTransport.ts`
 - 客户端：`packages/client/src/questView.ts`、`packages/client/src/game.ts`、`packages/client/src/style.css`
-- 测试：`packages/shared/test/weekly.test.ts`、`packages/server/test/weekly.test.ts`
+- 测试：`packages/shared/test/weekly.test.ts`、`packages/server/test/weekly.test.ts`、`packages/client/test/questWeekly.test.ts`

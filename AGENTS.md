@@ -276,7 +276,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 ## 每周悬赏（v0.21.0）
 
 - 定义、生成与清洗都在 `shared/src/weekly.ts`，`quests.ts` 只保留剧情、委托和周悬赏的装配。板面 6 条（Ⅰ×2、Ⅱ×2、Ⅲ×2）、全部可接、没有积分与里程碑，交付直接发奖。改数量、奖励或门槛只改这一处，并同步 `docs/WEEKLY_BOUNTY.md`、`README.md` 和 `docs/PLAYER_CATALOG.md`。
-- 悬赏官不是服务器实体：位置由 `bountyOfficerPosition` 算，客户端自绘，不进 AOI、`enter`、`leave` 和快照。接取、放弃、刷新、交付都必须站在本村悬赏官旁（`WEEKLY_INTERACTION_RANGE` + 视线）且站定；客户端用更小的 `CLIENT_WEEKLY_RANGE` 打开面板，改其中一个要保持这个关系。
+- 悬赏官不是服务器实体：位置由 `bountyOfficerPosition` 算，客户端自绘，不进 AOI、`enter`、`leave` 和快照。接取、放弃、刷新、交付都必须站在本村悬赏官旁（`WEEKLY_INTERACTION_RANGE` + 视线）且站定；客户端用更小的 `CLIENT_WEEKLY_RANGE` 打开面板，改其中一个要保持这个关系。冒险日志平时只显示已接条目、上周遗留和「已交付」标记，一条都没有就整块不显示；完整板面（未接条目、已放弃槽位、刷新与全清提示）只在悬赏官旁展开，走开自动收起。
 - 客户端只发意图（`weekly` 的 accept／abandon／turnIn 与 `weeklyRefresh`），进度、奖励和全清都由服务器判定；`decodeClientMsg` 严格校验编号范围。
 - 任务编号 `offerId = revision × 6 + slot + 1`。刷新、跨周、升级都会递增版本号；单槽内容只取决于角色、周、槽位、版本和等级，改内容必须先递增版本，否则旧页面迟到的请求会作用在别的任务上。类型随版本号逐个轮换，约束求解一定能收敛。
 - 已接任务在接取时冻结整份 `offer`，跨周保留、升级和刷新都不能改变它。跨周只保留“已达成未交付”的条目，按 Ⅰ 档发奖、不给余烬、不占名额、不计全清；再跨一周作废。

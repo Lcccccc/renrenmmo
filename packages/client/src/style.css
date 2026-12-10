@@ -644,6 +644,7 @@ button, input, select, summary {
 .quest-weekly-head strong { color: #e8ca8a; font-size: 11px; }
 .quest-weekly-head span { color: #b9b9a1; font-size: 9px; }
 .quest-weekly-rows { display: grid; gap: 4px; margin-top: 4px; }
+.quest-weekly-board { margin-top: 5px; padding-top: 4px; border-top: 1px solid #b1936133; }
 .quest-row.weekly { align-items: start; }
 .quest-row.weekly.done { opacity: .68; }
 .quest-weekly-body { display: grid; gap: 1px; min-width: 0; }
