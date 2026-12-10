@@ -2857,6 +2857,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .village-panel { width: min(32rem, calc(100vw - 24px)); max-height: min(80dvh, 38rem); gap: 8px; }
 .village-panel .panel-header { flex: none; display: flex; justify-content: space-between; align-items: center; }
 .village-tabs, .village-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.village-categories { border-top: 1px solid #82704c55; padding-top: 6px; }
 .village-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; display: grid; gap: 4px; overscroll-behavior: contain; }
 .village-list button, .village-tabs button, .village-transfer button, .shop-header > button { color: var(--cream); background: #283129; border: 1px solid #82704c; border-radius: 3px; padding: 4px 8px; }
 .shop-header > .shop-close { padding: 0; }
@@ -2866,7 +2867,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .village-panel button:disabled { opacity: .55; }
 .village-panel input { max-width: 8em; background: #151f1a; color: var(--cream); border: 1px solid #82704c; padding: 4px; }
 .village-panel .story-dialog-status { margin: 0; flex: none; }
-.village-transfer[hidden] { display: none; }
+.village-transfer[hidden], .village-categories[hidden] { display: none; }
 @media (pointer: coarse) { .village-panel button, .village-panel input { min-height: 44px; } }
 @media (pointer: coarse) and (orientation: landscape) { .village-panel { max-height: calc(100dvh - 16px); } }
 

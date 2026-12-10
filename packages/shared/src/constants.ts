@@ -261,6 +261,26 @@ export const CLIENT_SHOP_RANGE = 3;
 /** 一次买卖最多多少个。 */
 export const MAX_TRADE_COUNT = 20;
 
+// ---- 仓库 ----
+
+export const WAREHOUSE_NPC_NAME = '仓库管理员';
+/** 仓库基础格数；购买扩容从这里开始往上加。 */
+export const WAREHOUSE_BASE_SIZE = 60;
+/** 仓库最多 120 格，避免协议和存档无上限增长。 */
+export const WAREHOUSE_MAX_SIZE = 120;
+/** 第一格扩容 100 金币，之后每多买一格再加 100。 */
+export const WAREHOUSE_SLOT_PRICE_STEP = 100;
+/**
+ * 仓库管理员和商人分开站位。位置只由地图大小和阵营决定，客户端和服务器各算一份。
+ * 这个位置加上 WAREHOUSE_RANGE 仍在出生点空地内，附近不会有墙。
+ */
+export const WAREHOUSE_OFFSET_X = 6.5;
+export const WAREHOUSE_OFFSET_Z = 5.5;
+/** 离仓库管理员这么近才能存取或扩容，由服务端判定。 */
+export const WAREHOUSE_RANGE = 4;
+/** 客户端走到这个距离内才打开仓库，比 WAREHOUSE_RANGE 小，给网络延迟留余量。 */
+export const CLIENT_WAREHOUSE_RANGE = 3;
+
 export const MAX_NAME_LENGTH = 16;
 export const SERVER_PORT = 8080;
 export const WS_PATH = '/ws';

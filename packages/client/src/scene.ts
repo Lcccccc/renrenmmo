@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { merchantPosition, SAFE_ZONE_RADIUS, villagePositions } from '@mmo/shared';
+import { merchantPosition, warehousePosition, SAFE_ZONE_RADIUS, villagePositions } from '@mmo/shared';
 import type { GameMap, Point } from '@mmo/shared';
 import { createLandscape } from './landscape';
 import type { LandscapeTextures } from './terrain';
@@ -50,6 +50,7 @@ export class WorldScene {
     scene.add(this.landscape.group, createSurroundings(map.size));
     for (const village of villagePositions(map.size)) {
       scene.add(createSafeZoneRing(village), createMerchantRug(merchantPosition(map.size, village.faction)));
+      scene.add(createMerchantRug(warehousePosition(map.size, village.faction), 0x2f6b5e));
     }
     this.followSun(map.size / 2, map.size / 2);
   }
@@ -115,13 +116,13 @@ function createSafeZoneRing(village: Point): THREE.Mesh {
 
 /**
  * 商人脚下的地毯：一块深红色的圆垫子，外面一圈金边。
- * 商人和玩家用的是同一种人物模型，靠这块地毯老远就能认出他站在哪。
+ * 仓库管理员用同一块垫子换成青绿色，玩家老远也能区分两个固定 NPC。
  */
-function createMerchantRug(at: Point): THREE.Group {
+function createMerchantRug(at: Point, color = 0x8a2a3a): THREE.Group {
   const rug = new THREE.Group();
   const mat = new THREE.Mesh(
     new THREE.CircleGeometry(MERCHANT_RUG_RADIUS, 48),
-    new THREE.MeshStandardMaterial({ color: 0x8a2a3a, roughness: 1, metalness: 0 }),
+    new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 }),
   );
   mat.receiveShadow = true;
   const trim = new THREE.Mesh(

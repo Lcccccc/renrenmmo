@@ -135,6 +135,15 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 一笔买卖要么全成要么不成，不会只买一部分。已经穿戴的装备不在行囊里，所以卖不掉，要先卸下放回行囊。
 - 商店列表按物品总量出售；背包右键的单件出售会额外携带真实格子序号，服务器必须同时校验该格的物品与数量，不能从另一堆同名物品里扣除。
 
+**仓库**
+
+- 仓库管理员也是固定 NPC，不是实体；位置由 `shared/src/warehouse.ts` 的 `warehousePosition(地图大小, 阵营)` 计算，客户端画 `EntityView` 的 NPC 和青绿色地毯，不进入 AOI、`enter`、`leave` 或快照。两村各一个，两村共用同一份个人仓库，玩家可在任一安全区的仓库管理员处使用。
+- 仓库沿用 `VillageAssets.bank`，不是按村庄分桶。默认 `WAREHOUSE_BASE_SIZE = 60` 格，上限 `WAREHOUSE_MAX_SIZE = 120`；容量保存在 `characters.warehouse_size`（迁移 020），旧档默认 60。玩家行囊仍固定 40 格。
+- `Bag.capacity` 只用于仓库这类非行囊容器；行囊不写该字段，读取时按 `BAG_SIZE`。`bagRoom`、`putInBag`、`readBag` 必须走 `bagCapacity`，不能把仓库写死成 40 格。`validWarehouse` 的索引上限是仓库最大容量，真实能否存下再由目标 `Bag.capacity` 和 `bagRoom` 校验。
+- 分类「全部／武器／护甲／补给／战利品」是客户端显示过滤，规则在 `warehouseCategory`，不改变真实格子序号；存取仍提交原格、原物品和数量。金币单列，不参与分类。
+- 扩容消息是 `buyWarehouseSlot`。服务器只允许在任一仓库管理员 `WAREHOUSE_RANGE` 内、存活、没有待确认写库时执行；价格由 `warehouseSlotPrice(当前容量)` 计算（第一格 100 金，之后每格 +100），从行囊金币扣除，容量 +1，通过 `transferLoot` 的 `village` 事务与仓库一起保存。确认前不能重复购买。
+- 客户端打开仓库用 `CLIENT_WAREHOUSE_RANGE`，比服务端 `WAREHOUSE_RANGE` 小；改一个时保持这个关系。仓库位置必须可走、在本村安全区内，并和商人、导师、任务板分开站位（`shared/test/warehouse.test.ts` 有检查）。
+
 **营火、宝箱和铁匠**
 
 - 静态交互点和阻挡一起在 `shared/src/worldObjects.ts` 生成，不是移动实体，不进入二进制快照。改布局时更新 `MAP_LAYOUT_VERSION`；操作点必须可走且能从村庄到达。

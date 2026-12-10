@@ -1,4 +1,4 @@
-import { merchantPosition, SAFE_ZONE_RADIUS, Terrain, villagePositions } from '@mmo/shared';
+import { merchantPosition, warehousePosition, SAFE_ZONE_RADIUS, Terrain, villagePositions } from '@mmo/shared';
 import type { GameMap, Obstacle, Point } from '@mmo/shared';
 import { uiText } from './ui';
 
@@ -39,6 +39,7 @@ export class Minimap {
   private readonly ctx = this.canvas.getContext('2d');
   private terrain: HTMLCanvasElement | null = null;
   private merchants: Point[] = [];
+  private warehouses: Point[] = [];
   private questMarkers: readonly QuestMarker[] = [];
   private treasureHint: (Point & { until: number }) | null = null;
   private carriers: import('@mmo/shared').CarrierMarker[] = [];
@@ -50,7 +51,7 @@ export class Minimap {
 
   constructor() {
     this.element.className = 'minimap';
-    this.element.setAttribute('aria-label', '附近地形。青色圆环是安全区，金色方块是商人，亮色三角是任务目标');
+    this.element.setAttribute('aria-label', '附近地形。青色圆环是安全区，金色方块是商人，青绿色标记是仓库，亮色三角是任务目标');
     this.canvas.width = SIDE;
     this.canvas.height = SIDE;
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -61,6 +62,7 @@ export class Minimap {
     this.carriers = [];
     this.terrain = terrainImage(map);
     this.merchants = villagePositions(map.size).map(({ faction }) => merchantPosition(map.size, faction));
+    this.warehouses = villagePositions(map.size).map(({ faction }) => warehousePosition(map.size, faction));
     this.lastPaint = this.lastX = this.lastZ = this.lastYaw = -Infinity;
   }
 
@@ -102,6 +104,19 @@ export class Minimap {
       ctx.lineWidth = 2;
       ctx.fillRect(-5, -5, 10, 10);
       ctx.strokeRect(-5, -5, 10, 10);
+      ctx.restore();
+    }
+    for (const warehouse of this.warehouses) {
+      const marker = minimapMarker(x, z, warehouse);
+      if (!marker) continue;
+      ctx.save();
+      ctx.translate(half + marker.x * half, half + marker.z * half);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#8fd8c4';
+      ctx.strokeStyle = '#173029';
+      ctx.lineWidth = 2;
+      ctx.fillRect(-4, -4, 8, 8);
+      ctx.strokeRect(-4, -4, 8, 8);
       ctx.restore();
     }
     for (const marker of this.questMarkers) {
