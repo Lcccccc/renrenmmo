@@ -5,9 +5,12 @@ import { ChatSession } from './chatSession';
 import { uiIcon } from './ui';
 import { GameSelect } from './gameSelect';
 
-const labels: Record<ChatChannel, string> = { nearby: '附近', world: '世界', whisper: '私聊', system: '系统' };
+const labels: Record<ChatChannel, string> = {
+  nearby: '附近', world: '世界', party: '队伍', alliance: '同盟', whisper: '私聊', system: '系统',
+};
 const scopes: Record<ChatChannel, string> = {
   nearby: `附近 ${CHAT_NEARBY_RADIUS} 米内的同阵营玩家`, world: '两个阵营的在线玩家', whisper: '指定的在线玩家，可跨阵营',
+  party: '当前队伍的在线成员，不限距离', alliance: '本村阵营的全图在线玩家',
   system: '系统公告记录，只读',
 };
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -129,7 +132,7 @@ export class ChatPanel {
         if (session.channel === 'system') {
           const message = session.messages.find(entry => entry.id === id);
           if (message?.channel === 'whisper') session.select('whisper', session.isSelf(message.from) ? message.to : message.from);
-          else session.select('nearby');
+          else session.select(message?.channel === 'party' ? 'party' : 'nearby');
           this.history.reset();
           this.history.render(session.messages, entry => this.row(entry, session));
           this.updateComposer();
@@ -179,6 +182,13 @@ export class ChatPanel {
     const accepted = this.session?.receive(message);
     this.scheduleRender();
     return accepted;
+  }
+
+  setParty(partyId: number | null): void {
+    if (!this.session?.setParty(partyId)) return;
+    this.updateComposer();
+    this.updateFailure();
+    this.scheduleRender();
   }
 
   focusFromGame(): boolean {
@@ -257,7 +267,9 @@ export class ChatPanel {
 
   private focusComposer(): void {
     const s = this.session;
-    if (s?.channel === 'system') { this.channel.element.focus({ preventScroll: true }); return; }
+    if (s?.channel === 'system' || s?.channel === 'party' && !s.inParty) {
+      this.channel.element.focus({ preventScroll: true }); return;
+    }
     const addressing = s?.channel === 'whisper' && (s.editingRecipient || !isValidUsername(s.recipient));
     (addressing ? this.recipient : this.input).focus({ preventScroll: true });
   }
@@ -274,19 +286,20 @@ export class ChatPanel {
     if (!s) return;
     if (this.channel.value !== s.channel) this.channel.value = s.channel;
     this.channel.title = scopes[s.channel];
-    const system = s.channel === 'system';
-    this.input.hidden = this.button.hidden = system;
-    this.systemHint.hidden = !system;
-    this.input.disabled = system;
+    const system = s.channel === 'system', partyUnavailable = s.channel === 'party' && !s.inParty;
+    this.input.hidden = this.button.hidden = system || partyUnavailable;
+    this.systemHint.hidden = !system && !partyUnavailable;
+    this.systemHint.textContent = system ? '系统消息只读' : '加入队伍后可发送';
+    this.input.disabled = system || partyUnavailable;
     this.address.hidden = s.channel !== 'whisper';
     if (!s.editingRecipient && !this.composing && this.recipient.value !== s.recipient) this.recipient.value = s.recipient;
     if (!this.composing && this.input.value !== s.draft.text) this.input.value = s.draft.text;
-    let feedback = system ? '' : s.draft.error;
+    let feedback = system || partyUnavailable ? '' : s.draft.error;
     if (s.editingRecipient) feedback = '请先确认收件人';
     else if (s.outboxFull) feedback = '待处理消息已满，请等待回执或处理失败的消息。';
     if (this.feedback.textContent !== feedback) this.feedback.textContent = feedback;
     this.button.textContent = s.editingRecipient ? '确认收件人' : '发送';
-    this.button.disabled = system || !s.editingRecipient && (!s.draft.text.trim() || s.outboxFull);
+    this.button.disabled = system || partyUnavailable || !s.editingRecipient && (!s.draft.text.trim() || s.outboxFull);
     if (!this.address.hidden) this.updateContacts(s);
   }
 
@@ -351,7 +364,12 @@ export class ChatPanel {
     }
     this.latest.hidden = this.history.following;
     this.unread.hidden = !s.unreadIds.size;
-    if (!this.unread.hidden) this.unread.textContent = `${s.unreadIds.size} 条未读私聊`;
+    if (!this.unread.hidden) {
+      const party = sessionUnreadCount(s, 'party');
+      const whisper = s.unreadIds.size - party;
+      this.unread.textContent = party && whisper ? `私聊 ${whisper} · 队伍 ${party} 条未读`
+        : party ? `${party} 条未读队伍消息` : `${whisper} 条未读私聊`;
+    }
     if (count !== s.unreadIds.size && !this.address.hidden) this.updateContacts(s);
   }
 
@@ -393,4 +411,8 @@ export class ChatPanel {
     li.append('　' + m.text);
     return li;
   }
+}
+
+function sessionUnreadCount(session: ChatSession, channel: ChatChannel): number {
+  return session.messages.reduce((count, message) => count + Number(message.channel === channel && session.unreadIds.has(message.id)), 0);
 }

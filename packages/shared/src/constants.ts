@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.20.2';
+export const GAME_VERSION = '0.21.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 25;
+export const GAME_PROTOCOL_VERSION = 26;
 
 /** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
 export const DUEL_INVITE_RANGE = 12;
@@ -44,7 +44,7 @@ export const MOVE_SPEED = 6;
 /** AOI 格子边长。每个玩家能看到自己所在格和周围 8 格。 */
 export const AOI_CELL_SIZE = 32;
 
-export const CHAT_VERSION = 2;
+export const CHAT_VERSION = 3;
 export const CHAT_NEARBY_RADIUS = 32;
 export const CHAT_TEXT_LIMIT = 160;
 export const CHAT_HISTORY_LIMIT = 100;

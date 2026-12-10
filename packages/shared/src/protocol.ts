@@ -165,10 +165,16 @@ export function decodeSnapshot(bytes: Uint8Array): SnapshotFrame | null {
   return { time, seq, base, entities };
 }
 
-export type ChatDestination = { channel: 'nearby' | 'world' } | { channel: 'whisper'; to: string };
+export type ChatDestination =
+  | { channel: 'nearby' } | { channel: 'world' } | { channel: 'party' } | { channel: 'alliance' }
+  | { channel: 'whisper'; to: string };
 export type ChatChannel = ChatDestination['channel'] | 'system';
 export type ChatSend = ChatDestination & { t: 'chatSend'; requestId: number; text: string };
-export type ChatMessage = ChatDestination & {
+/** 队伍编号由服务器附上，客户端不能指定接收队伍。 */
+export type ChatDelivery = { channel: 'nearby' | 'world' | 'alliance' }
+  | { channel: 'whisper'; to: string }
+  | { channel: 'party'; partyId: number };
+export type ChatMessage = ChatDelivery & {
   t: 'chatMessage'; id: number; time: number; from: string; faction: Faction; text: string;
   /** 只有发给发送者的回显带请求号，用于确认相应的草稿。 */
   requestId?: number;
@@ -178,7 +184,7 @@ export interface SystemNotice {
 }
 export type ChatEntry = ChatMessage | SystemNotice;
 export type ChatError = { t: 'chatError'; requestId: number } & (
-  { reason: 'unavailable' } | { reason: 'rateLimited'; retryMs: number }
+  { reason: 'unavailable' | 'notInParty' } | { reason: 'rateLimited'; retryMs: number }
 );
 
 /** 单行纯文本，按码点计数，保留表情的连接符，避免方向控制字符伪造署名。 */
@@ -208,7 +214,6 @@ export type ClientMsg =
   | { t: 'partyLeave' }
   | { t: 'partyKick'; characterId: number }
   | { t: 'partyTransfer'; characterId: number }
-  | { t: 'partyChat'; requestId: number; text: string }
   | { t: 'partyRecruitCreate'; activity: PartyActivity; missing: number; minLevel: number; note: string; open: boolean }
   | { t: 'partyRecruitCancel' }
   | { t: 'partyRecruitApply'; postId: number }
@@ -267,7 +272,6 @@ export type ServerMsg =
   | { t: 'partyInvite'; invitation: PartyInvitation }
   | { t: 'partyNotice'; text: string }
   | { t: 'partyError'; reason: PartyErrorReason }
-  | { t: 'partyChat'; id: number; time: number; from: string; text: string }
   | { t: 'partyRecruit'; posts: PartyRecruitPost[] }
   | { t: 'partyApplications'; postId: number; applicants: PartyRecruitApplicant[] }
   | { t: 'createCharacter' }
@@ -386,12 +390,6 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'partyTransfer':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0
         ? { t: m.t, characterId: m.characterId as number } : null;
-    case 'partyChat': {
-      const text = readChatText(m.text);
-      const requestId = m.requestId;
-      if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
-      return Object.keys(m).length === 3 ? { t: 'partyChat', requestId, text } : null;
-    }
     case 'partyRecruitCreate': {
       if (Object.keys(m).length !== 6 || !PARTY_ACTIVITIES.includes(m.activity as PartyActivity)) return null;
       if (!Number.isSafeInteger(m.missing) || (m.missing as number) < 1 || (m.missing as number) > 3) return null;
@@ -415,7 +413,7 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       const text = readChatText(m.text);
       const requestId = m.requestId;
       if (text === null || typeof requestId !== 'number' || !Number.isSafeInteger(requestId) || requestId <= 0) return null;
-      if ((m.channel === 'nearby' || m.channel === 'world') && m.to === undefined) {
+      if ((m.channel === 'nearby' || m.channel === 'world' || m.channel === 'party' || m.channel === 'alliance') && m.to === undefined) {
         return { t: 'chatSend', channel: m.channel, requestId, text };
       }
       if (m.channel !== 'whisper' || typeof m.to !== 'string') return null;

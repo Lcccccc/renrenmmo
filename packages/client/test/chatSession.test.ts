@@ -9,8 +9,9 @@ function setup() {
   return { s, sent };
 }
 
-function message(id: number, dest: ChatDestination, from = '守望者', requestId?: number): ChatMessage {
-  return { ...dest, t: 'chatMessage', id, requestId, from, faction: 'stonewatch', time: id * 1000, text: '集合' };
+function message(id: number, dest: ChatDestination, from = '守望者', requestId?: number, partyId = 10): ChatMessage {
+  const delivery = dest.channel === 'party' ? { channel: 'party' as const, partyId } : dest;
+  return { ...delivery, t: 'chatMessage', id, requestId, from, faction: 'stonewatch', time: id * 1000, text: '集合' };
 }
 
 describe('本次连接的聊天记录和草稿', () => {
@@ -201,5 +202,48 @@ describe('本次连接的聊天记录和草稿', () => {
     s.receive(message(3, { channel: 'whisper', to: 'Friend' }, s.name, 2));
     expect(s.recipient).toBe('FRIEND'); expect(s.draft.text).toBe('下一条草稿');
     s.select('whisper', 'friend'); expect(s.messages).toHaveLength(3); expect(s.draft.text).toBe('');
+  });
+
+  it('队伍频道未组队不能发送，入队后与同盟频道各自保留草稿和有序记录', () => {
+    const { s, sent } = setup();
+    s.select('party'); s.edit('未入队');
+    expect(s.draft.text).toBe(''); expect(s.send()).toBe(false);
+    expect(s.receive(message(1, { channel: 'party' }, '旧队友'))).toBeUndefined();
+    s.setParty(10);
+    s.edit('队伍集合'); expect(s.send()).toBe(true);
+    s.select('alliance'); s.edit('全村集合'); expect(s.send()).toBe(true);
+    expect(sent.map(m => [m.channel, m.text])).toEqual([['party', '队伍集合'], ['alliance', '全村集合']]);
+    const party = message(2, { channel: 'party' }, '队友');
+    const alliance = message(3, { channel: 'alliance' }, '同盟玩家');
+    expect(s.receive(party)).toEqual(party);
+    expect(s.receive(alliance)).toEqual(alliance);
+    expect([...s.unreadIds]).toEqual([2]);
+    s.select('party'); s.edit('待发送队伍草稿');
+    s.select('alliance'); s.edit('同盟草稿');
+    s.select('party'); expect(s.draft.text).toBe('待发送队伍草稿');
+    expect(s.messages).toEqual([party, alliance]);
+  });
+
+  it('离队或换队清除旧队伍记录、草稿、未读和待处理消息，不影响同盟记录', () => {
+    const { s } = setup();
+    s.setParty(10);
+    s.select('party'); s.edit('发送中的队聊'); s.send();
+    s.receive({ t: 'chatError', reason: 'rateLimited', requestId: 1, retryMs: 1000 });
+    s.edit('未发的队聊');
+    s.receive(message(1, { channel: 'party' }, '旧队友'));
+    s.receive(message(2, { channel: 'alliance' }, '同盟玩家'));
+    expect(s.failures.size).toBe(1); expect(s.unreadIds.has(1)).toBe(true);
+    expect(s.setParty(10)).toBe(false);
+    expect(s.setParty(null)).toBe(true);
+    expect(s.channel).toBe('party'); expect(s.send()).toBe(false);
+    expect(s.messages.map(m => m.channel)).toEqual(['alliance']);
+    expect(s.unreadIds.size).toBe(0); expect(s.failures.size).toBe(0); expect(s.draft.text).toBe('');
+    s.setParty(11);
+    expect(s.receive(message(3, { channel: 'party' }, '新队友', undefined, 11))?.id).toBe(3);
+    expect(s.messages.map(m => m.id)).toEqual([2, 3]);
+    s.setParty(12);
+    expect(s.messages.map(m => m.id)).toEqual([2]);
+    expect(s.receive(message(4, { channel: 'party' }, '迟到的旧队友', undefined, 10))).toBeUndefined();
+    expect(s.receive(message(5, { channel: 'party' }, '新队友', undefined, 12))?.id).toBe(5);
   });
 });

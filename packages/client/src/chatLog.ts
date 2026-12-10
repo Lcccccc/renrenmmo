@@ -35,11 +35,26 @@ export class ChatLog {
   isVisible(id: number): boolean {
     const row = this.rows.get(id);
     const height = this.list.clientHeight;
-    if (!row || !height) return false;
+    if (!row || !row.offsetHeight || !height) return false;
     const top = this.list.scrollTop;
     const visible = Math.min(row.offsetTop + row.offsetHeight, top + height) - Math.max(row.offsetTop, top);
-    // 边缘露出几个像素还读不到正文，跨多行的长消息则允许分屏阅读。
-    return visible >= Math.min(row.offsetHeight, height / 2) - 1;
+    // 聊天记录被队伍栏压到不足一行时，边缘露出的几个像素不能算读到消息。
+    if (visible < Math.min(row.offsetHeight, Math.max(16, height / 2)) - 1) return false;
+    const dom = typeof Element !== 'undefined' && this.list instanceof Element && typeof getComputedStyle === 'function';
+    if (!dom) return true;
+    const style = getComputedStyle(this.list);
+    const lineHeight = parseFloat(style.lineHeight) || 16;
+    const readable = Math.min(row.offsetHeight, Math.max(lineHeight, height / 2)) - 1;
+    if (visible < readable || style.visibility !== 'visible') return false;
+    const listRect = this.list.getBoundingClientRect(), rowRect = row.getBoundingClientRect();
+    if (!listRect.height || !rowRect.height) return false;
+    const viewport = window.visualViewport;
+    const left = viewport?.offsetLeft ?? 0, topEdge = viewport?.offsetTop ?? 0;
+    const right = left + (viewport?.width ?? window.innerWidth);
+    const bottom = topEdge + (viewport?.height ?? window.innerHeight);
+    if (Math.min(rowRect.right, listRect.right, right) <= Math.max(rowRect.left, listRect.left, left)) return false;
+    const shown = Math.min(rowRect.bottom, listRect.bottom, bottom) - Math.max(rowRect.top, listRect.top, topEdge);
+    return shown >= readable * (rowRect.height / row.offsetHeight);
   }
 
   /** 按实际换行高度容纳最近的消息，旧记录仍可向上滚动查看。 */

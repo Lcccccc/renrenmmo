@@ -532,7 +532,6 @@ async function main(): Promise<void> {
         case 'partyLeave':
         case 'partyKick':
         case 'partyTransfer':
-        case 'partyChat':
         case 'partyRecruitCreate':
         case 'partyRecruitCancel':
         case 'partyRecruitApply':

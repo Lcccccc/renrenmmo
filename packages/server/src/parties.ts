@@ -1,13 +1,13 @@
 import {
-  MAX_LEVEL, PARTY_ACTIVITIES, PARTY_CHAT_TEXT_LIMIT, PARTY_INVITE_MS, PARTY_SHARE_MIN_MS, PARTY_OFFLINE_GRACE_MS,
+  MAX_LEVEL, PARTY_ACTIVITIES, PARTY_INVITE_MS, PARTY_SHARE_MIN_MS, PARTY_OFFLINE_GRACE_MS,
   PARTY_RECRUIT_APPLICANT_LIMIT, PARTY_RECRUIT_COOLDOWN_MS, PARTY_RECRUIT_MS,
-  PARTY_SIZE, readChatText, readPartyRecruitNote,
+  PARTY_SIZE, readPartyRecruitNote,
 } from '@mmo/shared';
 import type { ClientMsg, Faction, PartyActivity, PartyErrorReason, PartyRecruitApplicant, PartyRecruitPost, PartyState } from '@mmo/shared';
 import type { Player } from './entity';
 
 type PartyRequest = Extract<ClientMsg, {
-  t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyChat'
+  t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide';
 }>;
 
@@ -57,7 +57,6 @@ export class Parties {
   private readonly byCharacter = new Map<number, number>();
   private readonly invites = new Map<number, Invite>();
   private readonly outgoing = new Map<number, number>();
-  private readonly lastChatAt = new Map<number, number>();
 
   constructor(private readonly host: PartyHost) {}
 
@@ -141,7 +140,6 @@ export class Parties {
       case 'partyLeave': return this.leave(p, now);
       case 'partyKick': return this.kick(p, msg.characterId, now);
       case 'partyTransfer': return this.transfer(p, msg.characterId, now);
-      case 'partyChat': return this.chat(p, msg.text, msg.requestId, now);
       case 'partyRecruitCreate': return this.createRecruit(p, msg, now);
       case 'partyRecruitCancel': return this.cancelRecruit(p, now);
       case 'partyRecruitApply': return this.applyRecruit(p, msg.postId, now);
@@ -283,19 +281,6 @@ export class Parties {
     party.leaderId = member.characterId;
     this.notice(party, `${member.name} 成为新的队长。`);
     this.publish(party, now);
-  }
-
-  private chat(p: Player, text: string, requestId: number, now: number): void {
-    const party = this.partyOf(p.characterId);
-    if (!party) return this.error(p, 'notInParty');
-    const clean = readChatText(text);
-    if (!clean || clean.length > PARTY_CHAT_TEXT_LIMIT) return this.error(p, 'badText');
-    if (now < (this.lastChatAt.get(p.characterId) ?? 0)) return this.error(p, 'unavailable');
-    this.lastChatAt.set(p.characterId, now + 1_000);
-    for (const member of party.members) {
-      const target = this.host.playerByCharacter(member.characterId);
-      target?.conn.send({ t: 'partyChat', id: requestId, time: Date.now(), from: p.name, text: clean });
-    }
   }
 
   private createRecruit(p: Player, msg: Extract<PartyRequest, { t: 'partyRecruitCreate' }>, now: number): void {

@@ -567,7 +567,6 @@ export class Hud {
   setPartyRecruit(posts: PartyRecruitPost[]): void { this.party.setRecruit(posts); }
   setPartyApplications(postId: number, applicants: PartyRecruitApplicant[]): void { this.party.setApplications(postId, applicants); }
   setPartyInvite(invitation: import('@mmo/shared').PartyInvitation): void { this.party.showInvitation(invitation); }
-  partyChat(from: string, text: string): void { this.party.appendChat(from, text); }
 
   toggleBag(): void {
     if (this.menuOpen) return;

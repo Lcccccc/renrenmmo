@@ -18,14 +18,19 @@ describe('聊天协议', () => {
     expect(decode({ ...base, text: text + '剑' })).toBeNull();
     expect(decode({ ...base, channel: 'whisper', to: ' ＡＢ同伴 ', text: '<b>👨‍👩‍👧</b>' }))
       .toEqual({ ...base, channel: 'whisper', to: 'AB同伴', text: '<b>👨‍👩‍👧</b>' });
+    for (const channel of ['party', 'alliance'] as const) {
+      expect(decode({ ...base, channel, text })).toEqual({ ...base, channel, text });
+    }
   });
   it('拒绝空白、控制字符、非法请求号和频道对象组合', () => {
     for (const text of [null, {}, '', '　', '\u200b', '你\u0000好', '\n消息', '草\u202e稿', '\ud800']) {
       expect(decode({ ...base, text })).toBeNull();
     }
     for (const requestId of [0, -1, 0.5, '1', 2 ** 55]) expect(decode({ ...base, requestId })).toBeNull();
-    for (const fields of [{ channel: 'guild' }, { to: '队友' }, { channel: 'whisper' }, { channel: 'whisper', to: '有 空格' }]) {
+    for (const fields of [{ channel: 'guild' }, { to: '队友' }, { channel: 'party', to: '队友' },
+      { channel: 'alliance', to: '队友' }, { channel: 'whisper' }, { channel: 'whisper', to: '有 空格' }]) {
       expect(decode({ ...base, ...fields })).toBeNull();
     }
+    expect(decode({ t: 'partyChat', requestId: 3, text: '旧队聊' })).toBeNull();
   });
 });
