@@ -212,6 +212,7 @@ export type ClientMsg =
   | { t: 'syncReady' }
   | ChatSend
   | { t: 'partySync' }
+  | { t: 'partyCreate' }
   | { t: 'partyInvite'; targetId: number }
   | { t: 'partyReply'; inviteId: number; accept: boolean }
   | { t: 'partyLeave' }
@@ -383,6 +384,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return Object.keys(m).length === 1 ? { t: 'reload' } : null;
     case 'partySync':
       return Object.keys(m).length === 1 ? { t: 'partySync' } : null;
+    case 'partyCreate':
+      return Object.keys(m).length === 1 ? { t: 'partyCreate' } : null;
     case 'partyInvite':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0
         ? { t: 'partyInvite', targetId: m.targetId as number } : null;

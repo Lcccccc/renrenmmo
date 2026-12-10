@@ -733,7 +733,7 @@ export class World {
   }
 
   /** 队伍邀请与招募板入口。 */
-  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' }>, now = this.clock): void {
+  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' }>, now = this.clock): void {
     const p = this.players.get(id);
     if (p) this.parties.request(p, request, now);
   }

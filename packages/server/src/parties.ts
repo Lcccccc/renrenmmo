@@ -7,7 +7,7 @@ import type { ClientMsg, Faction, PartyActivity, PartyErrorReason, PartyRecruitA
 import type { Player } from './entity';
 
 type PartyRequest = Extract<ClientMsg, {
-  t: 'partySync' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
+  t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide';
 }>;
 
@@ -63,7 +63,7 @@ export class Parties {
   /** 登录/重连时把成员从离线状态接回来；没有队伍的角色不做事。 */
   sync(p: Player): void {
     const party = this.partyOf(p.characterId);
-    p.conn.send({ t: 'partyState', state: party ? this.state(party) : null });
+    p.conn.send({ t: 'partyState', state: party ? this.state(party, p.characterId) : null });
     if (p.faction && p.trialId === undefined) p.conn.send({ t: 'partyRecruit', posts: this.recruitPosts(p.faction) });
     if (party?.recruit && party.leaderId === p.characterId) {
       p.conn.send({ t: 'partyApplications', postId: party.recruit.postId, applicants: this.applicants(party.recruit) });
@@ -136,6 +136,7 @@ export class Parties {
   request(p: Player, msg: PartyRequest, now: number): void {
     switch (msg.t) {
       case 'partySync': return this.sync(p);
+      case 'partyCreate': return this.create(p, now);
       case 'partyInvite': return this.invite(p, msg.targetId, now);
       case 'partyReply': return this.reply(p, msg.inviteId, msg.accept, now);
       case 'partyLeave': return this.leave(p, now);
@@ -147,6 +148,13 @@ export class Parties {
       case 'partyRecruitJoin': return this.joinRecruit(p, msg.postId, now);
       case 'partyRecruitDecide': return this.decideRecruit(p, msg.postId, msg.applicantId, msg.accept, now);
     }
+  }
+
+  private create(p: Player, now: number): void {
+    if (!this.available(p)) return this.error(p, 'unavailable');
+    if (!p.faction) return this.error(p, 'sameFactionOnly');
+    if (this.partyOf(p.characterId)) return this.error(p, 'alreadyInParty');
+    this.createParty(p, now);
   }
 
   tick(now: number): void {
@@ -382,7 +390,7 @@ export class Parties {
     p.partyId = party.id;
     this.removeApplicantFromPosts(p.characterId);
     party.lastStateAt = 0;
-    p.conn.send({ t: 'partyState', state: this.state(party) });
+    p.conn.send({ t: 'partyState', state: this.state(party, p.characterId) });
     this.publish(party, now);
     this.updateRecruit(party);
     this.sendApplications(party);
@@ -422,7 +430,7 @@ export class Parties {
     this.byCharacter.set(leader.characterId, party.id);
     leader.partyId = party.id;
     this.removeApplicantFromPosts(leader.characterId);
-    leader.conn.send({ t: 'partyState', state: this.state(party) });
+    leader.conn.send({ t: 'partyState', state: this.state(party, leader.characterId) });
     return party;
   }
 
@@ -440,15 +448,17 @@ export class Parties {
 
   private publish(party: Party, now: number): void {
     party.lastStateAt = now;
-    const state = this.state(party);
     for (const member of party.members) {
-      this.host.playerByCharacter(member.characterId)?.conn.send({ t: 'partyState', state });
+      this.host.playerByCharacter(member.characterId)?.conn.send({
+        t: 'partyState', state: this.state(party, member.characterId),
+      });
     }
   }
 
-  private state(party: Party): PartyState {
+  private state(party: Party, selfCharacterId: number): PartyState {
     return {
       partyId: party.id,
+      selfCharacterId,
       leaderId: party.leaderId,
       createdAt: party.createdAt,
       members: party.members.map(member => {

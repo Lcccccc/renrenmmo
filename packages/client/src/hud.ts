@@ -460,7 +460,6 @@ export class Hud {
 
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
-    this.party.selfName = name;
     this.actionBar.setCharacter(name, this.classId);
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
@@ -566,6 +565,7 @@ export class Hud {
   }
 
   setPartyState(state: PartyState | null): void { this.party.setState(state); }
+  setPartyError(): void { this.party.error(); }
   setPartyRecruit(posts: PartyRecruitPost[]): void { this.party.setRecruit(posts); }
   setPartyApplications(postId: number, applicants: PartyRecruitApplicant[]): void { this.party.setApplications(postId, applicants); }
   setPartyInvite(invitation: import('@mmo/shared').PartyInvitation): void { this.party.showInvitation(invitation); }
