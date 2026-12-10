@@ -51,6 +51,49 @@ function mockPointerLock(canvas: HTMLElement) {
   return { change, request, exit };
 }
 
+it('摇杆移动时第二指拖动视野，不触发地图点选或移动', () => {
+  const canvas = makeCanvas();
+  const pan: number[][] = [], moves: number[][] = [], picks: number[][] = [];
+  const input = new Input(
+    canvas,
+    new PerspectiveCamera(),
+    (x, z) => moves.push([x, z]),
+    (x, y) => { picks.push([x, y]); return false; },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => true,
+    (dx, dy) => pan.push([dx, dy]),
+  );
+  const touch = { pointerType: 'touch', pointerId: 12, clientX: 70, clientY: 55, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), touch));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...touch, clientX: 88, clientY: 43 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup', { cancelable: true }), { ...touch, buttons: 0 }));
+  expect(pan).toEqual([[18, -12]]);
+  expect(picks).toEqual([]);
+  expect(moves).toEqual([]);
+  input.dispose();
+});
+
+it('触摸空地点按不触发移动，但场景点选回调仍会运行', () => {
+  const canvas = makeCanvas();
+  const moves: number[][] = [];
+  const picks: number[][] = [];
+  const input = new Input(canvas, new PerspectiveCamera(), (x, z) => moves.push([x, z]), (x, y) => {
+    picks.push([x, y]);
+    return false;
+  });
+  const point = { pointerType: 'touch', pointerId: 7, clientX: 35, clientY: 44, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), point));
+  input.update(performance.now() + 1000);
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...point, buttons: 0 }));
+  expect(picks).toEqual([[30, 36]]);
+  expect(moves).toEqual([]);
+});
+
 it('点商人用指针事件触发一次，抬指不再给刚打开的商品补发点击', () => {
   const canvas = makeCanvas();
   const picks: number[][] = [];

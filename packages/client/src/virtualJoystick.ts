@@ -1,0 +1,125 @@
+import type { Point } from '@mmo/shared';
+
+const RADIUS = 42;
+const DEAD_ZONE = 0.12;
+
+/** 左半屏按下时在触点位置出现；只提交方向，角色移动仍由服务器权威的 moveTo 控制。 */
+export class VirtualJoystick {
+  readonly element: HTMLDivElement;
+  private readonly knob: HTMLDivElement;
+  private pointerId: number | null = null;
+  private enabled = false;
+  private centerX = 0;
+  private centerY = 0;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly surface: HTMLElement,
+    private readonly onChange: (direction: Point | null) => void,
+  ) {
+    const doc = root.ownerDocument;
+    this.element = doc.createElement('div');
+    this.element.className = 'virtual-joystick';
+    this.element.setAttribute('role', 'application');
+    this.element.setAttribute('aria-label', '移动摇杆');
+    this.element.hidden = true;
+    this.knob = doc.createElement('div');
+    this.knob.className = 'virtual-joystick-knob';
+    this.element.append(this.knob);
+    root.append(this.element);
+    root.addEventListener('pointerdown', this.onPointerDown, true);
+    root.addEventListener('pointermove', this.onPointerMove, true);
+    root.addEventListener('pointerup', this.onPointerEnd, true);
+    root.addEventListener('pointercancel', this.onPointerEnd, true);
+    root.addEventListener('lostpointercapture', this.onPointerEnd, true);
+    doc.defaultView?.addEventListener('blur', this.onBlur);
+    doc.addEventListener('visibilitychange', this.onVisibilityChange);
+  }
+
+  get active(): boolean { return this.pointerId !== null; }
+
+  setVisible(visible: boolean): void {
+    this.enabled = visible;
+    if (!visible) this.stop();
+  }
+
+  cancel(): void { this.stop(); }
+
+  dispose(): void {
+    this.stop();
+    const doc = this.root.ownerDocument;
+    this.root.removeEventListener('pointerdown', this.onPointerDown, true);
+    this.root.removeEventListener('pointermove', this.onPointerMove, true);
+    this.root.removeEventListener('pointerup', this.onPointerEnd, true);
+    this.root.removeEventListener('pointercancel', this.onPointerEnd, true);
+    this.root.removeEventListener('lostpointercapture', this.onPointerEnd, true);
+    doc.defaultView?.removeEventListener('blur', this.onBlur);
+    doc.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.element.remove();
+  }
+
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    if (!this.enabled || this.pointerId !== null || event.pointerType !== 'touch' ||
+        event.button !== 0 || event.target !== this.surface) return;
+    const rect = this.root.getBoundingClientRect();
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    if (x >= rect.width / 2) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.pointerId = event.pointerId;
+    this.centerX = x;
+    this.centerY = y;
+    this.element.hidden = false;
+    this.element.style.left = `${x}px`;
+    this.element.style.top = `${y}px`;
+    this.element.classList.add('active');
+    this.root.setPointerCapture(event.pointerId);
+    this.update(x, y);
+  };
+
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    if (event.pointerId !== this.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = this.root.getBoundingClientRect();
+    this.update(event.clientX - rect.left, event.clientY - rect.top);
+  };
+
+  private readonly onPointerEnd = (event: PointerEvent): void => {
+    if (event.pointerId !== this.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.stop();
+  };
+
+  private readonly onBlur = (): void => this.stop();
+  private readonly onVisibilityChange = (): void => {
+    if (this.root.ownerDocument.visibilityState !== 'visible') this.stop();
+  };
+
+  private update(x: number, y: number): void {
+    const dx = x - this.centerX, dy = y - this.centerY;
+    const length = Math.hypot(dx, dy);
+    const scale = length > RADIUS ? RADIUS / length : 1;
+    this.knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
+    if (length / RADIUS <= DEAD_ZONE) {
+      this.onChange(null);
+      return;
+    }
+    const magnitude = Math.min(1, length / RADIUS);
+    this.onChange({ x: dx / length * magnitude, z: dy / length * magnitude });
+  }
+
+  private stop(): void {
+    if (this.pointerId === null) return;
+    const id = this.pointerId;
+    this.pointerId = null;
+    if (this.root.hasPointerCapture(id)) this.root.releasePointerCapture(id);
+    this.element.classList.remove('active');
+    this.element.hidden = true;
+    this.element.style.left = '';
+    this.element.style.top = '';
+    this.knob.style.transform = '';
+    this.onChange(null);
+  }
+}

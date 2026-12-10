@@ -184,6 +184,26 @@ describe('CameraRig', () => {
     expect(rig.viewScale).toBe(1);
   });
 
+  it('触摸拖动平移视野但不改变跟随实体，并限制偏移且可重置', () => {
+    const rig = new CameraRig(dom, 16 / 9);
+    settle(rig);
+    const before = rig.camera.position.clone();
+    rig.panByScreen(40, 0, 800);
+    settle(rig);
+    const shifted = rig.camera.position.clone();
+    expect(shifted.x).toBeLessThan(before.x);
+    expect(shifted.distanceTo(before)).toBeGreaterThan(0);
+
+    rig.snapTo(0, 0);
+    const reset = rig.camera.position.clone();
+    rig.panByScreen(100_000, 100_000, 800);
+    settle(rig);
+    expect(rig.camera.position.distanceTo(reset)).toBeCloseTo(24, 0);
+    rig.snapTo(3, 5);
+    expect(rig.camera.position.x).toBeCloseTo(reset.x + 3);
+    expect(rig.camera.position.z).toBeCloseTo(reset.z + 5);
+  });
+
   it('zoomBy 小于 1 拉近、大于 1 拉远', () => {
     const rig = new CameraRig(dom, 16 / 9);
     const before = distanceOf(rig);

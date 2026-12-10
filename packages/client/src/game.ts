@@ -71,6 +71,7 @@ import { QuestView } from './questView';
 import type { DiscardReceipt } from '@mmo/shared';
 import type { Hud } from './hud';
 import { Input, MoveMarker } from './input';
+import { VirtualJoystick } from './virtualJoystick';
 import type { HoverPoint } from './input';
 import { SnapshotBuffer } from './interpolation';
 import type { Sample } from './interpolation';
@@ -187,6 +188,9 @@ export class Game {
   private readonly input: Input;
   private readonly local: LocalPlayer;
   private readonly keyboard = new KeyboardMovement();
+  private readonly joystick: VirtualJoystick;
+  private joystickDirection: Point | null = null;
+  private get movementActive(): boolean { return this.keyboard.active || !!this.joystickDirection; }
   private keyboardGoal: Point | null = null;
   private keyboardDirection: Point | null = null;
   private keyboardLastAt = -Infinity;
@@ -357,6 +361,8 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+    this.joystick = new VirtualJoystick(container, this.renderer.domElement, direction => this.onJoystickChange(direction));
+    this.joystick.setVisible(true);
 
     // 名字、血条和伤害数字用 DOM 元素叠在画面上，文字清晰，也不用自己画字。
     this.labels = new CSS2DRenderer();
@@ -386,6 +392,8 @@ export class Game {
         this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
         if (!pressed) this.attackDirection = undefined;
       },
+      () => this.joystick.active,
+      (dx, dy) => this.rig.panByScreen(dx, dy, canvas.clientHeight),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -408,6 +416,7 @@ export class Game {
     this.hud.setCamera(this.rig);
     this.hud.onPanelVisibility = (open) => {
       this.input.enabled = !open && !this.selfDead;
+      this.joystick.setVisible(!open && !this.selfDead);
       if (open) { this.input.cancelRotation(); this.cancelKeyboard(); }
       if (this.hud.menuOpen) { this.headingToShop = null; this.headingToWarehouse = null; }
     };
@@ -586,7 +595,7 @@ export class Game {
         break;
       case 'targetCleared':
         if (msg.seq === this.targetSeq && msg.id === this.targeting.targetId) {
-          if (this.chaseMoveActive && this.local.hasMovement && !this.keyboard.active && !this.local.inCombatMotion)
+          if (this.chaseMoveActive && this.local.hasMovement && !this.movementActive && !this.local.inCombatMotion)
             this.stopAutomaticMove();
           if (msg.reason === 'evading') {
             this.autoAttack.reject(msg.id, performance.now());
@@ -769,6 +778,7 @@ export class Game {
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.input.dispose();
+    this.joystick.dispose();
     this.input.enabled = false;
     this.hud.hideItemTooltip();
     this.hud.onPanelVisibility = null;
@@ -1013,6 +1023,7 @@ export class Game {
       this.autoAttack.reset();
       this.selfView?.setDead(dead, respawnAt !== undefined);
       this.input.enabled = !dead && !this.hud.panelOpen;
+      this.joystick.setVisible(!dead && !this.hud.panelOpen);
       if (dead) {
         // 倒在服务器说的位置，放下手头的一切。
         this.resetKeyboardState();
@@ -1230,8 +1241,18 @@ export class Game {
       !isTextInput(ev.target) && !isTextInput(document.activeElement);
   }
 
+  private onJoystickChange(direction: Point | null): void {
+    const wasActive = this.movementActive;
+    this.joystickDirection = direction;
+    if (direction && !wasActive) this.beginKeyboard();
+    if (direction) this.updateKeyboard(performance.now(), true);
+    else if (wasActive && !this.movementActive) this.stopKeyboardOrder();
+  }
+
   private resetKeyboardState(): void {
     this.keyboard.clear();
+    this.joystickDirection = null;
+    this.joystick?.cancel();
     this.keyboardGoal = this.keyboardDirection = null;
     this.keyboardLastAt = -Infinity;
   }
@@ -1251,7 +1272,11 @@ export class Game {
   }
 
   private cancelKeyboard(): void {
-    if (this.keyboard.clear()) this.stopKeyboardOrder();
+    const wasActive = this.movementActive;
+    this.keyboard.clear();
+    this.joystickDirection = null;
+    this.joystick?.cancel();
+    if (wasActive) this.stopKeyboardOrder();
   }
 
   private yieldKeyboard(): void {
@@ -1276,9 +1301,17 @@ export class Game {
     this.keyboardLastAt = -Infinity;
   }
 
+  private movementDirection(): Point | null {
+    const screen = this.joystickDirection;
+    if (!screen) return this.keyboard.direction(this.rig.yawDegrees);
+    const yaw = this.rig.yawDegrees * Math.PI / 180;
+    return { x: screen.x * Math.cos(yaw) + screen.z * Math.sin(yaw),
+      z: screen.z * Math.cos(yaw) - screen.x * Math.sin(yaw) };
+  }
+
   private updateKeyboard(now: number, keyChanged = false): void {
-    if (!this.keyboard.active || !this.selfView || this.selfDead) return;
-    const direction = this.keyboard.direction(this.rig.yawDegrees);
+    if (!this.movementActive || !this.selfView || this.selfDead) return;
+    const direction = this.movementDirection();
     if (!direction) { this.stopKeyboardOrder(); return; }
     if (this.local.display.dodgeInputBlocked) return;
     if (this.local.inCombatMotion && !this.local.jumping) {
@@ -1307,9 +1340,9 @@ export class Game {
 
   private readonly onKeyUp = (ev: KeyboardEvent): void => {
     if (!isMoveKey(ev.code)) return;
-    const wasActive = this.keyboard.active;
+    const wasActive = this.movementActive;
     if (!this.keyboard.release(ev.code) || !wasActive) return;
-    if (this.keyboard.active) this.updateKeyboard(performance.now(), true);
+    if (this.movementActive) this.updateKeyboard(performance.now(), true);
     else this.stopKeyboardOrder();
   };
 
@@ -1340,9 +1373,9 @@ export class Game {
       if (!this.keyboardAllowed(ev)) return;
       ev.preventDefault();
       if (ev.repeat) return;
-      const wasActive = this.keyboard.active;
+      const wasActive = this.movementActive;
       if (!this.keyboard.press(ev.code)) return;
-      if (!wasActive && this.keyboard.active) this.beginKeyboard();
+      if (!wasActive && this.movementActive) this.beginKeyboard();
       this.updateKeyboard(performance.now(), true);
       return;
     }
@@ -1424,7 +1457,7 @@ export class Game {
       if (this.local.display.awaitingMotion) return;
       if (this.hud.skillReadyAt(skill) > now) { this.showSkillError('cooldown'); return; }
     }
-    const direction = skill === 'dodge' ? this.keyboard.direction(this.rig.yawDegrees) : null;
+    const direction = skill === 'dodge' ? this.movementDirection() : null;
     const next = skill === 'dodge' ? this.local.path?.[this.local.pathIndex] :
       skill === 'jump' ? runningJumpWaypoint(this.local) : undefined;
     const yaw = direction ? Math.atan2(direction.x, direction.z) : next &&
@@ -1439,7 +1472,7 @@ export class Game {
     if (skill === 'jump' && sent) {
       this.local.display.prepare(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startJumpPrediction(now);
-      if (!this.local.hasMovement || (this.targeting.targetId && !this.keyboard.active)) this.moveGoal = null;
+      if (!this.local.hasMovement || (this.targeting.targetId && !this.movementActive)) this.moveGoal = null;
     } else if (skill === 'dodge' && sent) {
       this.local.display.prepareDodge(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startDodgePrediction(now);
@@ -1484,7 +1517,7 @@ export class Game {
       this.lastSelfMotionStart = motion.start;
       // 起跳后重选同一个点也算新指令，只有沿用旧路线时才检查是否已经到达。
       const goal = this.moveGoal;
-      const resume = motion.skill === 'jump' && (this.keyboard.active || !this.targeting.targetId) && goal &&
+      const resume = motion.skill === 'jump' && (this.movementActive || !this.targeting.targetId) && goal &&
         (this.jumpInput !== 'none' || !this.local.reachesMoveGoal(goal, motion)) &&
         this.local.findMovePath(goal.x, goal.z, motion.to);
       if (!resume || (this.jumpInput !== 'sent' && !this.net.send({ t: 'moveTo', ...goal }))) {
@@ -1717,8 +1750,8 @@ export class Game {
     this.chaseSuspended = !chase;
     // 已在追这只目标时，左键接上攻击不截断当前路线；换目标才停掉旧路线。
     const continuingSameMove = !chase && this.targeting.targetId === id && this.local.hasMovement;
-    const stopMove = this.local.cancelJumpRun() || (!chase && !this.keyboard.active && this.local.hasMovement && !continuingSameMove);
-    if (stopMove && !this.keyboard.active) this.local.stopMovement();
+    const stopMove = this.local.cancelJumpRun() || (!chase && !this.movementActive && this.local.hasMovement && !continuingSameMove);
+    if (stopMove && !this.movementActive) this.local.stopMovement();
     const attackId = this.canAttack(remote) ? id : 0;
     if (stopMove || attackId || this.targeting.targetId) {
       this.moveGoal = null; this.jumpInput = 'none';
@@ -1914,7 +1947,7 @@ export class Game {
   private acquireAutoTarget(now: number): void {
     const id = this.autoAttack.acquire({
       now, self: this.local,
-      busy: !!this.mageCast || this.duelSession.busy || this.keyboard.active || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
+      busy: !!this.mageCast || this.duelSession.busy || this.movementActive || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
         this.headingToShop !== null || this.selfRestAt !== null || this.relics.busy || this.interactions.busy || !!this.quest?.busy,
       alive: !!this.selfView && this.selfName !== null && !this.selfDead, foreground: document.visibilityState === 'visible',
       selectedId: this.selectedId,
@@ -1940,7 +1973,7 @@ export class Game {
     const remote = this.remotes.get(this.selectedId);
     if (!remote || remote.dead || (this.targeting.targetId && !this.canAttack(remote))) {
       // 本村守方不能被追击器带出庇护范围；手动 WASD 路线仍由玩家控制。
-      const stop = remote && !remote.dead && this.chaseMoveActive && !this.keyboard.active;
+      const stop = remote && !remote.dead && this.chaseMoveActive && !this.movementActive;
       this.clearTarget(true, stop ? 'stop' : undefined);
       return;
     }
@@ -1952,7 +1985,7 @@ export class Game {
     }
     const pos = remote.view.root.position;
     this.ring.show(pos.x, pos.z);
-    if (this.keyboard.active || this.chaseSuspended) return;
+    if (this.movementActive || this.chaseSuspended) return;
     // 自动模式只原地攻击；手动点选才交给追击器，防止射程边缘自动向前挪动。
     if (this.autoAttack.active) return;
     const order = this.targeting.update(now, { x: this.local.x, z: this.local.z, moving: this.local.hasMovement }, remote, profile);
@@ -2019,7 +2052,7 @@ export class Game {
       const status = this.lostInPvp ? 'PvP 战败 · 装备已保留' : '你倒下了';
       this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
     } else {
-      if (this.keyboard.active) {
+      if (this.movementActive) {
         if (this.hud.panelOpen || this.hud.editingActions || this.hud.menuOpen ||
             this.quest?.dialog.open || this.relics.panel.mode || !this.interactions.panel.hidden ||
             isTextInput(document.activeElement) || document.visibilityState !== 'visible') this.cancelKeyboard();

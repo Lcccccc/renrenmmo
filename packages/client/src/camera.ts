@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 
+const MAX_PAN_DISTANCE = 24;
 const FOV = 35;
 const DEFAULT_YAW = 45;
 const DEFAULT_PITCH = 45;
@@ -43,6 +44,7 @@ export class CameraRig {
   /** 屏幕上方在世界里的方向，供头顶标签留出间距。 */
   readonly screenUp = new THREE.Vector3();
   private readonly target = new THREE.Vector3();
+  private readonly pan = new THREE.Vector2();
   private yaw = DEFAULT_YAW;
   private pitch = DEFAULT_PITCH;
   private angleReset: { yaw: number; pitch: number; yawDelta: number; elapsed: number } | null = null;
@@ -126,8 +128,19 @@ export class CameraRig {
     return Math.max(MIN_DISTANCE, this.maxDistance() * Math.sin(topRay) / FULL_ZOOM_TOP_SINE);
   }
 
-  /** 立刻对准某个位置，不做平滑。 */
+  /** 按屏幕拖动偏移视野中心；镜头平移不影响角色位置或服务器移动意图。 */
+  panByScreen(dx: number, dy: number, viewportHeight: number): void {
+    if (![dx, dy, viewportHeight].every(Number.isFinite) || viewportHeight <= 0) return;
+    const unitsPerPixel = 2 * this.distance * this.scale * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / viewportHeight;
+    const yaw = THREE.MathUtils.degToRad(this.yaw);
+    this.pan.x += (-Math.cos(yaw) * dx - Math.sin(yaw) * dy) * unitsPerPixel;
+    this.pan.y += (Math.sin(yaw) * dx - Math.cos(yaw) * dy) * unitsPerPixel;
+    if (this.pan.length() > MAX_PAN_DISTANCE) this.pan.setLength(MAX_PAN_DISTANCE);
+  }
+
+  /** 立刻对准某个位置，并清除手动查看偏移。 */
   snapTo(x: number, z: number): void {
+    this.pan.set(0, 0);
     this.target.set(x, 0, z);
     this.apply();
   }
@@ -135,8 +148,8 @@ export class CameraRig {
   update(x: number, z: number, dt: number): void {
     this.updateAngleReset(dt);
     const k = 1 - Math.exp(-FOLLOW_SHARPNESS * dt);
-    this.target.x += (x - this.target.x) * k;
-    this.target.z += (z - this.target.z) * k;
+    this.target.x += (x + this.pan.x - this.target.x) * k;
+    this.target.z += (z + this.pan.y - this.target.z) * k;
     this.distance += (this.targetDistance - this.distance) * k;
     this.apply();
   }

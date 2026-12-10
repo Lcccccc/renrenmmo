@@ -1,0 +1,77 @@
+import { expect, it } from 'vitest';
+import { VirtualJoystick } from '../src/virtualJoystick';
+
+class TestElement extends EventTarget {
+  readonly style: Record<string, string> = {};
+  readonly captured = new Set<number>();
+  hidden = false;
+  className = '';
+  readonly classList = {
+    add: (name: string) => { this.className = name; },
+    remove: () => { this.className = ''; },
+  };
+  ownerDocument!: Document;
+  append(): void {}
+  setAttribute(): void {}
+  remove(): void {}
+  getBoundingClientRect(): DOMRect {
+    return { left: 10, top: 20, width: 300, height: 600 } as DOMRect;
+  }
+  setPointerCapture(id: number): void { this.captured.add(id); }
+  hasPointerCapture(id: number): boolean { return this.captured.has(id); }
+  releasePointerCapture(id: number): void { this.captured.delete(id); }
+}
+
+function setup() {
+  const view = new EventTarget();
+  const doc = Object.assign(new EventTarget(), {
+    defaultView: view,
+    visibilityState: 'visible',
+    createElement: () => new TestElement(),
+  }) as unknown as Document;
+  const root = new TestElement();
+  root.ownerDocument = doc;
+  const directions: ({ x: number; z: number } | null)[] = [];
+  const joystick = new VirtualJoystick(root as unknown as HTMLElement, root as unknown as HTMLElement, direction => directions.push(direction));
+  return { root, joystick, directions };
+}
+
+function pointer(type: string, id: number, x: number, y: number): Event {
+  return Object.assign(new Event(type, { cancelable: true }), {
+    pointerType: 'touch', pointerId: id, button: 0, clientX: x, clientY: y,
+  });
+}
+
+it('只在左半屏触点按住期间显示浮动摇杆', () => {
+  const { root, joystick, directions } = setup();
+  joystick.setVisible(true);
+  expect(joystick.element.hidden).toBe(true);
+
+  root.dispatchEvent(pointer('pointerdown', 1, 250, 120));
+  expect(joystick.element.hidden).toBe(true);
+
+  root.dispatchEvent(pointer('pointerdown', 2, 110, 120));
+  expect(joystick.element.hidden).toBe(false);
+  expect(joystick.element.style.left).toBe('100px');
+  expect(joystick.element.style.top).toBe('100px');
+  root.dispatchEvent(pointer('pointermove', 2, 110, 175));
+  expect(directions.at(-1)).toMatchObject({ x: 0, z: 1 });
+
+  root.dispatchEvent(pointer('pointerup', 2, 110, 175));
+  expect(joystick.element.hidden).toBe(true);
+  expect(directions.at(-1)).toBeNull();
+  joystick.dispose();
+});
+
+it('关闭触控时会取消当前摇杆并忽略后续触点', () => {
+  const { root, joystick } = setup();
+  joystick.setVisible(true);
+  root.dispatchEvent(pointer('pointerdown', 3, 80, 100));
+  expect(joystick.element.hidden).toBe(false);
+
+  joystick.setVisible(false);
+  expect(joystick.element.hidden).toBe(true);
+  root.dispatchEvent(pointer('pointerdown', 4, 80, 100));
+  expect(joystick.element.hidden).toBe(true);
+  joystick.dispose();
+});

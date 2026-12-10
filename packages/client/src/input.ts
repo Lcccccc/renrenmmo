@@ -28,7 +28,7 @@ export interface HoverPoint {
 }
 
 /**
- * 鼠标右键与触摸按下时先点选实体，没点中才移动；鼠标左键先点可交互对象，其余尝试攻击，
+ * 鼠标右键与触摸按下时先点选实体，没点中时仅鼠标右键移动；鼠标左键先点可交互对象，其余尝试攻击，
  * 中键或 Alt+右键旋转镜头，双击中键或 Alt 回正，双指捏合调远近。触控笔沿用触摸的点选和移动。
  * 哪些指针事件算“按下”、哪些算“缩放”由 PointerGestures 判断，这里只负责接事件和换算坐标。
  */
@@ -58,6 +58,7 @@ export class Input {
   private hoverPending?: HoverPoint;
   private hoverActive = false;
   private rightClickOrigin: { x: number; y: number; at: number } | null = null;
+  private readonly touchCameraPointers = new Map<number, { x: number; y: number }>();
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
@@ -76,11 +77,13 @@ export class Input {
     private readonly onHover: (point: HoverPoint | null) => void = () => {},
     private readonly onAttackPick: (px: number, py: number) => boolean = () => false,
     private readonly onAttackState: (pressed: boolean) => void = () => {},
+    private readonly joystickActive: () => boolean = () => false,
+    private readonly onTouchCameraPan: (dx: number, dy: number) => void = () => {},
   ) {
     let pressSource: 'mouse' | 'touch' = 'touch';
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
-        if (!this.active || this.onPick(px, py, pressSource)) return;
+        if (!this.active || this.onPick(px, py, pressSource) || pressSource === 'touch') return;
         this.pressed = true;
         this.setPointer(px, py);
         this.fire(performance.now());
@@ -178,6 +181,13 @@ export class Input {
         return;
       }
       const touch = ev.pointerType === 'touch';
+      if (touch && this.joystickActive()) {
+        this.clearHover();
+        capturePointer(ev.pointerId);
+        this.touchCameraPointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        ev.preventDefault();
+        return;
+      }
       if (!touch && ev.button !== 0) return;
       pressSource = 'touch';
       if (touch && 'ontouchstart' in dom) {
@@ -195,6 +205,14 @@ export class Input {
       this.gestures.down(ev.pointerId, touch, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
     });
     dom.addEventListener('pointermove', (ev) => {
+      const pan = this.touchCameraPointers.get(ev.pointerId);
+      if (pan) {
+        this.onTouchCameraPan(ev.clientX - pan.x, ev.clientY - pan.y);
+        pan.x = ev.clientX;
+        pan.y = ev.clientY;
+        ev.preventDefault();
+        return;
+      }
       const drag = this.rotation;
       if (drag?.id === ev.pointerId) {
         const locked = dom.ownerDocument.pointerLockElement === dom;
@@ -265,9 +283,13 @@ export class Input {
           if (this.rotation?.id === ev.pointerId && this.rotation.button === 2) this.cancelRotation();
           else this.gestures.up(ev.pointerId);
         }
-      } else this.gestures.up(ev.pointerId);
+      } else {
+        this.touchCameraPointers.delete(ev.pointerId);
+        this.gestures.up(ev.pointerId);
+      }
     });
     const cancel = (ev: PointerEvent) => {
+      this.touchCameraPointers.delete(ev.pointerId);
       if (this.rotation?.id === ev.pointerId) this.cancelRotation();
       this.releaseAttack(ev.pointerId);
       this.gestures.cancel(ev.pointerId);
@@ -400,6 +422,7 @@ export class Input {
   dispose(): void {
     this.releaseAttack();
     this.cancelRotation();
+    this.touchCameraPointers.clear();
     this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.dom.ownerDocument.removeEventListener('keydown', this.onCameraKeyDown);
     this.dom.ownerDocument.removeEventListener('keyup', this.onCameraKeyUp);
@@ -418,6 +441,7 @@ export class Input {
       this.pressed = false;
       this.releaseAttack();
       this.clearHover();
+      this.touchCameraPointers.clear();
     }
   }
 
