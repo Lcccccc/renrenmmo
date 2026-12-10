@@ -1,5 +1,5 @@
 import { carriedItems, ITEM_IDS, ITEMS } from '@mmo/shared';
-import type { Equipment, Inventory, ItemId } from '@mmo/shared';
+import type { Equipment, Inventory, ItemId, WarehouseBagChange } from '@mmo/shared';
 import type { GameSettings } from './settings';
 import { renderSound, SOUND_IDS } from './synth';
 import type { SoundId } from './synth';
@@ -47,11 +47,18 @@ export function distanceVolume(distance: number): number {
   return near * near;
 }
 
+/** 把已确认的仓库变化从行囊差分中扣除，其他同时发生的拾取或消耗仍保留。 */
+export function inventoryFeedbackDelta(
+  before: Inventory, after: Inventory, item: ItemId, warehouseChange?: WarehouseBagChange,
+): number {
+  return (after[item] ?? 0) - (before[item] ?? 0) - (warehouseChange?.item === item ? warehouseChange.amount : 0);
+}
+
 /**
  * 背包从 before 变成 after（weapon 是手里的武器）时该响什么声音，没什么可响的返回 null。
  * 背包变化通常靠前后比较；主动丢弃量随确认回执排除，不能当成饮用：
  * 金币和物品一增一减是买卖，治疗用品或药剂减少是使用，只是多了东西就是捡到的。
- * 装备和卸下时总数不变，这里不管，它们的声音跟着 weapon 消息走。
+ * 仓库确认的增减量也从差分中扣除；装备和卸下时总数不变，声音跟着 weapon 消息走。
  */
 export function inventorySound(
   before: Inventory,
@@ -59,8 +66,9 @@ export function inventorySound(
   after: Inventory,
   gearAfter: Equipment | ItemId | null,
   discarded?: { item: ItemId; count: number },
+  warehouseChange?: WarehouseBagChange,
 ): SoundId | null {
-  const gold = (after.gold ?? 0) - (before.gold ?? 0);
+  const gold = inventoryFeedbackDelta(before, after, 'gold', warehouseChange);
   const previous = carriedItems(before, typeof gearBefore === 'string' ? { mainHand: gearBefore } : gearBefore ?? {});
   const next = carriedItems(after, typeof gearAfter === 'string' ? { mainHand: gearAfter } : gearAfter ?? {});
   // 只有已确认的丢弃量从比较基线扣除；同批的真正使用、交易和拾取仍按净变化反馈。
@@ -71,7 +79,7 @@ export function inventorySound(
   for (const id of ITEM_IDS) {
     if (id === 'gold') continue;
     // 手里的那一件也算进去，这样把武器拿起来、收回去不算多了或者少了一件。
-    const delta = (next[id] ?? 0) - (previous[id] ?? 0);
+    const delta = inventoryFeedbackDelta(previous, next, id, warehouseChange);
     if (delta < 0 && (ITEMS[id].heal || ITEMS[id].manaRestore || ITEMS[id].useEffect === 'rations' || ITEMS[id].useEffect === 'fireResist')) consumed = true;
     if (delta > 0) gained = true;
     else if (delta < 0) lost = true;

@@ -2868,7 +2868,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .village-gold .item-icon { width: 16px; height: 16px; flex: none; }
 .village-gold[aria-pressed=true] { outline: 2px solid #f5cf82; outline-offset: 1px; }
 .village-gold.drag-source { opacity: .48; }
-.village-grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(8, minmax(0, 1fr)); padding: 1px 3px 4px; }
+.village-grid { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-rows: max-content; padding: 1px 3px 4px; }
 .village-grid .pack-cell { min-height: 0; aspect-ratio: 1; padding: 2px; }
 .village-grid .pack-cell .item-icon { width: 100%; height: 100%; }
 .village-store.drag-target { outline: 2px solid #a9dc8b; outline-offset: -2px; filter: brightness(1.12); }

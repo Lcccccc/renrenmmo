@@ -278,13 +278,39 @@ describe('北桥遗迹物资', () => {
     expect(a.p.assets.bank.capacity).toBe(61);
     expect(a.p.bag.gold).toBe(900);
     expect(latest(a.messages, 'warehouseState').bank.capacity).toBe(61);
+    expect(latest(a.messages, 'inv').warehouseChange).toEqual({ item: 'gold', amount: -100 });
     world.villageAction(a.id, { t: 'buyWarehouseSlot' });
     expect(a.p.assets.bank.capacity).toBe(62);
     expect(a.p.bag.gold).toBe(700);
+    expect(latest(a.messages, 'inv').warehouseChange).toEqual({ item: 'gold', amount: -200 });
     world.villageAction(b.id, { t: 'buyWarehouseSlot' });
     expect(b.p.assets.bank.capacity).toBe(60);
     expect(b.p.bag.gold).toBe(0);
     expect(latest(b.messages, 'villageHint')).toMatchObject({ text: '请到仓库管理员身边使用仓库。' });
+  });
+  it('仓库存取确认后才随完整行囊发送一次有符号变化，普通背包快照不沿用旧标记', () => {
+    const writes: Parameters<WorldPersistence['transfer']>[] = [];
+    const { world, join } = setup(2, false, { save() {}, transfer(...args) { writes.push(args); } });
+    const a = join('存药者', 'stonewatch', 1, warehousePosition(256, 'stonewatch'));
+    a.p.bag.slots[0] = { item: 'potion', count: 2 };
+    a.messages.length = 0;
+    const deposit = { t: 'warehouse', direction: 'deposit', item: 'potion', count: 1, index: 0 } as const;
+    world.villageAction(a.id, deposit);
+    expect(writes).toHaveLength(1);
+    expect(a.messages.some(m => m.t === 'inv' || m.t === 'warehouseState')).toBe(false);
+    // 同期还有一笔奖励事务时，仓库标记要等最后一份完整行囊一起送出。
+    world['transferLoot'](a.p, { kind: 'inventory' }, 50, () => {});
+    writes.shift()![3]('deposit', 100);
+    expect(a.messages.some(m => m.t === 'inv')).toBe(false);
+    writes.shift()![3]('reward', 150);
+    expect(a.messages.filter(m => m.t === 'warehouseState' || m.t === 'inv').map(m => m.t))
+      .toEqual(['warehouseState', 'inv']);
+    expect(latest(a.messages, 'inv').warehouseChange).toEqual({ item: 'potion', amount: -1 });
+    world.villageAction(a.id, { ...deposit, direction: 'withdraw', index: 0 });
+    writes.shift()![3]('withdraw', 200);
+    expect(latest(a.messages, 'inv').warehouseChange).toEqual({ item: 'potion', amount: 1 });
+    world.sortInventory(a.id);
+    expect(latest(a.messages, 'inv').warehouseChange).toBeUndefined();
   });
   it('运输中的实际移动、立定跳、跑跳和翻滚共用 85% 水平距离', () => {
     function distance(skill: 'walk'|'jump'|'runJump'|'dodge', carried: boolean) {

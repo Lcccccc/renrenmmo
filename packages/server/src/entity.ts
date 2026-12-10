@@ -2,7 +2,7 @@ import type { CharacterClass, MageCast } from '@mmo/shared';
 import type {
   ActiveEffect, Appearance, Bag, BossCast, CHAT_VERSION, Equipment, Faction, ItemId,
   MonsterKind, QuestState, SkillId, combatStats, Mover, Point, ServerMsg, FirearmState,
-  DiscardReceipt, CombatMotion,
+  DiscardReceipt, CombatMotion, WarehouseBagChange,
 } from '@mmo/shared';
 import type { Affix, AffixMap } from '@mmo/shared';
 import type { DragonReward } from './dragonChallenge';
@@ -122,6 +122,8 @@ export interface Player extends EntityBase {
   nextDiscardAt: number;
   /** 只随已确认的完整背包发布一次；其他排队事务结束前保留。 */
   discarded?: DiscardReceipt;
+  /** 仓库事务确认后随下一份完整背包发布一次，排除误判的用药与拾取反馈。 */
+  warehouseChange?: WarehouseBagChange;
   /** 倒地时保留死因，重连的玩家也能收到 PvP 战败提示。 */
   diedInPvp: boolean;
   targetSeq?: number;

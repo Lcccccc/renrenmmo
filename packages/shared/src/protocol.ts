@@ -38,6 +38,9 @@ export type CharacterKind = 'player' | 'monster';
 /** drop 是掉在地上的物品。 */
 export type EntityKind = CharacterKind | 'drop';
 
+/** 已确认的仓库存取或扩容对行囊的增减量；只用于扣除背包差分反馈。 */
+export interface WarehouseBagChange { item: ItemId; amount: number }
+
 /** 实体在快照里的状态。 */
 export const STATE_IDLE = 0;
 export const STATE_MOVING = 1;
@@ -306,7 +309,8 @@ export type ServerMsg =
   /** 一次回血。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number; source?: 'potion' | 'lifesteal' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
-  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; lostInPvp?: true; discarded?: DiscardReceipt }
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; lostInPvp?: true;
+      discarded?: DiscardReceipt; warehouseChange?: WarehouseBagChange }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
   | { t: 'treasureHint'; x: number; z: number; until: number }
   | { t: 'useError'; item: ItemId; reason: 'noTreasure' }

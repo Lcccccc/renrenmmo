@@ -1589,6 +1589,7 @@ export class World {
       p.bag.gold -= price;
       p.assets = { ...p.assets, bank: { ...p.assets.bank, capacity: capacity + 1 } };
       this.transferLoot(p, { kind: 'village', assets: p.assets }, now, () => {
+        p.warehouseChange = { item: 'gold', amount: -price };
         sendBank();
         hint(`仓库扩容成功，当前 ${capacity + 1} 格。`);
       });
@@ -1598,7 +1599,10 @@ export class World {
     if (!next) { hint('格子内容已变动，或剩余容量不足。'); return; }
     p.bag = next.bag;
     p.assets = { ...p.assets, bank: next.bank };
-    this.transferLoot(p, { kind: 'village', assets: p.assets }, now, sendBank);
+    this.transferLoot(p, { kind: 'village', assets: p.assets }, now, () => {
+      p.warehouseChange = { item: msg.item, amount: msg.direction === 'deposit' ? -msg.count : msg.count };
+      sendBank();
+    });
   }
 
   private publishMerit(p: Player): void {
@@ -3150,8 +3154,10 @@ export class World {
     if (p.lootWrites > 0) return;
     p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment },
       ...(Object.keys(p.equipmentAffixes).length ? { equipmentAffixes: { ...p.equipmentAffixes } } : {}),
-      ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}) });
+      ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}),
+      ...(p.warehouseChange ? { warehouseChange: p.warehouseChange } : {}) });
     p.discarded = undefined;
+    p.warehouseChange = undefined;
     this.sendMana(p);
   }
 
