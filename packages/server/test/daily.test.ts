@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOUNTY_MILESTONES, contractBoardPosition, DAILY_BONUS_MERIT, defaultAppearance, emptyMap, readQuestState, totalXpForLevel } from '@mmo/shared';
 import type { QuestState, ServerMsg } from '@mmo/shared';
+import type { LootTransfer } from '../src/pvpLoot';
 import { World } from '../src/world';
 import type { WorldPersistence } from '../src/world';
 
@@ -22,6 +23,43 @@ function player(world: World, id: number) {
 }
 
 describe('每日悬赏领取', () => {
+  it('背包事务跨天时在最后确认后补发并保存新一天的任务', () => {
+    const pending: Parameters<WorldPersistence['transfer']>[] = [];
+    const saved: Parameters<WorldPersistence['save']>[] = [];
+    const persistence: WorldPersistence = {
+      save: (...args) => { saved.push(args); },
+      transfer: (...args) => { pending.push(args); },
+    };
+    const world = new World(map, () => .99, persistence), conn = new Conn();
+    const id = world.join('跨天验证', conn, 0, board, undefined, {}, null, profile());
+    const p = player(world, id);
+    p.quests.daily.day = '2000-01-01';
+    p.quests.bounty.week = '2000-01-01';
+    const internals = world as unknown as {
+      tickCount: number;
+      transferLoot(player: unknown, change: LootTransfer, now: number, onCommit: (id: string, at: number) => void): void;
+    };
+    internals.transferLoot(p, { kind: 'inventory' }, 0, () => {});
+    internals.transferLoot(p, { kind: 'inventory' }, 0, () => {});
+    expect(pending).toHaveLength(2);
+    const before = conn.messages.filter(message => message.t === 'quests').length;
+    internals.tickCount = 59;
+    world.tick(50);
+    expect(p.quests.daily.day).not.toBe('2000-01-01');
+    expect(conn.messages.filter(message => message.t === 'quests')).toHaveLength(before);
+    expect(saved).toHaveLength(0);
+    pending[0]![3]('inventory-confirmed', 50);
+    expect(conn.messages.filter(message => message.t === 'quests')).toHaveLength(before);
+    expect(saved).toHaveLength(0);
+    pending[1]![3]('inventory-confirmed-again', 50);
+    expect(conn.messages.filter(message => message.t === 'quests').at(-1)).toMatchObject({
+      state: { daily: { day: p.quests.daily.day }, bounty: { week: p.quests.bounty.week } },
+    });
+    expect(saved.at(-1)?.[1].quests).toMatchObject({
+      daily: { day: p.quests.daily.day }, bounty: { week: p.quests.bounty.week },
+    });
+  });
+
   it('每日与周悬赏把功勋、经验和任务随同一事务保存，确认后才通知客户端', () => {
     const pending: Parameters<WorldPersistence['transfer']>[] = [];
     const persistence: WorldPersistence = {

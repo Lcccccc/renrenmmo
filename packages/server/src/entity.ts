@@ -111,6 +111,8 @@ export interface Player extends EntityBase {
   battleFuryUntil: number;
   /** 背包写入期间的任务通知合并到最后一笔确认，重连也走同一顺序。 */
   questUpdatePending: boolean;
+  /** 跨天刷新若发生在背包写入期间，确认后还需补存任务状态。 */
+  questCheckpointPending: boolean;
   lootWrites: number;
   /** 当前队伍编号；无队伍时省略。 */
   partyId?: number;
