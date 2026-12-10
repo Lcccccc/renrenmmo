@@ -344,7 +344,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'duelSurrender':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.duelId) && (m.duelId as number) > 0
         ? { t: m.t, duelId: m.duelId as number } : null;
-    case 'openWarehouse': return Object.keys(m).length === 1 ? { t: m.t } : null;
+    case 'openWarehouse':
+    case 'buyWarehouseSlot': return Object.keys(m).length === 1 ? { t: m.t } : null;
     case 'warehouse': {
       const r = m as Partial<WarehouseRequest>;
       return Object.keys(m).length === (m.item === 'gold' ? 4 : 5) && validWarehouse(r) ? r as WarehouseRequest : null;

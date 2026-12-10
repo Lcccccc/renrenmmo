@@ -421,7 +421,6 @@ export class Hud {
     this.chat.setHudVisible(false);
   }
 
-  get warehouseButton(): HTMLButtonElement { return this.shop.warehouse; }
   setOwnHonor(text: string): void { this.bag.setHonor(text); }
   setSetState(view: SetStateView, serverNow: number): void {
     this.setStatus.setState(view);

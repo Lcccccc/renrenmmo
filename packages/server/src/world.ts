@@ -60,6 +60,12 @@ import {
   MOVE_SPEED,
   runningJumpWaypoint,
   merchantPosition,
+  warehousePosition,
+  warehouseSlotPrice,
+  warehouseUpgradeProblem,
+  WAREHOUSE_BASE_SIZE,
+  WAREHOUSE_MAX_SIZE,
+  WAREHOUSE_RANGE,
   Pathfinder,
   PICKUP_RADIUS,
   pickupRadiusFor,
@@ -303,6 +309,8 @@ export class World {
   private readonly monsterPathfinder: Pathfinder;
   private readonly villages: Village[];
   private readonly merchants: Point[];
+  /** 每个村庄安全区的仓库管理员；和商人一样是固定位置，不是网络实体。 */
+  private readonly warehouses: Point[];
   private readonly questSites: ReturnType<typeof patrolSites>;
   private readonly aoi: AoiGrid;
   /** 驻点与怪物当前位置分开索引，追击离家后也不能让另一只怪占据它的家。 */
@@ -349,6 +357,7 @@ export class World {
     this.lootRandom = lootRandom;
     this.villages = villagePositions(map.size);
     this.merchants = this.villages.map(({ faction }) => merchantPosition(map.size, faction));
+    this.warehouses = this.villages.map(({ faction }) => warehousePosition(map.size, faction));
     this.questSites = patrolSites(map);
     this.storySites = map.sites?.story ?? placeStorySites(map);
     this.pathfinder = new Pathfinder(map);
@@ -1558,12 +1567,28 @@ export class World {
       });
       return;
     }
-    const merchant = merchantPosition(this.map.size, p.faction);
-    if (Math.hypot(p.x - merchant.x, p.z - merchant.z) > SHOP_RANGE) { hint('请到本村商人身边使用仓库。'); return; }
+    const warehouse = this.warehouses.find(
+      (w) => Math.hypot(p.x - w.x, p.z - w.z) <= WAREHOUSE_RANGE,
+    );
+    if (!warehouse) { hint('请到仓库管理员身边使用仓库。'); return; }
     const sendBank = () => p.conn.send({ t: 'warehouseState', bank: copyBag(p.assets.bank) });
     if (msg.t === 'openWarehouse') {
       if (p.lootWrites) p.awaitingWarehouse = true;
       else sendBank();
+      return;
+    }
+    if (msg.t === 'buyWarehouseSlot') {
+      const capacity = p.assets.bank.capacity ?? WAREHOUSE_BASE_SIZE;
+      const problem = warehouseUpgradeProblem(p.bag.gold, capacity);
+      if (problem === 'max') { hint(`仓库已达到 ${WAREHOUSE_MAX_SIZE} 格上限。`); return; }
+      if (problem === 'gold') { hint(`金币不足，扩容下一格需要 ${warehouseSlotPrice(capacity)} 金币。`); return; }
+      const price = warehouseSlotPrice(capacity);
+      p.bag.gold -= price;
+      p.assets = { ...p.assets, bank: { ...p.assets.bank, capacity: capacity + 1 } };
+      this.transferLoot(p, { kind: 'village', assets: p.assets }, now, () => {
+        sendBank();
+        hint(`仓库扩容成功，当前 ${capacity + 1} 格。`);
+      });
       return;
     }
     const next = warehouseTransfer(p.bag, p.assets.bank, msg);

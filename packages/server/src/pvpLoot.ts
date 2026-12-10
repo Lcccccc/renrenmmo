@@ -90,6 +90,7 @@ export async function writeLootTransfer(
          equipment_affixes = $28::jsonb, mana = $29,
          xp = $15, quests = $16::jsonb, updated_at = now(),
          warehouse_slots = COALESCE($24::jsonb, warehouse_slots), warehouse_gold = COALESCE($25::int, warehouse_gold),
+         warehouse_size = COALESCE($30::int, warehouse_size),
          merit = COALESCE($26::int, merit), lifetime_merit = COALESCE($27::int, lifetime_merit)
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
@@ -124,6 +125,7 @@ export async function writeLootTransfer(
       transfer.kind === 'relic' ? storedChange(transfer.change) : null,
       assets ? JSON.stringify(assets.bank.slots) : null, assets?.bank.gold ?? null, assets?.merit ?? null, assets?.earned ?? null,
       JSON.stringify(readAffixMap(state.equipmentAffixes, readEquipment(state.equipment, state.weapon))), state.mana ?? 0,
+      assets?.bank.capacity ?? null,
     ],
   );
   const settledAt = result.rows[0]?.settled_at;

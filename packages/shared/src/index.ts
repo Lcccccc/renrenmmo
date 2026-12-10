@@ -21,6 +21,7 @@ export * from './quests';
 export * from './story';
 export * from './shop';
 export * from './villages';
+export * from './warehouse';
 export * from './interactions';
 export * from './worldObjects';
 export * from './relics';

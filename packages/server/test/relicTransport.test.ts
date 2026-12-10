@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTER_COUNT, Pathfinder, QUEST_INTERACTION_RANGE, RELIC,
-  defaultAppearance, emptyMap, generateMap, isWalkable, mentorPosition, merchantPosition, patrolSites, totalXpForLevel,
+  defaultAppearance, emptyMap, generateMap, isWalkable, mentorPosition, merchantPosition, patrolSites, totalXpForLevel, warehousePosition,
 } from '@mmo/shared';
 import type { Faction, Point, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
@@ -251,19 +251,40 @@ describe('北桥遗迹物资', () => {
     expect(latest(messages, 'relicStatus').status.ground).toMatchObject([{ id: cargo, ...site }]);
     expect(notices(messages)).toHaveLength(1);
   });
-  it('己方商人存取只能由本人看到，己方导师才可兑换', () => {
-    const {world,join}=setup(); const own=merchantPosition(256,'stonewatch');
+  it('仓库是角色私有的，两个村庄的安全区都能打开，功勋仍只在本村导师兑换', () => {
+    const {world,join}=setup(); const own=warehousePosition(256,'stonewatch');
     const a=join('甲','stonewatch',1,own), b=join('乙','tidebound',1,own);
     a.p.bag.gold=100;
     const deposit={t:'warehouse',direction:'deposit',item:'gold',count:70} as const;
     world.villageAction(a.id,deposit);world.villageAction(b.id,{t:'openWarehouse'});
     expect(latest(a.messages,'warehouseState').bank.gold).toBe(70);
-    expect(b.messages.some(m=>m.t==='warehouseState')).toBe(false);
-    Object.assign(a.p,merchantPosition(256,'tidebound'));world.villageAction(a.id,{...deposit,direction:'withdraw'});
-    expect(a.p.bag.gold).toBe(30);
+    const other = latest(b.messages,'warehouseState');
+    expect(other.bank.gold).toBe(0);
+    expect(other.bank.slots).toEqual([]);
+    Object.assign(a.p,warehousePosition(256,'tidebound'));world.villageAction(a.id,{...deposit,direction:'withdraw'});
+    expect(a.p.bag.gold).toBe(100);
+    expect(a.p.assets.bank.gold).toBe(0);
     Object.assign(a.p,mentorPosition(256,'stonewatch'));a.p.assets.merit=a.p.assets.earned=100;
     world.villageAction(a.id,{t:'meritExchange',offer:'supplies'});
     expect(a.p.assets).toMatchObject({merit:90,earned:100});expect(a.p.publishedHonor).toBe('遗迹行者');
+  });
+  it('仓库 NPC 独立于商人，扩容按 100 金币逐格递增并从行囊扣款', () => {
+    const { world, join } = setup();
+    const at = warehousePosition(256, 'stonewatch');
+    const a = join('扩仓者', 'stonewatch', 1, at);
+    const b = join('路人', 'stonewatch', 1, merchantPosition(256, 'stonewatch'));
+    a.p.bag.gold = 1000;
+    world.villageAction(a.id, { t: 'buyWarehouseSlot' });
+    expect(a.p.assets.bank.capacity).toBe(61);
+    expect(a.p.bag.gold).toBe(900);
+    expect(latest(a.messages, 'warehouseState').bank.capacity).toBe(61);
+    world.villageAction(a.id, { t: 'buyWarehouseSlot' });
+    expect(a.p.assets.bank.capacity).toBe(62);
+    expect(a.p.bag.gold).toBe(700);
+    world.villageAction(b.id, { t: 'buyWarehouseSlot' });
+    expect(b.p.assets.bank.capacity).toBe(60);
+    expect(b.p.bag.gold).toBe(0);
+    expect(latest(b.messages, 'villageHint')).toMatchObject({ text: '请到仓库管理员身边使用仓库。' });
   });
   it('运输中的实际移动、立定跳、跑跳和翻滚共用 85% 水平距离', () => {
     function distance(skill: 'walk'|'jump'|'runJump'|'dodge', carried: boolean) {

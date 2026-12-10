@@ -579,6 +579,7 @@ async function main(): Promise<void> {
         case 'relic':
         case 'warehouse':
         case 'openWarehouse':
+        case 'buyWarehouseSlot':
         case 'meritExchange':
           if (client.player) world.villageAction(client.player.playerId, msg, now);
           break;
