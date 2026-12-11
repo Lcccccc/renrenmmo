@@ -107,10 +107,12 @@ describe('法师套装的服务端结算', () => {
     expect(revive.player.setRuntime.moonReviveReadyAt).toBe(91_000);
   });
 
-  it('曜龙 5 件在低血存活时进入觉醒，降低下一发法力消耗', () => {
+  it('曜龙 5 件只有在低血实际受伤后才觉醒，降低下一发法力消耗', () => {
     const s = setup(mageGear('sundrake'));
     s.player.hp = Math.floor(s.player.maxHp * .2);
     s.world.tick(1_000);
+    expect(s.player.setRuntime.sundrakeUntil).toBe(0);
+    s.internals.dealDamage(s.target, s.player, 1, 1_000);
     expect(s.player.setRuntime.sundrakeUntil).toBe(7_000);
     expect(s.player.setRuntime.sundrakeReadyAt).toBe(61_000);
     const before = s.player.mana;

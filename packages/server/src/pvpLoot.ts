@@ -43,7 +43,6 @@ export interface SavedLootStack extends LootStack {
 
 export type LootTransfer =
   | { kind: 'dragon'; worldKey: string; encounter: number; stacks: readonly LootStack[] }
-  | { kind: 'dragonLoot'; stacks: readonly LootStack[] }
   | { kind: 'chest'; worldKey: string; objectId: string; generation: number; cooldownMs: number; stacks: readonly LootStack[] }
   | { kind: 'inventory' }
   | { kind: 'village'; assets: VillageAssets }

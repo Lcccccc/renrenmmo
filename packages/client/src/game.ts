@@ -405,6 +405,7 @@ export class Game {
       (pressed) => this.sendAttack(pressed),
       (slot, px, py) => this.onMouseSkill(slot, px, py),
       (slot) => this.onMouseRelease(slot),
+      (slot) => this.onMouseHold(slot),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -1372,6 +1373,7 @@ export class Game {
   private readonly onBlur = (): void => {
     this.input.cancelRotation();
     this.input.cancelAttack();
+    this.input.cancelMouseSkills();
     this.input.cancelNavigation();
     this.cancelKeyboard();
   };
@@ -1380,6 +1382,7 @@ export class Game {
     if (document.visibilityState === 'hidden') {
       this.input.cancelRotation();
       this.input.cancelAttack();
+      this.input.cancelMouseSkills();
       this.input.cancelNavigation();
       this.cancelKeyboard();
     }
@@ -1806,6 +1809,7 @@ export class Game {
   /** 模式二：鼠标键点到敌人先选中再释放槽位动作；点到场景对象仍走普通交互。 */
   private onMouseSkill(slot: MouseSlot, px: number, py: number): void {
     if (!this.selfView || this.selfDead || this.hud.panelOpen) return;
+    if (this.mouseAttackSlot !== null && this.mouseAttackSlot !== slot) this.onMouseRelease(this.mouseAttackSlot);
     const picked = this.pickAt(px, py);
     if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return;
     const action = this.hud.mouseAction(slot);
@@ -1830,6 +1834,10 @@ export class Game {
     if (this.mouseAttackSlot !== slot) return;
     this.mouseAttackSlot = null;
     this.sendAttack(false);
+  }
+
+  private onMouseHold(slot: MouseSlot): void {
+    if (this.mouseAttackSlot === slot && !this.selfDead && !this.hud.panelOpen) this.sendAttack(true);
   }
 
   /** 动作栏里的鼠标技能格也要能点；普通攻击只发一次短按。 */

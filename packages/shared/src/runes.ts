@@ -76,7 +76,7 @@ export function pouchSize(pouch: RunePouch): number {
   return RUNE_IDS.reduce((sum, id) => sum + (pouch[id] ?? 0), 0);
 }
 
-/** 每件装备的镶嵌槽数：沿用 `maxAffixes`，六套阶级套装件 1 个，其余（含拾荒者套装）2 个。 */
+/** 每件装备的镶嵌槽数：沿用 `maxAffixes`，十二套阶级套装件 1 个，其余（含拾荒者套装）2 个。 */
 export function runeSockets(item: ItemId): number {
   return ITEMS[item].maxAffixes ?? MAX_AFFIXES;
 }

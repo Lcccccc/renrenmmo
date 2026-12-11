@@ -2,7 +2,7 @@
 
 规划版本：v0.22.0
 
-文档状态：已实现（协议 29）
+文档状态：已实现（整合后协议 30）
 
 参照实现：[按人物阶级的套装系统](EQUIPMENT_SETS_PLAN.md)、[玩家图鉴](PLAYER_CATALOG.md)
 
@@ -414,7 +414,7 @@ equipmentDrop(level, random, setRandom, classId = 'adventurer'): ItemId | null
 
 
 
-* 已新增 30 个物品 ID 和新的套装特效枚举，`GAME_PROTOCOL_VERSION` 已从 28 升到 29，游戏版本为 v0.22.0；旧页面重连时走现有刷新提示。
+* 已新增 30 个物品 ID 和新的套装特效枚举，`GAME_PROTOCOL_VERSION` 已从 28 升到 29，游戏版本为 v0.22.0；与符文、仇恨分支整合后协议升至 30，旧页面重连时走现有刷新提示。
 
 * 不新增数据库迁移；物品仍以 ID 存在 `items`／`bag_slots`／装备列中，旧角色读取不受影响。
 

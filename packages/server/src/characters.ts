@@ -8,6 +8,7 @@ import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readAf
 import type { AffixMap, Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState, RunePouch } from '@mmo/shared';
 import { ChestConflictError, writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
+import { dragonDropKey } from './dragonChallenge';
 import type { DragonBattle } from './dragonChallenge';
 import { writeDragonBattle } from './dragonStore';
 
@@ -88,7 +89,7 @@ interface QueuedLoot {
 interface QueuedBattle {
   id: string;
   battle: DragonBattle;
-  confirm: () => void;
+  confirm: (settledAt: number | null) => void;
 }
 
 function copyState(state: CharacterState): CharacterState {
@@ -188,7 +189,8 @@ export class CharacterStore {
   async pruneExpiredLoot(now: number): Promise<void> {
     const pendingIds = this.lootQueue.map(({ id }) => id);
     const pendingDrops = this.lootQueue.flatMap(action =>
-      'transfer' in action && action.transfer.kind === 'pickup' ? [action.transfer.key] : []);
+      'transfer' in action && action.transfer.kind === 'pickup' ? [action.transfer.key]
+        : 'battle' in action ? [dragonDropKey(action.battle)] : []);
     await this.db.query(
       `WITH expired AS (
          DELETE FROM pvp_drops
@@ -289,9 +291,9 @@ export class CharacterStore {
         continue;
       }
       if ('battle' in action) {
-        await writeDragonBattle(this.db, action.id, action.battle);
+        const settledAt = await writeDragonBattle(this.db, action.id, action.battle);
         this.lootQueue.shift();
-        action.confirm();
+        action.confirm(settledAt);
         continue;
       }
       const { id, characterId, state, transfer, confirm } = action;

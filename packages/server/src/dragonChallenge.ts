@@ -2,6 +2,7 @@ import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats
   pickDamageOwner, THREAT_ELIGIBLE_RATIO, threatShare } from '@mmo/shared';
 import type { Affix, BossStatus, ItemId } from '@mmo/shared';
 import type { ThreatSnapshot } from './threat';
+import type { LootStack } from './pvpLoot';
 
 const RARE_EQUIPMENT = [
   ['blade_5', 'axe_5', 'hammer_5', 'pistol_5'],
@@ -55,6 +56,12 @@ export interface DragonBattle {
   candidates: { characterId: number; damage: number; threat: number }[];
   /** 结算时抽出的归属人；全员拾取时为 null，由世界按队伍模式写入。 */
   ownerCharacterId: number | null;
+  /** 世界在提交前冻结的落地装备；与场次和个人凭据一起原子落库。 */
+  drop: LootStack | null;
+}
+
+export function dragonDropKey(battle: Pick<DragonBattle, 'worldKey' | 'encounter'>): string {
+  return `dragon:${battle.worldKey}:${battle.encounter}`;
 }
 
 interface Contribution {
@@ -173,7 +180,7 @@ export class DragonChallenge {
     this.status = { level, defeats: this.defeats, phase: 'settling' };
     return { worldKey: this.worldKey, encounter, defeatedAt, rewards, equipment, equipmentAffixes,
       candidates: candidates.map(entry => ({ characterId: entry.characterId, damage: entry.damage, threat: threatOf(entry.characterId) })),
-      ownerCharacterId: null };
+      ownerCharacterId: null, drop: null };
   }
 
   confirm(encounter: number, nextSpawnAt: number): void {

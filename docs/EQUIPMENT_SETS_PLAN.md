@@ -1,6 +1,6 @@
 # 按人物阶级的套装系统：开发规划
 
-> 历史方案与分支验收：本文件按战士六套阶级套装编写，文中的 v0.19.0、协议 23、单测和容量数据均是原 PR 分支记录。合入后的 v0.20.0 同时保留拾荒者；v0.22.0 又加入[法师六套布甲](MAGE_EQUIPMENT_SETS_PLAN.md)，当前共十三套防具、65 件套装装备，协议 29。现行物品和效果以[玩家图鉴](PLAYER_CATALOG.md)及 `packages/shared/src/sets.ts` 为准。集成验证见[集成验收记录](EQUIPMENT_SETS_INTEGRATION.md)。
+> 历史方案与分支验收：本文件按战士六套阶级套装编写，文中的 v0.19.0、协议 23、单测和容量数据均是原 PR 分支记录。合入后的 v0.20.0 同时保留拾荒者；v0.22.0 又加入[法师六套布甲](MAGE_EQUIPMENT_SETS_PLAN.md)，当前共十三套防具、65 件套装装备，整合后协议 30。现行物品和效果以[玩家图鉴](PLAYER_CATALOG.md)及 `packages/shared/src/sets.ts` 为准。集成验证见[集成验收记录](EQUIPMENT_SETS_INTEGRATION.md)。
 
 规划版本：v0.19.0
 前置依赖：先修复 `equipmentAffixes` 的落库遗漏（`PlayerState` / `getPlayer` / `toSave` 当前没有带该字段，见 `EQUIPMENT_AFFIXES.md` 的已知风险）。套装本身不新增存档字段，但会和词条同时出现在装备上，必须先保证词条不会在换装、切磋、下线时被写成空对象。

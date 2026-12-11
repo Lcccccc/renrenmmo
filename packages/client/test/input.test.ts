@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { CameraRig } from '../src/camera';
+import { Game } from '../src/game';
 import { Input } from '../src/input';
 
 function makeCanvas(): HTMLElement {
@@ -604,5 +605,44 @@ it('切换操作模式会丢弃未完成的鼠标技能与地面导航，旧默�
   expect(release).toHaveBeenLastCalledWith(0);
   input.update(performance.now() + 1000);
   expect(move).toHaveBeenCalledTimes(1);
+  input.dispose();
+});
+
+it('WASD 鼠标长按普通攻击持续续报，切键、抬起和失焦及时停止', () => {
+  const canvas = makeCanvas();
+  const send = vi.fn();
+  const game = Object.create(Game.prototype) as Game;
+  Object.assign(game, {
+    selfView: {}, selfDead: false, mouseAttackSlot: null,
+    hud: { panelOpen: false, mouseAction: () => ({ kind: 'attack' }) },
+    net: { send }, pickAt: () => 0, onAttackPick: () => true,
+  });
+  const input = new Input(canvas, new PerspectiveCamera(), () => {}, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined,
+    (slot, px, py) => game['onMouseSkill'](slot, px, py),
+    slot => game['onMouseRelease'](slot),
+    slot => game['onMouseHold'](slot));
+  input.controlMode = 'wasd';
+  mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
+  const start = performance.now();
+  for (let step = 1; step <= 5; step++) input.update(start + step * 500);
+  expect(send.mock.calls.filter(([msg]) => msg.pressed).length).toBe(6);
+
+  mouse(canvas, 'pointerdown', 50, 50, 2, 3);
+  expect(send.mock.calls.slice(-2).map(([msg]) => msg.pressed)).toEqual([false, true]);
+  mouse(canvas, 'pointerup', 50, 50, 0, 2);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
+  input.update(performance.now() + 500);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: false });
+  const count = send.mock.calls.length;
+  input.update(performance.now() + 2_000);
+  expect(send).toHaveBeenCalledTimes(count);
+
+  mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+  input.cancelMouseSkills();
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: false });
   input.dispose();
 });

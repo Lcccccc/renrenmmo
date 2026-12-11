@@ -19,6 +19,8 @@ describe.runIf(connectionString)('职业迁移与真实 PostgreSQL 存档', () =
         INSERT INTO characters(account_id,name) SELECT id,username FROM a ORDER BY id`);
       await db.query(`UPDATE characters SET faction='stonewatch',appearance=$1,x=80,z=80,hp=90,xp=200,items='{"gold":25}',equipment='{"mainHand":"sword"}' WHERE id=1`, [JSON.stringify(defaultAppearance('male'))]);
       await db.query(await readFile(new URL('019_mage_class.sql', migrations), 'utf8'));
+      // 当前 CharacterStore 读取仓库与符文列，先把后续迁移也应用到此隔离 schema。
+      for (const file of files.filter(f => f >= '020')) await db.query(await readFile(new URL(file, migrations), 'utf8'));
       const store = new CharacterStore(db);
       expect(await store.load(1)).toMatchObject({ mana: 0, hp: 90, xp: 200, items: { gold: 25 }, equipment: { mainHand: 'sword' }, profile: { classId: 'adventurer' } });
       const profile = { faction: 'stonewatch' as const, appearance: defaultAppearance('female'), classId: 'mage' as const };

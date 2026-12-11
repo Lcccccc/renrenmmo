@@ -136,7 +136,7 @@ async function main(): Promise<void> {
     },
     relic(change, confirm) { characters.queueRelic(change, confirm); scheduleSave(0); },
     settleDragon(battle, confirm) {
-      characters.queueDragonBattle(battle, confirm);
+      characters.queueDragonBattle(battle, settledAt => confirm(settledAt === null ? null : settledAt - performance.timeOrigin));
       scheduleSave(0);
     },
   }, compute, undefined, undefined, undefined, undefined, Math.random);

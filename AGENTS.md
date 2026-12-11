@@ -128,14 +128,14 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 人形面板、自己和其他玩家共用 `EntityView`。右手使用 `Weapon_R`（握点为原点、武器朝 +Y），盾牌将源场景 `shieldGrip` 对准左手的 `Shield_L`，保留源节点变换和量化缩放。握把来自三种真实盾牌的独立标定，不能恢复成共用的手腕偏移。`shieldGripPose` 只覆盖左手手指，所有混合器推进都通过 `updateAnimation` 先恢复原动画姿态再叠加，避免静止轨道累积变形。其余穿戴部件按绑定姿势挂在同名骨骼；试穿使用面板的装备副本，确认后由服务器广播。
 - 基础身体的 `Shirt`、`UpperSleeves`、`LowerSleeves`、`Hands` 独立显示；无袖胸甲只遮躯干，手套模块覆盖衣袖和双手。覆盖范围在 `equipmentModels.ts` 声明，必须等整件装备的全部子网格与骨骼绑定成功才隐藏对应基础部件，不能按物品槽是否有值直接隐藏。异步换装同时检查体型加载版本与部位请求序号，避免换回同一物品时旧请求再次挂载。
 - 新角色出生、选角预览和玩家未装备部位使用 Universal Base Characters 原始身体，保留素材自带内衣／短裤，不再自动加载农夫服。身体保留旧分区名称供装备遮盖；各分区在构建时保留同一套 UV，玩家材质副本复用 `Skin` 贴图并标记 `entitySkin`，肤色更新必须覆盖所有露肤与暂时被装备隐藏的身体分区。各部位只在实际装备绑定完整后隐藏身体，卸装或加载失败恢复皮肤，不能套用旧纯色衣物与护甲衬层染色。NPC 单独按 `npcOutfitRef` 加载农夫套装，四个部位完整绑定后才遮盖身体；农夫服保留原材质，仅用于外观，不进入玩家装备或背包。NPC 加载失败保留原完整外观，迟到请求仍须检查体型版本与销毁状态。视野内的玩家使用本人的完整造型。入场和换体型时分帧创建骨架，近处和交战目标优先。远近切换保留骨架和穿戴件，按优先级调整动画采样、头顶信息和装饰特效。身体与发型独立加载，换发型保留当前骨架。装备订阅按显示中的身体和部位校验，远端装备命中缓存时也要等待每帧的挂载额度。卸装、换骨架和离场时撤销过期订阅和待挂载的部位。Source 套装部件与染色共用 `client/src/outfitCatalog.json`，胸甲与肩甲必须整组校验；`outfitMaterials.ts` 保留原颜色、法线和 ORM 分区，不能重新把板甲整件金属化。
-- 六套阶级套装的普通怪掉率写在 `EQUIPMENT_SETS` 的 `dropChance`，按 `levelRange` 固定判定；拾荒者另由 25 级精锐掉落。改掉率要同步 `README.md`、`docs/PLAYER_CATALOG.md` 和 `docs/EQUIPMENT_SETS_PLAN.md`。
+- 十二套阶级套装的普通怪掉率写在 `EQUIPMENT_SETS` 的 `dropChance`，按 `levelRange` 固定判定；拾荒者另由 25 级精锐掉落。改掉率要同步 `README.md`、`docs/PLAYER_CATALOG.md` 和 `docs/EQUIPMENT_SETS_PLAN.md`。
 
 **符文与镶嵌**
 
 - 词条只来自符文：掉落、宝箱、巨龙奖励、功勋兑换和商店都不再抽词条（`rollAffixes` / `rollAffixList` 已删除），旧装备身上的词条直接拆成符文。不要在任何掉落路径里重新加随机词条。
 - 规则都集中在 `shared/src/runes.ts`：符文袋 `RunePouch`（按「种类_档位」计数，不占背包格子，随角色物品事务落库到 `characters.runes`）、配方 `RUNE_RECIPES`、候选 `rollRuneCandidates`、镶嵌与拆卸 `socketRune` / `unsocketRune`、镶嵌目标 `RuneTarget` 与 `readRuneTarget`、玩家文案 `RUNE_ERRORS`。改数值或文案只改这一处，并同步 `README.md`、`docs/EQUIPMENT_AFFIXES.md` 和 `docs/PLAYER_CATALOG.md`。
 - 刻符文：铁匠按配方收一次材料（`runeRollProblem` / `payRuneRoll`），抽三个种类互不相同的候选，材料落库确认后才发 `runeOffer`；玩家三选一（`runeChoose`）存进符文袋，其余作废；重新刻作废当前候选，材料不退。候选只存在 `Player.runeOffer` 里，不落库，重连时由 `welcome` 补发，离场即丢。
-- 镶嵌与拆卸都免费、随时可换，目标是背包格或已穿戴部位；结果随已确认的 `inv` 与 `equipment` 一起发布，失败发 `runeError`，不要再加“镶嵌结果”消息。平衡闸门只有槽位数（`runeSockets`：六套阶级套装件 1 个，其余 2 个）和品质档位上限（`affixMaxTier`），改这两个值要重新评估数值。
+- 镶嵌与拆卸都免费、随时可换，目标是背包格或已穿戴部位；结果随已确认的 `inv` 与 `equipment` 一起发布，失败发 `runeError`，不要再加“镶嵌结果”消息。平衡闸门只有槽位数（`runeSockets`：十二套阶级套装件 1 个，其余 2 个）和品质档位上限（`affixMaxTier`），改这两个值要重新评估数值。
 - 打造时原装备上的符文跟着新装备走，新装备带不走的（超出槽位或品质档位上限）由 `runesCarriedByForge` 算出并还进符文袋，不能像旧词条那样直接丢掉。
 - 客户端只在铁匠面板的符文页和背包详情里用按钮操作，手机不依赖拖放；成功声效跟随已确认的 `runeOffer`，不跟随请求。
 
@@ -300,7 +300,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 只有两种模式，由队长用 `lootMode` 切换并随 `partyState.lootMode` 同步，非队长返回 `notLeader`。随机分配（默认）每次击杀或结算只抽一次归属人，优先能装备本次掉落的人，结果写进该次所有堆的 `reservedFor`（落地 + 10 秒），到点自动变成全员拾取；全员拾取不写 `reservedFor`。两种模式都写 `partyEligibleIds` 和 `partyPublicAt`（落地 + 30 秒）。
 - 达标者名单按击杀瞬间的永久角色编号冻结（精锐 = 击杀者 + 队友 + 仇恨占比 ≥ 5% 的在场玩家，试炼场 = 击杀者本人，巨龙 = 60 秒窗口内伤害达到 1% 生命或仇恨占比 ≥ 5%）。归属队伍是队伍仇恨总和最高的一队；没有队伍时归属人按伤害和仇恨加权抽，其余与随机分配相同。结算后换队长或改模式不影响已落地的掉落。
 - `dropLoot` 先按原有顺序读随机数把整批掉落定下来，再抽归属人，最后一起 `spawnDrop`；新增掉落必须放在原有读取顺序之后，否则旧测试和既有概率都会变。
-- 巨龙装备不再进任何人的背包：整场结算确认后由 `dropDragonEquipment` 走 `dragonLoot` 事务落地，名单、公开时间和归属人窗口随 `pvp_drops.party` 落库，重启按剩余时间恢复，不重抽。升级前留在 `dragon_rewards.equipment` 里的装备仍按老规则直接进背包。
+- 巨龙装备不再进任何人的背包：`World` 在击败时冻结位置、名单和归属人，`writeDragonBattle` 在同一 SQL 里提交场次、个人奖励凭据和 `pvp_drops` 装备堆；确认后由 `dropDragonEquipment` 发布，重启按剩余时间恢复，不重抽。即使确认前全部玩家离线，装备也已落库。升级前留在 `dragon_rewards.equipment` 里的装备仍按老规则直接进背包。
 
 ## 仇恨系统
 

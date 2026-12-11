@@ -115,7 +115,7 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 1. 资格判定在“60 秒窗口 + 1% 生命门槛”之外增加一条：窗口内有仇恨且仇恨占比 ≥ 5% 也达标（只靠治疗或少量伤害的人同样算）。金币、徽记、余烬、材料凭据不变；仇恨第一名额外 +1 龙心余烬，平局取实体编号小者。
 2. 装备不再写进任何人的 `rewards[].equipment`；`finish()` 的返回值改为带 `equipment`、`equipmentAffixes` 和 `ownerCharacterId`。
 3. 归属人按 §5.2 抽：`random` 用 `pickRandomOwner`，无队伍用 `pickBlendOwner`，`free` 不抽。
-4. `grantDragonReward` 不再发放新场次的装备。装备在结算确认后走 `transferLoot`（`kind: 'dragonLoot'`，不占用任何人的领奖凭据）+ `restoreLoot` 落地，保证重启可恢复：
+4. `grantDragonReward` 不再发放新场次的装备。击败时把装备、坐标、名单、归属人和相对时限冻结在 `DragonBattle.drop`；`writeDragonBattle` 与场次、个人奖励凭据在同一条 SQL 中写入 `pvp_drops`。确认后 `restoreLoot` 发布，确认前崩溃也可从数据库恢复，无需在线角色挂账：
    - `random`：`persistent.ownerId = 归属人`、`persistent.publicAt = 落地 + 10 秒`（让 [DropGrid](file:///D:/renrenmmo/packages/server/src/drops.ts#L19-L90) 按归属人分桶），同时写 `reservedFor`、`partyEligibleIds`、`partyPublicAt`；
    - `free`：`persistent.ownerId = 贡献最高者`（只作为落库归属的锚点）、`persistent.publicAt = 落地`（立即公开），不写 `reservedFor`，只写名单。
 5. 抽签结果在结算时固定，重启按落库记录恢复，不重抽。
@@ -187,7 +187,7 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 ## 11. 实现记录（与本文的偏差）
 
 1. **掉落表需要迁移**：本文原先以为 `pvp_loot_transfers` 的 stacks 是 JSON 列，实际掉落是展开写进 `pvp_drops` 的固定列，所以新增 `migrations/021_loot_party.sql`（`pvp_drops.party jsonb`）。名单和窗口按距结算时刻的毫秒保存，读库时换算成绝对时间，重启按剩余时间恢复。
-2. **巨龙装备用新的事务类型落地**：`kind: 'dragon'` 要求该角色有未领取的本场凭据，会和金币、徽记的领取抢同一行，所以改成不带前置条件的 `kind: 'dragonLoot'`，挂在任意在线角色的存档事务上；没有在线角色时只放在内存里。装备在整场结算确认之后才落地，避免整场没写进数据库就先把装备放出去。
+2. **巨龙装备与整场原子落库**：不再通过 `dragonLoot` 挂到任意在线角色。`writeDragonBattle` 使用固定的 `dragon:<世界键>:<场次>` 掉落键，将装备堆与 `world_dragons`、`dragon_rewards` 同句提交；回执丢失重试仍读取同一堆的落库时间。落地窗口从数据库提交时间算起，无在线角色也能在重启后恢复；到期才清理。
 3. **旧凭据保留装备**：`dragon_rewards.equipment` 里升级前未领取的装备仍按老规则直接进背包，新场次不再写这一列，`DragonReward.equipment` / `equipmentAffixes` 因此保留为可选字段。
 4. **客户端提示不带名字**：`DropInfo.reservedFor` 只有角色编号和截止时间，客户端显示「仅归属人可拾取 N 秒」，不解析归属人名字。
 5. **归属队伍按队伍仇恨总和**：仇恨系统上线后，`World.ownerPartyMode` 按击杀瞬间冻结的仇恨表求各队总和，取最高的一队读模式；没有队伍有仇恨时按无队伍处理。

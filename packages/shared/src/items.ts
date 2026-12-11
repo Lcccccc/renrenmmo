@@ -28,7 +28,7 @@ export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
 export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate'] as const;
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
-/** 七套套装各五个防具位，共 35 件。 */
+/** 十三套套装各五个防具位，共 65 件。 */
 export type SetItemId = `${SetId}_${ArmorSlot}`;
 export type ItemId =
   | DragonLegendary
@@ -245,7 +245,7 @@ function defineItems(): Record<ItemId, ItemDef> {
       description: '拾荒者套装：3 件拾取半径 +2 米；5 件每拾取 6 次掉落获得 1 枚战技徽记和 5 金币。',
     });
   }
-  // 六套按人物阶级铺开的防具。套装件只覆盖五个防具位，武器与副手不参与计数。
+  // 十二套按人物阶级铺开的防具。套装件只覆盖五个防具位，武器与副手不参与计数。
   const setArmor = [
     { set: 'pioneer', material: 'cloth', quality: 'common', tier: 1, parts: ['兜帽', '旅装', '护手', '长裤', '软靴'],
       armor: [8, 16, 4, 12, 8], regen: 0.2, buy: [20, 35, 20, 30, 20], sell: [10, 15, 10, 12, 10] },

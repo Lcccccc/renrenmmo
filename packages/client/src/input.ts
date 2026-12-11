@@ -61,6 +61,7 @@ export class Input {
   private mode: 'mouse' | 'wasd' = 'mouse';
   private leftSlotDown = false;
   private rightSlotDown = false;
+  private lastMouseSkillKeepaliveAt = 0;
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
@@ -81,6 +82,7 @@ export class Input {
     private readonly onAttackState: (pressed: boolean) => void = () => {},
     private readonly onMouseSkill: (slot: 0 | 1, px: number, py: number) => void = () => {},
     private readonly onMouseRelease: (slot: 0 | 1) => void = () => {},
+    private readonly onMouseHold: (slot: 0 | 1) => void = () => {},
   ) {
     let pressSource: 'mouse' | 'touch' = 'touch';
     this.gestures = new PointerGestures({
@@ -147,6 +149,7 @@ export class Input {
         this.releaseAttack();
         capturePointer(ev.pointerId);
         this.leftSlotDown = true;
+        this.lastMouseSkillKeepaliveAt = performance.now();
         this.onMouseSkill(0, px, py);
         return;
       }
@@ -167,6 +170,7 @@ export class Input {
         capturePointer(ev.pointerId);
         const rect = dom.getBoundingClientRect();
         this.rightSlotDown = true;
+        this.lastMouseSkillKeepaliveAt = performance.now();
         this.onMouseSkill(1, ev.clientX - rect.left, ev.clientY - rect.top);
         return;
       }
@@ -275,6 +279,10 @@ export class Input {
         return;
       }
       if (ev.pointerType === 'mouse' && this.attackPointerId === ev.pointerId && (ev.buttons & 1) === 0) this.releaseAttack();
+      if (ev.pointerType === 'mouse' && this.mode === 'wasd') {
+        if ((ev.buttons & 1) === 0) this.releaseMouseSlot(0);
+        if ((ev.buttons & 2) === 0) this.releaseMouseSlot(1);
+      }
       if (ev.pointerType === 'mouse' && this.gestures.has(ev.pointerId) && (ev.buttons & 2) === 0) this.gestures.up(ev.pointerId);
       if (this.active && ev.buttons === 0 && (ev.pointerType === 'mouse' || ev.pointerType === 'pen')) {
         const rect = dom.getBoundingClientRect();
@@ -492,9 +500,17 @@ export class Input {
       this.lastAttackKeepaliveAt = now;
       this.onAttackState(true);
     }
+    if (this.mode === 'wasd' && (this.leftSlotDown || this.rightSlotDown) &&
+      now - this.lastMouseSkillKeepaliveAt >= MANUAL_ATTACK_KEEPALIVE_MS) {
+      this.lastMouseSkillKeepaliveAt = now;
+      if (this.leftSlotDown) this.onMouseHold(0);
+      if (this.rightSlotDown) this.onMouseHold(1);
+    }
   }
 
   cancelAttack(): void { this.releaseAttack(); }
+
+  cancelMouseSkills(): void { this.releaseMouseSlots(); }
 
   cancelNavigation(): void { this.pressed = false; this.clearHover(); }
 

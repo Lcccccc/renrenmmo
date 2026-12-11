@@ -29,7 +29,7 @@ const noThreat = { table: new Map(), characterIds: new Map() };
 function worldWithPendingTransfers() {
   const writes: Parameters<WorldPersistence['transfer']>[] = [];
   const world = new World(map, () => 0, {
-    save() {}, settleDragon(_battle, confirm) { confirm(); },
+    save() {}, settleDragon(_battle, confirm) { confirm(now); },
     transfer(...args) { writes.push(args); },
   });
   const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
@@ -86,6 +86,7 @@ describe('中桥巨龙挑战', () => {
       { characterId: 11, damage: 1000, threat: 0 }, { characterId: 22, damage: 3000, threat: 0 },
     ]);
     expect(battle.ownerCharacterId).toBeNull();
+    expect(battle.drop).toBeNull();
   });
 
   it('101 人的伤害都不足 1% 时仍掉一件装备，失效贡献者不能获选', () => {
@@ -121,7 +122,7 @@ describe('中桥巨龙挑战', () => {
   });
 
   it('整场确认后才进入等待刷新，期间 PvP 只损失少量财物，到点移除旧龙并按世界难度刷新', () => {
-    let settle!: () => void;
+    let settle!: (settledAt: number | null) => void;
     const order: string[] = [];
     const writes: Parameters<WorldPersistence['transfer']>[] = [];
     const world = new World(map, () => 0, {
@@ -162,11 +163,10 @@ describe('中桥巨龙挑战', () => {
     expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { level: 20, defeats: 0, phase: 'settling' } });
     world.tick(nextSpawnAt - 1);
     expect(boss.dead).toBe(true);
-    settle();
-    expect(order).toEqual(['battle', 'dragon', 'death', 'dragonLoot']);
+    settle(nextSpawnAt - 1);
+    expect(order).toEqual(['battle', 'dragon', 'death']);
     expect(conn.messages).toContainEqual({ t: 'bossStatus', status: { level: 20, defeats: 1, phase: 'cooldown', nextSpawnAt } });
     // 结算确认后装备落地：没有队伍时归属人按伤害加权抽，名单是本场达标者。
-    writes[2][3]('loot', now + 1);
     const gear = [...world['persistentDrops']].find(drop => drop.item === 'blade_5')!;
     expect(gear.partyEligibleIds).toEqual([4]);
     expect(gear.reservedFor?.characterId).toBe(4);
@@ -184,7 +184,7 @@ describe('中桥巨龙挑战', () => {
   it('旧场次结算跨过刷新钟点时，确认前不覆盖巨龙，确认后才补开新场', () => {
     let wallNow = wall;
     let battle!: DragonBattle;
-    let confirm!: () => void;
+    let confirm!: (settledAt: number | null) => void;
     const world = new World(map, () => 0, {
       save() {},
       settleDragon(value, done) { battle = value; confirm = done; },
@@ -202,11 +202,32 @@ describe('中桥巨龙挑战', () => {
     expect(world['boss']?.id).toBe(id);
     expect(world['dragon'].status.phase).toBe('settling');
 
-    confirm();
+    confirm(now);
     expect(world['dragon'].status).toMatchObject({ phase: 'cooldown', defeats: 1 });
     world.tick(nextSpawnAt + 1_050);
     expect(world['boss']?.id).not.toBe(id);
     expect(world['dragon'].status).toMatchObject({ phase: 'alive', defeats: 1 });
+  });
+
+  it('结算确认时无人在线也发布已落库的装备，不再依赖任意玩家的背包事务', () => {
+    let battle!: DragonBattle;
+    let confirm!: (settledAt: number | null) => void;
+    const changes: string[] = [];
+    const world = new World(map, () => 0, {
+      save() {},
+      settleDragon(value, done) { battle = value; confirm = done; },
+      transfer(_id, _state, change) { changes.push(change.kind); },
+    });
+    const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
+    const id = world.join('击龙者', connection(), 0, boss, undefined, {}, null, profile(91));
+    world['dealDamage'](world['players'].get(id)!, boss, boss.hp, now);
+    expect(battle.drop).toMatchObject({ ownerId: 91, item: 'blade_5', party: { eligibleIds: [91] } });
+    world.leave(id);
+    expect(world.playerCount).toBe(0);
+    confirm(now + 10);
+    expect([...world['persistentDrops']].filter(drop => drop.persistent?.key === `dragon:${battle.worldKey}:1`))
+      .toMatchObject([{ item: 'blade_5', partyEligibleIds: [91] }]);
+    expect(changes).not.toContain('dragonLoot');
   });
 
   it('到点刷新时全图公告一次，进场和重连只同步当前首领状态', () => {
@@ -306,7 +327,7 @@ describe('中桥巨龙挑战', () => {
   it('重登换实体仍接续有效伤害，离线达标者重启后领取一次，重伤溢出不算贡献', () => {
     let saved!: DragonBattle;
     const world = new World(map, () => 0, {
-      save() {}, settleDragon(b, confirm) { saved = b; confirm(); },
+      save() {}, settleDragon(b, confirm) { saved = b; confirm(now); },
       transfer(_id, _state, _change, confirm) { confirm('online', now); },
     });
     const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;
@@ -353,8 +374,8 @@ describe('中桥巨龙挑战', () => {
     expect(world.canLeave(id, now)).toBe(false);
     world['dealDamage'](world['players'].get(other)!, boss, 1, now);
     expect(world['dragon'].pending(101)).toMatchObject([{ characterId: 101, xp: 1200 }]);
-    // 装备落地挂在在线队友的存档事务上，确认之前不会出现在地上。队友只打了 1 点，但仇恨占比达标，同样领奖。
-    expect(writes.map(([, , change]) => change.kind)).toEqual(['dragonLoot', 'dragon']);
+    // 装备随场次原子落库，确认后无需挂到在线队友的背包事务上。
+    expect(writes.map(([, , change]) => change.kind)).toEqual(['dragon']);
     expect(world.getPlayer(id)).toMatchObject({ items: stock, xp: 0, quests: { storyCount: 0 } });
 
     const conn = connection(), lifetime = ANCIENT_DRAGON.reward.privateDropMs;
@@ -376,14 +397,15 @@ describe('中桥巨龙挑战', () => {
     world.reconnect(id, conn, loginAt + 1);
     const claim = writes.filter(([, , change]) => change.kind === 'dragon').at(-1)!;
     expect(claim[1]).toMatchObject({ xp: 1200, quests: { storyCount: 1 } });
-    expect(world.dropCount).toBe(0);
+    expect(world.dropCount).toBe(route === '留场重连' ? 1 : 0);
     const settledAt = loginAt + 10;
     claim[3]('reward', settledAt);
-    const drops = conn.messages.flatMap(m => m.t === 'enter' ? m.entities.filter(e => e.kind === 'drop') : []);
+    const drops = conn.messages.flatMap(m => m.t === 'enter'
+      ? m.entities.filter(e => e.kind === 'drop' && e.ownerOnly) : []);
     expect(drops).toMatchObject(['battle_sigil', 'dragon_ember', 'refined_iron', 'rift_crystal', 'guard_bone']
       .map(item => ({ item, ownerOnly: true })));
     world.reconnect(id, connection(), settledAt + 1);
-    expect(writes).toHaveLength(3);
+    expect(writes).toHaveLength(2);
     world.tick(settledAt + lifetime - 1);
     expect(world.dropCount).toBe(5);
     world.tick(settledAt + lifetime);
@@ -424,16 +446,15 @@ describe('中桥巨龙挑战', () => {
     world['dealDamage'](player, boss, boss.hp, now);
     world['dealDamage'](world['players'].get(foe)!, player, 1000, now + 1);
     expect(writes.map(([, state, change]) => [change.kind, state.quests?.active[0]?.count])).toEqual([
-      ['dragonLoot', supply.required], ['dragon', supply.required], ['death', supply.required],
+      ['dragon', supply.required], ['death', supply.required],
     ]);
 
     const updates = () => conn.messages.filter(m => m.t === 'inv' || m.t === 'quests');
-    writes[0][3]('loot', now + 2);
-    writes[1][3]('reward', now + 2);
+    writes[0][3]('reward', now + 2);
     expect(updates()).toEqual([]);
     world.reconnect(id, conn, now + 3);
     expect(updates()).toEqual([]);
-    writes[2][3]('death', now + 4);
+    writes[1][3]('death', now + 4);
     expect(updates()).toMatchObject([
       { t: 'inv', lostInPvp: true },
       { t: 'quests', state: { storyCount: 1, active: [{ offerId: supply.id, count: supply.required }] } },

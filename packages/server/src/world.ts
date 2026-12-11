@@ -10,6 +10,7 @@ import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER,
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
+import { dragonDropKey } from './dragonChallenge';
 import type { DragonBattle, DragonCycle, DragonReward } from './dragonChallenge';
 import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
@@ -262,7 +263,7 @@ interface PlayerProfile extends CharacterProfile {
 export interface WorldPersistence {
   relic?(change: RelicChange, confirm: () => void): void;
   save(characterId: number, state: CharacterState): void;
-  settleDragon?(battle: DragonBattle, confirm: () => void): void;
+  settleDragon?(battle: DragonBattle, confirm: (settledAt: number | null) => void): void;
   appearance?(characterId: number, appearance: Appearance): void;
   transfer(
     characterId: number,
@@ -2257,7 +2258,6 @@ export class World {
       }
       this.updateSetShield(p, now);
       this.updateDragonBlood(p, now);
-      this.updateSundrake(p, now);
       if (p.setRuntime.oathShieldUntil > 0 && p.setRuntime.oathShieldUntil <= now) {
         p.setRuntime.oathShield = 0;
         p.setRuntime.oathShieldUntil = 0;
@@ -3044,6 +3044,7 @@ export class World {
     const defeated = duel && amount >= target.hp - 1;
     amount = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
     target.hp = Math.max(0, target.hp - amount);
+    if (target.kind === 'player' && amount > 0 && !duel) this.updateSundrake(target, now);
     this.stats.hits++;
     if (attacker.kind === 'player') attacker.lastCombatAt = now;
     if (attacker === this.boss) this.engageDragon(now);
@@ -3127,6 +3128,7 @@ export class World {
     const defeated = duel && amount >= attacker.hp - 1;
     const dealt = Math.min(duel ? Math.max(0, attacker.hp - 1) : attacker.hp, amount);
     attacker.hp = Math.max(0, attacker.hp - dealt);
+    if (attacker.kind === 'player' && dealt > 0 && !duel) this.updateSundrake(attacker, now);
     this.stats.hits++;
     if (attacker.kind === 'player') attacker.lastCombatAt = now;
     if (source.kind === 'player') source.lastCombatAt = now;
@@ -3172,6 +3174,7 @@ export class World {
     const dealt = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
     if (dealt <= 0) return 0;
     target.hp = Math.max(0, target.hp - dealt);
+    if (target.kind === 'player' && !duel) this.updateSundrake(target, now);
     this.stats.hits++;
     attacker.lastCombatAt = now;
     if (target.kind === 'player') {
@@ -3319,7 +3322,7 @@ export class World {
         credited.add(p.characterId);
       }
     }
-    // 击杀者的队伍共享每日击杀；委托击杀要求队友至少造成过 1 点伤害。
+    // 击杀者的队伍共享周悬赏击杀；委托击杀要求队友至少造成过 1 点伤害。
     if (killer) for (const mate of this.parties.members(killer.characterId)) {
       if (mate === killer || credited.has(mate.characterId) || mate.dead || mate.trialId !== undefined) continue;
       if (Math.hypot(mate.x - monster.x, mate.z - monster.z) > PARTY_SHARE_RADIUS) continue;
@@ -3352,24 +3355,25 @@ export class World {
       this.lootCandidates(battle.candidates.map(entry => entry.characterId), [battle.equipment],
         characterId => damage.get(characterId) ?? 0, characterId => frozen.get(characterId) ?? 0),
       this.ownerPartyMode(threat, now, this.topDamage(battle).characterId));
+    battle.drop = this.dragonEquipmentStack(boss, battle);
     this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     this.dragon.remember(battle.rewards);
     // 固定钟点刷新：击败后不再单独计时，等下一个刷新钟点。
     boss.respawnAt = Infinity;
     let settled = false;
-    const confirm = (): void => {
+    const confirm = (settledAt: number | null): void => {
       if (settled) return;
       settled = true;
       const nextSpawnAt = this.dragonNextSpawnAt > 0
         ? this.dragonNextSpawnAt : this.toWorldTime(nextDragonSpawnAt(this.wallClock()));
       this.dragon.confirm(battle.encounter, nextSpawnAt);
       this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
-      this.dropDragonEquipment(boss, battle, now);
+      this.dropDragonEquipment(battle, settledAt);
     };
     if (this.persistence) {
       if (!this.persistence.settleDragon) throw new Error('存档缺少巨龙结算接口');
       this.persistence.settleDragon(battle, confirm);
-    } else confirm();
+    } else confirm(now);
 
     // 整场记录已在队首。随后的 PvP 死亡从更新后的背包扣除，发送与存档都遵循同一顺序。
     for (const reward of battle.rewards) {
@@ -3382,13 +3386,10 @@ export class World {
     return battle.candidates.reduce((best, entry) => entry.damage > best.damage ? entry : best);
   }
 
-  /**
-   * 巨龙装备在整场结算确认后落地：达标者名单、对外公开时间和归属人独占窗口随掉落一起落库，
-   * 重启后按剩余时间恢复，不重新抽归属人。没有人在线可以挂账时只放在内存里。
-   */
-  private dropDragonEquipment(boss: Monster, battle: DragonBattle, now: number): void {
+  /** 巨龙装备与场次共用一笔事务；同一份冻结数据用于落库和内存发布。 */
+  private dragonEquipmentStack(boss: Monster, battle: DragonBattle): LootStack {
     const owner = battle.ownerCharacterId;
-    const stack: LootStack = {
+    return {
       // 全员拾取没有归属人，落库归属只取贡献最高者当锚点，落地即对名单内的人公开。
       ownerId: owner ?? this.topDamage(battle).characterId,
       item: battle.equipment, count: 1, x: boss.x, z: boss.z,
@@ -3400,16 +3401,13 @@ export class World {
         ...(owner === null ? {} : { reserved: { characterId: owner, reservedMs: LOOT_RESERVE_MS } }),
       },
     };
-    const anchor = [...this.players.values()].find(p => p.disconnectedUntil === null);
-    if (!anchor) {
-      this.restoreLoot({ ...stack, key: `dragon:${battle.worldKey}:${battle.encounter}`, settledAt: now,
-        publicAt: now + (stack.exclusiveMs ?? PVP_LOOT_EXCLUSIVE_MS), expiresAt: now + DROP_LIFETIME_MS });
-      return;
-    }
-    this.transferLoot(anchor, { kind: 'dragonLoot', stacks: [stack] }, now, (id, settledAt) => {
-      this.restoreLoot({ ...stack, key: lootKey(id, stack.item), settledAt,
-        publicAt: settledAt + (stack.exclusiveMs ?? PVP_LOOT_EXCLUSIVE_MS), expiresAt: settledAt + DROP_LIFETIME_MS });
-    });
+  }
+
+  private dropDragonEquipment(battle: DragonBattle, settledAt: number | null): void {
+    if (settledAt === null || !battle.drop || settledAt + DROP_LIFETIME_MS <= this.clock) return;
+    const stack = battle.drop;
+    this.restoreLoot({ ...stack, key: dragonDropKey(battle), settledAt,
+      publicAt: settledAt + (stack.exclusiveMs ?? 0), expiresAt: settledAt + DROP_LIFETIME_MS });
   }
 
   private grantPendingDragonRewards(p: Player, now: number): void {

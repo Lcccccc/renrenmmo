@@ -67,6 +67,7 @@ describe('镶嵌与拆卸', () => {
     // 纯函数：原来的符文袋不变。
     expect(pouch).toEqual({ critRate_1: 1, critDamage_3: 1 });
     expect(runeSockets('dragonspawn_head')).toBe(1);
+    expect(runeSockets('sundrake_head')).toBe(1);
 
     const taken = unsocketRune('blade_5', socketed.affixes, crit, socketed.pouch)!;
     expect(taken.affixes).toEqual([]);
