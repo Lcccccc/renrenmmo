@@ -56,6 +56,17 @@ export interface SetRuntime {
   /** 龙裔 5 件龙血觉醒的持续与冷却。 */
   dragonBloodUntil: number;
   dragonBloodReadyAt: number;
+  /** 初星 5 件脱战首法的冷却。 */
+  firstStarReadyAt: number;
+  /** 霜语 5 件霜环的冷却。 */
+  frostRingReadyAt: number;
+  /** 流萤 5 件回响的冷却。 */
+  spellEchoReadyAt: number;
+  /** 月幕 5 件回生的冷却。 */
+  moonReviveReadyAt: number;
+  /** 曜龙 5 件觉醒的持续与冷却。 */
+  sundrakeUntil: number;
+  sundrakeReadyAt: number;
 }
 
 export interface Player extends EntityBase {

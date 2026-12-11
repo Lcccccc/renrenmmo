@@ -565,3 +565,44 @@ it.each(['pointercancel', 'lostpointercapture', 'blur', 'release'])('拖动遇�
   expect(pick).not.toHaveBeenCalled();
   expect(canvas.hasPointerCapture(1)).toBe(false);
 });
+
+it('WASD 模式左右键各释放一次鼠标技能，不触发地面移动或点选', () => {
+  const canvas = makeCanvas();
+  const move = vi.fn(), pick = vi.fn(() => true), attackPick = vi.fn(() => true), attackState = vi.fn();
+  const skill = vi.fn(), release = vi.fn();
+  const input = new Input(canvas, new PerspectiveCamera(), move, pick, undefined, undefined, undefined, undefined,
+    attackPick, attackState, skill, release);
+  input.controlMode = 'wasd';
+  mouse(canvas, 'pointerdown', 35, 44, 0, 1);
+  expect(skill).toHaveBeenLastCalledWith(0, 30, 36);
+  expect(attackPick).not.toHaveBeenCalled();
+  expect(attackState).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerup', 35, 44, 0, 0);
+  expect(release).toHaveBeenLastCalledWith(0);
+
+  mouse(canvas, 'pointerdown', 35, 44, 2, 2);
+  expect(skill).toHaveBeenLastCalledWith(1, 30, 36);
+  expect(pick).not.toHaveBeenCalled();
+  expect(move).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerup', 35, 44, 2, 0);
+  expect(release).toHaveBeenLastCalledWith(1);
+  input.dispose();
+});
+
+it('切换操作模式会丢弃未完成的鼠标技能与地面导航，旧默认仍是右键移动', () => {
+  const canvas = makeCanvas();
+  const move = vi.fn(), pick = vi.fn(() => false), skill = vi.fn(), release = vi.fn();
+  const input = new Input(canvas, new PerspectiveCamera(), move, pick, undefined, undefined, undefined, undefined,
+    undefined, undefined, skill, release);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  expect(move).toHaveBeenCalledOnce();
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  input.controlMode = 'wasd';
+  mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+  expect(skill).toHaveBeenLastCalledWith(0, 45, 42);
+  input.controlMode = 'mouse';
+  expect(release).toHaveBeenLastCalledWith(0);
+  input.update(performance.now() + 1000);
+  expect(move).toHaveBeenCalledTimes(1);
+  input.dispose();
+});

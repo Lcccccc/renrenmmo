@@ -87,6 +87,7 @@ import { RenderQuality } from './renderQuality';
 import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode, SpaceAction } from './settings';
+import type { MouseSlot } from './mouseSkills';
 import { WorldScene } from './scene';
 import { distanceVolume, inventoryFeedbackDelta, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
@@ -144,6 +145,8 @@ export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged:
 }
 /** 靠近商人或火台时停在前面，避免模型叠在一起。 */
 const INTERACT_STAND_DISTANCE = 1.6;
+/** F 交互只挑离角色足够近的对象，避免隔着半张地图选中任务点。 */
+const KEY_INTERACT_RANGE = 4.2;
 /** 商店打开之后，走到比打开的距离再远这么多才关上，免得站在边上时开开关关。 */
 const SHOP_CLOSE_MARGIN = 0.6;
 /** 离商人超过这么远就不画他了。和服务器的视野差不多大，画面里本来也看不到那么远。 */
@@ -204,6 +207,8 @@ export class Game {
   private readonly targeting: Targeting;
   private readonly autoAttack: AutoAttack;
   private spaceAction: SpaceAction = 'dodge';
+  private controlMode: 'mouse' | 'wasd' = 'wasd';
+  private mouseAttackSlot: MouseSlot | null = null;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private manualTarget = false;
@@ -379,7 +384,9 @@ export class Game {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', (ev) => {
       this.hud.chat.collapse();
-      if (ev.pointerType !== 'mouse' || (ev.button === 2 && !ev.altKey)) this.yieldKeyboard();
+      // 模式二的鼠标键是技能，不能把正在按住的 WASD 让给指针。
+      if (ev.pointerType !== 'mouse' ||
+        (this.controlMode === 'mouse' && ev.button === 2 && !ev.altKey)) this.yieldKeyboard();
     });
     // 只在进场时读取样式中的默认距离，转屏或回正不能覆盖玩家选好的缩放。
     const cameraDistance = parseFloat(getComputedStyle(container).getPropertyValue('--camera-default-distance'));
@@ -395,10 +402,9 @@ export class Game {
       () => this.rig.smoothResetAngles(),
       (point) => this.onHover(point),
       (px, py) => this.onAttackPick(px, py),
-      (pressed) => {
-        this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
-        if (!pressed) this.attackDirection = undefined;
-      },
+      (pressed) => this.sendAttack(pressed),
+      (slot, px, py) => this.onMouseSkill(slot, px, py),
+      (slot) => this.onMouseRelease(slot),
     );
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -409,6 +415,7 @@ export class Game {
     this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onCancelCast = () => this.cancelMageCast();
     this.hud.onReload = () => this.reload();
+    this.hud.onMouseAttack = slot => this.pulseMouseAttack(slot);
     this.hud.onDuel = msg => {
       const sent = this.net.send(msg);
       if (!sent) this.hud.duel.error('连接已断开，单挑操作未发送。');
@@ -1417,6 +1424,10 @@ export class Game {
     } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
     }
+    else if ((ev.key === 'f' || ev.key === 'F') && this.controlMode === 'wasd' && !this.hud.panelOpen) {
+      ev.preventDefault();
+      this.interactNearby();
+    }
     else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
       ev.preventDefault(); this.useSkill(this.spaceAction);
     }
@@ -1693,6 +1704,28 @@ export class Game {
     return true;
   }
 
+  /** 模式二的 F 键：在附近找到最近的可交互对象，再复用点选的进场逻辑。 */
+  private interactNearby(): void {
+    if (!this.selfView || this.selfDead) return;
+    let nearestId = 0;
+    let closest = KEY_INTERACT_RANGE;
+    const consider = (id: number, x: number, z: number, reach = 0): void => {
+      const distance = Math.hypot(x - this.local.x, z - this.local.z) - reach;
+      if (distance <= closest) { closest = distance; nearestId = id; }
+    };
+    for (const [id, drop] of this.drops) consider(id, drop.x, drop.z);
+    for (const { id, at } of this.merchants) consider(id, at.x, at.z, 1.2);
+    for (const { id, at } of this.warehouses) consider(id, at.x, at.z, 1.2);
+    for (const site of this.quest?.landmarks ?? []) if (site.mesh.visible) consider(site.pickId, site.x, site.z, 1.2);
+    for (const crate of this.relics.crates.values()) if (crate.root.visible) consider(crate.id, crate.x, crate.z, 1.2);
+    for (const target of this.interactions.targets) if (target.root.visible) consider(target.pickId, target.object.x, target.object.z, 1.2);
+    if (!nearestId) {
+      this.floating.spawn(this.local.x, 2.1, this.local.z, '附近没有可交互目标', 'loot-text');
+      return;
+    }
+    this.handleScenePick(nearestId);
+  }
+
   /** Tab 选敌时，同距离按实体编号固定选择，避免快照顺序影响结果。 */
   private selectNearestTarget(): boolean {
     if (!this.selfView || this.selfDead || this.hud.panelOpen || this.quest?.dialog.open ||
@@ -1717,11 +1750,14 @@ export class Game {
     return true;
   }
 
-  /** 左键选敌并出手；没有目标时也提交一次空挥意图。 */
-  private onAttackPick(px: number, py: number): boolean {
+  /** 左键选敌并出手；没有目标时也提交一次空挥意图。模式二由 onMouseSkill 先处理场景对象，这里只负责战斗。 */
+  private onAttackPick(px: number, py: number, allowScene = true): boolean {
     if (!this.selfView || this.selfDead) return false;
     const picked = this.pickAt(px, py);
-    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return false;
+    if (picked !== 0 && !this.remotes.has(picked)) {
+      if (!allowScene) return false;
+      if (this.handleScenePick(picked)) return false;
+    }
     const id = picked || this.selectedId;
     const remote = this.remotes.get(id);
     if (!remote) {
@@ -1760,6 +1796,47 @@ export class Game {
     }
     const yaw = this.selfView?.root.rotation.y ?? 0;
     return { x: Math.sin(yaw), z: Math.cos(yaw) };
+  }
+
+  private sendAttack(pressed: boolean): void {
+    this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
+    if (!pressed) this.attackDirection = undefined;
+  }
+
+  /** 模式二：鼠标键点到敌人先选中再释放槽位动作；点到场景对象仍走普通交互。 */
+  private onMouseSkill(slot: MouseSlot, px: number, py: number): void {
+    if (!this.selfView || this.selfDead || this.hud.panelOpen) return;
+    const picked = this.pickAt(px, py);
+    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return;
+    const action = this.hud.mouseAction(slot);
+    if (action.kind === 'attack') {
+      if (!this.onAttackPick(px, py, false)) return;
+      this.mouseAttackSlot = slot;
+      this.sendAttack(true);
+      return;
+    }
+    const remote = this.remotes.get(picked);
+    if (remote) {
+      if (!this.canAttack(remote)) {
+        this.showVillageAttackProblem(remote);
+        return;
+      }
+      this.selectTarget(picked, remote, false, true, false);
+    }
+    this.useSkill(action.id);
+  }
+
+  private onMouseRelease(slot: MouseSlot): void {
+    if (this.mouseAttackSlot !== slot) return;
+    this.mouseAttackSlot = null;
+    this.sendAttack(false);
+  }
+
+  /** 动作栏里的鼠标技能格也要能点；普通攻击只发一次短按。 */
+  private pulseMouseAttack(_slot: MouseSlot): void {
+    if (!this.selfView || this.selfDead || this.mouseAttackSlot !== null) return;
+    this.sendAttack(true);
+    window.setTimeout(() => { if (this.mouseAttackSlot === null) this.sendAttack(false); }, 120);
   }
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
@@ -2004,6 +2081,18 @@ export class Game {
   }
 
   setSpaceAction(action: SpaceAction): void { this.spaceAction = action; }
+
+  /** 切换战斗操作模式只丢弃正在按下的键和未完成的鼠标输入，不重置目标、冷却或战斗状态。 */
+  setControlMode(mode: 'mouse' | 'wasd'): void {
+    const changed = this.controlMode !== mode;
+    this.controlMode = mode;
+    this.input.controlMode = mode;
+    if (!changed) return;
+    this.mouseAttackSlot = null;
+    this.cancelKeyboard();
+    this.input.cancelAttack();
+    this.input.cancelNavigation();
+  }
 
   /**
    * 追击当前的目标：服务端只判定伤害，把角色带到目标旁边是客户端的事。

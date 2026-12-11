@@ -1,6 +1,8 @@
 import type { CharacterClass, MageCast } from '@mmo/shared';
 import { isMageSpell } from '@mmo/shared';
 import { ActionBar } from './actionBar';
+import { MouseSkillBar } from './mouseSkills';
+import type { MouseAction, MouseSlot } from './mouseSkills';
 import {
   attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
   totalXpForLevel, xpForNextLevel,
@@ -133,6 +135,7 @@ export class Hud {
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
+  onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
@@ -185,6 +188,7 @@ export class Hud {
   private readonly xpFill = document.createElement('span');
   private readonly xpText = uiText('unit-xp-value', 'Lv.1');
   private readonly actionBar = new ActionBar();
+  private readonly mouseSkills = new MouseSkillBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
@@ -287,6 +291,10 @@ export class Hud {
       if (binding.kind === 'skill') this.onSkill?.(binding.id);
       else this.onUsePotion?.(binding.id);
     };
+    this.mouseSkills.onActivate = (slot, action) => {
+      if (action.kind === 'skill') this.onSkill?.(action.id);
+      else this.onMouseAttack?.(slot);
+    };
     this.actionBar.element.querySelectorAll<HTMLButtonElement>('button').forEach((button, index) => {
       this.itemTooltip.bind(button, () => {
         const item = this.actionBar.itemAt(index);
@@ -325,7 +333,7 @@ export class Hud {
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
     actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
-    dock.append(weapon, this.actionBar.element, actions);
+    dock.append(weapon, this.actionBar.element, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;
     const ammunition = document.createElement('div');
@@ -395,7 +403,7 @@ export class Hud {
     // 在打开窗口前释放入口焦点，防止 dialog 关闭时将它恢复到动作栏。
     for (const type of ['click', 'contextmenu']) dock.addEventListener(type, releaseDockFocus, true);
     bottom.append(this.chat.element, status, dock);
-    el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
+    el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest);
     this.setPlayer('冒险者', 'male');
@@ -448,6 +456,7 @@ export class Hud {
     this.duel.reset();
     this.party.reset();
     this.actionBar.editor.close();
+    this.mouseSkills.editor.close();
     this.targetMenu.close();
     this.itemTooltip.hide();
     this.setStatus.reset();
@@ -480,6 +489,7 @@ export class Hud {
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
     this.actionBar.setCharacter(name, this.classId);
+    this.mouseSkills.setCharacter(name, this.classId);
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
   }
@@ -572,6 +582,7 @@ export class Hud {
     this.classId = profile.classId ?? 'adventurer';
     if (this.classId !== 'mage') this.setMana(0, 0);
     this.actionBar.setCharacter(name, this.classId);
+    this.mouseSkills.setCharacter(name, this.classId);
     this.bag.setCharacter(name, profile, assets, items);
     this.menu.setCharacter(name, profile);
   }
@@ -684,6 +695,7 @@ export class Hud {
   }
 
   closePanels(): void {
+    this.mouseSkills.editor.close();
     if (this.menuOpen) {
       this.closeMenu();
       return;
@@ -701,8 +713,10 @@ export class Hud {
 
   setSettings(settings: GameSettings): void {
     this.menu.setSettings(settings);
+    this.mouseSkills.setControlMode(settings.controlMode);
     this.status.hidden = !settings.showStats;
     this.el.style.setProperty('--hud-scale', String(settings.hudScale / 100));
+    this.el.dataset.hudScale = String(settings.hudScale);
     this.setSoundOn(!settings.muted);
   }
 
@@ -746,10 +760,13 @@ export class Hud {
       this.classId === 'mage' && this.mana < this.maxMana);
     this.actionBar.update({ classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt, casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
       cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt }, now);
+    this.mouseSkills?.update({ classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt, casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
+      cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt }, now);
   }
 
   activateSlot(index: number): void { this.actionBar.activate(index); }
-  get editingActions(): boolean { return this.actionBar.editor.open; }
+  get editingActions(): boolean { return this.actionBar.editor.open || !!this.mouseSkills?.editor.open; }
+  mouseAction(slot: MouseSlot): MouseAction { return this.mouseSkills.actionAt(slot); }
 
   private equipmentWeapon(): ItemId | null {
     return this.currentWeapon;

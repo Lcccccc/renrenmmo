@@ -11,6 +11,12 @@ export const SET_FX_LABELS: Record<SetFxKind, string> = {
   oathShield: '守誓护盾',
   lastStand: '誓死坚守',
   dragonBlood: '龙血',
+  firstStar: '初焰',
+  frostRing: '霜环',
+  spellEcho: '流萤回响',
+  riftEcho: '裂界回响',
+  moonRevive: '月幕回生',
+  sundrake: '曜龙觉醒',
 };
 
 export interface SetStateEffect {

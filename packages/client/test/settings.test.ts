@@ -15,7 +15,7 @@ describe('本机游戏设置', () => {
     local.setItem('mmo25d.muted', '1');
     local.setItem('mmo25d.session', '登录状态');
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, muted: true });
-    const settings = { combatFeedback: false, muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false, spaceAction: 'jump' } as const;
+    const settings = { combatFeedback: false, muted: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false, spaceAction: 'jump', controlMode: 'mouse' } as const;
     saveSettings(settings, local);
     expect(loadSettings(local)).toEqual(settings);
     saveSettings(DEFAULT_SETTINGS, local);
@@ -29,6 +29,17 @@ describe('本机游戏设置', () => {
     saveSettings({ volume: 63 }, local);
     saveSettings({ hudScale: 85 }, local);
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, quality: 'high', volume: 63, hudScale: 85 });
+  });
+
+  it('默认使用 WASD 操作，只接受鼠标走位或 WASD，并能跨登录保存', () => {
+    const local = storage();
+    expect(loadSettings(local).controlMode).toBe('wasd');
+    local.setItem('mmo25d.settings.controlMode', '"mouse"');
+    expect(loadSettings(local).controlMode).toBe('mouse');
+    local.setItem('mmo25d.settings.controlMode', '"invalid"');
+    expect(loadSettings(local).controlMode).toBe('wasd');
+    saveSettings({ controlMode: 'mouse' }, local);
+    expect(loadSettings(local).controlMode).toBe('mouse');
   });
 
   it('空格键默认闪避，只接受闪避或跳跃，并能从旧设置读取跳跃偏好', () => {

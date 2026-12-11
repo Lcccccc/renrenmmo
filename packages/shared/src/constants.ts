@@ -1,7 +1,7 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.21.0';
+export const GAME_VERSION = '0.22.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
 export const GAME_PROTOCOL_VERSION = 29;
 
@@ -139,6 +139,53 @@ export const SET_DRAGON_BLOOD_COOLDOWN_MS = 60_000;
 export const SET_DRAGON_BLOOD_LIFESTEAL = 0.08;
 export const SET_DRAGON_BLOOD_THORNS_MULTIPLIER = 2;
 export const SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER = 0.9;
+/** 初星 5 件：脱战首法。 */
+export const SET_FIRST_STAR_OUT_OF_COMBAT_MS = 5_000;
+export const SET_FIRST_STAR_COOLDOWN_MS = 12_000;
+export const SET_FIRST_STAR_DAMAGE_MULTIPLIER = 0.25;
+export const SET_FIRST_STAR_MANA = 10;
+/** 霜语 4/5 件：寒霜回蓝与霜环。 */
+export const SET_FROST_SLOW_BONUS_MS = 1_000;
+export const SET_FROST_MANA = 8;
+export const SET_FROST_RING_COOLDOWN_MS = 8_000;
+export const SET_FROST_RING_RADIUS = 3;
+export const SET_FROST_RING_TARGETS = 3;
+export const SET_FROST_RING_MS = 1_500;
+export const SET_FROST_RING_PVP_MS = 1_000;
+/** 流萤 5 件：法术暴击回响。 */
+export const SET_SPELL_ECHO_CHANCE = 0.3;
+export const SET_SPELL_ECHO_PVP_CHANCE = 0.25;
+export const SET_SPELL_ECHO_COOLDOWN_MS = 1_500;
+export const SET_SPELL_ECHO_PVP_COOLDOWN_MS = 2_000;
+export const SET_SPELL_ECHO_DAMAGE_MULTIPLIER = 0.4;
+/** 裂界 5 件：爆破命中多人后的回响。 */
+export const SET_RIFT_ECHO_MIN_TARGETS = 2;
+export const SET_RIFT_ECHO_DAMAGE_MULTIPLIER = 0.25;
+export const SET_RIFT_ECHO_PVP_DAMAGE_MULTIPLIER = 0.2;
+/** 裂界 4 件：爆破范围与目标数。 */
+export const SET_RIFT_RADIUS_BONUS = 0.5;
+export const SET_RIFT_TARGET_BONUS = 1;
+/** 月幕 4 件：奥术护盾强化。 */
+export const SET_MOON_SHIELD_BONUS = 0.08;
+export const SET_MOON_SHIELD_DURATION_MS = 1_000;
+/** 月幕 5 件：法力免死。 */
+export const SET_MOON_REVIVE_MANA = 30;
+export const SET_MOON_REVIVE_HEAL_FRACTION = 0.2;
+export const SET_MOON_REVIVE_COOLDOWN_MS = 90_000;
+/** 曜龙 4/5 件：低血法术增伤与觉醒。 */
+export const SET_SUNDRAKE_LOW_HP_THRESHOLD = 0.5;
+export const SET_SUNDRAKE_LOW_HP_BONUS = 0.08;
+export const SET_SUNDRAKE_THRESHOLD = 0.35;
+export const SET_SUNDRAKE_MS = 6_000;
+export const SET_SUNDRAKE_COOLDOWN_MS = 60_000;
+export const SET_SUNDRAKE_SPELL_POWER = 0.2;
+export const SET_SUNDRAKE_PVP_SPELL_POWER = 0.1;
+export const SET_SUNDRAKE_COST_MULTIPLIER = 0.5;
+export const SET_SUNDRAKE_PVP_COST_MULTIPLIER = 0.75;
+export const SET_SUNDRAKE_CRIT_RATE = 0.1;
+export const SET_SUNDRAKE_PVP_CRIT_RATE = 0.05;
+/** 法术套装的加算增伤上限，防止未来叠出异常倍率。 */
+export const SET_SPELL_POWER_CAP = 1;
 
 /** 出生点周围这个半径内是安全区：怪物不进来，也不会攻击里面的玩家。 */
 export const SAFE_ZONE_RADIUS = SPAWN_CLEAR_RADIUS;

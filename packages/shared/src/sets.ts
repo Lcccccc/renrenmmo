@@ -5,7 +5,10 @@ import type { ArmorSlot, Equipment, ItemId } from './items';
 export const SET_PIECE_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const satisfies readonly ArmorSlot[];
 export type SetPieceSlot = (typeof SET_PIECE_SLOTS)[number];
 
-export const TIER_SET_IDS = ['pioneer', 'garrison', 'windstalker', 'breaker', 'oathkeeper', 'dragonspawn'] as const;
+export const WARRIOR_TIER_SET_IDS = ['pioneer', 'garrison', 'windstalker', 'breaker', 'oathkeeper', 'dragonspawn'] as const;
+/** 法师六套与战士六套同阶同掉率，但走独立的职业掉落池。 */
+export const MAGE_TIER_SET_IDS = ['firststar', 'frostwhisper', 'firefly', 'riftweaver', 'moonveil', 'sundrake'] as const;
+export const TIER_SET_IDS = [...WARRIOR_TIER_SET_IDS, ...MAGE_TIER_SET_IDS] as const;
 export const SET_IDS = [...TIER_SET_IDS, 'scavenger'] as const;
 export type SetId = (typeof SET_IDS)[number];
 
@@ -25,7 +28,13 @@ export type SetFxKind =
   | 'breakerSpread'
   | 'oathShield'
   | 'lastStand'
-  | 'dragonBlood';
+  | 'dragonBlood'
+  | 'firstStar'
+  | 'frostRing'
+  | 'spellEcho'
+  | 'riftEcho'
+  | 'moonRevive'
+  | 'sundrake';
 
 export interface SetEffectDef {
   readonly pieces: SetPieceCount;
@@ -141,6 +150,78 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
       { pieces: 5, name: '龙血觉醒', text: '生命低于 35% 时进入 6 秒龙血：吸血 +8%、反甲 +100%、攻击间隔 -10%；60 秒冷却。PvP 效果减半，切磋不触发。' },
     ],
   },
+  firststar: {
+    id: 'firststar', name: '初星', tier: 1, levelRange: [1, 4], dropChance: 0.4, quality: 'common',
+    description: '第一次握住星火的学徒法衣，强调脱战后的重新开怪。',
+    color: 0xd9d2b8,
+    glow: { intensity: 0, layers: 0, color: 0xd9d2b8, particles: 0, rings: 0 },
+    items: slots('firststar'),
+    effects: [
+      { pieces: 2, name: '星息', text: '法力回复 +2/秒。' },
+      { pieces: 4, name: '星辉药剂', text: '法力药水的恢复量 +20%。' },
+      { pieces: 5, name: '初焰', text: '脱战满 5 秒后的下一发攻击法术伤害 +25%，命中后回复 10 法力；施放时消耗，12 秒冷却。' },
+    ],
+  },
+  frostwhisper: {
+    id: 'frostwhisper', name: '霜语', tier: 2, levelRange: [5, 9], dropChance: 0.3, quality: 'fine',
+    description: '把寒霜的低语缝进布纹，用减速把敌人留在射程里。',
+    color: 0x75c7e8,
+    glow: { intensity: 0.08, layers: 1, color: 0x9fe7ff, particles: 0, rings: 1 },
+    items: slots('frostwhisper'),
+    effects: [
+      { pieces: 2, name: '霜织', text: '护甲 +10%。' },
+      { pieces: 4, name: '寒霜回响', text: '寒霜弹的减速持续时间 +1 秒，命中后回复 8 法力。' },
+      { pieces: 5, name: '霜环', text: '寒霜弹命中时，对目标 3 米内最多 3 个其他敌人施加 1.5 秒寒霜减速，8 秒冷却；PvP 为 1 秒。' },
+    ],
+  },
+  firefly: {
+    id: 'firefly', name: '流萤', tier: 3, levelRange: [10, 14], dropChance: 0.16, quality: 'fine',
+    description: '法术暴击时，指尖会再亮一次像萤火一样的回响。',
+    color: 0x6fd6c4,
+    glow: { intensity: 0.14, layers: 2, color: 0x9af7d6, particles: 4, rings: 1 },
+    items: slots('firefly'),
+    effects: [
+      { pieces: 2, name: '萤火', text: '法术暴击率 +5%。' },
+      { pieces: 4, name: '流萤之芒', text: '法术暴击伤害 +15%。' },
+      { pieces: 5, name: '流萤回响', text: '攻击法术暴击时 30% 概率追加一次 40% 伤害的同名回响，1.5 秒冷却；每次施法最多一次，回响不暴击、不触发吸血、反甲和词条。PvP 为 25%、2 秒冷却。' },
+    ],
+  },
+  riftweaver: {
+    id: 'riftweaver', name: '裂界', tier: 4, levelRange: [15, 19], dropChance: 0.06, quality: 'rare',
+    description: '奥术爆破撕开短暂裂隙时留下的织物，把范围内的敌人一起吞进去。',
+    color: 0x9b78d6,
+    glow: { intensity: 0.2, layers: 3, color: 0xc084ff, particles: 8, rings: 1 },
+    items: slots('riftweaver'),
+    effects: [
+      { pieces: 2, name: '裂界', text: '奥术爆破伤害 +10%。' },
+      { pieces: 4, name: '扩界', text: '奥术爆破半径 +0.5 米，目标上限 +1。' },
+      { pieces: 5, name: '裂界回响', text: '奥术爆破命中至少 2 个敌人时，对每个命中目标追加其承受主伤害 25% 的伤害；每次爆破最多一次，追加伤害不暴击、不触发吸血、反甲和词条。PvP 为 20%。' },
+    ],
+  },
+  moonveil: {
+    id: 'moonveil', name: '月幕', tier: 5, levelRange: [20, 24], dropChance: 0.02, quality: 'rare',
+    description: '月色一样的护幕，用法力代替生命承受一次命运。',
+    color: 0x9fb8e8,
+    glow: { intensity: 0.28, layers: 4, color: 0xcfe1ff, particles: 12, rings: 2 },
+    items: slots('moonveil'),
+    effects: [
+      { pieces: 2, name: '月幕', text: '护甲 +12%。' },
+      { pieces: 4, name: '月之护盾', text: '奥术护盾的吸收量 +8% 最大生命，持续时间 +1 秒。' },
+      { pieces: 5, name: '月幕回生', text: '受到致命伤害时，若法力 ≥30，消耗 30 法力，免疫本次伤害并恢复到 20% 最大生命；90 秒冷却。只对 PvE 生效，切磋和 PvP 不触发。' },
+    ],
+  },
+  sundrake: {
+    id: 'sundrake', name: '曜龙', tier: 6, levelRange: [25, 30], dropChance: 0.01, quality: 'rare',
+    description: '以曜龙鳞光浸染的终局法衣，生命越低，法术越亮。',
+    color: 0xd25b3f,
+    glow: { intensity: 0.38, layers: 5, color: 0xffb45e, particles: 18, rings: 2 },
+    items: slots('sundrake'),
+    effects: [
+      { pieces: 2, name: '曜龙鳞光', text: '法术伤害 +6%。' },
+      { pieces: 4, name: '低焰', text: '生命低于 50% 时，法术伤害 +8%。' },
+      { pieces: 5, name: '曜龙觉醒', text: '受到伤害后仍存活且生命低于 35% 时，进入 6 秒曜龙：法术伤害 +20%、法力消耗 -50%、法术暴击率 +10%；60 秒冷却。PvP 效果减半，切磋不触发。' },
+    ],
+  },
   scavenger: {
     id: 'scavenger', name: '拾荒者', tier: 0, levelRange: [25, 25], dropChance: 0, quality: 'fine',
     description: '收集战场遗留物资的布皮混搭防具。', color: 0x8c9b74,
@@ -161,7 +242,9 @@ for (const id of SET_IDS) {
 export type SetCounts = Readonly<Record<SetId, number>>;
 
 export function emptySetCounts(): Record<SetId, number> {
-  return { pioneer: 0, garrison: 0, windstalker: 0, breaker: 0, oathkeeper: 0, dragonspawn: 0, scavenger: 0 };
+  const counts = {} as Record<SetId, number>;
+  for (const id of SET_IDS) counts[id] = 0;
+  return counts;
 }
 
 export function setForItem(item: ItemId | undefined): SetId | undefined {
@@ -208,17 +291,46 @@ export function creditScavengerPickup(gear: Equipment, count: number): { count: 
 }
 
 /** 只返回能直接并入 combatStats 的被动；触发式效果由服务器维护。 */
+export interface MageSetBonuses {
+  /** 攻击法术的加算增伤，例如 0.06 表示 +6%。 */
+  spellPower: number;
+  /** 只作用于法术的额外暴击率。 */
+  spellCritRate: number;
+  /** 只作用于法术的额外暴击伤害倍率。 */
+  spellCritDamage: number;
+  /** 每秒额外法力回复。 */
+  manaRegen: number;
+  /** 法力药水恢复量倍率加成，例如 0.2 表示 +20%。 */
+  manaPotionBonus: number;
+  /** 只作用于奥术爆破的加算增伤。 */
+  burstPower: number;
+}
+
+export function emptyMageSetBonuses(): MageSetBonuses {
+  return { spellPower: 0, spellCritRate: 0, spellCritDamage: 0, manaRegen: 0, manaPotionBonus: 0, burstPower: 0 };
+}
+
 export function setStatBonuses(gear: Equipment): {
   armorMultiplier: number; regen: number; critRate: number; lifesteal: number; thornsMultiplier: number;
+  mage: MageSetBonuses;
 } {
   const counts = setCounts(gear);
   let armorMultiplier = 1, regen = 0, critRate = 0, lifesteal = 0, thornsMultiplier = 1;
+  const mage = emptyMageSetBonuses();
   if (counts.pioneer >= 2) regen += 1.5;
   if (counts.garrison >= 2) armorMultiplier *= 1.08;
   if (counts.windstalker >= 2) critRate += 0.04;
   if (counts.dragonspawn >= 2) lifesteal += 0.03;
   if (counts.dragonspawn >= 4) thornsMultiplier *= 1.5;
-  return { armorMultiplier, regen, critRate, lifesteal, thornsMultiplier };
+  if (counts.firststar >= 2) mage.manaRegen += 2;
+  if (counts.firststar >= 4) mage.manaPotionBonus += 0.2;
+  if (counts.frostwhisper >= 2) armorMultiplier *= 1.1;
+  if (counts.firefly >= 2) mage.spellCritRate += 0.05;
+  if (counts.firefly >= 4) mage.spellCritDamage += 0.15;
+  if (counts.riftweaver >= 2) mage.burstPower += 0.1;
+  if (counts.moonveil >= 2) armorMultiplier *= 1.12;
+  if (counts.sundrake >= 2) mage.spellPower += 0.06;
+  return { armorMultiplier, regen, critRate, lifesteal, thornsMultiplier, mage };
 }
 
 export interface SetTooltipLine {

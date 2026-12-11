@@ -1,4 +1,4 @@
-import { MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
+import { AFFIX_CAPS, MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
 import type { MageSpell } from '@mmo/shared';
 import { LOOT_RESERVE_MS, lootOwnerParty, pickBlendOwner, pickDamageOwner, pickRandomOwner } from '@mmo/shared';
 import type { LootMode, ThreatLootCandidate } from '@mmo/shared';
@@ -98,8 +98,21 @@ import {
   SET_BREAKER_SPREAD_CHANCE, SET_BREAKER_SPREAD_COOLDOWN_MS, SET_BREAKER_SPREAD_MS, SET_BREAKER_SPREAD_RADIUS,
   SET_DRAGON_BLOOD_COOLDOWN_MS, SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER, SET_DRAGON_BLOOD_LIFESTEAL,
   SET_DRAGON_BLOOD_MS, SET_DRAGON_BLOOD_THORNS_MULTIPLIER, SET_DRAGON_BLOOD_THRESHOLD,
+  SET_FIRST_STAR_COOLDOWN_MS, SET_FIRST_STAR_DAMAGE_MULTIPLIER, SET_FIRST_STAR_MANA, SET_FIRST_STAR_OUT_OF_COMBAT_MS,
+  SET_FROST_MANA, SET_FROST_RING_COOLDOWN_MS, SET_FROST_RING_MS, SET_FROST_RING_PVP_MS,
+  SET_FROST_RING_RADIUS, SET_FROST_RING_TARGETS, SET_FROST_SLOW_BONUS_MS,
   SET_LAST_STAND_COOLDOWN_MS, SET_LAST_STAND_DAMAGE_MULTIPLIER, SET_LAST_STAND_DURATION_MS, SET_LAST_STAND_HEAL_FRACTION,
+  SET_MOON_REVIVE_COOLDOWN_MS, SET_MOON_REVIVE_HEAL_FRACTION, SET_MOON_REVIVE_MANA,
+  SET_MOON_SHIELD_BONUS, SET_MOON_SHIELD_DURATION_MS,
   SET_OATH_SHIELD_FRACTION, SET_OATH_SHIELD_INTERVAL_MS, SET_OATH_SHIELD_MS,
+  SET_RIFT_ECHO_DAMAGE_MULTIPLIER, SET_RIFT_ECHO_MIN_TARGETS, SET_RIFT_ECHO_PVP_DAMAGE_MULTIPLIER,
+  SET_RIFT_RADIUS_BONUS, SET_RIFT_TARGET_BONUS,
+  SET_SPELL_ECHO_CHANCE, SET_SPELL_ECHO_COOLDOWN_MS, SET_SPELL_ECHO_DAMAGE_MULTIPLIER,
+  SET_SPELL_ECHO_PVP_CHANCE, SET_SPELL_ECHO_PVP_COOLDOWN_MS, SET_SPELL_POWER_CAP,
+  SET_SUNDRAKE_COOLDOWN_MS, SET_SUNDRAKE_COST_MULTIPLIER, SET_SUNDRAKE_CRIT_RATE,
+  SET_SUNDRAKE_LOW_HP_BONUS, SET_SUNDRAKE_LOW_HP_THRESHOLD, SET_SUNDRAKE_MS,
+  SET_SUNDRAKE_PVP_COST_MULTIPLIER, SET_SUNDRAKE_PVP_CRIT_RATE, SET_SUNDRAKE_PVP_SPELL_POWER,
+  SET_SUNDRAKE_SPELL_POWER, SET_SUNDRAKE_THRESHOLD,
   SET_WIND_EXTRA_CHANCE, SET_WIND_EXTRA_COOLDOWN_MS, SET_WIND_EXTRA_DAMAGE_MULTIPLIER,
   SET_WIND_EXTRA_PVP_CHANCE, SET_WIND_EXTRA_PVP_COOLDOWN_MS,
   SAFE_ZONE_RADIUS,
@@ -650,6 +663,8 @@ export class World {
         ambushReadyAt: 0, blockReadyAt: 0, windHasteUntil: 0, windExtraReadyAt: 0,
         breakerSpreadReadyAt: 0, oathShield: 0, oathShieldUntil: 0, nextOathShieldAt: now,
         lastStandUntil: 0, lastStandReadyAt: 0, dragonBloodUntil: 0, dragonBloodReadyAt: 0,
+        firstStarReadyAt: 0, frostRingReadyAt: 0, spellEchoReadyAt: 0,
+        moonReviveReadyAt: 0, sundrakeUntil: 0, sundrakeReadyAt: 0,
       },
       stats: combatStats(equipment, equipmentAffixes),
       // 药水也一样，刚上线先走一轮冷却，不能靠重新登录连着喝。
@@ -1461,7 +1476,6 @@ export class World {
     const reject = (reason: SkillErrorReason) => { p.conn.send({ t: 'skillError', skill, reason }); return false; };
     const def = SKILLS[skill];
     if (now < p.spellReadyAt) return reject('cooldown');
-    if (p.mana < def.manaCost!) return reject('mana');
     if (now < p.firearmBlockedUntil || this.interactions.busy(p.id)) return reject('busy');
     let target: Character | undefined;
     if (skill !== 'arcaneShield') {
@@ -1471,19 +1485,25 @@ export class World {
         !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
     }
     if (skill === 'arcaneBurst' && (p.moving || p.path || p.pendingTarget || p.pathJobSeq !== null || p.queued)) return reject('moving');
+    const duel = target?.kind === 'player' ? Boolean(this.duels.pair(p.id, target.id, now)) : false;
+    const cost = this.mageManaCost(p, skill, now, target?.kind === 'player', duel);
+    if (p.mana < cost) return reject('mana');
+    const firstStar = skill !== 'arcaneShield' && this.mageSetActive(p, 'firststar', 5) &&
+      now >= p.setRuntime.firstStarReadyAt && now - p.lastCombatAt >= SET_FIRST_STAR_OUT_OF_COMBAT_MS;
     this.interactions.cancel(p); this.relics.cancel(p); this.cancelReload(p);
     this.stats.spellsStarted++;
     if (skill === 'arcaneBurst') {
-      p.mageCast = { id: this.nextMageCastId++, skill, start: now, until: now + def.castMs!, center: { x: target!.x, z: target!.z } };
+      p.mageCast = { id: this.nextMageCastId++, skill, start: now, until: now + def.castMs!, center: { x: target!.x, z: target!.z }, cost, firstStar };
       p.spellReadyAt = now + MAGE.globalCooldownMs;
       this.broadcastNear(p.id, { t: 'castState', id: p.id, castId: p.mageCast.id, cast: p.mageCast });
       this.sendSkillState(p, now);
-    } else this.releaseMageSpell(p, skill, now, target ? { x: target.x, z: target.z } : p, target ? [target] : []);
+    } else this.releaseMageSpell(p, skill, now, target ? { x: target.x, z: target.z } : p, target ? [target] : [], cost, firstStar);
     return true;
   }
 
-  private releaseMageSpell(p: Player, skill: MageSpell, now: number, center: Point, targets: Character[]): void {
-    p.mana -= SKILLS[skill].manaCost!;
+  private releaseMageSpell(p: Player, skill: MageSpell, now: number, center: Point, targets: Character[],
+    manaCost = SKILLS[skill].manaCost!, firstStar = false): void {
+    p.mana -= manaCost;
     p.skillCooldowns[skill] = now + SKILLS[skill].cooldownMs;
     p.spellReadyAt = now + MAGE.globalCooldownMs;
     p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
@@ -1491,34 +1511,96 @@ export class World {
     this.stats.spellsCompleted++;
     this.broadcastNear(p.id, { t: 'spellRelease', id: p.id, skill, from: { x: p.x, z: p.z }, to: { x: center.x, z: center.z } });
     if (skill === 'arcaneShield') {
-      p.shieldAmount = Math.round(p.maxHp * MAGE.shieldFraction);
-      p.shieldUntil = now + SKILLS.arcaneShield.durationMs;
+      const shieldBonus = this.mageSetActive(p, 'moonveil', 4) ? SET_MOON_SHIELD_BONUS : 0;
+      const durationBonus = this.mageSetActive(p, 'moonveil', 4) ? SET_MOON_SHIELD_DURATION_MS : 0;
+      p.shieldAmount = Math.round(p.maxHp * (MAGE.shieldFraction + shieldBonus));
+      p.shieldUntil = now + SKILLS.arcaneShield.durationMs + durationBonus;
       this.broadcastEffects(p, now);
     } else {
       p.lastCombatAt = now;
+      if (firstStar) p.setRuntime.firstStarReadyAt = now + SET_FIRST_STAR_COOLDOWN_MS;
       p.spellLifestealBudget = Math.floor(p.maxHp * .04);
+      const landedHits: { target: Character; amount: number; pvp: boolean }[] = [];
+      let firstStarLanded = false;
+      let echoDone = false;
       try {
         for (const target of targets) {
           // 前一个目标可能结束了切磋，必须逐个重新检查敌对关系。
           if (!this.mageTarget(p, target.id, now)) continue;
           const duel = target.kind === 'player' ? this.duels.pair(p.id, target.id, now) : undefined;
+          const pvp = target.kind === 'player';
           const multiplier = skill === 'fireBolt' ? MAGE.fireDamage : skill === 'frostBolt' ? MAGE.frostDamage : MAGE.burstDamage;
-          let amount = levelDamage(p.stats.damage, p.level) * multiplier * (target.kind === 'player' ? MAGE.pvpDamage : 1);
+          let amount = levelDamage(p.stats.damage, p.level) * multiplier * (pvp ? MAGE.pvpDamage : 1);
           if (skill !== 'arcaneBurst' && p.moving) amount *= MOVING_PISTOL_DAMAGE_MULTIPLIER;
-          const critical = this.critRandom() < p.stats.critRate;
-          if (critical) amount *= p.stats.critDamage;
-          const landed = this.dealDamage(p, target, Math.max(1, Math.round(amount)), now, undefined,
+          amount *= 1 + this.spellPower(p, skill, now, pvp, Boolean(duel));
+          if (firstStar) amount *= 1 + SET_FIRST_STAR_DAMAGE_MULTIPLIER;
+          const critical = this.critRandom() < this.spellCritChance(p, now, pvp, Boolean(duel));
+          if (critical) amount *= this.spellCritDamage(p);
+          const rounded = Math.max(1, Math.round(amount));
+          const landed = this.dealDamage(p, target, rounded, now, undefined,
             { spell: skill, ...(critical ? { crit: true as const } : {}) }, skill === 'arcaneBurst' ? 'ground' : 'ranged');
-          if (landed) this.stats.spellHits++;
-          if (landed && !target.dead && skill === 'frostBolt' && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
+          if (!landed) continue;
+          this.stats.spellHits++;
+          firstStarLanded = true;
+          landedHits.push({ target, amount: rounded, pvp });
+          if (!target.dead && skill === 'frostBolt' && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
             (!duel || this.duels.pair(p.id, target.id, now))) {
-            target.frostUntil = now + (target.kind === 'player' ? MAGE.frostPlayerMs : MAGE.frostMonsterMs);
+            const bonus = this.mageSetActive(p, 'frostwhisper', 4) ? SET_FROST_SLOW_BONUS_MS : 0;
+            target.frostUntil = now + (pvp ? MAGE.frostPlayerMs : MAGE.frostMonsterMs) + bonus;
+            if (this.mageSetActive(p, 'frostwhisper', 4)) this.gainMana(p, SET_FROST_MANA);
             this.broadcastEffects(target, now);
+            if (this.mageSetActive(p, 'frostwhisper', 5) && now >= p.setRuntime.frostRingReadyAt) {
+              p.setRuntime.frostRingReadyAt = now + SET_FROST_RING_COOLDOWN_MS;
+              this.spreadFrostRing(p, target, now);
+            }
+          }
+          // 流萤回响每次施法最多触发一次；追加伤害不走 dealDamage。
+          if (!echoDone && !target.dead && this.mageSetActive(p, 'firefly', 5) && now >= p.setRuntime.spellEchoReadyAt &&
+            this.setRandom() < (pvp ? SET_SPELL_ECHO_PVP_CHANCE : SET_SPELL_ECHO_CHANCE)) {
+            const echo = Math.max(1, Math.round(rounded * SET_SPELL_ECHO_DAMAGE_MULTIPLIER));
+            if (this.applySetDamage(p, target, echo, now, 'spellEcho') > 0) this.setFx(p, 'firefly', 'spellEcho', echo);
+            p.setRuntime.spellEchoReadyAt = now + (pvp ? SET_SPELL_ECHO_PVP_COOLDOWN_MS : SET_SPELL_ECHO_COOLDOWN_MS);
+            echoDone = true;
           }
         }
       } finally { p.spellLifestealBudget = undefined; }
+      if (firstStar && firstStarLanded) {
+        this.gainMana(p, SET_FIRST_STAR_MANA);
+        this.setFx(p, 'firststar', 'firstStar');
+      }
+      // 裂界回响只在一次爆破命中至少两个目标时结算，每个目标追加主伤害的一定比例。
+      if (skill === 'arcaneBurst' && this.mageSetActive(p, 'riftweaver', 5) && landedHits.length >= SET_RIFT_ECHO_MIN_TARGETS) {
+        for (const hit of landedHits) {
+          if (hit.target.dead) continue;
+          const echo = Math.max(1, Math.round(hit.amount * (hit.pvp ? SET_RIFT_ECHO_PVP_DAMAGE_MULTIPLIER : SET_RIFT_ECHO_DAMAGE_MULTIPLIER)));
+          if (this.applySetDamage(p, hit.target, echo, now, 'riftEcho') > 0) this.setFx(p, 'riftweaver', 'riftEcho', echo);
+        }
+      }
     }
     this.sendMana(p); this.sendSkillState(p, now);
+  }
+
+  /** 霜语 5 件：主目标寒霜命中后，给周围最多 3 个其他敌人挂短减速。 */
+  private spreadFrostRing(p: Player, primary: Character, now: number): void {
+    const nearby: Character[] = [];
+    for (const cell of this.aoi.neighbors(this.aoi.cellAt(primary.x, primary.z))) for (const id of this.aoi.idsIn(cell)) {
+      if (id === primary.id) continue;
+      const target = this.mageTarget(p, id, now);
+      if (!target || (target.kind === 'monster' && target.monsterKind === 'ancientDragon')) continue;
+      if (Math.hypot(target.x - primary.x, target.z - primary.z) > SET_FROST_RING_RADIUS + (target.kind === 'monster' ? target.combatRadius : 0)) continue;
+      if (!this.pathfinder.lineOfSight(primary.x, primary.z, target.x, target.z)) continue;
+      nearby.push(target);
+    }
+    nearby.sort((a, b) => Math.hypot(a.x - primary.x, a.z - primary.z) - Math.hypot(b.x - primary.x, b.z - primary.z) || a.id - b.id);
+    for (const target of nearby.slice(0, SET_FROST_RING_TARGETS)) {
+      target.frostUntil = now + (target.kind === 'player' ? SET_FROST_RING_PVP_MS : SET_FROST_RING_MS);
+      this.broadcastEffects(target, now);
+    }
+    if (nearby.length > 0) this.setFx(p, 'frostwhisper', 'frostRing', undefined, true);
+  }
+
+  private gainMana(p: Player, amount: number): void {
+    p.mana = Math.min(maxMana(p.classId, p.level), p.mana + amount);
   }
 
   private tickMage(p: Player, now: number): void {
@@ -1530,25 +1612,31 @@ export class World {
     if (!p.lootWrites && now >= p.nextManaRegenAt) {
       p.nextManaRegenAt = now + 1000;
       const old = p.mana;
-      p.mana = Math.min(maxMana(p.classId, p.level), p.mana + (now - p.lastCombatAt >= REGEN_DELAY_MS ? MAGE.idleRegen : MAGE.combatRegen));
+      p.mana = Math.min(maxMana(p.classId, p.level), p.mana +
+        (now - p.lastCombatAt >= REGEN_DELAY_MS ? MAGE.idleRegen : MAGE.combatRegen) + p.stats.mage.manaRegen);
       if (p.mana !== old) this.sendMana(p);
     }
     const cast = p.mageCast;
     if (!cast || now < cast.until) return;
     if (p.lootWrites || p.motion || p.moving || p.path || !isPistol(p.publishedEquipment) ||
-      p.mana < SKILLS.arcaneBurst.manaCost! ||
       !this.pathfinder.lineOfSight(p.x, p.z, cast.center.x, cast.center.z)) { this.cancelCast(p.id, now); return; }
+    const radius = MAGE.burstRadius + (this.mageSetActive(p, 'riftweaver', 4) ? SET_RIFT_RADIUS_BONUS : 0);
     const targets: Character[] = [];
     for (const cell of this.aoi.neighbors(this.aoi.cellAt(cast.center.x, cast.center.z))) for (const id of this.aoi.idsIn(cell)) {
       const target = this.mageTarget(p, id, now);
-      if (target && Math.hypot(target.x - cast.center.x, target.z - cast.center.z) <= MAGE.burstRadius + (target.kind === 'monster' ? target.combatRadius : 0) &&
+      if (target && Math.hypot(target.x - cast.center.x, target.z - cast.center.z) <= radius + (target.kind === 'monster' ? target.combatRadius : 0) &&
         this.pathfinder.lineOfSight(cast.center.x, cast.center.z, target.x, target.z) &&
         this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) targets.push(target);
     }
     targets.sort((a, b) => Math.hypot(a.x - cast.center.x, a.z - cast.center.z) - Math.hypot(b.x - cast.center.x, b.z - cast.center.z) || a.id - b.id);
+    const selected = targets.slice(0, MAGE.burstTargets + (this.mageSetActive(p, 'riftweaver', 4) ? SET_RIFT_TARGET_BONUS : 0));
+    const pvp = selected.some(target => target.kind === 'player');
+    const duel = selected.some(target => target.kind === 'player' && this.duels.pair(p.id, target.id, now));
+    const cost = cast.cost ?? this.mageManaCost(p, 'arcaneBurst', now, pvp, duel);
+    if (p.mana < cost) { this.cancelCast(p.id, now); return; }
     p.mageCast = undefined;
     this.broadcastNear(p.id, { t: 'castState', id: p.id, castId: cast.id, cast: null });
-    this.releaseMageSpell(p, 'arcaneBurst', now, cast.center, targets.slice(0, MAGE.burstTargets));
+    this.releaseMageSpell(p, 'arcaneBurst', now, cast.center, selected, cost, cast.firstStar);
   }
 
   private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
@@ -1674,7 +1762,8 @@ export class World {
     p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
     let healAmount = 0;
     if (def.manaRestore) {
-      p.mana = Math.min(maxMana(p.classId, p.level), p.mana + def.manaRestore); this.stats.manaPotionsUsed++;
+      const restored = Math.round(def.manaRestore * (1 + p.stats.mage.manaPotionBonus));
+      p.mana = Math.min(maxMana(p.classId, p.level), p.mana + restored); this.stats.manaPotionsUsed++;
     } else if (def.heal) {
       const amount = Math.min(Math.round(def.heal * this.pioneerHealMultiplier(p)), p.maxHp - p.hp);
       p.hp += amount;
@@ -2168,6 +2257,7 @@ export class World {
       }
       this.updateSetShield(p, now);
       this.updateDragonBlood(p, now);
+      this.updateSundrake(p, now);
       if (p.setRuntime.oathShieldUntil > 0 && p.setRuntime.oathShieldUntil <= now) {
         p.setRuntime.oathShield = 0;
         p.setRuntime.oathShieldUntil = 0;
@@ -2175,6 +2265,10 @@ export class World {
       }
       if (p.setRuntime.dragonBloodUntil > 0 && p.setRuntime.dragonBloodUntil <= now) {
         p.setRuntime.dragonBloodUntil = 0;
+        this.sendSetState(p, now);
+      }
+      if (p.setRuntime.sundrakeUntil > 0 && p.setRuntime.sundrakeUntil <= now) {
+        p.setRuntime.sundrakeUntil = 0;
         this.sendSetState(p, now);
       }
       if (p.disconnectedUntil !== null || p.motion) continue;
@@ -2492,6 +2586,46 @@ export class World {
     return this.setCount(p, set) >= pieces;
   }
 
+  /** 法师套装只对法师生效；软绑定下战士穿齐也只拿到护甲/回复类被动。 */
+  private mageSetActive(p: Player, set: SetId, pieces: 2 | 4 | 5): boolean {
+    return p.classId === 'mage' && this.setActive(p, set, pieces);
+  }
+
+  /** 曜龙觉醒时的法力折扣；PvP 只减 25%，切磋不享受。 */
+  private mageManaCost(p: Player, skill: MageSpell, now: number, pvpTarget = false, duel = false): number {
+    const base = SKILLS[skill].manaCost!;
+    if (!this.mageSetActive(p, 'sundrake', 5) || p.setRuntime.sundrakeUntil <= now) return base;
+    const multiplier = duel ? 1 : pvpTarget ? SET_SUNDRAKE_PVP_COST_MULTIPLIER : SET_SUNDRAKE_COST_MULTIPLIER;
+    return Math.max(1, Math.round(base * multiplier));
+  }
+
+  private sundrakeActive(p: Player, now: number): boolean {
+    return this.mageSetActive(p, 'sundrake', 5) && p.setRuntime.sundrakeUntil > now;
+  }
+
+  private spellCritChance(p: Player, now: number, pvpTarget: boolean, duel: boolean): number {
+    const awakened = this.sundrakeActive(p, now) && !duel;
+    return Math.min(AFFIX_CAPS.critRate,
+      p.stats.critRate + p.stats.mage.spellCritRate + (awakened ? (pvpTarget ? SET_SUNDRAKE_PVP_CRIT_RATE : SET_SUNDRAKE_CRIT_RATE) : 0));
+  }
+
+  private spellCritDamage(p: Player): number {
+    return Math.min(AFFIX_CAPS.critDamage, p.stats.critDamage + p.stats.mage.spellCritDamage);
+  }
+
+  /** 法术增伤按加算汇总，再统一乘到主伤害上。 */
+  private spellPower(p: Player, skill: MageSpell, now: number, pvpTarget: boolean, duel: boolean): number {
+    let power = p.stats.mage.spellPower;
+    if (this.mageSetActive(p, 'sundrake', 4) && p.hp > 0 && p.hp / p.maxHp < SET_SUNDRAKE_LOW_HP_THRESHOLD) {
+      power += SET_SUNDRAKE_LOW_HP_BONUS;
+    }
+    if (this.sundrakeActive(p, now) && !duel) {
+      power += pvpTarget ? SET_SUNDRAKE_PVP_SPELL_POWER : SET_SUNDRAKE_SPELL_POWER;
+    }
+    if (skill === 'arcaneBurst') power += p.stats.mage.burstPower;
+    return Math.min(SET_SPELL_POWER_CAP, power);
+  }
+
   /** 拓荒者 4 件：药水、绷带和口粮的恢复量 +20%，不能突破最大生命。 */
   private pioneerHealMultiplier(p: Player): number {
     return this.setActive(p, 'pioneer', 4) ? 1.2 : 1;
@@ -2509,6 +2643,7 @@ export class World {
     if (counts.garrison < 5) p.setRuntime.blockReadyAt = 0;
     if (counts.dragonspawn < 5) p.setRuntime.dragonBloodUntil = 0;
     if (counts.windstalker < 4) p.setRuntime.windHasteUntil = 0;
+    if (counts.sundrake < 5) p.setRuntime.sundrakeUntil = 0;
     this.sendSetState(p, now);
   }
 
@@ -2525,13 +2660,15 @@ export class World {
     const counts = this.countsFor(p);
     const hasSet = SET_IDS.some((id) => counts[id] > 0);
     const hasState = runtime.oathShield > 0 || runtime.oathShieldUntil > now || runtime.lastStandUntil > now ||
-      runtime.dragonBloodUntil > now || runtime.blockReadyAt > now || runtime.windHasteUntil > now;
+      runtime.dragonBloodUntil > now || runtime.blockReadyAt > now || runtime.windHasteUntil > now ||
+      runtime.sundrakeUntil > now;
     if (!hasSet && !hasState) return;
     const effects: { set: SetId; effect: SetFxKind; until: number }[] = [];
     if (runtime.blockReadyAt > now) effects.push({ set: 'garrison', effect: 'block', until: runtime.blockReadyAt });
     if (runtime.windHasteUntil > now) effects.push({ set: 'windstalker', effect: 'windHaste', until: runtime.windHasteUntil });
     if (runtime.lastStandUntil > now) effects.push({ set: 'oathkeeper', effect: 'lastStand', until: runtime.lastStandUntil });
     if (runtime.dragonBloodUntil > now) effects.push({ set: 'dragonspawn', effect: 'dragonBlood', until: runtime.dragonBloodUntil });
+    if (runtime.sundrakeUntil > now) effects.push({ set: 'sundrake', effect: 'sundrake', until: runtime.sundrakeUntil });
     p.conn.send({ t: 'setState', id: p.id, ...(runtime.oathShield > 0 ? { shield: runtime.oathShield } : {}), effects });
   }
 
@@ -2548,6 +2685,18 @@ export class World {
     p.setRuntime.dragonBloodUntil = now + SET_DRAGON_BLOOD_MS;
     p.setRuntime.dragonBloodReadyAt = now + SET_DRAGON_BLOOD_COOLDOWN_MS;
     this.setFx(p, 'dragonspawn', 'dragonBlood', undefined, true);
+    this.sendSetState(p, now);
+  }
+
+  /** 曜龙 5 件：受伤后仍存活且低于 35% 生命时进入觉醒；切磋不触发。 */
+  private updateSundrake(p: Player, now: number): void {
+    if (!this.mageSetActive(p, 'sundrake', 5) || p.dead) return;
+    if (p.setRuntime.sundrakeUntil > now) return;
+    if (p.setRuntime.sundrakeReadyAt > now || p.hp <= 0 || p.hp / p.maxHp >= SET_SUNDRAKE_THRESHOLD) return;
+    if (this.duels.pair(p.id, p.targetId, now) || this.duels.opponentId(p.id) !== 0) return;
+    p.setRuntime.sundrakeUntil = now + SET_SUNDRAKE_MS;
+    p.setRuntime.sundrakeReadyAt = now + SET_SUNDRAKE_COOLDOWN_MS;
+    this.setFx(p, 'sundrake', 'sundrake', undefined, true);
     this.sendSetState(p, now);
   }
 
@@ -2865,7 +3014,21 @@ export class World {
       this.stats.shieldAbsorbed += absorbed;
       this.broadcastEffects(target, now);
     }
-    // 两种护盾都先吸收，余下仍致命时才触发不屈誓约。
+    // 两种护盾都先吸收，余下仍致命时才触发不屈誓约或月幕回生。
+    if (target.kind === 'player' && this.mageSetActive(target, 'moonveil', 5) && !duel &&
+      this.duels.opponentId(target.id) === 0 && attacker.kind === 'monster' && amount >= target.hp &&
+      target.mana >= SET_MOON_REVIVE_MANA && now >= target.setRuntime.moonReviveReadyAt) {
+      const before = target.hp;
+      target.hp = Math.max(1, Math.round(target.maxHp * SET_MOON_REVIVE_HEAL_FRACTION));
+      target.mana -= SET_MOON_REVIVE_MANA;
+      target.setRuntime.moonReviveReadyAt = now + SET_MOON_REVIVE_COOLDOWN_MS;
+      target.lastCombatAt = now;
+      this.sendMana(target);
+      this.broadcastNear(target.id, { t: 'heal', id: target.id, amount: target.hp - before });
+      this.setFx(target, 'moonveil', 'moonRevive', target.hp - before, true);
+      this.sendSetState(target, now);
+      return true;
+    }
     if (target.kind === 'player' && this.setActive(target, 'oathkeeper', 5) && !duel &&
       attacker.kind === 'monster' && amount >= target.hp && now >= target.setRuntime.lastStandReadyAt) {
       const before = target.hp;
@@ -3088,6 +3251,8 @@ export class World {
         ambushReadyAt: 0, blockReadyAt: 0, windHasteUntil: 0, windExtraReadyAt: 0,
         breakerSpreadReadyAt: 0, oathShield: 0, oathShieldUntil: 0, nextOathShieldAt: now + SET_OATH_SHIELD_INTERVAL_MS,
         lastStandUntil: 0, lastStandReadyAt: 0, dragonBloodUntil: 0, dragonBloodReadyAt: 0,
+        firstStarReadyAt: 0, frostRingReadyAt: 0, spellEchoReadyAt: 0,
+        moonReviveReadyAt: 0, sundrakeUntil: 0, sundrakeReadyAt: 0,
       };
       this.sendSetState(e, now);
       this.broadcastEffects(e, now);
@@ -3400,7 +3565,7 @@ export class World {
       : m.monsterKind === 'demon' || m.level > 20 ? 'rift_crystal' : null;
     if (material && this.lootRandom() < (m.level > 20 ? 0.15 : 0.12)) add(material, 1, angle - Math.PI / 3);
     // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
-    const equipment = equipmentDrop(m.level, this.lootRandom, this.setRandom);
+    const equipment = equipmentDrop(m.level, this.lootRandom, this.setRandom, killer?.classId ?? 'adventurer');
     if (equipment) add(equipment, 1, angle + Math.PI / 6);
     if (this.lootRandom() < MAGE.manaDropChance) add(m.level >= 15 ? 'greater_mana_potion' : 'mana_potion', 1, angle + Math.PI / 5);
     // 新奖池只放在原有掉落之后，不改变已有随机数读取顺序。
