@@ -34,4 +34,7 @@ export interface MageCast {
   start: number;
   until: number;
   center: { x: number; z: number };
+  /** 读条开始时的法力消耗与初星状态；客户端忽略，服务器完成时沿用。 */
+  cost?: number;
+  firstStar?: boolean;
 }

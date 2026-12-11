@@ -58,6 +58,9 @@ export class Input {
   private hoverPending?: HoverPoint;
   private hoverActive = false;
   private rightClickOrigin: { x: number; y: number; at: number } | null = null;
+  private mode: 'mouse' | 'wasd' = 'mouse';
+  private leftSlotDown = false;
+  private rightSlotDown = false;
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
@@ -76,11 +79,19 @@ export class Input {
     private readonly onHover: (point: HoverPoint | null) => void = () => {},
     private readonly onAttackPick: (px: number, py: number) => boolean = () => false,
     private readonly onAttackState: (pressed: boolean) => void = () => {},
+    private readonly onMouseSkill: (slot: 0 | 1, px: number, py: number) => void = () => {},
+    private readonly onMouseRelease: (slot: 0 | 1) => void = () => {},
   ) {
     let pressSource: 'mouse' | 'touch' = 'touch';
     this.gestures = new PointerGestures({
       onPress: (px, py) => {
-        if (!this.active || this.onPick(px, py, pressSource)) return;
+        if (!this.active) return;
+        // 模式二鼠标右键由 beginMousePick 转给技能槽；触摸仍沿用点选和移动。
+        if (this.mode === 'wasd' && pressSource === 'mouse') {
+          this.onMouseSkill(1, px, py);
+          return;
+        }
+        if (this.onPick(px, py, pressSource)) return;
         this.pressed = true;
         this.setPointer(px, py);
         this.fire(performance.now());
@@ -129,10 +140,18 @@ export class Input {
     };
     const beginAttack = (ev: PointerEvent): void => {
       if (!this.active || (ev.buttons & 1) === 0 || this.rotation) return;
-      // 同一鼠标指针的多个按键共用编号，新按下的左键接管右键导航。
-      this.gestures.cancel(ev.pointerId);
       const rect = dom.getBoundingClientRect();
       const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+      if (this.mode === 'wasd') {
+        if (this.leftSlotDown) return;
+        this.releaseAttack();
+        capturePointer(ev.pointerId);
+        this.leftSlotDown = true;
+        this.onMouseSkill(0, px, py);
+        return;
+      }
+      // 同一鼠标指针的多个按键共用编号，新按下的左键接管右键导航。
+      this.gestures.cancel(ev.pointerId);
       if (this.onAttackPick(px, py)) {
         capturePointer(ev.pointerId);
         this.attackPointerId = ev.pointerId;
@@ -141,8 +160,17 @@ export class Input {
       }
     };
     const beginMousePick = (ev: PointerEvent): void => {
-      this.releaseAttack();
       if (!this.active || this.rotation || ev.altKey || (ev.buttons & 2) === 0) return;
+      if (this.mode === 'wasd') {
+        if (this.rightSlotDown) return;
+        this.releaseAttack();
+        capturePointer(ev.pointerId);
+        const rect = dom.getBoundingClientRect();
+        this.rightSlotDown = true;
+        this.onMouseSkill(1, ev.clientX - rect.left, ev.clientY - rect.top);
+        return;
+      }
+      this.releaseAttack();
       this.gestures.cancel(ev.pointerId);
       pressSource = 'mouse';
       capturePointer(ev.pointerId);
@@ -156,6 +184,7 @@ export class Input {
         ev.preventDefault();
         if (this.rotation) return;
         this.releaseAttack();
+        this.releaseMouseSlots();
         this.gestures.cancel(ev.pointerId);
         if ((ev.buttons & 4) !== 0) void startRotation(ev, 1);
         return;
@@ -172,6 +201,7 @@ export class Input {
         if (this.rotation) return;
         if (ev.altKey) {
           this.releaseAttack();
+          this.releaseMouseSlots();
           this.gestures.cancel(ev.pointerId);
           if ((ev.buttons & 2) !== 0) void startRotation(ev, 2);
         } else beginMousePick(ev);
@@ -223,6 +253,7 @@ export class Input {
       if (ev.pointerType === 'mouse' && (ev.buttons & 4) !== 0) {
         this.gestures.cancel(ev.pointerId);
         this.releaseAttack();
+        this.releaseMouseSlots();
         if (ev.button === 1 && dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) void startRotation(ev, 1);
         return;
       }
@@ -230,6 +261,7 @@ export class Input {
           dom.ownerDocument.elementFromPoint(ev.clientX, ev.clientY) === dom) {
         this.clearAltTap();
         this.releaseAttack();
+        this.releaseMouseSlots();
         this.gestures.cancel(ev.pointerId);
         void startRotation(ev, 2);
         return;
@@ -260,8 +292,15 @@ export class Input {
     dom.addEventListener('pointerup', (ev) => {
       if (ev.pointerType === 'mouse') {
         if (ev.button === 1 && this.rotation?.id === ev.pointerId && this.rotation.button === 1) this.finishRotation(ev);
-        if (ev.button === 0) this.releaseAttack(ev.pointerId);
+        if (ev.button === 0) {
+          if (this.mode === 'wasd') this.releaseMouseSlot(0);
+          this.releaseAttack(ev.pointerId);
+        }
         if (ev.button === 2) {
+          if (this.mode === 'wasd') {
+            this.releaseMouseSlot(1);
+            if (!this.rotation) return;
+          }
           if (this.rotation?.id === ev.pointerId && this.rotation.button === 2) this.cancelRotation();
           else this.gestures.up(ev.pointerId);
         }
@@ -270,6 +309,7 @@ export class Input {
     const cancel = (ev: PointerEvent) => {
       if (this.rotation?.id === ev.pointerId) this.cancelRotation();
       this.releaseAttack(ev.pointerId);
+      this.releaseMouseSlots();
       this.gestures.cancel(ev.pointerId);
     };
     dom.addEventListener('pointercancel', cancel);
@@ -399,6 +439,7 @@ export class Input {
 
   dispose(): void {
     this.releaseAttack();
+    this.releaseMouseSlots();
     this.cancelRotation();
     this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.dom.ownerDocument.removeEventListener('keydown', this.onCameraKeyDown);
@@ -417,8 +458,24 @@ export class Input {
       this.clearAltTap();
       this.pressed = false;
       this.releaseAttack();
+      this.releaseMouseSlots();
       this.clearHover();
     }
+  }
+
+  /** 模式一右键移动，模式二右键技能；切换时丢弃未完成的按下，不碰角色状态。 */
+  get controlMode(): 'mouse' | 'wasd' {
+    return this.mode;
+  }
+
+  set controlMode(value: 'mouse' | 'wasd') {
+    if (this.mode === value) return;
+    this.mode = value;
+    this.pressed = false;
+    this.gestures.cancelAll();
+    this.releaseAttack();
+    this.releaseMouseSlots();
+    this.clearHover();
   }
 
   /** 每帧调用。按住时持续朝指针位置移动。 */
@@ -440,6 +497,18 @@ export class Input {
   cancelAttack(): void { this.releaseAttack(); }
 
   cancelNavigation(): void { this.pressed = false; this.clearHover(); }
+
+  private releaseMouseSlot(slot: 0 | 1): void {
+    if (slot === 0 ? !this.leftSlotDown : !this.rightSlotDown) return;
+    if (slot === 0) this.leftSlotDown = false;
+    else this.rightSlotDown = false;
+    this.onMouseRelease(slot);
+  }
+
+  private releaseMouseSlots(): void {
+    this.releaseMouseSlot(0);
+    this.releaseMouseSlot(1);
+  }
 
   private releaseAttack(id?: number): void {
     if (this.attackPointerId === null || (id !== undefined && id !== this.attackPointerId)) return;

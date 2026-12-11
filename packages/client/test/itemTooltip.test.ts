@@ -83,6 +83,16 @@ describe('物品属性提示数据', () => {
     expect(buildItemTooltip({ item: 'cloth_feet_2' }).set).toBeUndefined();
   });
 
+  it('法师套装提示按 2／4／5 件点亮并显示法力效果', () => {
+    const model = buildItemTooltip({ item: 'firststar_head' }, {
+      head: 'firststar_head',
+      chest: 'firststar_chest',
+    });
+    expect(model.set).toMatchObject({ name: '初星', pieces: 2, total: 5 });
+    expect(model.set!.bonuses.map(bonus => [bonus.pieces, bonus.active])).toEqual([[2, true], [4, false], [5, false]]);
+    expect(model.set!.bonuses[0]!.description).toContain('法力回复 +2/秒');
+  });
+
   it('装备槽浮层跟随试穿候选，并且不把候选误标为已装备', () => {
     const equipment = { chest: 'plate_chest_1', mainHand: 'sword' } as const;
     expect(equipmentSlotTooltipRequest('chest', equipment, 'cloth_chest_1')).toEqual({
