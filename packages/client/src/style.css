@@ -3000,20 +3000,20 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 
 /* 左侧队伍栏：与头像同列，标题固定，两个页签各自保留滚动位置。 */
 .party-panel {
-  --party-max-height: 440;
+  --party-max-height: 360;
   position: absolute; z-index: 3; left: var(--hud-left); top: calc(var(--hud-top) + 90px);
-  width: min(calc(280px * var(--hud-scale)), calc(100vw - var(--hud-left) - var(--hud-right)));
-  max-height: 440px; display: flex; flex-direction: column; overflow: hidden;
-  pointer-events: auto; color: var(--cream); font-size: max(11px, calc(12px * var(--hud-scale))); line-height: 1.4;
+  width: min(calc(248px * var(--hud-scale)), calc(100vw - var(--hud-left) - var(--hud-right)));
+  max-height: 360px; display: flex; flex-direction: column; overflow: hidden;
+  pointer-events: auto; color: var(--cream); font-size: max(11px, calc(12px * var(--hud-scale))); line-height: 1.35;
   background: linear-gradient(135deg, #28382fec, #141e19f5 65%), var(--metal);
   border: 1px solid #8c7649; border-radius: 3px;
   box-shadow: inset 0 0 0 2px #111912, inset 0 0 0 3px #b9a06b30, 0 5px 16px #0008;
   overscroll-behavior: contain;
 }
 .party-panel [hidden], .party-panel[hidden] { display: none; }
-.party-header { flex-shrink: 0; display: flex; align-items: stretch; padding: 3px; gap: 3px; }
+.party-header { flex-shrink: 0; display: flex; align-items: stretch; padding: 2px; gap: 2px; }
 .party-panel .party-action {
-  min-width: 0; min-height: 28px; padding: 4px 7px; border: 1px solid #8c764960; border-radius: 2px;
+  min-width: 0; min-height: 26px; padding: 3px 6px; border: 1px solid #8c764960; border-radius: 2px;
   background: linear-gradient(#3e4935a8, #202c23d9); color: var(--cream); font: inherit;
   cursor: pointer; touch-action: manipulation; white-space: nowrap;
 }
@@ -3021,21 +3021,26 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .party-panel :is(button, summary, input):focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 .party-panel .party-action:disabled { opacity: .45; cursor: not-allowed; }
 .party-panel .party-action.danger { color: #e5b8a8; border-color: #ad796060; }
-.party-header .party-toggle { display: flex; flex: 1; align-items: center; gap: 7px; border-color: transparent; background: none; text-align: left; }
+.party-panel .party-action.primary { border-color: #c8a66b; background: linear-gradient(#786239, #56452a); color: #fff0c9; }
+.party-panel .party-action.primary:hover:not(:disabled) { background: linear-gradient(#897346, #625031); }
+.party-header .party-toggle { display: flex; flex: 1; align-items: center; gap: 5px; border-color: transparent; background: none; text-align: left; }
 .party-title { color: var(--gold); font-size: max(12px, calc(13px * var(--hud-scale))); letter-spacing: .06em; }
-.party-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.party-count { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px; }
 .party-notice { min-width: 17px; padding: 0 4px; border: 1px solid #cba86b; border-radius: 8px; background: #6a3829; color: #ffe4a4; text-align: center; font-size: 11px; }
 .party-arrow { margin-left: auto; border: 4px solid transparent; border-bottom: 0; border-top-color: var(--gold); }
 .party-toggle[aria-expanded='true'] .party-arrow { transform: rotate(180deg); }
 .party-content { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid #8c764970; }
-.party-tabs { display: flex; flex-shrink: 0; gap: 4px; padding: 5px 6px; border-bottom: 1px solid #8c76494d; }
+.party-tabs { display: flex; flex-shrink: 0; gap: 3px; padding: 3px 4px; border-bottom: 1px solid #8c76494d; }
 .party-tabs .party-tab { flex: 1; color: var(--muted); background: #101a1480; }
 .party-tabs .party-tab[aria-pressed='true'] { color: #ffe1a0; border-color: #b69b5c; background: linear-gradient(#655c35a0, #403d2770); }
-.party-body { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px; scrollbar-width: thin; scrollbar-color: #8c7649 #121d17; }
-.party-body > * + * { margin-top: 6px; }
-.party-empty { margin: 2px 0; color: var(--muted); line-height: 1.6; }
-.party-members, .party-recruit-list, .party-applicants { display: grid; gap: 5px; }
-.party-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; padding: 5px 6px; border: 1px solid #a8966238; background: #0c171a55; }
+.party-body { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 4px; scrollbar-width: thin; scrollbar-color: #8c7649 #121d17; }
+.party-body > * + * { margin-top: 4px; }
+.party-empty { margin: 2px 0; color: var(--muted); line-height: 1.45; }
+.party-start { display: grid; gap: 5px; padding: 5px; border: 1px solid #a8966238; background: #0c171a55; }
+.party-start .party-inline-actions { flex-wrap: nowrap; }
+.party-publish-shortcut { width: 100%; }
+.party-members, .party-recruit-list, .party-applicants { display: grid; gap: 4px; }
+.party-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 5px; padding: 4px 5px; border: 1px solid #a8966238; background: #0c171a55; }
 .party-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .party-member-heading { display: flex; gap: 5px; align-items: center; min-width: 0; }
 .party-member-meta { color: var(--muted); font-size: max(11px, calc(11px * var(--hud-scale))); font-variant-numeric: tabular-nums; }
@@ -3048,32 +3053,35 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .party-member-menu { grid-column: 2; grid-row: 1 / span 2; }
 .party-member-menu[open] { grid-column: 1 / -1; grid-row: auto; }
 .party-member-menu summary { justify-content: flex-end; color: var(--muted); }
-.party-panel summary { display: flex; align-items: center; gap: 5px; min-height: 28px; cursor: pointer; list-style: none; touch-action: manipulation; }
+.party-panel summary { display: flex; align-items: center; gap: 5px; min-height: 26px; cursor: pointer; list-style: none; touch-action: manipulation; }
 .party-panel summary::-webkit-details-marker { display: none; }
 .party-panel summary::before { content: ''; border: 4px solid transparent; border-right: 0; border-left-color: var(--gold); }
 .party-panel details[open] > summary::before { transform: rotate(90deg); }
-.party-inline-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.party-inline-actions { display: flex; gap: 3px; flex-wrap: wrap; }
 .party-inline-actions > button { flex: 1; }
 .party-member-menu .party-inline-actions { padding: 3px 0; }
 .party-footer { display: flex; justify-content: flex-end; }
 .party-section-label { color: var(--gold); }
-.party-panel input:not([type='checkbox']) { min-width: 0; width: 100%; min-height: 28px; padding: 4px 6px; border: 1px solid #8c764980; border-radius: 2px; background: #0b161bcc; color: var(--cream); font: inherit; }
-.party-publish, .party-recruit-own, .party-invitation { padding: 4px 6px; border: 1px solid #b89d5a80; background: #b49b4a09; }
-.party-recruit-form { display: grid; gap: 6px; padding: 4px 0; }
+.party-panel input:not([type='checkbox']) { min-width: 0; width: 100%; min-height: 26px; padding: 3px 5px; border: 1px solid #8c764980; border-radius: 2px; background: #0b161bcc; color: var(--cream); font: inherit; }
+.party-publish, .party-recruit-own, .party-invitation { padding: 4px 5px; border: 1px solid #b89d5a80; background: #b49b4a09; }
+.party-recruit-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 4px 0; }
+.party-form-row, .party-level-label, .party-recruit-form > input { grid-column: 1 / -1; }
+.party-recruit-form .party-direct-join { grid-column: 1; min-width: 0; white-space: nowrap; }
+.party-recruit-form > .party-action[type='submit'] { grid-column: 2; }
 .party-form-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; }
-.party-panel .game-select { min-height: 28px; font: inherit; padding: 4px 6px; }
+.party-panel .game-select { min-height: 26px; font: inherit; padding: 3px 5px; }
 .party-level-label { display: grid; grid-template-columns: 1fr 64px; align-items: center; color: var(--muted); }
-.party-direct-join { display: flex; align-items: center; gap: 5px; min-height: 28px; color: var(--muted); }
+.party-direct-join { display: flex; align-items: center; gap: 5px; min-height: 26px; color: var(--muted); }
 .party-direct-join input { margin: 0; accent-color: #a69250; }
 .party-recruit-own > strong, .party-invitation > span { display: block; margin-bottom: 5px; overflow-wrap: anywhere; }
 .party-recruit-own > .party-action { margin-bottom: 5px; }
 .party-applicant { display: grid; gap: 4px; padding-top: 5px; border-top: 1px solid #8c764944; overflow-wrap: anywhere; }
-.party-recruit-card { display: grid; gap: 3px; padding: 6px; border: 1px solid #a8966238; background: #0c171a55; overflow-wrap: anywhere; }
+.party-recruit-card { display: grid; gap: 3px; padding: 5px; border: 1px solid #a8966238; background: #0c171a55; overflow-wrap: anywhere; }
 .party-recruit-card strong { font-weight: 600; }
 .party-recruit-card p { margin: 0; color: var(--muted); }
 .party-recruit-card button { justify-self: end; }
 @media (max-width: 690px) and (orientation: portrait) {
-  .party-panel { width: min(calc(216px * var(--hud-scale)), calc(100vw - 174px)); font-size: 12px; }
+  .party-panel { width: min(calc(208px * var(--hud-scale)), calc(100vw - 174px)); font-size: 12px; }
   .party-header .party-toggle { gap: 4px; padding-inline: 3px; }
   .party-tabs { padding-inline: 4px; gap: 3px; }
   .party-tabs .party-tab { padding-inline: 3px; }
@@ -3082,7 +3090,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   /* 聊天缩短后仍贴住底部，避免自动网格行分摊空白又把队伍空间挤掉。 */
   .hud-bottom { grid-template-rows: minmax(0, 1fr) auto; }
   .hud-bottom:not(:has(.hud-status:not([hidden]))) .chat-panel { grid-row: 1 / -1; }
-  .party-panel { --party-max-height: 260; width: min(calc(250px * var(--hud-scale)), 36vw); }
+  .party-panel { --party-max-height: 230; width: min(calc(224px * var(--hud-scale)), 36vw); }
   /* 横屏展开时将收起按钮放进页签行，省出一整行成员列表的空间。 */
   .party-panel.expanded .party-header { position: absolute; right: 3px; top: 3px; z-index: 1; padding: 0; }
   .party-panel.expanded .party-header :is(.party-title, .party-count, .party-recruit-shortcut) { display: none; }

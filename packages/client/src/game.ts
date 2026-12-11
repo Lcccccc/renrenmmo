@@ -487,7 +487,7 @@ export class Game {
       case 'partyState': this.hud.setPartyState(msg.state); break;
       case 'partyInvite': this.hud.setPartyInvite(msg.invitation); break;
       case 'partyNotice': this.hud.setBanner(msg.text); break;
-      case 'partyError': this.hud.setBanner(PARTY_ERRORS[msg.reason]); break;
+      case 'partyError': this.hud.setPartyError(); this.hud.setBanner(PARTY_ERRORS[msg.reason]); break;
       case 'partyRecruit': this.hud.setPartyRecruit(msg.posts); break;
       case 'partyApplications': this.hud.setPartyApplications(msg.postId, msg.applicants); break;
       case 'restPose': {
@@ -2106,7 +2106,7 @@ export class Game {
     if (this.selfDead) {
       const seconds = Math.ceil((this.respawnAt - now) / 1000);
       const status = this.lostInPvp ? 'PvP 战败 · 装备已保留' : '你倒下了';
-      this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
+      this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…', 'death');
     } else {
       if (this.keyboard.active) {
         if (this.hud.panelOpen || this.hud.editingActions || this.hud.menuOpen ||

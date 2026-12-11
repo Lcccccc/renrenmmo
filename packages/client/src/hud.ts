@@ -51,6 +51,7 @@ export interface HudData {
 }
 
 const UPDATE_MS = 500;
+const BANNER_NOTICE_MS = 4000;
 
 export type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
   | { kind: 'player'; id: number; portrait: AvatarModel; faction?: Faction; hostile: boolean; duelling?: boolean };
@@ -186,7 +187,9 @@ export class Hud {
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
+  private readonly bannerIcon = uiIcon('skull');
   private readonly bannerText = uiText('banner-text', '');
+  private bannerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly boss = document.createElement('section');
   private readonly bossName = uiText('boss-status-name', '');
   private readonly bossText = uiText('boss-status-text', '');
@@ -361,7 +364,7 @@ export class Hud {
     panelLayer.append(panels);
 
     this.banner.setAttribute('role', 'status');
-    this.banner.append(uiIcon('skull'), this.bannerText);
+    this.banner.append(this.bannerIcon, this.bannerText);
     this.quest.className = 'quest-tracker';
     this.quest.setAttribute('aria-label', '冒险日志');
     this.quest.hidden = true;
@@ -466,7 +469,6 @@ export class Hud {
 
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
-    this.party.selfName = name;
     this.actionBar.setCharacter(name, this.classId);
     this.mouseSkills.setCharacter(name, this.classId);
     this.player.name.textContent = name;
@@ -574,6 +576,7 @@ export class Hud {
   }
 
   setPartyState(state: PartyState | null): void { this.party.setState(state); }
+  setPartyError(): void { this.party.error(); }
   setPartyRecruit(posts: PartyRecruitPost[]): void { this.party.setRecruit(posts); }
   setPartyApplications(postId: number, applicants: PartyRecruitApplicant[]): void { this.party.setApplications(postId, applicants); }
   setPartyInvite(invitation: import('@mmo/shared').PartyInvitation): void { this.party.showInvitation(invitation); }
@@ -729,11 +732,16 @@ export class Hud {
     return this.currentWeapon;
   }
 
-  setBanner(text: string | null): void {
+  setBanner(text: string | null, kind: 'notice' | 'death' = 'notice'): void {
+    if (this.bannerTimer !== null) clearTimeout(this.bannerTimer);
+    this.bannerTimer = null;
     const next = text ?? '';
-    if (next === this.bannerText.textContent) return;
-    this.bannerText.textContent = next;
+    if (next !== this.bannerText.textContent) this.bannerText.textContent = next;
     this.banner.hidden = !next;
+    this.bannerIcon.style.display = kind === 'death' ? '' : 'none';
+    if (next && kind === 'notice') {
+      this.bannerTimer = setTimeout(() => this.setBanner(null), BANNER_NOTICE_MS);
+    }
   }
 
   showDropTooltip(id: number, item: ItemId, count: number, x: number, y: number): void {

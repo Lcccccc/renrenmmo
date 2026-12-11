@@ -527,6 +527,7 @@ async function main(): Promise<void> {
           if (client.player) world.bounty(client.player.playerId, msg.milestone);
           break;
         case 'partySync':
+        case 'partyCreate':
         case 'partyInvite':
         case 'partyReply':
         case 'partyLeave':

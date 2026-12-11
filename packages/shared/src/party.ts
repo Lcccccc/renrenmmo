@@ -43,6 +43,8 @@ export interface PartyMemberState {
 
 export interface PartyState {
   partyId: number;
+  /** 当前接收者的永久角色编号，用于识别队长和自身成员。 */
+  selfCharacterId: number;
   leaderId: number;
   members: PartyMemberState[];
   /** 队伍创建后的毫秒时间戳，只用于显示。 */
