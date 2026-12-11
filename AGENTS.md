@@ -100,6 +100,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 
 - 地上的物品（`Drop`）是第三种实体，和玩家、怪物共用 id 空间、AOI、`enter` 和 `leave`，但它不会动，**不出现在快照里**。`EntityInfo` 是 `CharacterInfo | DropInfo`，用到 `name`、`hp`、`state` 之前先按 `kind` 区分。
 - 拾取没有客户端消息：`World.tick` 里每个活着的玩家检查脚边 `PICKUP_RADIUS` 内的物品（`server/src/drops.ts` 的小格子索引），捡到就移出视野。客户端点地上的物品只是发一次普通的 `moveTo`。
+- 普通怪掉落谁先走到谁捡，不写任何名单。精锐、试炼场怪物的全部掉落堆和巨龙装备走组队分配模式（见“组队掉落分配”）。同一 tick 多人同时够得着时由 `World.planPickUps` 按距离决定先后、其次按角色编号，不要改回按玩家遍历顺序。
 - 背包只有服务器能改，每次变化都把整个背包用 `inv` 发给玩家自己。客户端拿前后两次的背包比较，得出“捡到了什么”“是不是刚喝了药水”，不要为这些再加消息。`heal` 和 `hit` 一样只用来飘字，积压时会被丢掉。
 - 物品定义和价格在 `shared/src/items.ts`。普通道具、武器和蒙皮服装分别由 `tools/models/build-items.mjs`、`build-weapons.mjs`、`build-outfits.mjs` 从 Quaternius 素材生成；运行时映射集中在客户端 `equipmentModels.ts`，不要重新加入程序化替代网格。`drops.ts` 只负责握点、掉落姿态、尺寸和表面校色，有特殊造型时可覆盖 `ITEM_LOOKS`。
 - `shared/src/bag.ts` 管理 40 个真实格子。金币单列计数，拾取优先补同种堆栈，装不下的余量留在地上并重新通知观察者。数据库的 `bag_slots` 保存格子顺序和空位，`items` 保留数量汇总与金币。旧档的格子为空值，首次读取时展开，后续随正常存档写回。
@@ -118,6 +119,15 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 基础身体的 `Shirt`、`UpperSleeves`、`LowerSleeves`、`Hands` 独立显示；无袖胸甲只遮躯干，手套模块覆盖衣袖和双手。覆盖范围在 `equipmentModels.ts` 声明，必须等整件装备的全部子网格与骨骼绑定成功才隐藏对应基础部件，不能按物品槽是否有值直接隐藏。异步换装同时检查体型加载版本与部位请求序号，避免换回同一物品时旧请求再次挂载。
 - 新角色出生、选角预览和玩家未装备部位使用 Universal Base Characters 原始身体，保留素材自带内衣／短裤，不再自动加载农夫服。身体保留旧分区名称供装备遮盖；各分区在构建时保留同一套 UV，玩家材质副本复用 `Skin` 贴图并标记 `entitySkin`，肤色更新必须覆盖所有露肤与暂时被装备隐藏的身体分区。各部位只在实际装备绑定完整后隐藏身体，卸装或加载失败恢复皮肤，不能套用旧纯色衣物与护甲衬层染色。NPC 单独按 `npcOutfitRef` 加载农夫套装，四个部位完整绑定后才遮盖身体；农夫服保留原材质，仅用于外观，不进入玩家装备或背包。NPC 加载失败保留原完整外观，迟到请求仍须检查体型版本与销毁状态。视野内的玩家使用本人的完整造型。入场和换体型时分帧创建骨架，近处和交战目标优先。远近切换保留骨架和穿戴件，按优先级调整动画采样、头顶信息和装饰特效。身体与发型独立加载，换发型保留当前骨架。装备订阅按显示中的身体和部位校验，远端装备命中缓存时也要等待每帧的挂载额度。卸装、换骨架和离场时撤销过期订阅和待挂载的部位。Source 套装部件与染色共用 `client/src/outfitCatalog.json`，胸甲与肩甲必须整组校验；`outfitMaterials.ts` 保留原颜色、法线和 ORM 分区，不能重新把板甲整件金属化。
 - 六套阶级套装的普通怪掉率写在 `EQUIPMENT_SETS` 的 `dropChance`，按 `levelRange` 固定判定；拾荒者另由 25 级精锐掉落。改掉率要同步 `README.md`、`docs/PLAYER_CATALOG.md` 和 `docs/EQUIPMENT_SETS_PLAN.md`。
+
+**符文与镶嵌**
+
+- 词条只来自符文：掉落、宝箱、巨龙奖励、功勋兑换和商店都不再抽词条（`rollAffixes` / `rollAffixList` 已删除），旧装备身上的词条直接拆成符文。不要在任何掉落路径里重新加随机词条。
+- 规则都集中在 `shared/src/runes.ts`：符文袋 `RunePouch`（按「种类_档位」计数，不占背包格子，随角色物品事务落库到 `characters.runes`）、配方 `RUNE_RECIPES`、候选 `rollRuneCandidates`、镶嵌与拆卸 `socketRune` / `unsocketRune`、镶嵌目标 `RuneTarget` 与 `readRuneTarget`、玩家文案 `RUNE_ERRORS`。改数值或文案只改这一处，并同步 `README.md`、`docs/EQUIPMENT_AFFIXES.md` 和 `docs/PLAYER_CATALOG.md`。
+- 刻符文：铁匠按配方收一次材料（`runeRollProblem` / `payRuneRoll`），抽三个种类互不相同的候选，材料落库确认后才发 `runeOffer`；玩家三选一（`runeChoose`）存进符文袋，其余作废；重新刻作废当前候选，材料不退。候选只存在 `Player.runeOffer` 里，不落库，重连时由 `welcome` 补发，离场即丢。
+- 镶嵌与拆卸都免费、随时可换，目标是背包格或已穿戴部位；结果随已确认的 `inv` 与 `equipment` 一起发布，失败发 `runeError`，不要再加“镶嵌结果”消息。平衡闸门只有槽位数（`runeSockets`：六套阶级套装件 1 个，其余 2 个）和品质档位上限（`affixMaxTier`），改这两个值要重新评估数值。
+- 打造时原装备上的符文跟着新装备走，新装备带不走的（超出槽位或品质档位上限）由 `runesCarriedByForge` 算出并还进符文袋，不能像旧词条那样直接丢掉。
+- 客户端只在铁匠面板的符文页和背包详情里用按钮操作，手机不依赖拖放；成功声效跟随已确认的 `runeOffer`，不跟随请求。
 
 **手枪与换弹**
 
@@ -262,3 +272,34 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 寒霜仅影响两端共享的普通移动速度因子，不能改变跳跃、翻滚和震退路线。护盾在护甲后吸收，吸血只算实际生命伤害，范围法术合计上限 4%。AOE 逐个复查敌对与安全区，切磋结束不再伤害原对手。
 - 施法动画用 `build.mjs --complete --mage-only` 从 UAL Pro 原素材重定向，输出六份动画包到 `models/mage/`；保持原身体包不变，按职业延迟加载，并检查异步结果的模型身份。法力药水用 `build-advanced-items.mjs ... --mage-only` 导出，不使用程序化替代模型。
 - 专项压测 `pnpm capacity --count 50 --duration 60 --mages --local-cleanup`，只对开发服本次新建账号准备法师装备，结束自动清理。必须检查法术完成／命中大于 0、未知实体和 skippedTicks 为 0。
+
+## 每周悬赏（v0.21.0）
+
+- 定义、生成与清洗都在 `shared/src/weekly.ts`，`quests.ts` 只保留剧情、委托和周悬赏的装配。板面 6 条（Ⅰ×2、Ⅱ×2、Ⅲ×2）、全部可接、没有积分与里程碑，交付直接发奖。改数量、奖励或门槛只改这一处，并同步 `docs/WEEKLY_BOUNTY.md`、`README.md` 和 `docs/PLAYER_CATALOG.md`。
+- 悬赏官不是服务器实体：位置由 `bountyOfficerPosition` 算，客户端自绘，不进 AOI、`enter`、`leave` 和快照。接取、放弃、刷新、交付都必须站在本村悬赏官旁（`WEEKLY_INTERACTION_RANGE` + 视线）且站定；客户端用更小的 `CLIENT_WEEKLY_RANGE` 打开面板，改其中一个要保持这个关系。冒险日志平时只显示已接条目、上周遗留和「已交付」标记，一条都没有就整块不显示；完整板面（未接条目、已放弃槽位、刷新与全清提示）只在悬赏官旁展开，走开自动收起。
+- 客户端只发意图（`weekly` 的 accept／abandon／turnIn 与 `weeklyRefresh`），进度、奖励和全清都由服务器判定；`decodeClientMsg` 严格校验编号范围。
+- 任务编号 `offerId = revision × 6 + slot + 1`。刷新、跨周、升级都会递增版本号；单槽内容只取决于角色、周、槽位、版本和等级，改内容必须先递增版本，否则旧页面迟到的请求会作用在别的任务上。类型随版本号逐个轮换，约束求解一定能收敛。
+- 已接任务在接取时冻结整份 `offer`，跨周保留、升级和刷新都不能改变它。跨周只保留“已达成未交付”的条目，按 Ⅰ 档发奖、不给余烬、不占名额、不计全清；再跨一周作废。
+- 放弃不返还名额：槽位本周作废，全清奖励失效。手动刷新每周 2 次免费，之后按 `WEEKLY_REFRESH_COSTS` 收费，次数用完拒绝。
+- 计数复用现有钩子：击杀（普通怪走 `hunt`、精锐走 `elite`，巨龙不计入）、巡查 tick、开箱、战技、拾取、委托交付、圣物交付确认回调、巨龙贡献确认回调。猎首进度只能在数据库确认之后记，不能在击败瞬间记。
+- 交付在背包副本上整笔完成（征集先扣、奖励做容量校验），功勋、经验、任务和背包随同一笔事务确认，确认前不发布。读档严格清洗 `weekly`，结构非法或周键不符一律重建；旧档的 `daily`、`bounty` 字段忽略即可。
+
+## 组队掉落分配（v0.21.0）
+
+- 模式、独占窗口和抽签纯函数在 `shared/src/loot.ts`（`LOOT_MODES`、`LOOT_RESERVE_MS`、`pickRandomOwner`、`pickDamageOwner`），无队伍时的伤害加仇恨加权抽在 `shared/src/threat.ts` 的 `pickBlendOwner`。改规则只改这两处，并同步 `docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md) 和 [巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md)。
+- 只有两种模式，由队长用 `lootMode` 切换并随 `partyState.lootMode` 同步，非队长返回 `notLeader`。随机分配（默认）每次击杀或结算只抽一次归属人，优先能装备本次掉落的人，结果写进该次所有堆的 `reservedFor`（落地 + 10 秒），到点自动变成全员拾取；全员拾取不写 `reservedFor`。两种模式都写 `partyEligibleIds` 和 `partyPublicAt`（落地 + 30 秒）。
+- 达标者名单按击杀瞬间的永久角色编号冻结（精锐 = 击杀者 + 队友 + 仇恨占比 ≥ 5% 的在场玩家，试炼场 = 击杀者本人，巨龙 = 60 秒窗口内伤害达到 1% 生命或仇恨占比 ≥ 5%）。归属队伍是队伍仇恨总和最高的一队；没有队伍时归属人按伤害和仇恨加权抽，其余与随机分配相同。结算后换队长或改模式不影响已落地的掉落。
+- `dropLoot` 先按原有顺序读随机数把整批掉落定下来，再抽归属人，最后一起 `spawnDrop`；新增掉落必须放在原有读取顺序之后，否则旧测试和既有概率都会变。
+- 巨龙装备不再进任何人的背包：整场结算确认后由 `dropDragonEquipment` 走 `dragonLoot` 事务落地，名单、公开时间和归属人窗口随 `pvp_drops.party` 落库，重启按剩余时间恢复，不重抽。升级前留在 `dragon_rewards.equipment` 里的装备仍按老规则直接进背包。
+
+## 仇恨系统
+
+- 常量与纯函数都在 `shared/src/threat.ts`（`addThreat`、`decayThreat`、`validThreatIds`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty`、`threatRuneBonus`）；怪物身上的表由 `server/src/threat.ts` 封装（`clearThreat`、`forgetThreat`、`freezeThreat`、`isAttackedBy`、`applyTaunt`）。改数值只改这一处，并同步 `docs/THREAT_SYSTEM_PLAN.md`、`README.md`、`docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md)、[巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md)、`docs/EQUIPMENT_AFFIXES.md` 和 `docs/PLAYER_CATALOG.md`。
+- 仇恨只存在内存（`Monster` 的 `threat` / `lastAttacked` / `threatSwitchAt` / `tauntUntil` / `tauntBy`），不落库、不进快照、不进存档。`THREAT_ENABLED = false` 时怪物退回「最近 + 受击即切换」，掉落和资格回到伤害口径。
+- 产生：实际扣血 × `THREAT_PER_DAMAGE` × 来源倍率（震退 1.5、奥术爆破 0.8 优先，其余在坚守期间 1.3），再乘玩家自己的 `1 + threatRuneBonus`；有效治疗按被治疗者是否正被这只怪攻击分 0.6 / 0.2 两档。入口是 `World.dealDamage`、`applyReflectedDamage`、`applySetDamage`、药水／绷带和吸血；怪物打玩家、玩家互打、单挑、脱战回血、营火、行军口粮和守誓者免死不产生。
+- 选目标：嘲讽生效中强制 `tauntBy`；否则取有效条目里仇恨最高者（平局取实体编号小者），候选要达到「当前 × 1.1 + 5」并间隔 1.5 秒才换，当前目标失效时直接换，没有有效条目就 `return`。有效 = 在场、存活、已连接、不在安全区、未超出追击范围。玩家死亡、离场、断线立即删条目，进安全区由每 10 tick 的 `pruneThreat` 删。位移期间不换目标，结束后立刻重选。
+- 巨龙同样按仇恨选目标（范围是它的仇恨半径），不被嘲讽；表里没有有效条目时退回最近的玩家并写初始仇恨。
+- 掉落：归属队伍按队伍仇恨总和，归属人（无队伍）按 0.7 伤害 + 0.3 仇恨，精锐与巨龙资格加「仇恨占比 ≥ `THREAT_ELIGIBLE_RATIO`」，巨龙给仇恨第一名额外 +1 龙心余烬。名单和仇恨在击杀瞬间用 `freezeThreat` 冻结，结算重试不重算。
+- 嘲讽是战士技能（5 级、1 枚徽记、冷却 12 秒），走现有 `skill` 消息，不进 `combatMotion`；`skillForClass` 沿用「非法术即战士可用」。
+- 协议 28 → 29：新增可靠 `monsterTarget` 和不可靠 `threatState`（2 Hz，只发给当前选中这只怪的玩家）。怪物进入视野时 `CharacterInfo.combatTargetId` 带上当前目标。不新增上行消息，`decodeServerMsg` 校验两条新消息的字段。
+- 客户端目标框显示「它正在打谁」、自己的仇恨占比条和 OT 提示（占比 ≥ 当前目标 × 1.1 并持续 0.5 秒）；嘲讽复用现有攻击动作，没有新素材。

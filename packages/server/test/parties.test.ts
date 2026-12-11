@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DROP_PICKUP_DELAY_MS, PARTY_LOOT_PRIORITY_MS, PARTY_RECRUIT_MS, emptyMap, MAX_TOTAL_XP, defaultAppearance, MAX_LEVEL, monsterXp } from '@mmo/shared';
+import { DROP_PICKUP_DELAY_MS, LOOT_RESERVE_MS, PARTY_LOOT_PRIORITY_MS, PARTY_RECRUIT_MS, emptyMap, MAX_TOTAL_XP, defaultAppearance, MAX_LEVEL, monsterXp } from '@mmo/shared';
 import type { Faction, ServerMsg } from '@mmo/shared';
 import type { Drop, Monster, Player } from '../src/entity';
 import { World } from '../src/world';
@@ -31,7 +31,7 @@ describe('组队基础', () => {
       selfCharacterId: leader.p.characterId, leaderId: leader.p.characterId,
       members: [{ characterId: leader.p.characterId, leader: true }],
     });
-    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 1,
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1,
       minLevel: 1, note: '找队友', open: true }, 1);
     const post = recruit.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1);
     expect(post).toMatchObject({ partyId: state(leader)?.partyId, missing: 1 });
@@ -41,7 +41,7 @@ describe('组队基础', () => {
       selfCharacterId: recruit.p.characterId, leaderId: leader.p.characterId,
     });
     expect(recruit.p.partyId).toBe(leader.p.partyId);
-    world.party(recruit.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 1,
+    world.party(recruit.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1,
       minLevel: 1, note: '', open: true }, 3);
     expect(lastError(recruit.messages)).toMatchObject({ reason: 'notLeader' });
   });
@@ -141,7 +141,7 @@ describe('组队基础', () => {
     const invite = b.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
-    world.party(a.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
     const post = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
     world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
     world.disconnect(a.id, 0);
@@ -173,49 +173,105 @@ describe('组队基础', () => {
     expect(b.p.xp).toBe(0);
   });
 
-  it('怪物掉落只给击杀时队友优先拾取，后来入队者须等保护期结束', () => {
-    const { world, add } = setup();
+  it('队长切换掉落模式，队员只读；精锐和试炼场按模式分配', () => {
+    const { world, add, state } = setup();
     const a = add('甲'), b = add('乙'), c = add('丙');
     world.party(a.id, { t: 'partyInvite', targetId: b.id }, 0);
     const invite = b.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
 
+    // 只有队长能改模式，改完所有队员都收到新的 partyState。
+    expect(state(a)?.lootMode).toBe('random');
+    world.party(b.id, { t: 'lootMode', mode: 'free' }, 1);
+    expect(lastError(b.messages)).toMatchObject({ reason: 'notLeader' });
+    expect(state(b)?.lootMode).toBe('random');
+    world.party(a.id, { t: 'lootMode', mode: 'free' }, 2);
+    expect(state(a)?.lootMode).toBe('free');
+    expect(state(b)?.lootMode).toBe('free');
+    world.party(a.id, { t: 'lootMode', mode: 'random' }, 3);
+    expect(state(b)?.lootMode).toBe('random');
+
     const internals = world as unknown as {
       monsters: Monster[];
       drops: Map<number, Drop>;
-      dropLoot(monster: Monster, now: number): void;
+      dropLoot(monster: Monster, now: number, threat: { table: Map<number, { threat: number; lastAt: number }>; characterIds: Map<number, number> }): void;
       pickUpNearby(player: Player, now: number): void;
     };
-    const monsterId = world.spawnMonster(50.5, 51.5, 'wolf', 1);
-    const monster = internals.monsters.find(m => m.id === monsterId)!;
-    monster.contributions.set(a.id, { damage: monster.maxHp, lastAt: 0 });
-    internals.dropLoot(monster, 0);
-    const gold = [...internals.drops.values()].find(drop => drop.item === 'gold')!;
-    expect(gold.partyEligibleIds).toEqual([a.p.characterId, b.p.characterId]);
+    const kill = (marks: { elite?: true; trialId?: number }) => {
+      const monsterId = world.spawnMonster(50.5, 51.5, 'wolf', 1);
+      const monster = internals.monsters.find(m => m.id === monsterId)!;
+      monster.contributions.set(a.id, { damage: monster.maxHp, lastAt: 0 });
+      Object.assign(monster, marks);
+      // 击杀瞬间冻结的仇恨：伤害和仇恨都记在击杀者名下。
+      const threat = { table: new Map([[a.id, { threat: monster.maxHp, lastAt: 0 }]]),
+        characterIds: new Map([[a.id, a.p.characterId]]) };
+      internals.dropLoot(monster, 0, threat);
+      return [...internals.drops.values()].filter(drop => drop.item === 'gold').at(-1)!;
+    };
+    const standOn = (who: { p: Player }, drop: Drop) => Object.assign(who.p, { x: drop.x, z: drop.z });
 
-    world.party(a.id, { t: 'partyLeave' }, 1);
-    world.party(b.id, { t: 'partyInvite', targetId: c.id }, 2);
-    const laterInvite = c.messages.find(m => m.t === 'partyInvite');
-    if (laterInvite?.t !== 'partyInvite') throw new Error('missing invite');
-    world.party(c.id, { t: 'partyReply', inviteId: laterInvite.invitation.inviteId, accept: true }, 2);
-
-    Object.assign(c.p, { x: gold.x, z: gold.z });
+    // 普通怪：不写名单也不抽归属人，过了拾取延迟谁在脚边谁捡。
+    const regular = kill({});
+    expect(regular.partyEligibleIds).toBeUndefined();
+    expect(regular.reservedFor).toBeUndefined();
+    standOn(c, regular);
     internals.pickUpNearby(c.p, DROP_PICKUP_DELAY_MS + 1);
-    expect(internals.drops.has(gold.id)).toBe(true);
-    expect(c.p.bag.gold ?? 0).toBe(0);
+    expect(internals.drops.has(regular.id)).toBe(false);
 
-    Object.assign(a.p, { x: gold.x, z: gold.z });
-    internals.pickUpNearby(a.p, DROP_PICKUP_DELAY_MS + 1);
-    expect(internals.drops.has(gold.id)).toBe(false);
-    expect(a.p.bag.gold).toBeGreaterThan(0);
+    // 精锐随机分配：名单按击杀瞬间冻结，10 秒内只有归属人能捡。
+    const elite = kill({ elite: true });
+    expect(elite.partyEligibleIds).toEqual([a.p.characterId, b.p.characterId]);
+    const ownerId = elite.reservedFor?.characterId;
+    expect([a.p.characterId, b.p.characterId]).toContain(ownerId);
+    const owner = ownerId === a.p.characterId ? a : b;
+    const mate = owner === a ? b : a;
+    standOn(mate, elite);
+    internals.pickUpNearby(mate.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(elite.id)).toBe(true);
+    standOn(owner, elite);
+    internals.pickUpNearby(owner.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(elite.id)).toBe(false);
 
-    const publicDropId = world.spawnDrop('gold', 1, gold.x, gold.z, 0, undefined, false, [a.p.characterId]);
+    // 到点自动变成全员拾取：名单里的队友能捡，名单外的人要等 30 秒后。
+    Object.assign(owner.p, { x: 80, z: 80 });
+    const shared = kill({ elite: true });
+    standOn(mate, shared);
+    standOn(c, shared);
+    internals.pickUpNearby(mate.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(shared.id)).toBe(true);
+    internals.pickUpNearby(mate.p, LOOT_RESERVE_MS);
+    expect(internals.drops.has(shared.id)).toBe(false);
+    const later = kill({ elite: true });
+    standOn(c, later);
+    internals.pickUpNearby(c.p, LOOT_RESERVE_MS);
+    expect(internals.drops.has(later.id)).toBe(true);
+    internals.pickUpNearby(c.p, PARTY_LOOT_PRIORITY_MS);
+    expect(internals.drops.has(later.id)).toBe(false);
+
+    // 全员拾取：不抽归属人，达标者谁先捡到归谁。
+    world.party(a.id, { t: 'lootMode', mode: 'free' }, 4);
+    const free = kill({ elite: true });
+    expect(free.reservedFor).toBeUndefined();
+    expect(free.partyEligibleIds).toEqual([a.p.characterId, b.p.characterId]);
+    standOn(mate, free);
+    internals.pickUpNearby(mate.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(free.id)).toBe(false);
+
+    // 试炼场：名单只有击杀者本人，队友也不行。
+    const trial = kill({ trialId: 7 });
+    expect(trial.partyEligibleIds).toEqual([a.p.characterId]);
+    standOn(b, trial);
+    internals.pickUpNearby(b.p, DROP_PICKUP_DELAY_MS + 1);
+    expect(internals.drops.has(trial.id)).toBe(true);
+
+    // 保护期结束后对所有人开放。
+    const publicDropId = world.spawnDrop('gold', 1, trial.x, trial.z, 0, undefined, false, [a.p.characterId]);
     const publicDrop = internals.drops.get(publicDropId)!;
     expect(publicDrop.partyPublicAt).toBe(PARTY_LOOT_PRIORITY_MS);
-    internals.pickUpNearby(c.p, PARTY_LOOT_PRIORITY_MS);
+    internals.pickUpNearby(b.p, PARTY_LOOT_PRIORITY_MS);
     expect(internals.drops.has(publicDropId)).toBe(false);
-    expect(c.p.bag.gold).toBe(1);
+    expect(b.p.bag.gold).toBeGreaterThan(0);
   });
 });
 
@@ -227,9 +283,9 @@ describe('招募板', () => {
     const invite = c.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(c.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
-    world.party(a.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 2, minLevel: 1, note: '来两个', open: true }, 0);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '来两个', open: true }, 0);
     const post = b.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1);
-    expect(post).toMatchObject({ leaderName: '甲', activity: 'daily', missing: 2, note: '来两个' });
+    expect(post).toMatchObject({ leaderName: '甲', activity: 'weekly', missing: 2, note: '来两个' });
     expect(enemy.messages.some(m => m.t === 'partyRecruit' && m.posts.some(p => p.leaderName === '甲'))).toBe(false);
 
     world.party(b.id, { t: 'partyRecruitJoin', postId: post!.postId }, 10);
@@ -245,7 +301,7 @@ describe('招募板', () => {
     const invite = b.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
-    world.party(a.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 1, minLevel: 1, note: '', open: true }, 1);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1, minLevel: 1, note: '', open: true }, 1);
     const post = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
     expect(post.missing).toBe(1);
 
@@ -271,7 +327,7 @@ describe('招募板', () => {
     const invite = b.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(b.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
-    world.party(a.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    world.party(a.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
     const post = a.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
     world.party(c.id, { t: 'partyRecruitApply', postId: post.postId }, PARTY_RECRUIT_MS);
     expect(lastError(c.messages)).toMatchObject({ reason: 'recruitExpired' });
@@ -310,7 +366,7 @@ describe('招募板', () => {
     const invite = mate.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
-    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
     const post = leader.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
     for (const applicant of applicants.slice(0, 4)) {
       world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
@@ -333,7 +389,7 @@ describe('招募板', () => {
     const invite = mate.messages.find(m => m.t === 'partyInvite');
     if (invite?.t !== 'partyInvite') throw new Error('missing invite');
     world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
-    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 2, minLevel: 1, note: '', open: false }, 0);
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 2, minLevel: 1, note: '', open: false }, 0);
     const post = leader.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
     world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
     world.party(other.id, { t: 'partyInvite', targetId: applicant.id }, 2);
@@ -353,7 +409,7 @@ describe('招募板', () => {
       if (invite?.t !== 'partyInvite') throw new Error('missing invite');
       world.party(member.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
     }
-    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'daily', missing: 1, minLevel: 1, note: '', open: false }, 0);
+    world.party(leader.id, { t: 'partyRecruitCreate', activity: 'weekly', missing: 1, minLevel: 1, note: '', open: false }, 0);
     const post = leader.messages.flatMap(m => m.t === 'partyRecruit' ? m.posts : []).at(-1)!;
     world.party(applicant.id, { t: 'partyRecruitApply', postId: post.postId }, 1);
     world.disconnect(offline.id, 2);

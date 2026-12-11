@@ -1,6 +1,6 @@
 import { bagRoom, cloneSlots, putInBag, takeFromBag } from './bag';
 import type { Bag } from './bag';
-import { ITEM_IDS, ITEMS, isItemId, rollAffixes } from './items';
+import { ITEM_IDS, ITEMS, isItemId } from './items';
 import { SCAVENGER_ITEMS } from './sets';
 import type { ItemId } from './items';
 import type { Point } from './pathfinding';
@@ -59,17 +59,11 @@ for (const item of ITEM_IDS) {
 for (const item of SCAVENGER_ITEMS) MERIT_OFFERS.push({ id: item, cost: 70, items: [{ item, count: 1 }] });
 MERIT_OFFERS.sort((a, b) => a.cost - b.cost);
 
-export function exchangeMerit(bag: Bag, merit: number, id: string,
-  random: () => number = Math.random): { bag: Bag; merit: number } | null {
+export function exchangeMerit(bag: Bag, merit: number, id: string): { bag: Bag; merit: number } | null {
   const offer = MERIT_OFFERS.find(o => o.id === id);
   if (!offer || merit < offer.cost) return null;
   const next = copyBag(bag);
-  for (const { item, count } of offer.items) {
-    // 兑换的装备每件单独抽词条；补给按数量一次放入。
-    if (ITEMS[item].slot) {
-      for (let i = 0; i < count; i++) if (putInBag(next, item, 1, rollAffixes(item, random)) !== 1) return null;
-    } else if (putInBag(next, item, count) !== count) return null;
-  }
+  for (const { item, count } of offer.items) if (putInBag(next, item, count) !== count) return null;
   return { bag: next, merit: merit - offer.cost };
 }
 export type RelicRequest =

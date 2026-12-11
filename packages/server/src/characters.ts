@@ -4,8 +4,8 @@ import type { VillageAssets } from '@mmo/shared';
 import { writeRelicChange } from './relicStore';
 import type { RelicChange } from './relicStore';
 import { randomUUID } from 'node:crypto';
-import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readAffixMap, readBag, readEquipment, readAppearance, readExpedition, readQuestState, sanitizeInventory, sanitizeXp, WAREHOUSE_BASE_SIZE, WAREHOUSE_MAX_SIZE } from '@mmo/shared';
-import type { AffixMap, Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState } from '@mmo/shared';
+import { bagTotals, cloneSlots, isFaction, levelForXp, normalizeUsername, readAffixMap, readBag, readEquipment, readAppearance, readExpedition, readQuestState, readRunePouch, sanitizeInventory, sanitizeXp, WAREHOUSE_BASE_SIZE, WAREHOUSE_MAX_SIZE } from '@mmo/shared';
+import type { AffixMap, Appearance, CharacterProfile, BagSlots, Equipment, ExpeditionProgress, Inventory, ItemId, Point, QuestState, RunePouch } from '@mmo/shared';
 import { ChestConflictError, writeLootTransfer } from './pvpLoot';
 import type { LootTransfer } from './pvpLoot';
 import type { DragonBattle } from './dragonChallenge';
@@ -25,6 +25,8 @@ export interface CharacterState {
   equipment?: Equipment;
   /** 装备位的随机词条，与 equipment 平行保存。 */
   equipmentAffixes?: AffixMap;
+  /** 符文袋；和背包一样随物品事务一起落库。 */
+  runes?: RunePouch;
   expedition?: ExpeditionProgress;
   xp?: number;
   quests?: QuestState;
@@ -43,6 +45,7 @@ export interface SavedCharacter {
   slots?: BagSlots;
   equipment?: Equipment;
   equipmentAffixes?: AffixMap;
+  runes?: RunePouch;
   profile?: CharacterProfile;
   expedition?: ExpeditionProgress;
   xp?: number;
@@ -94,6 +97,7 @@ function copyState(state: CharacterState): CharacterState {
   if (state.slots) copy.slots = cloneSlots(state.slots);
   if (state.equipment) copy.equipment = { ...state.equipment };
   if (state.equipmentAffixes) copy.equipmentAffixes = { ...state.equipmentAffixes };
+  if (state.runes) copy.runes = { ...state.runes };
   if (state.expedition) copy.expedition = { ...state.expedition };
   copy.xp = sanitizeXp(state.xp);
   copy.quests = readQuestState(state.quests, levelForXp(copy.xp));
@@ -212,7 +216,7 @@ export class CharacterStore {
   async load(characterId: number): Promise<SavedCharacter | null | undefined> {
     for (;;) {
       const flushCount = this.flushCount;
-      const res = await this.db.query('SELECT x, z, hp, mana, class_id, items, weapon, faction, appearance, expedition, bag_slots, equipment, equipment_affixes, xp, quests, warehouse_slots, warehouse_gold, warehouse_size, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
+      const res = await this.db.query('SELECT x, z, hp, mana, class_id, items, weapon, faction, appearance, expedition, bag_slots, equipment, equipment_affixes, runes, xp, quests, warehouse_slots, warehouse_gold, warehouse_size, merit, lifetime_merit FROM characters WHERE id = $1', [characterId]);
       const row = res.rows.at(0);
       const storedAppearance = readAppearance(row?.appearance);
       const pendingAppearance = this.appearances.get(characterId) ?? this.flushingAppearances?.get(characterId);
@@ -255,6 +259,7 @@ export class CharacterStore {
         ...(!legacy ? { slots: bag.slots } : {}),
         ...(row.equipment ? { equipment } : {}),
         ...(Object.keys(equipmentAffixes).length ? { equipmentAffixes } : {}),
+        ...(Object.keys(readRunePouch(row.runes)).length ? { runes: readRunePouch(row.runes) } : {}),
         ...(profile ? { profile, expedition: readExpedition(row.expedition) } : {}),
         xp,
         quests: readQuestState(row.quests, levelForXp(xp)),
@@ -371,6 +376,7 @@ export class CharacterStore {
     const bags: string[] = [];
     const equipment: string[] = [];
     const equipmentAffixes: string[] = [];
+    const runes: string[] = [];
     const xps: number[] = [];
     const quests: string[] = [];
     for (const [id, state] of batch) {
@@ -384,6 +390,7 @@ export class CharacterStore {
       const gear = readEquipment(state.equipment, state.weapon);
       equipment.push(JSON.stringify(gear));
       equipmentAffixes.push(JSON.stringify(readAffixMap(state.equipmentAffixes, gear)));
+      runes.push(JSON.stringify(readRunePouch(state.runes)));
       expeditions.push(JSON.stringify(state.expedition ?? {}));
       xps.push(sanitizeXp(state.xp));
       quests.push(JSON.stringify(readQuestState(state.quests, levelForXp(sanitizeXp(state.xp)))));
@@ -393,12 +400,12 @@ export class CharacterStore {
         `UPDATE characters AS c
          SET x = v.x, z = v.z, hp = v.hp, items = v.items::jsonb, weapon = v.weapon,
              expedition = v.expedition::jsonb, bag_slots = v.bag::jsonb, equipment = v.gear::jsonb,
-             equipment_affixes = v.affixes::jsonb, mana = v.mana,
+             equipment_affixes = v.affixes::jsonb, mana = v.mana, runes = v.runes::jsonb,
              xp = v.xp, quests = v.quests::jsonb, updated_at = now()
-         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::int[], $11::text[], $12::text[], $13::int[])
-           AS v(id, x, z, hp, items, weapon, expedition, bag, gear, xp, quests, affixes, mana)
+         FROM unnest($1::int[], $2::real[], $3::real[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::int[], $11::text[], $12::text[], $13::int[], $14::text[])
+           AS v(id, x, z, hp, items, weapon, expedition, bag, gear, xp, quests, affixes, mana, runes)
          WHERE c.id = v.id`,
-        [ids, xs, zs, hps, items, weapons, expeditions, bags, equipment, xps, quests, equipmentAffixes, [...batch.values()].map(v => v.mana ?? 0)],
+        [ids, xs, zs, hps, items, weapons, expeditions, bags, equipment, xps, quests, equipmentAffixes, [...batch.values()].map(v => v.mana ?? 0), runes],
       );
       this.flushCount++;
     } catch (err) {

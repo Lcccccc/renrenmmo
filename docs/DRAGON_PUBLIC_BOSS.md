@@ -32,19 +32,19 @@
 ## 狂暴与脱战
 
 - **狂暴**：开战（第一次挨打或出手）6 分钟后，普攻、吐息、震地伤害全部 ×2，并且每秒回复 1% 最大生命。真正封死击杀的是回复，伤害翻倍只是压人。
-- **脱战**：仇恨范围内连续 10 秒没有玩家就回满血、清空本场贡献、狂暴计时重新开始，防止单人风筝磨死。
+- **脱战**：仇恨范围内连续 10 秒没有玩家就回满血、清空本场贡献和仇恨、狂暴计时重新开始，防止单人风筝磨死。
 
 ## 奖励
 
-- 达标（贡献 ≥ 1% 最大生命，且在 60 秒贡献窗口内）者每人：经验、金币、战技徽记 ×6、龙心余烬 ×1，**新增精铁矿 ×2、裂隙结晶 ×3、守军骨片 ×3**。
-- 装备仍是每场抽一件、按伤害加权；传奇率沿用等级规则（25 级起 10% + 每级 5%，30 级必出）。
+- 达标（贡献 ≥ 1% 最大生命且在 60 秒贡献窗口内，或窗口内仇恨占比 ≥ 5%）者每人：经验、金币、战技徽记 ×6、龙心余烬 ×1，**新增精铁矿 ×2、裂隙结晶 ×3、守军骨片 ×3**；仇恨第一名额外 +1 龙心余烬。
+- 装备仍是每场抽一件；传奇率沿用等级规则（25 级起 10% + 每级 5%，30 级必出）。装备不再进任何人的背包：整场结算确认后落在巨龙倒下的位置，按队伍模式分配——随机分配抽一名归属人独占 10 秒，全员拾取由达标者谁先捡到归谁，30 秒后对所有人开放，60 秒没人捡就消失。归属队伍是队伍仇恨总和最高的一队；没有队伍时归属人按伤害和仇恨加权抽。
 
 ## 代码地图
 
 | 位置 | 内容 |
 | --- | --- |
 | `shared/src/monsters.ts` | `ANCIENT_DRAGON`（`spawnIntervalMs`、`warnMs`、`worldDifficultyPlayers`、`enrageMs` / `enrageMultiplier` / `enrageRegenPerSecond`、`resetMs`、`reward.materials`）、`DRAGON_LEVEL_STATS`、`dragonStats`、`dragonLevelFor`、`nextDragonSpawnAt`、`dragonWindowStart`、`BossStatus`（去掉 `round`，冷却改为 `nextSpawnAt`） |
-| `server/src/world.ts` | 构造函数新增 `wallClock`；`spawnWorldBoss`、`scheduleDragonByClock`、`updateDragonSchedule`（预告 + 到点刷新；旧场次结算未确认时延后补刷）、`removeDragon`、`resetDragonFight`、`dragonLevelForSpawn`、`dragonEnraged`、`engageDragon`、`updateBosses`（狂暴倍率与回血、脱战判定）、`settleDragon`（固定击败墙钟时间，等下一个钟点）、`grantDragonReward`（发材料） |
+| `server/src/world.ts` | 构造函数新增 `wallClock`；`spawnWorldBoss`、`scheduleDragonByClock`、`updateDragonSchedule`（预告 + 到点刷新；旧场次结算未确认时延后补刷）、`removeDragon`、`resetDragonFight`、`dragonLevelForSpawn`、`dragonEnraged`、`engageDragon`、`updateBosses`（狂暴倍率与回血、脱战判定）、`settleDragon`（固定击败墙钟时间，抽归属人，等下一个钟点）、`grantDragonReward`（发材料与旧凭据里的装备）、`dropDragonEquipment`（装备落地并落库） |
 | `server/src/dragonChallenge.ts` | `DragonCycle { defeats, defeatedAt }`；`restore` / `awaken(level)` / `sleep(nextSpawnAt)` / `reset()` / `confirm(encounter, nextSpawnAt)`；`DragonReward.items` |
 | `server/src/dragonStore.ts` | `loadDragonCycle` 读 `defeated_at`；`writeDragonBattle` 保存实际击败时间而非数据库提交时间，重试命中同一场次即视为成功 |
 | `server/src/monsterAi.ts` | 删除巨龙的重生分支 |
@@ -55,6 +55,7 @@
 ## 存档与版本
 
 - 上线前必须先执行迁移 `016_dragon_schedule.sql`，并与代码同批发布。
+- 装备落地需要迁移 `021_loot_party.sql`（`pvp_drops.party jsonb`）：达标者名单、公开时间和归属人窗口随掉落一起保存，重启按剩余时间恢复，不重抽。升级前已经写进 `dragon_rewards.equipment` 的未领装备仍按老规则直接进背包。
 - 基于 `develop` 的协议 20 → 21（`BossStatus` 形状变化，旧页面会被要求刷新），游戏版本 v0.17.0，README 版本号同步（`documentation.test.ts` 会校验）。
 
 ## 测试

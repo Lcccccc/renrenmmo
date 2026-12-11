@@ -1,8 +1,9 @@
 import { bagTotals, cloneSlots, takeFromBag } from './bag';
 import type { Bag } from './bag';
-import { BAG_SIZE, ITEMS, rollAffixes } from './items';
+import { BAG_SIZE } from './items';
 import type { ItemId } from './items';
 import type { Affix } from './affixes';
+import { runesCarriedByForge } from './runes';
 import { EQUIPMENT_SETS, SET_PIECE_SLOTS } from './sets';
 
 export const INTERACTION_RANGE = 3;
@@ -205,7 +206,9 @@ export const FORGE_RECIPES: readonly ForgeRecipe[] = [
     }),
 ];
 export type ForgeProblem = 'invalid' | 'level' | 'input' | 'gold' | 'materials';
-export type ForgeResult = { bag: Bag; problem?: never } | { problem: ForgeProblem; bag?: never };
+export type ForgeResult =
+  | { bag: Bag; returnedRunes: readonly Affix[]; problem?: never }
+  | { problem: ForgeProblem; bag?: never; returnedRunes?: never };
 
 /** 在副本上完成整笔打造，失败时不改变原背包。世界层另行检查距离、阵营及存活状态。 */
 export function prepareForge(
@@ -227,35 +230,8 @@ export function prepareForge(
     return { problem: 'materials' };
   const result = { gold: bag.gold - recipe.gold, slots: cloneSlots(bag.slots) };
   for (const { item, count } of recipe.materials) takeFromBag(result, item, count);
-  // 打造出的新装备沿用原装备的词条；套装件最多保留第一条。
-  const affixes = input.affixes?.slice(0, ITEMS[recipe.output].maxAffixes ?? 2);
-  result.slots[index] = { item: recipe.output, count: 1, ...(affixes?.length ? { affixes: [...affixes] } : {}) };
-  return { bag: result };
-}
-
-/** 洗练一次的金币与材料；传奇装备另加一份龙心余烬。 */
-export const REFORGE_GOLD = 120;
-export const REFORGE_MATERIALS: readonly ChestReward[] = [
-  { item: 'whetstone', count: 2 }, { item: 'chain', count: 1 }, { item: 'refined_iron', count: 1 },
-];
-export type ReforgeProblem = 'invalid' | 'input' | 'gold' | 'materials';
-export type ReforgeResult =
-  | { bag: Bag; affixes: readonly Affix[]; problem?: never }
-  | { problem: ReforgeProblem; bag?: never; affixes?: never };
-
-/** 在副本上重洗背包里一件装备的词条，失败时不改变原背包。 */
-export function prepareReforge(bag: Bag, index: number, expected: ItemId, random: () => number): ReforgeResult {
-  if (!Number.isSafeInteger(index) || index < 0 || index >= BAG_SIZE) return { problem: 'invalid' };
-  const input = bag.slots[index];
-  if (!input || expected !== input.item || input.count !== 1 || !ITEMS[expected].slot) return { problem: 'input' };
-  if (bag.gold < REFORGE_GOLD) return { problem: 'gold' };
-  const materials = ITEMS[expected].quality === 'legendary'
-    ? [...REFORGE_MATERIALS, { item: 'dragon_ember' as const, count: 1 }] : REFORGE_MATERIALS;
-  const totals = bagTotals(bag);
-  if (materials.some(({ item, count }) => (totals[item] ?? 0) < count)) return { problem: 'materials' };
-  const result = { gold: bag.gold - REFORGE_GOLD, slots: cloneSlots(bag.slots) };
-  for (const { item, count } of materials) takeFromBag(result, item, count);
-  const affixes = rollAffixes(expected, random);
-  result.slots[index] = { item: expected, count: 1, ...(affixes.length ? { affixes } : {}) };
-  return { bag: result, affixes };
+  // 打造出的新装备沿用原装备上镶着的符文；新装备带不走的由世界层还进符文袋。
+  const carried = runesCarriedByForge(recipe.output, input.affixes ?? []);
+  result.slots[index] = { item: recipe.output, count: 1, ...(carried.kept.length ? { affixes: carried.kept } : {}) };
+  return { bag: result, returnedRunes: carried.returned };
 }

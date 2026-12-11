@@ -21,7 +21,7 @@ describe('快捷栏绑定与短距离战技预测', () => {
     expect(defaults).toHaveLength(10);
     expect(defaults.slice(0, 4).map(b => b?.id)).toEqual(['chargedStrike', 'guard', 'battleFury', 'potion']);
     expect(defaults[4]).toEqual({ kind: 'skill', id: 'dodge' });
-    expect(defaults[6]).toBeNull();
+    expect(defaults[6]).toEqual({ kind: 'skill', id: 'taunt' });
     expect(defaults[8]).toEqual({ kind: 'skill', id: 'jump' });
     for (const id of ['potion', 'greater_potion', 'bandage', 'carrot']) expect(readBinding({ kind: 'item', id })).not.toBeNull();
     for (const id of ['gold', 'sword', 'royal_vase', 'unknown']) expect(readBinding({ kind: 'item', id })).toBeNull();

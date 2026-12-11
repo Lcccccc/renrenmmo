@@ -1,33 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   AFFIX_CAPS, affixValue, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, combatStats, equipFromBag, lifestealHeal,
-  MAX_AFFIXES, putInBag, readAffixes, readBag, rollAffixes, sameAffixes, sortBag, takeStackFromBag, thornsDamage,
+  MAX_AFFIXES, putInBag, readAffixes, readBag, sameAffixes, sortBag, takeStackFromBag, thornsDamage,
   unequipToBag,
 } from '../src';
 import type { Affix, AffixMap, Bag, Equipment } from '../src';
 
-const sequence = (...values: number[]) => {
-  let i = 0;
-  return () => values[Math.min(i++, values.length - 1)]!;
-};
-
-describe('词条生成与读取', () => {
-  it('装备抽 1-2 条不重复的词条，档位不超过品质上限；非装备不抽', () => {
-    expect(rollAffixes('potion', () => 0)).toEqual([]);
-    // 第一个数决定条数（<0.5 一条），之后依次是种类与档位。
-    expect(rollAffixes('blade_1', sequence(0.1, 0, 0.99))).toEqual([{ kind: 'critRate', tier: 1 }]);
-    expect(rollAffixes('blade_5', sequence(0.9, 0, 0.99, 0, 0.99))).toEqual([
-      { kind: 'critRate', tier: 3 }, { kind: 'critDamage', tier: 3 },
-    ]);
-    for (let i = 0; i < 200; i++) {
-      const affixes = rollAffixes('blade_2', Math.random);
-      expect(affixes.length).toBeGreaterThanOrEqual(1);
-      expect(affixes.length).toBeLessThanOrEqual(MAX_AFFIXES);
-      expect(new Set(affixes.map((affix) => affix.kind)).size).toBe(affixes.length);
-      for (const affix of affixes) expect(affix.tier).toBeLessThanOrEqual(2);
-    }
-  });
-
+describe('词条读取', () => {
   it('读取时丢弃非法种类、非法档位、重复与超量，并按品质夹档', () => {
     expect(readAffixes(undefined, 'blade_5')).toEqual([]);
     expect(readAffixes('critRate', 'blade_5')).toEqual([]);

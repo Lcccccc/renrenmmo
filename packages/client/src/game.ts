@@ -24,6 +24,7 @@ import {
   warehousePosition,
   MONSTERS,
   Pathfinder,
+  patrolSites,
   PLAYER_MAX_HP,
   playerMaxHp,
   PLAYER_RESPAWN_MS,
@@ -33,6 +34,8 @@ import {
   SKILLS,
   STATE_DEAD,
   STATE_MOVING,
+  THREAT_OT_MARGIN,
+  THREAT_OT_MIN_MS,
   villageAt,
   villagePvpProblem,
   villagePositions,
@@ -49,6 +52,7 @@ import type {
   MonsterKind,
   Point,
   QuestSnapshot,
+  RunePouch,
   ServerMsg,
   SkillHitFx,
   Village,
@@ -131,6 +135,13 @@ const MIN_PICK_RADIUS = 22;
 const USE_RETRY_MS = 500;
 /** 同时捡到几样东西时，每一行提示文字之间的间隔。 */
 const LOOT_TEXT_GAP = 0.4;
+/** 首领栏只在离中桥这么近或与巨龙交战时显示，避免常驻遮挡画面。 */
+const BOSS_STATUS_RANGE = 30;
+
+/** 首领栏的显示条件：靠近中桥，或正与巨龙交战（选中它、被它攻击）。 */
+export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged: boolean): boolean {
+  return engaged || Math.hypot(bridge.x - x, bridge.z - z) <= BOSS_STATUS_RANGE;
+}
 /** 靠近商人或火台时停在前面，避免模型叠在一起。 */
 const INTERACT_STAND_DISTANCE = 1.6;
 /** 商店打开之后，走到比打开的距离再远这么多才关上，免得站在边上时开开关关。 */
@@ -251,7 +262,8 @@ export class Game {
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
   private bossStatus: BossStatus | null = null;
-  private bossCountdownSeconds = -1;
+  /** 巨龙固定守在中桥；首领栏按与它的距离决定是否显示。 */
+  private readonly dragonPoint: Point;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
   /** 服务器最近一次发来的背包。还没收到过时为 null。 */
@@ -285,6 +297,7 @@ export class Game {
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = generateMap(seed);
     this.map = map;
+    this.dragonPoint = patrolSites(map).middleBridge;
     this.villages = villagePositions(map.size);
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
@@ -417,6 +430,12 @@ export class Game {
     this.hud.onUnequip = (slot, item) => {
       if (!this.selfDead) this.net.send({ t: 'unequip', slot, item });
     };
+    this.hud.onRuneSocket = (target, rune) => {
+      if (!this.selfDead) this.net.send({ t: 'runeSocket', target, rune });
+    };
+    this.hud.onRuneUnsocket = (target, rune) => {
+      if (!this.selfDead) this.net.send({ t: 'runeUnsocket', target, rune });
+    };
     this.hud.onSort = () => { if (!this.selfDead) this.net.send({ t: 'sortBag' }); };
     this.hud.onSwap = (from, to) => {
       if (!this.selfDead) this.net.send({ t: 'swapBag', from, to });
@@ -518,6 +537,11 @@ export class Game {
         }
         break;
       case 'interactionError': this.interactions.error(msg.reason); break;
+      case 'runeOffer': this.interactions.runeOffer(msg.offerId, msg.recipe, msg.candidates); break;
+      case 'runeError':
+        this.interactions.runeError(msg.reason);
+        this.hud.runeError(msg.reason);
+        break;
       case 'enter':
         for (const info of msg.entities) {
           if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.faction;
@@ -600,6 +624,14 @@ export class Game {
         if (remote) remote.combatTargetId = msg.targetId;
         break;
       }
+      case 'monsterTarget': {
+        const remote = this.remotes.get(msg.id);
+        if (!remote) break;
+        remote.combatTargetId = msg.targetId ?? undefined;
+        if (msg.id === this.selectedId) this.showTargetAttacker(remote);
+        break;
+      }
+      case 'threatState': this.onThreatState(msg); break;
       case 'retaliationHint':
         // 兼容旧服务的提示；主动选敌只看当前状态，迟到的受击通知不再触发战斗。
         break;
@@ -628,8 +660,9 @@ export class Game {
         break;
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
+        this.interactions.runes(msg.runes ?? {});
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.warehouseChange);
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.runes ?? {}, msg.warehouseChange);
         break;
       }
       case 'discardError':
@@ -659,6 +692,9 @@ export class Game {
         break;
       case 'storyError':
         this.quest?.dialog.error(msg.chapter, msg.reason);
+        break;
+      case 'weeklyError':
+        this.quest?.weeklyError(msg.reason);
         break;
       case 'combatMotion':
         this.applyCombatMotion(msg.id, msg.motion);
@@ -717,7 +753,6 @@ export class Game {
         break;
       case 'bossStatus':
         this.bossStatus = msg.status;
-        this.bossCountdownSeconds = -1;
         this.updateBossStatus();
         if (msg.notice) this.interactions.systemNotice(msg.notice.text);
         break;
@@ -782,6 +817,8 @@ export class Game {
     this.hud.onSkill = null;
     this.hud.onEquip = null;
     this.hud.onUnequip = null;
+    this.hud.onRuneSocket = null;
+    this.hud.onRuneUnsocket = null;
     this.hud.onBuy = null;
     this.hud.onSell = null;
     this.hud.onEditAppearance = null;
@@ -853,7 +890,8 @@ export class Game {
           this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
-            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact());
+            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact(),
+            () => this.relics.level);
           this.quest.mountActivity(this.relics.journal);
           this.quest.dialog.meritButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('exchange'); };
           this.quest.dialog.deliverButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('deliver'); };
@@ -1153,6 +1191,15 @@ export class Game {
   private updateBossStatus(): void {
     const status = this.bossStatus;
     if (!status) return;
+    let engaged = false;
+    for (const [id, remote] of this.remotes) {
+      if (remote.monsterKind !== 'ancientDragon') continue;
+      if (id === this.targeting.targetId || id === this.selectedId || remote.combatTargetId === this.selfId) engaged = true;
+    }
+    if (!bossStatusRelevant(this.local.x, this.local.z, this.dragonPoint, engaged)) {
+      this.hud.setBossStatus(null);
+      return;
+    }
     const title = `远古巨龙 · 已击败 ${status.defeats} 场`;
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
@@ -1165,8 +1212,6 @@ export class Game {
       return;
     }
     const seconds = Math.max(0, Math.ceil((status.nextSpawnAt - this.net.serverNow()) / 1000));
-    if (seconds === this.bossCountdownSeconds) return;
-    this.bossCountdownSeconds = seconds;
     const pad = (value: number) => String(value).padStart(2, '0');
     const remaining = seconds
       ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)} 后刷新`
@@ -1179,13 +1224,13 @@ export class Game {
    * 扣除确认丢弃和仓库存取的数量后，再判断是否喝了药水并开始冷却。
    */
   private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt,
-    affixes: AffixMap = {}, warehouseChange?: WarehouseBagChange): void {
+    affixes: AffixMap = {}, runes: RunePouch = {}, warehouseChange?: WarehouseBagChange): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
     this.inventory = items;
     this.equipment = gear;
-    this.hud.setInventory(bag, gear, discarded, affixes);
+    this.hud.setInventory(bag, gear, discarded, affixes, runes);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;
@@ -1416,6 +1461,8 @@ export class Game {
   /** 显式改点优先于旧路线。超时后先恢复普通移动，迟到的确认仍能识别这次改点。 */
   private jumpInput: 'none' | 'pending' | 'sent' = 'none';
   private lastSelfMotionStart = -Infinity;
+  /** 自己的仇恨占比从什么时候开始超过当前目标；不满足时清空。 */
+  private otSince?: number;
 
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
@@ -1443,6 +1490,10 @@ export class Game {
     } else if (skill === 'dodge' && sent) {
       this.local.display.prepareDodge(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startDodgePrediction(now);
+    } else if (skill === 'taunt' && sent) {
+      // 嘲讽没有命中消息，朝目标挥一下现有攻击动作。
+      const target = this.remotes.get(this.targeting.targetId);
+      if (target) this.selfView.attack(target.x, target.z);
     }
   }
 
@@ -1753,9 +1804,32 @@ export class Game {
       duelling: this.duelSession.opponentId === id,
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
     this.hud.setTargetHonor(remote.honor ?? '');
-    if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
-      ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
-      image => this.hud.setTargetPortrait(image));
+    this.showTargetAttacker(remote);
+    if (changed) {
+      // 换目标后仇恨占比要等这只怪的新消息，旧条的 OT 计时也一并作废。
+      this.otSince = undefined;
+      this.hud.setThreat(null, false);
+      this.portraits.queue.bind('target', remote.kind === 'player'
+        ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
+        image => this.hud.setTargetPortrait(image));
+    }
+  }
+
+  /** 目标框里显示这只怪正在打谁；看的不是怪物时什么都不显示。 */
+  private showTargetAttacker(remote: Remote): void {
+    const id = remote.kind === 'monster' ? remote.combatTargetId ?? 0 : 0;
+    this.hud.setTargetAttacker(id === 0 ? null : id === this.selfId ? '正在攻击：你'
+      : `正在攻击：${this.remotes.get(id)?.name ?? '其他玩家'}`);
+  }
+
+  /** 自己的仇恨占比超过当前目标的 1.1 倍并持续半秒，才提示它即将转过来攻击自己。 */
+  private onThreatState(msg: Extract<ServerMsg, { t: 'threatState' }>): void {
+    if (msg.id !== this.selectedId) return;
+    const held = msg.top.find(entry => entry.playerId === msg.targetId)?.share ?? 0;
+    const now = performance.now();
+    const overtaking = !!msg.you && msg.you.share > 0 && msg.you.share >= THREAT_OT_MARGIN * held;
+    this.otSince = overtaking ? this.otSince ?? now : undefined;
+    this.hud.setThreat(msg.you?.share ?? null, overtaking && now - this.otSince! >= THREAT_OT_MIN_MS);
   }
 
   /**
@@ -2086,7 +2160,7 @@ export class Game {
     this.firearmEffects.update(dt);
     this.hud.setFirearm(this.firearm, this.net.serverNow(), this.local.moving);
     this.telegraphs.update(this.net.serverNow());
-    if (this.bossStatus?.phase === 'cooldown') this.updateBossStatus();
+    this.updateBossStatus();
     this.rig.update(display.x, display.z, dt);
     this.combatFeedback?.update(this.rig.camera, now, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
     this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,

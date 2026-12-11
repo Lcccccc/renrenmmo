@@ -1,6 +1,7 @@
 import { frostSpeedFactor } from '@mmo/shared';
 import {
   MONSTER_AMBIENT, AMBIENT_PATH_BUDGET, AMBIENT_PATH_EXPANSIONS, AMBIENT_PATH_TIMEOUT, AMBIENT_CANDIDATES, mulberry32,
+  addThreat, chooseThreatTarget, THREAT_ENABLED, THREAT_INITIAL, validThreatIds,
   ATTACK_RANGE,
   MAX_MONSTER_PATHFINDS_PER_TICK,
   MONSTER_CORPSE_MS,
@@ -16,6 +17,7 @@ import type { Pathfinder, Point } from '@mmo/shared';
 import type { Character, Monster, Player } from './entity';
 import { MonsterSeparation } from './separation';
 import { MonsterRespawns } from './monsterRespawns';
+import { clearThreat } from './threat';
 
 /** 同一只怪物两次追击寻路的最小间隔。 */
 const REPATH_MS = 300;
@@ -44,6 +46,8 @@ export interface AiHost {
   show(m: Monster): void;
   /** 在候选位置检查实际玩家和怪物占用，不能使用限额后的观察者名单。 */
   canRespawn(m: Monster, point: Point): boolean;
+  /** 怪物的攻击目标变了，通知能看到它的连接；previousId 是换之前的那个。 */
+  targetChanged(m: Monster, previousId: number): void;
 }
 
 /**
@@ -158,32 +162,49 @@ export class MonsterAi {
   }
 
   /** 返家途中也能被重新拉入战斗；追击仍受出生点边界约束。 */
-  onDamaged(m: Monster, attacker: Player): void {
+  onDamaged(m: Monster, attacker: Player, now: number): void {
     if (m.dead || (m.ai !== 'idle' && m.ai !== 'wander' && m.ai !== 'patrol' && m.ai !== 'return') ||
       (m.ai === 'return' && distance(m.x, m.z, m.homeX, m.homeZ) > MONSTER_LEASH_RADIUS)) return;
+    // 表里没有有效目标时（闲逛、巡逻、返家）才直接咬住攻击者；已经在追击时换不换由仇恨表决定。
     m.path = null; m.moving = false; m.nextPathAt = 0;
     m.ai = 'chase';
-    m.targetId = attacker.id;
+    this.setTarget(m, attacker.id, now);
     m.nextThinkAt = 0;
   }
 
   onDeath(m: Monster, now: number): void {
     this.ambient.delete(m);
     m.ai = 'idle';
-    m.targetId = 0;
+    if (m.targetId) { const previous = m.targetId; m.targetId = 0; this.host.targetChanged(m, previous); }
     m.path = null;
     m.moving = false;
     m.hideAt = now + MONSTER_CORPSE_MS;
+    clearThreat(m);
     this.respawns.onDeath(m, now);
   }
 
+  /** 换目标：通知视野内的玩家，并让下一次追击重新寻路。 */
+  private setTarget(m: Monster, targetId: number, now: number): void {
+    if (m.targetId === targetId) return;
+    const previous = m.targetId;
+    m.targetId = targetId;
+    m.threatSwitchAt = now;
+    m.path = null;
+    m.nextPathAt = 0;
+    this.host.targetChanged(m, previous);
+  }
+
   private think(m: Monster, now: number): void {
-    if (m.ai === 'idle' || m.ai === 'wander' || m.ai === 'patrol') {
-      const target = this.findTarget(m);
+    // 嘲讽能把还在返家的怪拉回来；其余时候只有停留、闲逛和巡逻状态才索敌。
+    const taunt = this.tauntTarget(m, now);
+    if (taunt || m.ai === 'idle' || m.ai === 'wander' || m.ai === 'patrol') {
+      const target = taunt ?? this.findTarget(m);
       if (!target) return;
       m.ai = 'chase';
       m.path = null; m.moving = false; m.nextPathAt = 0;
-      m.targetId = target.id;
+      this.setTarget(m, target.id, now);
+      // 索敌命中时写入初始仇恨；嘲讽拉过来的目标已经有仇恨，不能再叠加。
+      if (!m.threat.has(target.id)) addThreat(m.threat, target.id, THREAT_INITIAL, now);
     }
     if (m.ai === 'chase') this.thinkChase(m, now);
     else if (m.ai === 'return' && !m.path) this.pathHome(m);
@@ -203,14 +224,12 @@ export class MonsterAi {
   }
 
   private thinkChase(m: Monster, now: number): void {
-    const target = this.host.findPlayer(m.targetId);
-    if (
-      !target ||
-      target.dead ||
-      this.host.inSafeZone(target.x, target.z) ||
-      distance(m.x, m.z, m.homeX, m.homeZ) > MONSTER_LEASH_RADIUS ||
-      distance(m.x, m.z, target.x, target.z) > MONSTER_LOSE_RADIUS
-    ) {
+    if (distance(m.x, m.z, m.homeX, m.homeZ) > MONSTER_LEASH_RADIUS) {
+      this.startReturn(m);
+      return;
+    }
+    const target = THREAT_ENABLED ? this.threatTarget(m, now) : this.heldTarget(m);
+    if (!target) {
       this.startReturn(m);
       return;
     }
@@ -236,6 +255,40 @@ export class MonsterAi {
     m.chaseZ = target.z;
   }
 
+  /** 开关关闭时的旧规则：一直追当前目标，目标失效就放弃。 */
+  private heldTarget(m: Monster): Player | null {
+    const target = this.host.findPlayer(m.targetId);
+    return target && !target.dead && !this.host.inSafeZone(target.x, target.z) &&
+      distance(m.x, m.z, target.x, target.z) <= MONSTER_LOSE_RADIUS ? target : null;
+  }
+
+  /** 嘲讽期间强制目标；否则按仇恨表选，候选必须在场、存活、不在安全区且没有跑出追击范围。 */
+  private threatTarget(m: Monster, now: number): Player | null {
+    const taunt = this.tauntTarget(m, now);
+    if (taunt) {
+      this.setTarget(m, taunt.id, now);
+      return taunt;
+    }
+    const id = chooseThreatTarget(m.threat, validThreatIds(m.threat, playerId => this.chaseable(m, playerId)),
+      now, m.targetId, m.threatSwitchAt);
+    const target = id ? this.host.findPlayer(id) : undefined;
+    if (!target) return null;
+    this.setTarget(m, id, now);
+    return target;
+  }
+
+  private chaseable(m: Monster, playerId: number): boolean {
+    const p = this.host.findPlayer(playerId);
+    return !!p && !p.dead && !this.host.inSafeZone(p.x, p.z) &&
+      distance(m.x, m.z, p.x, p.z) <= MONSTER_LOSE_RADIUS;
+  }
+
+  private tauntTarget(m: Monster, now: number): Player | null {
+    if (m.tauntBy === null || m.tauntUntil <= now) return null;
+    const p = this.host.findPlayer(m.tauntBy);
+    return p && !p.dead && !this.host.inSafeZone(p.x, p.z) ? p : null;
+  }
+
   /** 每个 tick 都检查：贴近目标就站住，够得着就打。 */
   private fight(m: Monster, now: number): void {
     const target = this.host.findPlayer(m.targetId);
@@ -255,13 +308,14 @@ export class MonsterAi {
     );
   }
 
-  /** 放弃追击时回满血，清除旧战斗贡献；边界内返家时可重新交战。 */
+  /** 放弃追击时回满血，清除旧战斗贡献和仇恨；边界内返家时可重新交战。 */
   private startReturn(m: Monster): void {
     m.ai = 'return';
-    m.targetId = 0;
+    if (m.targetId) { const previous = m.targetId; m.targetId = 0; this.host.targetChanged(m, previous); }
     m.hp = m.maxHp;
     // 重新拉入战斗算新的一轮；上一轮的伤害不能跨回血继续领取击杀奖励。
     m.contributions.clear();
+    clearThreat(m);
     m.path = null;
     this.pathHome(m);
   }
@@ -316,6 +370,7 @@ export class MonsterAi {
     m.chaseX = point.x;
     m.chaseZ = point.z;
     m.contributions.clear();
+    clearThreat(m);
     this.host.show(m);
   }
 }

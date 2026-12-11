@@ -137,6 +137,14 @@ describe('protocol', () => {
     }
   });
 
+  it('掉落分配模式只接受两个枚举值', () => {
+    expect(decodeClientMsg('{"t":"lootMode","mode":"random"}')).toEqual({ t: 'lootMode', mode: 'random' });
+    expect(decodeClientMsg('{"t":"lootMode","mode":"free"}')).toEqual({ t: 'lootMode', mode: 'free' });
+    expect(decodeClientMsg('{"t":"lootMode","mode":"need"}')).toBeNull();
+    expect(decodeClientMsg('{"t":"lootMode","mode":1}')).toBeNull();
+    expect(decodeClientMsg('{"t":"lootMode","mode":"free","extra":1}')).toBeNull();
+  });
+
   it('解码时丢掉多余的字段', () => {
     expect(decodeClientMsg('{"t":"moveTo","x":1,"z":2,"speed":999}')).toEqual({ t: 'moveTo', x: 1, z: 2 });
     expect(decodeClientMsg('{"t":"unequip","slot":"mainHand","item":"sword","speed":999}')).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
@@ -212,6 +220,29 @@ describe('protocol', () => {
     expect(decodeServerMsg('{"t":"leave","ids":[1]}')).toEqual({ t: 'leave', ids: [1] });
     expect(decodeServerMsg('{oops')).toBeNull();
     expect(decodeServerMsg('{"ids":[1]}')).toBeNull();
+  });
+
+  it('仇恨消息的字段不合法时整条丢弃', () => {
+    expect(decodeServerMsg(JSON.stringify({ t: 'monsterTarget', id: 3, targetId: 7 }))).toEqual({ t: 'monsterTarget', id: 3, targetId: 7 });
+    expect(decodeServerMsg(JSON.stringify({ t: 'monsterTarget', id: 3, targetId: null }))).toEqual({ t: 'monsterTarget', id: 3, targetId: null });
+    for (const bad of [{ t: 'monsterTarget', id: 0, targetId: 7 }, { t: 'monsterTarget', id: 3, targetId: 'x' },
+      { t: 'monsterTarget', id: 3 }, { t: 'monsterTarget', id: 1.5, targetId: 7 }]) {
+      expect(decodeServerMsg(JSON.stringify(bad))).toBeNull();
+    }
+    const state = { t: 'threatState', id: 3, targetId: 7,
+      top: [{ playerId: 7, share: 0.75 }, { playerId: 8, share: 0.25 }], you: { threat: 30, share: 0.75 } };
+    expect(decodeServerMsg(JSON.stringify(state))).toEqual(state);
+    expect(decodeServerMsg(JSON.stringify({ ...state, you: null }))).toEqual({ ...state, you: null });
+    for (const bad of [
+      { ...state, id: -1 }, { ...state, top: 'x' }, { ...state, top: [{ playerId: 0, share: 0.5 }] },
+      { ...state, top: [{ playerId: 7, share: 1.5 }] }, { ...state, you: { threat: -1, share: 0.5 } },
+      { ...state, you: { threat: 1, share: 'x' } }, { ...state, you: 5 },
+    ]) {
+      expect(decodeServerMsg(JSON.stringify(bad))).toBeNull();
+    }
+    // 排名最多三条，多出来的截掉。
+    const long = { ...state, top: [1, 2, 3, 4].map((playerId) => ({ playerId, share: 0.25 })) };
+    expect(decodeServerMsg(JSON.stringify(long))).toEqual({ ...long, top: long.top.slice(0, 3) });
   });
 
   it('sanitizeName 去掉控制字符、截断并提供默认名', () => {

@@ -27,7 +27,9 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
       equipmentAffixes: [{ kind: 'critRate' as const, tier: 3 as const }] };
     // 固定为提交前的时间，确认数据库保存的是击败时刻而非异步写入时刻。
     const defeatedAt = Date.now() - 5_000;
-    const battle: DragonBattle = { worldKey: key, encounter: 1, defeatedAt, rewards: [reward] };
+    const battle: DragonBattle = { worldKey: key, encounter: 1, defeatedAt, rewards: [reward],
+      equipment: 'dragon_pistol', equipmentAffixes: reward.equipmentAffixes,
+      candidates: [{ characterId: c.id as number, damage: 1, threat: 1 }], ownerCharacterId: null };
     const state = { x: 85, z: 90, hp: 100, weapon: null, items: { gold: 130, battle_sigil: 6, dragon_ember: 1 },
       xp: 1200, quests: { ...readQuestState(undefined, 1), storyChapter: 7, storyCount: 1 } };
     const lifetime = ANCIENT_DRAGON.reward.privateDropMs;

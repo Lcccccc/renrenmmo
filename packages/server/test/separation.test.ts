@@ -43,6 +43,7 @@ function monster(id: number, x: number, z: number, overrides: Partial<Monster> =
     separationRadius: MONSTER_SEPARATION_DISTANCE / 2,
     habitat: null,
     contributions: new Map(),
+    threat: new Map(), lastAttacked: new Map(), threatSwitchAt: 0, tauntUntil: 0, tauntBy: null,
     bossCast: null,
     nextBossSkillAt: 0,
     nextBossSkill: 'breath',

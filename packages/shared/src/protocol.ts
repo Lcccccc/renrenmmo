@@ -19,8 +19,10 @@ import type { Affix } from './affixes';
 import { isSkillId, MAX_LEVEL } from './progression';
 import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
-import { BOUNTY_MILESTONES, DAILY_SLOTS, MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
+import { MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
 import type { QuestSnapshot } from './quests';
+import { MAX_WEEKLY_OFFER_ID } from './weekly';
+import type { WeeklyErrorReason } from './weekly';
 import { storyClue } from './story';
 import type { StoryRequest, StoryErrorReason } from './story';
 
@@ -31,6 +33,11 @@ import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './disca
 import type { DuelRequest, DuelState, DuelErrorReason } from './duel';
 import { PARTY_ACTIVITIES, readPartyRecruitNote } from './party';
 import type { PartyActivity, PartyErrorReason, PartyInvitation, PartyRecruitApplicant, PartyRecruitPost, PartyState } from './party';
+import { LOOT_MODES } from './loot';
+import type { LootMode } from './loot';
+import { RUNE_CANDIDATES, RUNE_RECIPES, readRune, readRuneTarget } from './runes';
+import { THREAT_STATE_TOP } from './threat';
+import type { RuneErrorReason, RunePouch, RuneTarget } from './runes';
 import type { SetFxKind, SetId } from './sets';
 
 /** 会走会打的实体。 */
@@ -113,6 +120,8 @@ export interface DropInfo {
   publicAt?: number;
   /** 首领背包溢出奖励只会下发给所有者。 */
   ownerOnly?: true;
+  /** 随机分配的归属人独占窗口，使用服务器时钟；到点自动变成全员拾取。 */
+  reservedFor?: { characterId: number; until: number };
 }
 
 /** 实体进入视野时下发的完整信息。 */
@@ -205,8 +214,13 @@ export type ClientMsg =
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
   | { t: 'forge'; id: string; recipe: string; index: number; item: ItemId }
-  /** 铁匠洗练：重洗背包里一件装备的词条。 */
-  | { t: 'reforge'; id: string; index: number; item: ItemId }
+  /** 铁匠刻符文：按配方付一次材料，换三个候选符文。重刻会作废当前候选，材料不退。 */
+  | { t: 'runeRoll'; id: string; recipe: string }
+  /** 从候选里保存一枚进符文袋，其余作废。 */
+  | { t: 'runeChoose'; offerId: number; pick: number }
+  /** 把符文袋里的一枚符文镶进背包格或已穿戴部位；免费，随时可换。 */
+  | { t: 'runeSocket'; target: RuneTarget; rune: Affix }
+  | { t: 'runeUnsocket'; target: RuneTarget; rune: Affix }
   /** token 是登录接口返回的会话令牌，服务端用它确定是哪个角色。 */
   | { t: 'join'; token: string; mapVersion: number; chatVersion?: typeof CHAT_VERSION; protocolVersion?: number }
   | { t: 'syncReady' }
@@ -223,14 +237,16 @@ export type ClientMsg =
   | { t: 'partyRecruitApply'; postId: number }
   | { t: 'partyRecruitJoin'; postId: number }
   | { t: 'partyRecruitDecide'; postId: number; applicantId: number; accept: boolean }
+  | { t: 'lootMode'; mode: LootMode }
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
   | { t: 'skill'; skill: SkillId; direction?: Point }
   | { t: 'cancelCast'; castId: number }
   | StoryRequest
   | { t: 'contract'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
-  | { t: 'daily'; slot: number }
-  | { t: 'bounty'; milestone: number }
+  /** 每周悬赏：接取、放弃、交付都在本村悬赏官旁进行。 */
+  | { t: 'weekly'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
+  | { t: 'weeklyRefresh' }
   | { t: 'moveTo'; x: number; z: number }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
   | { t: 'target'; id: number; seq?: number; stopMove?: true; manual?: true }
@@ -264,9 +280,17 @@ export type ServerMsg =
   | { t: 'reloadPose'; id: number; until: number | null; completed?: true }
   | { t: 'restPose'; id: number; at: Point | null }
   | { t: 'combatTarget'; id: number; targetId: number }
+  /** 怪物的攻击目标变了；可靠投递，targetId 为 null 表示它已经脱战。 */
+  | { t: 'monsterTarget'; id: number; targetId: number | null }
+  /** 选中怪物的仇恨概况；不可靠，只发给当前选中它的玩家。 */
+  | { t: 'threatState'; id: number; targetId: number | null;
+      top: { playerId: number; share: number }[]; you: { threat: number; share: number } | null }
   | { t: 'chests'; states: ChestState[] }
   | { t: 'interaction'; state: InteractionState | null }
   | { t: 'interactionError'; reason: InteractionError }
+  /** 候选符文；offerId 为 0 表示当前没有候选（已保存、已重刻或已失效）。 */
+  | { t: 'runeOffer'; offerId: number; recipe: string; candidates: readonly Affix[] }
+  | { t: 'runeError'; reason: RuneErrorReason }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
   | { t: 'manaState'; mana: number; maxMana: number }
@@ -283,6 +307,7 @@ export type ServerMsg =
   | { t: 'progression'; level: number; xp: number }
   | { t: 'quests'; state: QuestSnapshot }
   | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
+  | { t: 'weeklyError'; reason: WeeklyErrorReason; offerId?: number }
   | ({ t: 'skillState' } & SkillState)
   | { t: 'skillError'; skill: SkillId; reason: SkillErrorReason }
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
@@ -310,7 +335,7 @@ export type ServerMsg =
   /** 一次回血。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number; source?: 'potion' | 'lifesteal' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
-  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; lostInPvp?: true;
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; runes?: RunePouch; lostInPvp?: true;
       discarded?: DiscardReceipt; warehouseChange?: WarehouseBagChange }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
   | { t: 'treasureHint'; x: number; z: number; until: number }
@@ -417,6 +442,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return Object.keys(m).length === 4 && Number.isSafeInteger(m.postId) && (m.postId as number) > 0
         && Number.isSafeInteger(m.applicantId) && (m.applicantId as number) > 0 && typeof m.accept === 'boolean'
         ? { t: 'partyRecruitDecide', postId: m.postId as number, applicantId: m.applicantId as number, accept: m.accept } : null;
+    case 'lootMode':
+      return Object.keys(m).length === 2 && LOOT_MODES.includes(m.mode as LootMode)
+        ? { t: 'lootMode', mode: m.mode as LootMode } : null;
     case 'chatSend': {
       const text = readChatText(m.text);
       const requestId = m.requestId;
@@ -472,12 +500,13 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_CONTRACT_OFFER_ID
         ? { t: 'contract', action: m.action, offerId: m.offerId as number }
         : null;
-    case 'daily':
-      return Number.isSafeInteger(m.slot) && (m.slot as number) >= 0 && (m.slot as number) < DAILY_SLOTS
-        ? { t: 'daily', slot: m.slot as number } : null;
-    case 'bounty':
-      return Number.isSafeInteger(m.milestone) && (m.milestone as number) >= 0 && (m.milestone as number) < BOUNTY_MILESTONES.length
-        ? { t: 'bounty', milestone: m.milestone as number } : null;
+    case 'weekly':
+      return (m.action === 'accept' || m.action === 'abandon' || m.action === 'turnIn') &&
+        Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 && (m.offerId as number) <= MAX_WEEKLY_OFFER_ID
+        ? { t: 'weekly', action: m.action, offerId: m.offerId as number }
+        : null;
+    case 'weeklyRefresh':
+      return Object.keys(m).length === 1 ? { t: 'weeklyRefresh' } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;
@@ -509,9 +538,20 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'unequip':
       return isEquipSlot(m.slot) && isItemId(m.item) && ITEMS[m.item].slot === m.slot
         ? { t: 'unequip', slot: m.slot, item: m.item } : null;
-    case 'reforge':
-      return typeof m.id === 'string' && isItemId(m.item) && ITEMS[m.item].slot && isBagIndex(m.index)
-        ? { t: 'reforge', id: m.id, index: m.index, item: m.item } : null;
+    case 'runeRoll':
+      return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) &&
+        RUNE_RECIPES.some(recipe => recipe.id === m.recipe)
+        ? { t: 'runeRoll', id: m.id, recipe: m.recipe as string } : null;
+    case 'runeChoose':
+      return Object.keys(m).length === 3 && Number.isSafeInteger(m.offerId) && (m.offerId as number) > 0 &&
+        Number.isSafeInteger(m.pick) && (m.pick as number) >= 0 && (m.pick as number) < RUNE_CANDIDATES
+        ? { t: 'runeChoose', offerId: m.offerId as number, pick: m.pick as number } : null;
+    case 'runeSocket':
+    case 'runeUnsocket': {
+      const target = readRuneTarget(m.target), rune = readRune(m.rune);
+      if (!target || !rune || Object.keys(m).length !== 3) return null;
+      return m.t === 'runeSocket' ? { t: 'runeSocket', target, rune } : { t: 'runeUnsocket', target, rune };
+    }
     case 'sortBag':
       return { t: m.t };
     case 'swapBag':
@@ -536,26 +576,58 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
   }
 }
 
-/** 解析服务端消息。服务端是可信的，这里只防 JSON 损坏。 */
+/** 解析服务端消息。服务端是可信的，这里只防 JSON 损坏；仇恨消息额外校验字段，坏消息整条丢弃。 */
 export function decodeServerMsg(raw: string): ServerMsg | null {
   try {
-    const value: unknown = JSON.parse(raw);
-    if (typeof value !== 'object' || value === null || typeof (value as { t?: unknown }).t !== 'string') return null;
-    return value as ServerMsg;
+    return readServerMsg(JSON.parse(raw));
   } catch {
     return null;
   }
 }
 
+function readServerMsg(value: unknown): ServerMsg | null {
+  if (typeof value !== 'object' || value === null || typeof (value as { t?: unknown }).t !== 'string') return null;
+  const m = value as Record<string, unknown>;
+  if (m.t === 'monsterTarget') {
+    return isEntityId(m.id) && (m.targetId === null || isEntityId(m.targetId))
+      ? { t: 'monsterTarget', id: m.id as number, targetId: m.targetId as number | null } : null;
+  }
+  if (m.t === 'threatState') {
+    if (!isEntityId(m.id) || !(m.targetId === null || isEntityId(m.targetId)) || !Array.isArray(m.top)) return null;
+    const top = m.top.slice(0, THREAT_STATE_TOP).map(entry => {
+      const { playerId, share } = (entry ?? {}) as { playerId?: unknown; share?: unknown };
+      return isEntityId(playerId) && isShare(share) ? { playerId, share } : null;
+    });
+    if (top.some(entry => entry === null)) return null;
+    const you = m.you === null ? null : readThreatOwn(m.you);
+    if (m.you !== null && !you) return null;
+    return { t: 'threatState', id: m.id as number, targetId: m.targetId as number | null,
+      top: top as { playerId: number; share: number }[], you };
+  }
+  return value as ServerMsg;
+}
+
+function readThreatOwn(value: unknown): { threat: number; share: number } | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { threat, share } = value as { threat?: unknown; share?: unknown };
+  return typeof threat === 'number' && Number.isFinite(threat) && threat >= 0 && isShare(share)
+    ? { threat, share } : null;
+}
+
+function isEntityId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+function isShare(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
 /** 同一次模拟产生的控制消息可合成一次写入，单条消息沿用原格式与顺序。 */
 export function decodeServerPacket(raw: string): ServerMsg[] {
-  if (raw[0] !== '[') {
-    const msg = decodeServerMsg(raw);
-    return msg ? [msg] : [];
-  }
   try {
     const entries: unknown = JSON.parse(raw);
-    return Array.isArray(entries) && entries.every(m => m && typeof m.t === 'string') ? entries : [];
+    const list: unknown[] = Array.isArray(entries) ? entries : [entries];
+    return list.map(readServerMsg).filter((msg): msg is ServerMsg => msg !== null);
   } catch { return []; }
 }
 

@@ -89,9 +89,9 @@ interface OnlinePlayer {
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
 function toSave(state: PlayerState): CharacterState {
-  const { x, z, mana, items, weapon, slots, equipment, equipmentAffixes, xp, quests } = state;
+  const { x, z, mana, items, weapon, slots, equipment, equipmentAffixes, runes, xp, quests } = state;
   return { x, z, mana, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment,
-    equipmentAffixes, xp, quests };
+    equipmentAffixes, runes, xp, quests };
 }
 
 async function main(): Promise<void> {
@@ -162,6 +162,10 @@ async function main(): Promise<void> {
       settledAt: stack.settledAt - performance.timeOrigin,
       ...(stack.publicAt === undefined ? {} : { publicAt: stack.publicAt - performance.timeOrigin }),
       ...(stack.expiresAt === undefined ? {} : { expiresAt: stack.expiresAt - performance.timeOrigin }),
+      ...(stack.partyPublicAt === undefined ? {} : { partyPublicAt: stack.partyPublicAt - performance.timeOrigin }),
+      ...(stack.reservedFor ? { reservedFor: {
+        characterId: stack.reservedFor.characterId, until: stack.reservedFor.until - performance.timeOrigin,
+      } } : {}),
     });
   }
 
@@ -371,7 +375,8 @@ async function main(): Promise<void> {
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
       { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment,
-        mana: saved.hp !== null && saved.hp <= 0 ? undefined : saved.mana, equipmentAffixes: saved.equipmentAffixes, xp: saved.xp, quests: saved.quests });
+        mana: saved.hp !== null && saved.hp <= 0 ? undefined : saved.mana, equipmentAffixes: saved.equipmentAffixes,
+        runes: saved.runes, xp: saved.xp, quests: saved.quests });
     const player: OnlinePlayer = {
       client,
       playerId,
@@ -499,8 +504,17 @@ async function main(): Promise<void> {
         case 'forge':
           if (client.player) world.forge(client.player.playerId, msg.id, msg.recipe, msg.index, msg.item, now);
           break;
-        case 'reforge':
-          if (client.player) world.reforge(client.player.playerId, msg.id, msg.index, msg.item, now);
+        case 'runeRoll':
+          if (client.player) world.runeRoll(client.player.playerId, msg.id, msg.recipe, now);
+          break;
+        case 'runeChoose':
+          if (client.player) world.runeChoose(client.player.playerId, msg.offerId, msg.pick);
+          break;
+        case 'runeSocket':
+          if (client.player) world.runeSocket(client.player.playerId, msg.target, msg.rune);
+          break;
+        case 'runeUnsocket':
+          if (client.player) world.runeUnsocket(client.player.playerId, msg.target, msg.rune);
           break;
         case 'cancelCast':
           if (client.player) world.cancelCast(client.player.playerId, now, msg.castId);
@@ -520,11 +534,11 @@ async function main(): Promise<void> {
         case 'contract':
           if (client.player) world.contract(client.player.playerId, msg.action, msg.offerId);
           break;
-        case 'daily':
-          if (client.player) world.daily(client.player.playerId, msg.slot);
+        case 'weekly':
+          if (client.player) world.weekly(client.player.playerId, msg.action, msg.offerId);
           break;
-        case 'bounty':
-          if (client.player) world.bounty(client.player.playerId, msg.milestone);
+        case 'weeklyRefresh':
+          if (client.player) world.weeklyRefresh(client.player.playerId);
           break;
         case 'partySync':
         case 'partyCreate':
@@ -538,6 +552,7 @@ async function main(): Promise<void> {
         case 'partyRecruitApply':
         case 'partyRecruitJoin':
         case 'partyRecruitDecide':
+        case 'lootMode':
           if (client.player) world.party(client.player.playerId, msg, now);
           break;
         case 'chatSend':

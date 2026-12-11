@@ -27,7 +27,7 @@ import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
-import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
+import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import { ShopPanel } from './shop';
 import { SetStatusPanel } from './setStatus';
 import type { SetStateView } from './setStatus';
@@ -139,6 +139,8 @@ export class Hud {
   onSwap: ((from: number, to: number) => void) | null = null;
   onDiscard: ((request: DiscardRequest) => boolean) | null = null;
   onUnequip: ((slot: EquipSlot, item: ItemId) => void) | null = null;
+  onRuneSocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
+  onRuneUnsocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
   onSell: ((item: ItemId, count: number, index?: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
@@ -152,6 +154,12 @@ export class Hud {
   private selfName = '';
   private readonly targetFaction = uiText('target-faction', '');
   private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 地面移动可取消');
+  /** 目标怪物正在打谁。 */
+  private readonly targetAttacker = uiText('target-attacker', '');
+  /** 自己在目标怪物仇恨里的占比条。 */
+  private readonly threatBar = document.createElement('div');
+  private readonly threatFill = document.createElement('span');
+  private readonly threatValue = uiText('target-threat-value', '');
   private readonly minimap = new Minimap();
   private readonly setStatus = new SetStatusPanel();
   readonly itemTooltip = new ItemTooltip();
@@ -239,7 +247,16 @@ export class Hud {
     this.player.details.append(xp);
     this.target.portrait.dataset.portrait = 'monster';
     this.targetAutoAttack.hidden = true;
-    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack);
+    this.targetAttacker.hidden = true;
+    this.threatBar.className = 'target-threat';
+    this.threatBar.hidden = true;
+    this.threatBar.setAttribute('role', 'meter');
+    this.threatBar.setAttribute('aria-label', '仇恨占比');
+    this.threatBar.setAttribute('aria-valuemin', '0');
+    this.threatBar.setAttribute('aria-valuemax', '100');
+    this.threatFill.className = 'target-threat-fill';
+    this.threatBar.append(this.threatFill, this.threatValue);
+    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack, this.targetAttacker, this.threatBar);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
@@ -339,6 +356,8 @@ export class Hud {
     this.bag.onUse = (item, index) => this.onUsePotion?.(item, index);
     this.bag.onEquip = (item, index) => this.onEquip?.(item, index);
     this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
+    this.bag.onSocket = (target, rune) => this.onRuneSocket?.(target, rune);
+    this.bag.onUnsocket = (target, rune) => this.onRuneUnsocket?.(target, rune);
     this.bag.onSell = (item, index) => this.onSell?.(item, 1, index);
     this.bag.onSwap = (from, to) => this.onSwap?.(from, to);
     this.bag.onDiscard = request => this.onDiscard?.(request) ?? false;
@@ -522,10 +541,29 @@ export class Hud {
     this.target.setHp(hp, maxHp);
   }
 
+  /** 目标怪物正在打谁；null 表示它没有目标或者当前看的不是怪物。 */
+  setTargetAttacker(text: string | null): void {
+    this.targetAttacker.textContent = text ?? '';
+    this.targetAttacker.hidden = text === null;
+  }
+
+  /** 自己在目标怪物仇恨里的占比；null 表示还没有仇恨。ot 为 true 时提示它即将转过来攻击自己。 */
+  setThreat(share: number | null, ot: boolean): void {
+    this.threatBar.hidden = share === null;
+    this.threatBar.classList.toggle('ot', ot);
+    if (share === null) return;
+    const percent = Math.round(Math.min(1, Math.max(0, share)) * 100);
+    this.threatFill.style.width = `${percent}%`;
+    this.threatValue.textContent = ot ? `仇恨 ${percent}% · 它即将攻击你` : `仇恨 ${percent}%`;
+    this.threatBar.setAttribute('aria-valuenow', String(percent));
+  }
+
   hideTarget(): void {
     this.targetMenu.setTarget(null);
     this.target.element.hidden = true;
     this.targetAutoAttack.hidden = true;
+    this.setTargetAttacker(null);
+    this.setThreat(null, false);
     this.setTargetPortrait(null);
     delete this.target.portrait.dataset.monsterKind;
   }
@@ -544,9 +582,11 @@ export class Hud {
 
   discardError(requestId: string, reason: DiscardErrorReason): void { this.bag.discardError(requestId, reason); }
 
+  runeError(reason: RuneErrorReason): void { this.bag.runeError(reason); }
+
   resetDiscard(): void { this.bag.resetDiscard(); }
 
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.currentWeapon = weapon;
     this.goldCount = items.gold ?? 0;
@@ -556,7 +596,7 @@ export class Hud {
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
     this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
     this.itemTooltip.setEquipment(gear, affixes);
-    this.bag.setInventory(bag, gear, discarded, affixes);
+    this.bag.setInventory(bag, gear, discarded, affixes, runes);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
     this.hasIdleWeapon = weapon === null && ITEM_IDS.some((id) => ITEMS[id].weapon && (items[id] ?? 0) > 0);

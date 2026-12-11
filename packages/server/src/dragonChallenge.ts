@@ -1,6 +1,7 @@
-import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats, MONSTER_CONTRIBUTION_WINDOW_MS,
-  rollAffixes } from '@mmo/shared';
+import { ANCIENT_DRAGON, DRAGON_LEGENDARIES, dragonLegendaryPercent, dragonStats, decayThreat, MONSTER_CONTRIBUTION_WINDOW_MS,
+  pickDamageOwner, THREAT_ELIGIBLE_RATIO, threatShare } from '@mmo/shared';
 import type { Affix, BossStatus, ItemId } from '@mmo/shared';
+import type { ThreatSnapshot } from './threat';
 
 const RARE_EQUIPMENT = [
   ['blade_5', 'axe_5', 'hammer_5', 'pistol_5'],
@@ -36,9 +37,9 @@ export interface DragonReward {
   /** 达标者每人一份的锻造材料。 */
   items: readonly { item: ItemId; count: number }[];
   story: boolean;
-  equipment: ItemId | null;
-  /** 在击败时抽出并随领奖凭据持久化；重连与重试不能重新随机。 */
-  equipmentAffixes: readonly Affix[];
+  /** 改成落地分配之前留在凭据里的装备，按老规则直接进背包；新场次不再写。 */
+  equipment?: ItemId | null;
+  equipmentAffixes?: readonly Affix[];
 }
 
 export interface DragonBattle {
@@ -47,6 +48,13 @@ export interface DragonBattle {
   /** 击败时的墙钟时间，必须随本场凭据固定，不能用数据库确认时间代替。 */
   defeatedAt: number;
   rewards: DragonReward[];
+  /** 本场掉落的装备：结算确认后落地，按队伍模式分配，不进任何人的背包。 */
+  equipment: ItemId;
+  equipmentAffixes: readonly Affix[];
+  /** 达标者及其贡献伤害和冻结的仇恨，用来抽归属人。 */
+  candidates: { characterId: number; damage: number; threat: number }[];
+  /** 结算时抽出的归属人；全员拾取时为 null，由世界按队伍模式写入。 */
+  ownerCharacterId: number | null;
 }
 
 interface Contribution {
@@ -100,28 +108,47 @@ export class DragonChallenge {
     if (contribution) contribution.story = story;
   }
 
+  /**
+   * 击败瞬间结算。threat 是击杀时冻结的仇恨快照：名单、仇恨第一名和归属人都按它算一次，
+   * 之后的落库重试沿用本次结果，不再读怪物身上后来变化的表。
+   */
   finish(now: number, random: () => number, currentStory: (characterId: number) => boolean | undefined,
-    defeatedAt: number, affixRandom: () => number): DragonBattle {
+    defeatedAt: number, threat: ThreatSnapshot): DragonBattle {
     const { level } = this.status;
     const stats = dragonStats(level);
-    const active = [...this.damage.values()].filter(entry => now - entry.lastAt <= MONSTER_CONTRIBUTION_WINDOW_MS);
-    const eligible = active.filter(entry => entry.damage >= stats.maxHp * ANCIENT_DRAGON.reward.contributionRatio);
-    // 百人以上可能无人达标，末击也是普通的一次有效命中。
-    const candidates = eligible.length ? eligible : active;
-    if (!candidates.length) throw new Error('巨龙击败时缺少有效贡献');
-    let roll = random() * candidates.reduce((sum, entry) => sum + entry.damage, 0);
-    let winner = candidates[candidates.length - 1]!;
-    for (const entry of candidates) {
-      if (roll < entry.damage) {
-        winner = entry;
-        break;
-      }
-      roll -= entry.damage;
+    const window = MONSTER_CONTRIBUTION_WINDOW_MS;
+    const active = [...this.damage.values()].filter(entry => now - entry.lastAt <= window);
+    if (!active.length) throw new Error('巨龙击败时缺少有效贡献');
+    // 永久角色编号 → 冻结快照里的玩家 id。
+    const playerIds = new Map<number, number>();
+    for (const [playerId, characterId] of threat.characterIds) playerIds.set(characterId, playerId);
+    /** 这名角色在窗口内的冻结仇恨；窗口外或没有条目时为 0。 */
+    const threatOf = (characterId: number): number => {
+      const entry = threat.table.get(playerIds.get(characterId) ?? 0);
+      return entry && now - entry.lastAt <= window ? decayThreat(entry, now) : 0;
+    };
+    const threatEligible = (characterId: number): boolean => {
+      const playerId = playerIds.get(characterId);
+      const entry = playerId === undefined ? undefined : threat.table.get(playerId);
+      return !!entry && now - entry.lastAt <= window &&
+        threatShare(threat.table, playerId!, now, window) >= THREAT_ELIGIBLE_RATIO;
+    };
+    // 达标：伤害达到 1% 生命，或者窗口内有仇恨且占比达到达标线。只靠治疗或少量伤害的人也算。
+    const eligible = active.filter(entry => entry.damage >= stats.maxHp * ANCIENT_DRAGON.reward.contributionRatio ||
+      threatEligible(entry.characterId));
+    for (const characterId of playerIds.keys()) {
+      if (eligible.some(entry => entry.characterId === characterId) || !threatEligible(characterId)) continue;
+      eligible.push({ characterId, damage: 0, lastAt: now, story: false });
     }
+    // 百人以上可能无人达标，末击也是普通的一次有效命中：只给伤害加权抽到的那一位发零奖励。
+    const fallback = eligible.length ? null : pickDamageOwner(active.map(entry =>
+      ({ characterId: entry.characterId, damage: entry.damage, canEquip: true })), random());
+    const candidates = eligible.length ? eligible : [active.find(entry => entry.characterId === fallback)!];
     const equipment = rollEquipment(level, random());
-    const equipmentAffixes = rollAffixes(equipment, affixRandom);
+    // 新掉落不带词条：词条只来自符文。旧场次留在库里的词条照常发放。
+    const equipmentAffixes: readonly Affix[] = [];
     const encounter = this.defeats + 1;
-    const rewards = (eligible.length ? eligible : [winner]).map(entry => ({
+    const rewards: DragonReward[] = candidates.map(entry => ({
       worldKey: this.worldKey, encounter, characterId: entry.characterId,
       xp: eligible.length ? stats.xp : 0,
       gold: eligible.length ? stats.goldMin + Math.floor(random() * (stats.goldMax - stats.goldMin + 1)) : 0,
@@ -129,12 +156,24 @@ export class DragonChallenge {
       embers: eligible.length ? ANCIENT_DRAGON.reward.embers : 0,
       items: eligible.length ? ANCIENT_DRAGON.reward.materials : [],
       story: eligible.length > 0 && (currentStory(entry.characterId) ?? entry.story),
-      equipment: entry === winner ? equipment : null,
-      equipmentAffixes: entry === winner ? equipmentAffixes : [],
     }));
+    // 仇恨第一名额外 +1 余烬：必须是达标者，平局取实体编号小者，随同一笔事务落库。
+    if (eligible.length) {
+      let best = -1, bestThreat = 0;
+      for (let i = 0; i < candidates.length; i++) {
+        const value = threatOf(candidates[i]!.characterId);
+        const playerId = playerIds.get(candidates[i]!.characterId) ?? 0;
+        if (value > bestThreat || (value === bestThreat && value > 0 && playerId < (playerIds.get(candidates[best]!.characterId) ?? 0))) {
+          best = i; bestThreat = value;
+        }
+      }
+      if (best >= 0) rewards[best]!.embers += 1;
+    }
     this.damage.clear();
     this.status = { level, defeats: this.defeats, phase: 'settling' };
-    return { worldKey: this.worldKey, encounter, defeatedAt, rewards };
+    return { worldKey: this.worldKey, encounter, defeatedAt, rewards, equipment, equipmentAffixes,
+      candidates: candidates.map(entry => ({ characterId: entry.characterId, damage: entry.damage, threat: threatOf(entry.characterId) })),
+      ownerCharacterId: null };
   }
 
   confirm(encounter: number, nextSpawnAt: number): void {

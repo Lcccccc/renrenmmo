@@ -18,6 +18,7 @@ function monster(id = 1, points: readonly Point[] = [{ x: 80.5, z: 40.5 }]): Mon
     path: null, pathIndex: 0, maxHp: 60, hp: 0, attackDamage: 8, attackIntervalMs: 1500,
     moveSpeed: 3.5, aggroRadius: 8, stopDistance: 1.2, combatRadius: 0, separationRadius: .45,
     contributions: new Map(), bossCast: null, nextBossSkillAt: 0, nextBossSkill: 'breath',
+    threat: new Map(), lastAttacked: new Map(), threatSwitchAt: 0, tauntUntil: 0, tauntBy: null,
     moving: false, dead: true, targetId: 0, nextAttackAt: 0, respawnAt: 0, ai: 'idle',
     inWorld: true, nextThinkAt: 0, nextPathAt: 0, chaseX: 40.5, chaseZ: 40.5, hideAt: 0,
   };
@@ -28,7 +29,7 @@ function host(): AiHost {
     pathfinder: new Pathfinder(emptyMap(256)), playersNear: () => [], findPlayer: () => undefined,
     inSafeZone: () => false, dealDamage() {}, moved() {},
     hide: vi.fn(m => { m.inWorld = false; }), show: vi.fn(m => { m.inWorld = true; }),
-    canRespawn: vi.fn(() => true),
+    canRespawn: vi.fn(() => true), targetChanged() {},
   };
 }
 

@@ -12,14 +12,22 @@ import {
   FACTION_NAMES,
   ITEMS,
   QUALITY_NAMES,
+  RUNE_ERRORS,
+  RUNE_IDS,
+  parseRuneId,
+  runeCount,
+  runeEffect,
+  runeName,
+  runeSockets,
   setInfoFor,
   setCounts,
   setForItem,
   SET_IDS,
   SLOT_NAMES,
+  socketProblem,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
+import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
 import type { CharacterAssets } from './entities';
@@ -60,6 +68,9 @@ export class BagPanel {
   onDiscard?: (request: DiscardRequest) => boolean;
   onSort?: () => void;
   onClose?: () => void;
+  /** 镶嵌与拆卸都免费、随时可换；结果随已确认的背包一起到来。 */
+  onSocket?: (target: RuneTarget, rune: Affix) => void;
+  onUnsocket?: (target: RuneTarget, rune: Affix) => void;
   private readonly preview = new CharacterPreview();
   private readonly name = uiText('armory-name', '');
   private readonly home = uiText('armory-home', '');
@@ -87,6 +98,8 @@ export class BagPanel {
   private bag: Bag = { gold: 0, slots: [] };
   private gear: Equipment = {};
   private affixes: AffixMap = {};
+  private runes: RunePouch = {};
+  private runePending = false;
   private filter: Filter = 'all';
   private slot?: EquipSlot;
   private choice?: Choice;
@@ -198,6 +211,13 @@ export class BagPanel {
 
   discardError(requestId: string, reason: DiscardErrorReason): void { this.discardDialog.error(requestId, reason); }
 
+  /** 镶嵌或拆卸被服务器拒绝；按钮恢复可用，并说明原因。 */
+  runeError(reason: RuneErrorReason): void {
+    this.runePending = false;
+    this.notice.textContent = RUNE_ERRORS[reason];
+    if (this.open) this.render();
+  }
+
   resetDiscard(): void { this.discardDialog.reset(); this.notice.textContent = ''; }
 
   private readonly honor = uiText('armory-honor', '');
@@ -244,11 +264,14 @@ export class BagPanel {
       this.preview.show(name, appearance, assets, items);
     }
   }
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}): void {
     this.closeContextMenu();
     this.bag = bag;
     this.gear = gear;
     this.affixes = affixes;
+    this.runes = runes;
+    // 已确认的背包到了，镶嵌或拆卸的等待结束。
+    this.runePending = false;
     this.discardDialog.inventory(bag, discarded);
     this.pendingSwap = false;
     this.moveFrom = undefined;
@@ -747,6 +770,49 @@ export class BagPanel {
       actions.append(discard);
     }
     this.detail.replaceChildren(itemIcon(id), title, actions);
+    // 装备才显示符文槽：背包里选中的那一件，或者已穿戴的部位。
+    const target: RuneTarget | null = def.slot
+      ? choice ? { item: id, index: choice.index } : slot ? { item: id, slot } : null
+      : null;
+    if (target) this.detail.append(this.renderRunes(id, target));
+  }
+
+  private renderRunes(id: ItemId, target: RuneTarget): HTMLElement {
+    const section = block('rune-sockets');
+    const current = 'index' in target
+      ? this.bag.slots[target.index]?.affixes ?? []
+      : this.affixes[target.slot] ?? [];
+    section.append(uiText('rune-sockets-title', `符文槽 ${current.length} / ${runeSockets(id)}`));
+    for (const affix of current) {
+      const take = button('armory-action', '拆下', () => this.requestRune('unsocket', target, affix));
+      take.disabled = !this.alive || this.runePending || this.busy;
+      const row = block('rune-row');
+      row.append(uiText('rune-name', `${runeName(affix)} · ${runeEffect(affix)}`), take);
+      section.append(row);
+    }
+    const owned = RUNE_IDS.map((rune) => parseRuneId(rune)!).filter((affix) => runeCount(this.runes, affix) > 0);
+    if (!owned.length) {
+      section.append(uiText('detail-note', current.length ? '符文袋是空的。' : '符文袋是空的：去铁匠那里刻符文。'));
+      return section;
+    }
+    for (const affix of owned) {
+      const problem = socketProblem(id, current, affix, this.runes);
+      const put = button('armory-action', problem ? RUNE_ERRORS[problem] : '镶嵌', () => this.requestRune('socket', target, affix));
+      put.disabled = !this.alive || this.runePending || this.busy || !!problem;
+      const row = block('rune-row');
+      row.append(uiText('rune-name', `${runeName(affix)} · ${runeEffect(affix)} ×${runeCount(this.runes, affix)}`), put);
+      section.append(row);
+    }
+    return section;
+  }
+
+  private requestRune(kind: 'socket' | 'unsocket', target: RuneTarget, rune: Affix): void {
+    if (!this.alive || this.runePending || this.busy) return;
+    this.closeContextMenu();
+    this.runePending = true;
+    this.render();
+    if (kind === 'socket') this.onSocket?.(target, rune);
+    else this.onUnsocket?.(target, rune);
   }
 
   private openDiscard(index: number): void {
