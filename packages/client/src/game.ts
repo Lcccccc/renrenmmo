@@ -76,7 +76,7 @@ import type { HoverPoint } from './input';
 import { SnapshotBuffer } from './interpolation';
 import type { Sample } from './interpolation';
 import { LocalPlayer } from './localPlayer';
-import { KeyboardMovement, isMoveKey, shouldRefreshKeyboardGoal, straightMoveGoal } from './keyboardMovement';
+import { directionalMovePlan, KeyboardMovement, isMoveKey, shouldRefreshKeyboardGoal } from './keyboardMovement';
 import type { Net } from './net';
 import { pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
@@ -361,7 +361,12 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
-    this.joystick = new VirtualJoystick(container, this.renderer.domElement, direction => this.onJoystickChange(direction));
+    this.joystick = new VirtualJoystick(
+      container,
+      this.renderer.domElement,
+      direction => this.onJoystickChange(direction),
+      pointerId => this.input.cancelTouchPointer(pointerId),
+    );
     this.joystick.setVisible(true);
 
     // 名字、血条和伤害数字用 DOM 元素叠在画面上，文字清晰，也不用自己画字。
@@ -392,7 +397,6 @@ export class Game {
         this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
         if (!pressed) this.attackDirection = undefined;
       },
-      () => this.joystick.active,
       (dx, dy) => this.rig.panByScreen(dx, dy, canvas.clientHeight),
     );
 
@@ -1319,13 +1323,19 @@ export class Game {
       return;
     }
     const from = this.local.steeringOrigin;
-    const goal = straightMoveGoal(from, direction,
-      (ax, az, bx, bz) => this.pathfinder.lineOfSight(ax, az, bx, bz));
-    if (!goal) { this.stopKeyboardOrder(); return; }
     if (!shouldRefreshKeyboardGoal(this.keyboardGoal, this.keyboardDirection, this.keyboardLastAt,
       from, direction, now, keyChanged)) return;
-    const path = this.local.findMovePath(goal.x, goal.z);
-    if (!path) { this.stopKeyboardOrder(); return; }
+    let goal: Point | null;
+    let path: Point[] | null;
+    const plan = directionalMovePlan(from, direction, (x, z) => this.local.findMovePath(x, z),
+      (ax, az, bx, bz) => this.pathfinder.lineOfSight(ax, az, bx, bz));
+    goal = plan?.goal ?? null;
+    path = plan?.path ?? null;
+    if (!goal || !path) {
+      this.stopKeyboardOrder();
+      this.keyboardLastAt = now;
+      return;
+    }
     if (this.local.display.awaitingReply && !this.local.jumping) {
       this.jumpInput = 'pending';
     } else {

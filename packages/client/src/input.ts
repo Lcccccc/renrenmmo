@@ -11,6 +11,7 @@ const DOUBLE_CLICK_MS = 450;
 const DOUBLE_ALT_MS = 450;
 const ALT_TAP_MAX_MS = 300;
 const CLICK_SLOP_PX = 6;
+const TOUCH_PAN_SLOP_PX = 6;
 
 interface MiddleClick {
   x: number;
@@ -58,7 +59,8 @@ export class Input {
   private hoverPending?: HoverPoint;
   private hoverActive = false;
   private rightClickOrigin: { x: number; y: number; at: number } | null = null;
-  private readonly touchCameraPointers = new Map<number, { x: number; y: number }>();
+  private readonly touchPanPointers = new Map<number, { x: number; y: number; originX: number; originY: number; active: boolean; suppressed: boolean }>();
+  private readonly touchTapPointers = new Map<number, boolean>();
 
   /**
    * @param onMove 点了地面上的 (x, z)。按住不放时会反复调用。
@@ -77,12 +79,13 @@ export class Input {
     private readonly onHover: (point: HoverPoint | null) => void = () => {},
     private readonly onAttackPick: (px: number, py: number) => boolean = () => false,
     private readonly onAttackState: (pressed: boolean) => void = () => {},
-    private readonly joystickActive: () => boolean = () => false,
     private readonly onTouchCameraPan: (dx: number, dy: number) => void = () => {},
   ) {
     let pressSource: 'mouse' | 'touch' = 'touch';
     this.gestures = new PointerGestures({
-      onPress: (px, py) => {
+      onPress: (px, py, id) => {
+        // 触摸要等抬手才确定是点选；慢速拖动在超过摇杆／平移阈值后会取消候选。
+        if (this.touchTapPointers.has(id)) return;
         if (!this.active || this.onPick(px, py, pressSource) || pressSource === 'touch') return;
         this.pressed = true;
         this.setPointer(px, py);
@@ -181,13 +184,6 @@ export class Input {
         return;
       }
       const touch = ev.pointerType === 'touch';
-      if (touch && this.joystickActive()) {
-        this.clearHover();
-        capturePointer(ev.pointerId);
-        this.touchCameraPointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-        ev.preventDefault();
-        return;
-      }
       if (!touch && ev.button !== 0) return;
       pressSource = 'touch';
       if (touch && 'ontouchstart' in dom) {
@@ -202,16 +198,39 @@ export class Input {
       // 手指滑到画布外面（比如状态栏上）时，后面的事件还是发给画布。
       capturePointer(ev.pointerId);
       const rect = dom.getBoundingClientRect();
-      this.gestures.down(ev.pointerId, touch, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
+      const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+      const panAlreadyStarted = touch && !this.gestures.hasPointers && [...this.touchPanPointers.values()].some((pan) => pan.active);
+      const joiningGesture = touch && (this.gestures.hasPointers || panAlreadyStarted);
+      if (joiningGesture) {
+        for (const pan of this.touchPanPointers.values()) pan.suppressed = true;
+        for (const id of this.touchTapPointers.keys()) this.touchTapPointers.set(id, false);
+      }
+      if (touch && x >= rect.width / 2) {
+        this.touchPanPointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, originX: ev.clientX, originY: ev.clientY, active: false, suppressed: joiningGesture });
+      }
+      if (touch) this.touchTapPointers.set(ev.pointerId, !joiningGesture);
+      if (!panAlreadyStarted) this.gestures.down(ev.pointerId, touch, x, y, performance.now());
     });
     dom.addEventListener('pointermove', (ev) => {
-      const pan = this.touchCameraPointers.get(ev.pointerId);
-      if (pan) {
-        this.onTouchCameraPan(ev.clientX - pan.x, ev.clientY - pan.y);
-        pan.x = ev.clientX;
-        pan.y = ev.clientY;
-        ev.preventDefault();
-        return;
+      const touchPan = this.touchPanPointers.get(ev.pointerId);
+      if (touchPan && ev.pointerType === 'touch') {
+        const dx = ev.clientX - touchPan.x, dy = ev.clientY - touchPan.y;
+        touchPan.x = ev.clientX;
+        touchPan.y = ev.clientY;
+        if (touchPan.suppressed || this.gestures.isPinching) {
+          this.gestures.move(ev.pointerId, ev.clientX - dom.getBoundingClientRect().left, ev.clientY - dom.getBoundingClientRect().top);
+          return;
+        }
+        if (!touchPan.active && Math.hypot(ev.clientX - touchPan.originX, ev.clientY - touchPan.originY) > TOUCH_PAN_SLOP_PX) {
+          touchPan.active = true;
+          this.touchTapPointers.set(ev.pointerId, false);
+          this.gestures.cancel(ev.pointerId);
+        }
+        if (touchPan.active) {
+          this.onTouchCameraPan(dx, dy);
+          ev.preventDefault();
+          return;
+        }
       }
       const drag = this.rotation;
       if (drag?.id === ev.pointerId) {
@@ -284,12 +303,19 @@ export class Input {
           else this.gestures.up(ev.pointerId);
         }
       } else {
-        this.touchCameraPointers.delete(ev.pointerId);
+        const tap = ev.pointerType === 'touch' && this.touchTapPointers.get(ev.pointerId) === true && !this.gestures.isPinching;
+        this.touchPanPointers.delete(ev.pointerId);
         this.gestures.up(ev.pointerId);
+        this.touchTapPointers.delete(ev.pointerId);
+        if (tap && this.active) {
+          const rect = dom.getBoundingClientRect();
+          this.onPick(ev.clientX - rect.left, ev.clientY - rect.top, 'touch');
+        }
       }
     });
     const cancel = (ev: PointerEvent) => {
-      this.touchCameraPointers.delete(ev.pointerId);
+      this.touchPanPointers.delete(ev.pointerId);
+      this.touchTapPointers.delete(ev.pointerId);
       if (this.rotation?.id === ev.pointerId) this.cancelRotation();
       this.releaseAttack(ev.pointerId);
       this.gestures.cancel(ev.pointerId);
@@ -315,14 +341,43 @@ export class Input {
             // 触点编号和 PointerEvent 的编号无关，分开以免松开鼠标时结束了手势。
             const id = -1 - contact.identifier;
             const x = contact.clientX - rect.left, y = contact.clientY - rect.top;
-            if (type === 'touchstart') this.gestures.down(id, true, x, y, performance.now());
-            else if (type === 'touchmove') this.gestures.move(id, x, y);
-            else if (type === 'touchend') this.gestures.up(id);
-            else this.gestures.cancel(id);
+            if (type === 'touchstart') {
+              const panAlreadyStarted = !this.gestures.hasPointers && [...this.touchPanPointers.values()].some((pan) => pan.active);
+              const joiningGesture = this.gestures.hasPointers || panAlreadyStarted;
+              if (joiningGesture) {
+                for (const pan of this.touchPanPointers.values()) pan.suppressed = true;
+                for (const pointerId of this.touchTapPointers.keys()) this.touchTapPointers.set(pointerId, false);
+              }
+              if (x >= rect.width / 2) this.touchPanPointers.set(id, { x: contact.clientX, y: contact.clientY, originX: contact.clientX, originY: contact.clientY, active: false, suppressed: joiningGesture });
+              this.touchTapPointers.set(id, !joiningGesture);
+              if (!panAlreadyStarted) this.gestures.down(id, true, x, y, performance.now());
+            } else if (type === 'touchmove') {
+              const pan = this.touchPanPointers.get(id);
+              if (pan) {
+                const dx = contact.clientX - pan.x, dy = contact.clientY - pan.y;
+                pan.x = contact.clientX;
+                pan.y = contact.clientY;
+                if (!pan.suppressed && !this.gestures.isPinching && !pan.active && Math.hypot(contact.clientX - pan.originX, contact.clientY - pan.originY) > TOUCH_PAN_SLOP_PX) {
+                  pan.active = true;
+                  this.touchTapPointers.set(id, false);
+                  this.gestures.cancel(id);
+                }
+                if (pan.active && !pan.suppressed && !this.gestures.isPinching) { this.onTouchCameraPan(dx, dy); ev.preventDefault(); continue; }
+              }
+              this.gestures.move(id, x, y);
+            } else {
+              const tap = type === 'touchend' && this.touchTapPointers.get(id) === true && !this.gestures.isPinching;
+              this.touchPanPointers.delete(id);
+              if (type === 'touchend') {
+                this.gestures.up(id);
+                if (tap && this.active) this.onPick(x, y, 'touch');
+              } else this.gestures.cancel(id);
+              this.touchTapPointers.delete(id);
+            }
           }
         }
         if (ev.targetTouches.length === 0) touchSource = 'idle';
-      }, { passive: type !== 'touchend' });
+      }, { passive: false });
     }
     dom.addEventListener('auxclick', (ev) => { if (ev.button === 1) ev.preventDefault(); });
   }
@@ -422,7 +477,8 @@ export class Input {
   dispose(): void {
     this.releaseAttack();
     this.cancelRotation();
-    this.touchCameraPointers.clear();
+    this.touchPanPointers.clear();
+    this.touchTapPointers.clear();
     this.dom.ownerDocument.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.dom.ownerDocument.removeEventListener('keydown', this.onCameraKeyDown);
     this.dom.ownerDocument.removeEventListener('keyup', this.onCameraKeyUp);
@@ -441,7 +497,8 @@ export class Input {
       this.pressed = false;
       this.releaseAttack();
       this.clearHover();
-      this.touchCameraPointers.clear();
+      this.touchPanPointers.clear();
+      this.touchTapPointers.clear();
     }
   }
 
@@ -459,6 +516,13 @@ export class Input {
       this.lastAttackKeepaliveAt = now;
       this.onAttackState(true);
     }
+  }
+
+  /** 左侧摇杆开始接管后，取消尚未完成的地图点选手势。 */
+  cancelTouchPointer(pointerId: number): void {
+    this.touchPanPointers.delete(pointerId);
+    this.touchTapPointers.delete(pointerId);
+    this.gestures.cancel(pointerId);
   }
 
   cancelAttack(): void { this.releaseAttack(); }

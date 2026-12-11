@@ -61,7 +61,7 @@ export class KeyboardMovement {
   }
 }
 
-/** 键盘持续按下只走直线，到墙前停住；不能让普通寻路替玩家绕过障碍。 */
+/** 无法短距离绕行时，退回到障碍前的直线落点。 */
 export function straightMoveGoal(
   from: Point, direction: Point,
   lineOfSight: (ax: number, az: number, bx: number, bz: number) => boolean,
@@ -80,17 +80,41 @@ export function straightMoveGoal(
   return distance >= 0.15 ? at(distance) : null;
 }
 
+/** 持续方向输入沿附近路径绕障；不能为了输入沿长墙大幅迂回。 */
+export function directionalMovePlan(
+  from: Point, direction: Point, findPath: (x: number, z: number) => Point[] | null,
+  lineOfSight: (ax: number, az: number, bx: number, bz: number) => boolean,
+): { goal: Point; path: Point[] } | null {
+  const ahead = { x: from.x + direction.x * LOOK_AHEAD, z: from.z + direction.z * LOOK_AHEAD };
+  const perpendicular = { x: -direction.z, z: direction.x };
+  for (const lateral of [0, 1, -1, 2, -2]) {
+    const goal = {
+      x: ahead.x + perpendicular.x * lateral,
+      z: ahead.z + perpendicular.z * lateral,
+    };
+    const path = findPath(goal.x, goal.z);
+    if (!path) continue;
+    let length = 0;
+    for (let i = 1; i < path.length; i++)
+      length += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+    if (length <= LOOK_AHEAD * 2) return { goal, path };
+  }
+  const goal = straightMoveGoal(from, direction, lineOfSight);
+  const path = goal && findPath(goal.x, goal.z);
+  return goal && path ? { goal, path } : null;
+}
+
 /** 接近或跳过短目标时续行，镜头改向时按 150 毫秒节流。 */
 export function shouldRefreshKeyboardGoal(
   lastGoal: Point | null, lastDirection: Point | null, lastAt: number,
   from: Point, direction: Point, now: number, keyChanged = false,
 ): boolean {
+  if (now - lastAt < RENEW_INTERVAL_MS) return false;
   if (!lastGoal || !lastDirection) return true;
   const delta = Math.atan2(
     lastDirection.x * direction.z - lastDirection.z * direction.x,
     lastDirection.x * direction.x + lastDirection.z * direction.z,
   );
-  if (now - lastAt < RENEW_INTERVAL_MS) return false;
   if (keyChanged && Math.abs(delta) > 1e-3) return true;
   const remainingX = lastGoal.x - from.x, remainingZ = lastGoal.z - from.z;
   // 跳跃可能越过四米短目标；目标在身后时不能再等“接近目标”才续跑。

@@ -65,7 +65,6 @@ it('摇杆移动时第二指拖动视野，不触发地图点选或移动', () =
     undefined,
     undefined,
     undefined,
-    () => true,
     (dx, dy) => pan.push([dx, dy]),
   );
   const touch = { pointerType: 'touch', pointerId: 12, clientX: 70, clientY: 55, button: 0, buttons: 1 };
@@ -75,6 +74,51 @@ it('摇杆移动时第二指拖动视野，不触发地图点选或移动', () =
   expect(pan).toEqual([[18, -12]]);
   expect(picks).toEqual([]);
   expect(moves).toEqual([]);
+  input.dispose();
+});
+
+it('手机右半屏轻点仍点选，拖动超过阈值后改为平移视野', () => {
+  const canvas = makeCanvas();
+  const pan: number[][] = [], picks: number[][] = [];
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, undefined, undefined, undefined, undefined, undefined, undefined, (dx, dy) => pan.push([dx, dy]));
+  const point = { pointerType: 'touch', pointerId: 24, clientX: 75, clientY: 48, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), point));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...point, clientX: 76, clientY: 49 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...point, buttons: 0 }));
+  expect(picks).toEqual([[70, 40]]);
+  expect(pan).toEqual([]);
+
+  const drag = { ...point, pointerId: 25, clientX: 75, clientY: 48 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), drag));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...drag, clientX: 88, clientY: 40 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...drag, clientX: 88, clientY: 40, buttons: 0 }));
+  expect(picks).toEqual([[70, 40]]);
+  expect(pan).toEqual([[13, -8]]);
+
+  const slowDrag = { ...point, pointerId: 26, clientX: 75, clientY: 48 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), slowDrag));
+  input.update(performance.now() + 1000);
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...slowDrag, clientX: 90 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...slowDrag, clientX: 90, buttons: 0 }));
+  expect(picks).toEqual([[70, 40]]);
+  expect(pan).toEqual([[13, -8], [15, 0]]);
+  input.dispose();
+});
+
+it('右半屏双指捏合缩放时不会平移地图或触发点选', () => {
+  const canvas = makeCanvas();
+  const pan: number[][] = [], picks: number[][] = [], zoom: number[] = [];
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, (factor) => zoom.push(factor), undefined, undefined, undefined, undefined, undefined, (dx, dy) => pan.push([dx, dy]));
+  const first = { pointerType: 'touch', pointerId: 30, clientX: 70, clientY: 48, button: 0, buttons: 1 };
+  const second = { ...first, pointerId: 31, clientX: 90, clientY: 48 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), first));
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), second));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...second, clientX: 100 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...first, buttons: 0 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...second, buttons: 0 }));
+  expect(zoom).toEqual([2 / 3]);
+  expect(pan).toEqual([]);
+  expect(picks).toEqual([]);
   input.dispose();
 });
 

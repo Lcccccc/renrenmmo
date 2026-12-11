@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isMoveKey, KeyboardMovement, shouldRefreshKeyboardGoal, straightMoveGoal } from '../src/keyboardMovement';
+import { emptyMap, Pathfinder } from '@mmo/shared';
+import { directionalMovePlan, isMoveKey, KeyboardMovement, shouldRefreshKeyboardGoal, straightMoveGoal } from '../src/keyboardMovement';
 
 describe('屏幕方向键盘移动', () => {
   it('镜头旋转后四向仍对应屏幕，斜向速度不叠加', () => {
@@ -73,6 +74,46 @@ describe('屏幕方向键盘移动', () => {
     expect(goal?.x).toBeGreaterThan(1.8);
     expect(goal?.x).toBeLessThan(2);
     expect(straightMoveGoal({ x: 1.95, z: 0 }, { x: 1, z: 0 }, reach)).toBeNull();
+  });
+
+  it('持续方向输入遇到近处障碍时会规划短途绕行', () => {
+    const map = emptyMap(16);
+    map.blocked[1 * map.size + 3] = 1;
+    const pathfinder = new Pathfinder(map);
+    const from = { x: 1.5, z: 1.5 };
+    const plan = directionalMovePlan(from, { x: 1, z: 0 },
+      (x, z) => pathfinder.findPath(from.x, from.z, x, z),
+      (ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
+    expect(plan).not.toBeNull();
+    expect(plan!.goal).toEqual({ x: 5.5, z: 1.5 });
+    expect(plan!.path.length).toBeGreaterThan(2);
+    expect(plan!.path[plan!.path.length - 1]).toEqual(plan!.goal);
+  });
+
+  it('方向落点在障碍物里时会选择附近可走的位置', () => {
+    const map = emptyMap(16);
+    map.blocked[1 * map.size + 5] = 1;
+    const pathfinder = new Pathfinder(map);
+    const from = { x: 1.5, z: 1.5 };
+    const plan = directionalMovePlan(from, { x: 1, z: 0 },
+      (x, z) => pathfinder.findPath(from.x, from.z, x, z),
+      (ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
+    expect(plan).not.toBeNull();
+    expect(plan!.goal).toEqual({ x: 5.5, z: 2.5 });
+    expect(map.blocked[Math.floor(plan!.goal.z) * map.size + Math.floor(plan!.goal.x)]).toBe(0);
+  });
+
+  it('持续方向输入遇到长墙时不进行过远绕行', () => {
+    const map = emptyMap(16);
+    for (let z = 0; z < map.size; z++) map.blocked[z * map.size + 5] = 1;
+    const pathfinder = new Pathfinder(map);
+    const from = { x: 1.5, z: 7.5 };
+    const plan = directionalMovePlan(from, { x: 1, z: 0 },
+      (x, z) => pathfinder.findPath(from.x, from.z, x, z),
+      (ax, az, bx, bz) => pathfinder.lineOfSight(ax, az, bx, bz));
+    expect(plan).not.toBeNull();
+    expect(plan!.goal.x).toBeLessThan(5);
+    expect(plan!.path).toHaveLength(2);
   });
 
   it('直跑临近目标才续行，镜头和按键改向都有发送节流', () => {

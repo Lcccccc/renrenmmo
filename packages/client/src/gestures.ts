@@ -9,7 +9,7 @@ const MIN_PINCH_DISTANCE = 12;
 
 export interface GestureHandlers {
   /** 鼠标或者一根手指按下。坐标是调用方传进来的那一套（这里用的是相对画布左上角的像素）。 */
-  onPress(x: number, y: number): void;
+  onPress(x: number, y: number, id: number): void;
   /** 按下之后拖动。 */
   onDrag(x: number, y: number): void;
   /** 按下结束了：抬起、被系统打断，或者第二根手指落下、改成了缩放。 */
@@ -57,6 +57,9 @@ export class PointerGestures {
     return this.points.has(id);
   }
 
+  get isPinching(): boolean { return this.pinch !== null; }
+  get hasPointers(): boolean { return this.points.size > 0; }
+
   move(id: number, x: number, y: number): void {
     const point = this.points.get(id);
     if (!point) return;
@@ -102,7 +105,7 @@ export class PointerGestures {
     const point = this.points.get(id);
     if (!point) return;
     this.pressedId = id;
-    this.handlers.onPress(point.x, point.y);
+    this.handlers.onPress(point.x, point.y, id);
   }
 
   private release(): void {

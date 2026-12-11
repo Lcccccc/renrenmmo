@@ -640,6 +640,48 @@ describe('键盘移动接入', () => {
     expect(s.local.z).toBeLessThan(self.z - 8);
   });
 
+  it.each(['手机摇杆', 'WASD'])('%s 持续按住会绕过树或房屋，所有路段均可通行且松开即停', input => {
+    const s = gameSetup(), finder = new Pathfinder(s.map);
+    for (let x = 102; x <= 104; x++)
+      for (let z = 99; z <= 101; z++) s.map.blocked[z * s.map.size + x] = 1;
+    const keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    if (input === '手机摇杆') Reflect.set(s.game, 'joystickDirection', { x: 1, z: 0 });
+    else keyboard.press('KeyD');
+    s.call('beginKeyboard');
+    for (let now = 0; now <= 3000; now += 50) {
+      s.call('updateKeyboard', now);
+      const from = { x: s.local.x, z: s.local.z };
+      s.local.update(.05, now);
+      expect(finder.lineOfSight(from.x, from.z, s.local.x, s.local.z)).toBe(true);
+    }
+    expect(s.local.x).toBeGreaterThan(109);
+    if (input === '手机摇杆') s.call('onJoystickChange', null);
+    else { keyboard.release('KeyD'); s.call('stopKeyboardOrder'); }
+    const stopped = { x: s.local.x, z: s.local.z };
+    s.local.update(.2, 3200);
+    expect({ x: s.local.x, z: s.local.z }).toEqual(stopped);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', stopMove: true });
+  });
+
+  it.each(['手机摇杆', 'WASD'])('%s 贴住不可绕过的长墙时重试有节流，反向输入仍可离开', input => {
+    const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    vi.spyOn(performance, 'now').mockReturnValue(150);
+    for (let z = 0; z < s.map.size; z++) s.map.blocked[z * s.map.size + 102] = 1;
+    s.local.place(101.9, self.z);
+    if (input === '手机摇杆') Reflect.set(s.game, 'joystickDirection', { x: 1, z: 0 });
+    else keyboard.press('KeyD');
+    s.call('beginKeyboard');
+    const find = vi.spyOn(s.local, 'findMovePath');
+    for (let now = 0; now < 150; now += 10) s.call('updateKeyboard', now);
+    expect(find).toHaveBeenCalledTimes(5);
+    expect(s.local.hasMovement).toBe(false);
+    if (input === '手机摇杆') s.call('onJoystickChange', { x: -1, z: 0 });
+    else { keyboard.release('KeyD'); keyboard.press('KeyA'); }
+    s.call('updateKeyboard', 300);
+    s.local.update(.1, 300);
+    expect(s.local.x).toBeLessThan(101.9);
+  });
+
   it('持续按 W 时跳过四米短目标，落地继续跑向新目标', () => {
     const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
     let now = 0;

@@ -42,7 +42,7 @@ function pointer(type: string, id: number, x: number, y: number): Event {
   });
 }
 
-it('只在左半屏触点按住期间显示浮动摇杆', () => {
+it('左半屏先保留点选，拖动后才显示浮动摇杆', () => {
   const { root, joystick, directions } = setup();
   joystick.setVisible(true);
   expect(joystick.element.hidden).toBe(true);
@@ -51,10 +51,13 @@ it('只在左半屏触点按住期间显示浮动摇杆', () => {
   expect(joystick.element.hidden).toBe(true);
 
   root.dispatchEvent(pointer('pointerdown', 2, 110, 120));
+  expect(joystick.element.hidden).toBe(true);
+  root.dispatchEvent(pointer('pointermove', 2, 110, 125));
+  expect(joystick.element.hidden).toBe(true);
+  root.dispatchEvent(pointer('pointermove', 2, 110, 175));
   expect(joystick.element.hidden).toBe(false);
   expect(joystick.element.style.left).toBe('100px');
   expect(joystick.element.style.top).toBe('100px');
-  root.dispatchEvent(pointer('pointermove', 2, 110, 175));
   expect(directions.at(-1)).toMatchObject({ x: 0, z: 1 });
 
   root.dispatchEvent(pointer('pointerup', 2, 110, 175));
@@ -63,10 +66,26 @@ it('只在左半屏触点按住期间显示浮动摇杆', () => {
   joystick.dispose();
 });
 
+it('左半屏轻点不会被摇杆拦截，事件可继续到场景点选', () => {
+  const { root, joystick } = setup();
+  const events: string[] = [];
+  root.addEventListener('pointerdown', () => events.push('down'));
+  root.addEventListener('pointerup', () => events.push('up'));
+  joystick.setVisible(true);
+  const down = pointer('pointerdown', 7, 90, 100);
+  root.dispatchEvent(down);
+  root.dispatchEvent(pointer('pointerup', 7, 90, 100));
+  expect(down.defaultPrevented).toBe(false);
+  expect(events).toEqual(['down', 'up']);
+  expect(joystick.element.hidden).toBe(true);
+  joystick.dispose();
+});
+
 it('关闭触控时会取消当前摇杆并忽略后续触点', () => {
   const { root, joystick } = setup();
   joystick.setVisible(true);
   root.dispatchEvent(pointer('pointerdown', 3, 80, 100));
+  root.dispatchEvent(pointer('pointermove', 3, 90, 100));
   expect(joystick.element.hidden).toBe(false);
 
   joystick.setVisible(false);
