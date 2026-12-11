@@ -49,6 +49,7 @@ it('左半屏先保留点选，拖动后才显示浮动摇杆', () => {
 
   root.dispatchEvent(pointer('pointerdown', 1, 250, 120));
   expect(joystick.element.hidden).toBe(true);
+  root.dispatchEvent(pointer('pointerup', 1, 250, 120));
 
   root.dispatchEvent(pointer('pointerdown', 2, 110, 120));
   expect(joystick.element.hidden).toBe(true);
@@ -78,6 +79,42 @@ it('左半屏轻点不会被摇杆拦截，事件可继续到场景点选', () =
   expect(down.defaultPrevented).toBe(false);
   expect(events).toEqual(['down', 'up']);
   expect(joystick.element.hidden).toBe(true);
+  joystick.dispose();
+});
+
+it.each([true, false])('左右半屏双指落下后保留缩放，不启动摇杆（左指先落下：%s）', (leftFirst) => {
+  const { root, joystick, directions } = setup();
+  joystick.setVisible(true);
+  root.dispatchEvent(pointer('pointerdown', leftFirst ? 1 : 2, leftFirst ? 80 : 250, 100));
+  root.dispatchEvent(pointer('pointerdown', leftFirst ? 2 : 1, leftFirst ? 250 : 80, 100));
+  const move = pointer('pointermove', 1, 100, 100);
+  root.dispatchEvent(move);
+  expect(move.defaultPrevented).toBe(false);
+  expect(joystick.element.hidden).toBe(true);
+  expect(directions).toEqual([]);
+  root.dispatchEvent(pointer('pointerup', 2, 250, 100));
+  root.dispatchEvent(pointer('pointermove', 1, 130, 100));
+  expect(directions).toEqual([]);
+  root.dispatchEvent(pointer('pointerup', 1, 130, 100));
+  root.dispatchEvent(pointer('pointerdown', 3, 80, 100));
+  root.dispatchEvent(pointer('pointermove', 3, 100, 100));
+  expect(joystick.active).toBe(true);
+  joystick.dispose();
+});
+
+it('摇杆已启动后第二指不会中断角色移动', () => {
+  const { root, joystick, directions } = setup();
+  joystick.setVisible(true);
+  root.dispatchEvent(pointer('pointerdown', 1, 80, 100));
+  root.dispatchEvent(pointer('pointermove', 1, 100, 100));
+  root.dispatchEvent(pointer('pointerdown', 2, 250, 100));
+  root.dispatchEvent(pointer('pointermove', 1, 130, 100));
+  expect(joystick.active).toBe(true);
+  expect(directions.at(-1)).toEqual({ x: 1, z: 0 });
+  root.dispatchEvent(pointer('pointerup', 2, 250, 100));
+  expect(joystick.active).toBe(true);
+  root.dispatchEvent(pointer('pointerup', 1, 130, 100));
+  expect(directions.at(-1)).toBeNull();
   joystick.dispose();
 });
 

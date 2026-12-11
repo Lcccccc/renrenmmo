@@ -79,6 +79,7 @@ function applySettings(next: GameSettings): void {
   game?.setAutoAttack(settings.autoAttack);
   game?.setCombatFeedback(settings.combatFeedback);
   game?.setSpaceAction(settings.spaceAction);
+  game?.setControlMode(settings.controlMode);
 }
 
 window.addEventListener('storage', (event) => {
@@ -228,6 +229,7 @@ function enterWorld(): void {
         game.setAutoAttack(settings.autoAttack);
         game.setCombatFeedback(settings.combatFeedback);
         game.setSpaceAction(settings.spaceAction);
+        game.setControlMode(settings.controlMode);
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;
         net.send({ t: 'syncReady' });

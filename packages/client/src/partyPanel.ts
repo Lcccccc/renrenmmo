@@ -7,8 +7,9 @@ import type {
 import { GameSelect } from './gameSelect';
 
 export type PartyRequest = Extract<ClientMsg, {
-  t: 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
-  | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide';
+  t: 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
+  | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide'
+  | 'lootMode';
 }>;
 
 interface MemberRow {
@@ -20,7 +21,6 @@ interface RecruitRow { element: HTMLElement; title: HTMLElement; meta: HTMLEleme
 /** 头像下的常驻折叠面板；保留 DOM，血量与招募更新不打断输入、菜单或滚动。 */
 export class PartyPanel {
   readonly element = node('section', 'party-panel');
-  selfName = '';
   onAction: ((msg: PartyRequest) => void) | null = null;
   onOpen: (() => void) | null = null;
   onClose: (() => void) | null = null;
@@ -30,6 +30,7 @@ export class PartyPanel {
   private applicationPostId = 0;
   private tab: 'party' | 'recruit' = 'party';
   private invitation: PartyInvitation | null = null;
+  private creating = false;
   private readonly toggleButton = actionButton('', () => this.toggle(), 'party-toggle');
   private readonly count = node('span', 'party-count');
   private readonly notice = node('span', 'party-notice');
@@ -41,12 +42,15 @@ export class PartyPanel {
   private readonly recruitBody = node('div', 'party-body');
   private readonly invitationCard = node('div', 'party-invitation');
   private readonly invitationText = node('span');
-  private readonly empty = node('p', 'party-empty', '在玩家头像菜单邀请同阵营玩家，或到招募板寻找队友。');
+  private readonly empty = node('div', 'party-start');
+  private readonly createButton = actionButton('创建队伍', () => this.createParty(), 'primary');
+  private readonly publishShortcut = actionButton('发布招募', () => this.openPublish(), 'primary party-publish-shortcut');
   private readonly members = node('div', 'party-members');
+  private readonly lootMode = actionButton('', () => this.toggleLootMode(), 'party-loot-mode');
   private readonly memberRows = new Map<number, MemberRow>();
   private readonly footer = node('div', 'party-footer');
   private composing = false;
-  private readonly recruitHint = node('p', 'party-empty', '加入队伍后，由队长发布招募。这里只显示本阵营的队伍。');
+  private readonly recruitHint = node('p', 'party-empty', '想发布招募？先在“我的队伍”创建队伍。下方可申请加入本阵营队伍。');
   private readonly formDetails = node('details', 'party-publish');
   private readonly form = node('form', 'party-recruit-form');
   private readonly activity = new GameSelect('活动类型');
@@ -106,8 +110,11 @@ export class PartyPanel {
     const inviteActions = node('div', 'party-inline-actions');
     inviteActions.append(actionButton('接受', () => this.reply(true)), actionButton('拒绝', () => this.reply(false), 'danger'));
     this.invitationCard.append(this.invitationText, inviteActions);
+    const startActions = node('div', 'party-inline-actions');
+    startActions.append(this.createButton, actionButton('查看招募', () => { this.selectTab('recruit'); this.show(); }));
+    this.empty.append(node('p', 'party-empty', '先创建队伍，再邀请伙伴或发布招募。'), startActions);
     this.footer.append(actionButton('离开队伍', () => this.onAction?.({ t: 'partyLeave' }), 'danger'));
-    this.partyBody.append(this.invitationCard, this.empty, this.members, this.footer);
+    this.partyBody.append(this.invitationCard, this.empty, this.members, this.lootMode, this.publishShortcut, this.footer);
 
     this.activity.setOptions(PARTY_ACTIVITIES.map(value => ({ value, label: PARTY_ACTIVITY_NAMES[value] })));
     this.activity.value = PARTY_ACTIVITIES[0];
@@ -124,7 +131,7 @@ export class PartyPanel {
     row.append(this.activity.element, this.missing.element);
     const levelLabel = node('label', 'party-level-label', '最低等级');
     levelLabel.append(this.minLevel);
-    const publish = actionButton('发布招募', () => {});
+    const publish = actionButton('发布招募', () => {}, 'primary');
     publish.type = 'submit';
     this.form.append(row, levelLabel, this.note, openLabel, publish);
     this.form.onsubmit = ev => {
@@ -160,15 +167,21 @@ export class PartyPanel {
   }
   reset(): void {
     this.hide(); this.state = null; this.invitation = null; this.posts = []; this.applications = [];
-    this.applicationPostId = 0; this.selfName = ''; this.clearDrafts(); this.selectTab('party'); this.render();
+    this.applicationPostId = 0; this.creating = false; this.clearDrafts(); this.selectTab('party'); this.render();
   }
   setState(state: PartyState | null): void {
+    const created = this.creating && !!state;
     if (state?.partyId !== this.state?.partyId) {
       this.clearDrafts(); this.applications = []; this.applicationPostId = 0;
     }
     this.state = state;
-    if (state) this.invitation = null;
+    if (state) { this.invitation = null; this.creating = false; }
     this.render();
+    if (created) this.openPublish();
+  }
+  error(): void {
+    if (!this.creating) return;
+    this.creating = false; this.render();
   }
   setRecruit(posts: PartyRecruitPost[]): void { this.posts = posts; this.renderRecruit(); this.renderHeader(); }
   setApplications(postId: number, applicants: PartyRecruitApplicant[]): void {
@@ -191,7 +204,13 @@ export class PartyPanel {
   }
   private render(): void {
     this.renderInvitation(); this.empty.hidden = !!this.state;
-    this.members.hidden = this.footer.hidden = !this.state;
+    this.createButton.disabled = this.creating;
+    this.createButton.textContent = this.creating ? '创建中…' : '创建队伍';
+    this.members.hidden = this.lootMode.hidden = this.footer.hidden = !this.state;
+    const mode = this.state?.lootMode ?? 'random';
+    this.lootMode.textContent = mode === 'random' ? '掉落：随机分配' : '掉落：全员拾取';
+    this.lootMode.disabled = !this.isLeader();
+    this.lootMode.title = this.isLeader() ? '点击切换掉落分配模式' : '只有队长能改掉落分配模式';
     reconcile(this.members, this.memberRows, this.state?.members ?? [], m => m.characterId,
       m => this.createMember(m.characterId), (row, member) => this.updateMember(row, member));
     this.renderRecruit(); this.selectTab(this.tab); this.renderHeader();
@@ -242,13 +261,14 @@ export class PartyPanel {
     row.badge.textContent = [member.leader ? '队长' : '', member.dead ? '倒地' : !member.online ? '离线' : ''].filter(Boolean).join(' · ');
     row.element.classList.toggle('offline', !member.online); row.element.classList.toggle('dead', member.dead);
     row.health.style.width = `${Math.max(0, Math.min(100, member.hp / Math.max(1, member.maxHp) * 100))}%`;
-    row.menu.hidden = !this.isLeader() || member.name === this.selfName;
+    row.menu.hidden = !this.isLeader() || member.characterId === this.state?.selfCharacterId;
     if (row.menu.hidden) row.menu.open = false;
     row.transfer.disabled = !member.online;
   }
   private renderRecruit(): void {
     const own = this.posts.find(p => p.partyId === this.state?.partyId);
     const capacity = PARTY_SIZE - (this.state?.members.length ?? 0);
+    this.publishShortcut.hidden = !this.isLeader() || !!own || capacity <= 0;
     if (capacity !== this.capacity) {
       this.capacity = capacity;
       const previous = Number(this.missing.value) || 1;
@@ -294,7 +314,23 @@ export class PartyPanel {
     });
   }
   private isLeader(): boolean {
-    return !!this.state && this.state.members.some(m => m.name === this.selfName && m.characterId === this.state!.leaderId);
+    return !!this.state && this.state.selfCharacterId === this.state.leaderId;
+  }
+  /** 只提交意图，模式以服务器随 partyState 下发的为准。 */
+  private toggleLootMode(): void {
+    if (!this.state || !this.isLeader()) return;
+    this.onAction?.({ t: 'lootMode', mode: this.state.lootMode === 'random' ? 'free' : 'random' });
+  }
+  private createParty(): void {
+    if (this.state || this.creating || !this.onAction) return;
+    this.creating = true;
+    this.render();
+    this.onAction({ t: 'partyCreate' });
+  }
+  private openPublish(): void {
+    if (!this.isLeader()) return;
+    this.selectTab('recruit'); this.show();
+    if (!this.formDetails.hidden) this.formDetails.open = true;
   }
   private closeControls(): void {
     this.activity.close(); this.missing.close();

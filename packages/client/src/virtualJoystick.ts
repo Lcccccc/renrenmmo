@@ -10,6 +10,7 @@ export class VirtualJoystick {
   private readonly knob: HTMLDivElement;
   private pointerId: number | null = null;
   private candidateId: number | null = null;
+  private readonly touchPointers = new Set<number>();
   private enabled = false;
   private centerX = 0;
   private centerY = 0;
@@ -62,8 +63,12 @@ export class VirtualJoystick {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (!this.enabled || this.pointerId !== null || this.candidateId !== null || event.pointerType !== 'touch' ||
+    if (!this.enabled || event.pointerType !== 'touch' ||
         event.button !== 0 || event.target !== this.surface) return;
+    this.touchPointers.add(event.pointerId);
+    if (this.pointerId !== null) return;
+    // 尚未开始移动时，两指应完整交给缩放器；不能用左指的后续移动抢走捏合。
+    if (this.touchPointers.size > 1) { this.candidateId = null; return; }
     const rect = this.root.getBoundingClientRect();
     const x = event.clientX - rect.left, y = event.clientY - rect.top;
     if (x >= rect.width / 2) return;
@@ -101,6 +106,7 @@ export class VirtualJoystick {
   };
 
   private readonly onPointerEnd = (event: PointerEvent): void => {
+    this.touchPointers.delete(event.pointerId);
     if (event.pointerId === this.candidateId) {
       this.candidateId = null;
       return;
@@ -130,6 +136,7 @@ export class VirtualJoystick {
   }
 
   private stop(): void {
+    this.touchPointers.clear();
     if (this.pointerId === null) {
       if (this.candidateId === null) return;
       const id = this.candidateId;

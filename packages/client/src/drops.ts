@@ -331,6 +331,7 @@ export class DropView {
   private readonly label: CSS2DObject;
   private readonly phase: number;
   private readonly publicAt?: number;
+  private readonly reservedFor?: { characterId: number; until: number };
   private readonly text: string;
   private age = 0;
   private disposed = false;
@@ -341,6 +342,7 @@ export class DropView {
     this.item = info.item;
     this.count = info.count;
     this.publicAt = info.publicAt;
+    this.reservedFor = info.reservedFor;
     this.text = labelText(info.item, info.count);
     // 按 id 错开，同时掉下来的几样东西不会整齐划一地浮动。
     this.phase = info.id * 1.7;
@@ -394,8 +396,10 @@ export class DropView {
     this.body.scale.setScalar(Math.max(0.01, pop));
     this.body.position.y = HOVER_HEIGHT + Math.sin(this.age * BOB_SPEED + this.phase) * BOB_HEIGHT;
     this.body.rotation.y += dt * SPIN_SPEED;
-    if (this.publicAt !== undefined) {
-      const text = serverTime < this.publicAt ? `${this.text} · 优先拾取` : this.text;
+    if (this.publicAt !== undefined || this.reservedFor !== undefined) {
+      const left = this.reservedFor ? this.reservedFor.until - serverTime : 0;
+      const text = left > 0 ? `${this.text} · 仅归属人可拾取 ${Math.ceil(left / 1000)} 秒`
+        : this.publicAt !== undefined && serverTime < this.publicAt ? `${this.text} · 优先拾取` : this.text;
       if (this.label.element.textContent !== text) this.label.element.textContent = text;
     }
   }

@@ -5,6 +5,7 @@ import { Net } from '../src/net';
 afterEach(() => vi.unstubAllGlobals());
 
 it('协议升级拒绝旧欢迎包，不需要改变地图布局版本', () => {
+  expect(GAME_PROTOCOL_VERSION).toBe(30);
   class Socket {
     static OPEN = 1;
     static current: Socket;
@@ -19,6 +20,9 @@ it('协议升级拒绝旧欢迎包，不需要改变地图布局版本', () => {
   const net = new Net(), accepted = vi.fn(); net.onMessage = accepted; net.connect('测试');
   const welcome = { t: 'welcome', selfId: 1, seed: 1, serverTime: 1, mapVersion: MAP_LAYOUT_VERSION };
   Socket.current.onmessage({ data: JSON.stringify(welcome) });
+  expect(Socket.current.close).toHaveBeenCalledWith(CLOSE_MAP_MISMATCH, expect.any(String));
+  expect(accepted).not.toHaveBeenCalled();
+  Socket.current.onmessage({ data: JSON.stringify({ ...welcome, protocolVersion: 29 }) });
   expect(Socket.current.close).toHaveBeenCalledWith(CLOSE_MAP_MISMATCH, expect.any(String));
   expect(accepted).not.toHaveBeenCalled();
   Socket.current.onmessage({ data: JSON.stringify({ ...welcome, protocolVersion: GAME_PROTOCOL_VERSION }) });

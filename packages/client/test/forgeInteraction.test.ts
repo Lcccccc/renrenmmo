@@ -8,12 +8,13 @@ function setup() {
   const bag = readBag({ blade_1: 2, whetstone: 4, gold: 200 });
   const index = bag.slots.findIndex(s => s?.item === 'blade_1');
   const object = { id: 'forge_test', kind: 'forge', at: { x: 0, z: 0 }, faction: 'stonewatch' };
-  const panel = { open: true, activity: vi.fn(), inventory: vi.fn(), feedback: vi.fn(), hide: vi.fn() };
+  const panel = { open: true, activity: vi.fn(), inventory: vi.fn(), feedback: vi.fn(), hide: vi.fn(), runes: vi.fn(), runeFeedback: vi.fn() };
   const send = vi.fn(), cue = vi.fn();
   const view: InteractionView = Object.create(InteractionView.prototype);
   Object.assign(view, {
     selected: object, bag, level: 10, forgeEligible: true, state: null, attempt: null, forgePhase: 'idle',
     forgeAwaitingInventory: false, pending: false, forgePanel: panel, send, cue,
+    pouch: {}, offer: null, runePending: false, runePendingAt: 0,
     effects: { forge: vi.fn(), update: vi.fn() }, notify: vi.fn(), hint: { textContent: '' }, prompt: {},
     targets: [], batches: [], decorations: [], states: new Map(), notice: {}, nextFireSound: Infinity,
     action: {}, progress: {},
@@ -108,5 +109,43 @@ describe('铁匠请求与权威确认', () => {
     view.update(0, 0, 0, .016, true, 'stonewatch', false);
     expect(Reflect.get(view, 'selected')).toBeNull();
     expect(Reflect.get(view, 'returningFromBag')).toBe(false);
+  });
+});
+
+describe('符文候选与三选一', () => {
+  const roll = (view: InteractionView) => Reflect.apply(Reflect.get(view, 'rollRunes'), view, ['rune_rough']);
+  const choose = (view: InteractionView, offerId: number, pick: number) =>
+    Reflect.apply(Reflect.get(view, 'chooseRune'), view, [offerId, pick]);
+  const candidates = [
+    { kind: 'critRate', tier: 1 }, { kind: 'critDamage', tier: 1 }, { kind: 'lifesteal', tier: 1 },
+  ] as const;
+
+  it('连点只发一次，候选确认后才响；编号不符的保存不提交', () => {
+    const { view, send, cue } = setup();
+    roll(view); roll(view);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenLastCalledWith({ t: 'runeRoll', id: 'forge_test', recipe: 'rune_rough' });
+    expect(cue).not.toHaveBeenCalled();
+    view.runeOffer(7, 'rune_rough', candidates);
+    expect(cue).toHaveBeenCalledTimes(1);
+    choose(view, 6, 1);
+    expect(send).toHaveBeenCalledTimes(1);
+    choose(view, 7, 1);
+    expect(send).toHaveBeenLastCalledWith({ t: 'runeChoose', offerId: 7, pick: 1 });
+  });
+
+  it('被拒绝后解除等待并说明原因；清空候选不响', () => {
+    const { view, panel, send, cue } = setup();
+    roll(view);
+    view.runeError('materials');
+    expect(panel.runeFeedback).toHaveBeenLastCalledWith('刻符文材料不足', false);
+    roll(view);
+    expect(send).toHaveBeenCalledTimes(2);
+    view.runeOffer(7, 'rune_rough', candidates);
+    view.runeOffer(0, '', []);
+    expect(cue).toHaveBeenCalledTimes(1);
+    expect(Reflect.get(view, 'offer')).toBeNull();
+    view.runes({ critRate_1: 1 });
+    expect(panel.runes).toHaveBeenLastCalledWith({ critRate_1: 1 }, null, false);
   });
 });

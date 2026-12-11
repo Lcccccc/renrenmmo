@@ -2,9 +2,9 @@ import type { CharacterClass } from './classes';
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
   EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
-import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList, rollAffixList } from './affixes';
+import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList } from './affixes';
 import type { Affix } from './affixes';
-import { EQUIPMENT_SETS, SET_PIECE_SLOTS, setStatBonuses } from './sets';
+import { EQUIPMENT_SETS, MAGE_TIER_SET_IDS, SET_PIECE_SLOTS, WARRIOR_TIER_SET_IDS, setStatBonuses } from './sets';
 import type { SetId } from './sets';
 
 export const BAG_SIZE = 40;
@@ -28,7 +28,7 @@ export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
 export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate'] as const;
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
-/** 七套套装各五个防具位，共 35 件。 */
+/** 十三套套装各五个防具位，共 65 件。 */
 export type SetItemId = `${SetId}_${ArmorSlot}`;
 export type ItemId =
   | DragonLegendary
@@ -245,7 +245,7 @@ function defineItems(): Record<ItemId, ItemDef> {
       description: '拾荒者套装：3 件拾取半径 +2 米；5 件每拾取 6 次掉落获得 1 枚战技徽记和 5 金币。',
     });
   }
-  // 六套按人物阶级铺开的防具。套装件只覆盖五个防具位，武器与副手不参与计数。
+  // 十二套按人物阶级铺开的防具。套装件只覆盖五个防具位，武器与副手不参与计数。
   const setArmor = [
     { set: 'pioneer', material: 'cloth', quality: 'common', tier: 1, parts: ['兜帽', '旅装', '护手', '长裤', '软靴'],
       armor: [8, 16, 4, 12, 8], regen: 0.2, buy: [20, 35, 20, 30, 20], sell: [10, 15, 10, 12, 10] },
@@ -259,6 +259,25 @@ function defineItems(): Record<ItemId, ItemDef> {
       parts: ['头盔', '胸甲', '护手', '腿甲', '战靴'], armor: [20, 40, 10, 30, 20], sell: [36, 44, 30, 40, 36] },
     { set: 'dragonspawn', material: 'plate', quality: 'rare', tier: 6, craftLevel: 25,
       parts: ['头盔', '胸甲', '护手', '腿甲', '战靴'], armor: [22, 44, 11, 33, 25], sell: [44, 52, 38, 48, 44] },
+    // 法师六套：全部布甲，护甲低于同阶战士套，靠回复、护盾和法术效果补足。
+    { set: 'firststar', material: 'cloth', quality: 'common', tier: 1,
+      parts: ['兜帽', '法衣', '护腕', '长裤', '软靴'], armor: [7, 14, 4, 10, 7], regen: 0.4,
+      buy: [20, 35, 20, 30, 20], sell: [10, 15, 10, 12, 10] },
+    { set: 'frostwhisper', material: 'cloth', quality: 'fine', tier: 2, craftLevel: 5,
+      parts: ['头冠', '法衣', '护腕', '长裤', '软靴'], armor: [12, 24, 6, 18, 12], regen: 0.5,
+      sell: [20, 25, 18, 24, 20] },
+    { set: 'firefly', material: 'cloth', quality: 'fine', tier: 3, craftLevel: 10,
+      parts: ['兜帽', '法袍', '手套', '护腿', '步履'], armor: [12, 24, 6, 18, 12], regen: 0.5,
+      sell: [24, 30, 20, 28, 24] },
+    { set: 'riftweaver', material: 'cloth', quality: 'rare', tier: 4, craftLevel: 15,
+      parts: ['面纱', '法袍', '护手', '腿衣', '行靴'], armor: [14, 28, 7, 21, 16], regen: 0.6,
+      sell: [28, 36, 24, 32, 28] },
+    { set: 'moonveil', material: 'cloth', quality: 'rare', tier: 5, craftLevel: 20,
+      parts: ['头纱', '法衣', '护手', '长裤', '软靴'], armor: [16, 32, 8, 24, 16], regen: 0.8,
+      sell: [36, 44, 30, 40, 36] },
+    { set: 'sundrake', material: 'cloth', quality: 'rare', tier: 6, craftLevel: 25,
+      parts: ['头冠', '法袍', '护手', '腿衣', '软靴'], armor: [18, 36, 9, 27, 20], regen: 1.0,
+      sell: [44, 52, 38, 48, 44] },
   ] as const;
   for (const spec of setArmor) {
     const name = EQUIPMENT_SETS[spec.set].name;
@@ -372,24 +391,37 @@ export const EQUIPMENT_DROP_POOLS: Readonly<Record<EquipmentDropTier, readonly I
   7: [...meleeOf(7), 'pistol_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4'],
 };
 
+/** 一、二阶通用护甲池里仍有套装件；按职业去掉对方的套装，避免套装判定被普通装备池绕过。 */
+function equipmentDropPool(tier: EquipmentDropTier, classId: CharacterClass): readonly ItemId[] {
+  const pool = EQUIPMENT_DROP_POOLS[tier];
+  if (tier !== 1 && tier !== 2) return pool;
+  const allowed = classId === 'mage' ? MAGE_TIER_SET_IDS : WARRIOR_TIER_SET_IDS;
+  return pool.filter((id) => {
+    const set = ITEMS[id].set;
+    return !set || allowed.some((candidate) => candidate === set);
+  });
+}
+
 /** 怪物等级对应的套装阶位；六级之后不再有套装。 */
-export function setForLevel(level: number): SetId | null {
-  if (level <= 4) return 'pioneer';
-  if (level <= 9) return 'garrison';
-  if (level <= 14) return 'windstalker';
-  if (level <= 19) return 'breaker';
-  if (level <= 24) return 'oathkeeper';
-  if (level <= 30) return 'dragonspawn';
+export function setForLevel(level: number, classId: CharacterClass = 'adventurer'): SetId | null {
+  const sets = classId === 'mage' ? MAGE_TIER_SET_IDS : WARRIOR_TIER_SET_IDS;
+  if (level <= 4) return sets[0];
+  if (level <= 9) return sets[1];
+  if (level <= 14) return sets[2];
+  if (level <= 19) return sets[3];
+  if (level <= 24) return sets[4];
+  if (level <= 30) return sets[5];
   return null;
 }
 
 /**
  * 怪物等级决定它能掉哪些档位；roll 依次扣掉各档概率，命中后从该档池里等概率取一件。
  * 套装用独立的 setRandom 单独判定，概率来自该套装的 dropChance；没有命中套装时，
- * 通用装备的随机序列保持原样。
+ * 通用装备的随机序列保持原样。classId 只决定同一次套装判定使用战士池还是法师池。
  */
-export function equipmentDrop(level: number, random: () => number, setRandom: () => number = () => 1): ItemId | null {
-  const setId = setForLevel(level);
+export function equipmentDrop(level: number, random: () => number, setRandom: () => number = () => 1,
+  classId: CharacterClass = 'adventurer'): ItemId | null {
+  const setId = setForLevel(level, classId);
   if (setId) {
     if (setRandom() < EQUIPMENT_SETS[setId].dropChance) {
       const slot = SET_PIECE_SLOTS[Math.floor(setRandom() * SET_PIECE_SLOTS.length)]!;
@@ -400,7 +432,7 @@ export function equipmentDrop(level: number, random: () => number, setRandom: ()
   for (const band of EQUIPMENT_DROP_TIERS) {
     if (level < band.minLevel || level > band.maxLevel) continue;
     if (roll < band.chance) {
-      const pool = EQUIPMENT_DROP_POOLS[band.tier];
+      const pool = equipmentDropPool(band.tier, classId);
       return pool[Math.floor(random() * pool.length)]!;
     }
     roll -= band.chance;
@@ -422,10 +454,6 @@ export type AffixMap = Partial<Record<EquipSlot, readonly Affix[]>>;
 export function affixMaxTier(item: ItemId): 1 | 2 | 3 {
   const quality = ITEMS[item].quality;
   return quality === 'common' ? 1 : quality === 'fine' ? 2 : 3;
-}
-/** 生成装备时抽词条；非装备不抽。套装件最多 1 条。 */
-export function rollAffixes(item: ItemId, random: () => number): Affix[] {
-  return ITEMS[item].slot ? rollAffixList(affixMaxTier(item), random, ITEMS[item].maxAffixes) : [];
 }
 /** 读存档或协议里的词条；非装备、非法值与超量一律丢弃。 */
 export function readAffixes(value: unknown, item: ItemId): Affix[] {
@@ -528,7 +556,8 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
       if (affix.kind === 'critRate') critRate += value;
       else if (affix.kind === 'critDamage') critDamage += value;
       else if (affix.kind === 'lifesteal') lifesteal += value;
-      else thorns += value;
+      // 仇恨符文只影响怪物目标，不进战斗属性。
+      else if (affix.kind === 'thorns') thorns += value;
     }
   }
   armor = Math.round(armor * setStats.armorMultiplier);
@@ -545,6 +574,7 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
     critDamage: Math.min(AFFIX_CAPS.critDamage, critDamage),
     lifesteal: Math.min(AFFIX_CAPS.lifesteal, lifesteal),
     thorns: Math.min(AFFIX_CAPS.thorns, thorns),
+    mage: setStats.mage,
   };
 }
 export function armoredDamage(raw: number, armor: number): number {

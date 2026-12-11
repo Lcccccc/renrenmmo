@@ -112,7 +112,8 @@ function viewSetup(map: GameMap, origin: Point, target: Point, reject = false) {
     navigation: s.navigation, pathfinder: s.pathfinder, move: reject ? () => false : s.move,
     pendingVisit: null, x: origin.x, z: origin.z, landmarks: [{ ...target, kind: 'mentor', pickId: -20 }],
     dialog, navigationNotice: notice, mentorPoint: target, boardPoint: target, state: null,
-    mentor: { update: vi.fn(), say: vi.fn() }, renderActions: vi.fn(), hint: { textContent: '' },
+    mentor: { update: vi.fn(), say: vi.fn() }, officer: { update: vi.fn(), say: vi.fn() }, officerPoint: target,
+    renderActions: vi.fn(), hint: { textContent: '' },
     content: {}, toggle: { setAttribute: vi.fn() }, toggleLabel: {}, hud: { quest: { scrollTop: 0 } },
   });
   return { ...s, view, dialog, notice };

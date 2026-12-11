@@ -1,22 +1,25 @@
 /**
  * 装备词条：随机生成、存档读取与战斗结算用的纯规则。
- * 这里不依赖物品表，物品相关的包装（rollAffixes / readAffixes）在 items.ts 里。
+ * 这里不依赖物品表，物品相关的包装（readAffixes）在 items.ts 里，符文规则在 runes.ts 里。
  */
-export type AffixKind = 'critRate' | 'critDamage' | 'lifesteal' | 'thorns';
+import { THREAT_RUNE_VALUES } from './threat';
+
+export type AffixKind = 'critRate' | 'critDamage' | 'lifesteal' | 'thorns' | 'threat';
 export interface Affix {
   readonly kind: AffixKind;
   readonly tier: 1 | 2 | 3;
 }
 
-export const AFFIX_KINDS: readonly AffixKind[] = ['critRate', 'critDamage', 'lifesteal', 'thorns'];
+export const AFFIX_KINDS: readonly AffixKind[] = ['critRate', 'critDamage', 'lifesteal', 'thorns', 'threat'];
 /** 每种词条三个档位的数值。 */
 export const AFFIX_VALUES: Readonly<Record<AffixKind, readonly [number, number, number]>> = {
   critRate: [0.02, 0.04, 0.06],
   critDamage: [0.1, 0.2, 0.3],
   lifesteal: [0.02, 0.03, 0.04],
   thorns: [0.03, 0.05, 0.07],
+  threat: THREAT_RUNE_VALUES,
 };
-/** 汇总后的安全上限；现有装备量下到不了，只防极端叠加。 */
+/** 汇总后的安全上限；现有装备量下到不了，只防极端叠加。仇恨不进战斗属性，上限在 threat.ts。 */
 export const AFFIX_CAPS = { critRate: 0.5, critDamage: 2.5, lifesteal: 0.15, thorns: 0.3 } as const;
 /** 全员自带的基础暴击。 */
 export const BASE_CRIT_RATE = 0.05;
@@ -38,18 +41,6 @@ export function affixValue(affix: Affix): number {
 export function sameAffixes(left: readonly Affix[] | undefined, right: readonly Affix[] | undefined): boolean {
   const a = left ?? [], b = right ?? [];
   return a.length === b.length && a.every((affix, i) => affix.kind === b[i]!.kind && affix.tier === b[i]!.tier);
-}
-
-/** 随机抽 1–2 条不重复的词条；档位不超过 maxTier。套装件可以传入 maxCount=1。 */
-export function rollAffixList(maxTier: 1 | 2 | 3, random: () => number, maxCount = MAX_AFFIXES): Affix[] {
-  const count = random() < 0.5 ? 1 : Math.min(MAX_AFFIXES, Math.max(1, maxCount));
-  const kinds = [...AFFIX_KINDS];
-  const affixes: Affix[] = [];
-  for (let i = 0; i < count && kinds.length; i++) {
-    const kind = kinds.splice(Math.floor(random() * kinds.length), 1)[0]!;
-    affixes.push({ kind, tier: Math.min(maxTier, 1 + Math.floor(random() * maxTier)) as 1 | 2 | 3 });
-  }
-  return affixes;
 }
 
 /** 读存档或协议里的词条：非法种类、非法档位、重复与超量一律丢弃，档位夹到 maxTier。 */

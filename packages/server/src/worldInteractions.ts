@@ -10,8 +10,11 @@ import {
   bagTotals,
   takeFromBag,
   prepareForge,
-  prepareReforge,
-  rollAffixes,
+  addRune,
+  payRuneRoll,
+  rollRuneCandidates,
+  runeRollProblem,
+  RUNE_RECIPES,
 } from '@mmo/shared';
 import type {
   ChestState,
@@ -45,9 +48,11 @@ export class WorldInteractions {
   readonly chests = new Map<string, ChestState>();
   private readonly actions = new Map<number, Action>();
   private readonly objects: Map<string, WorldObject>;
+  private nextOfferId = 1;
   constructor(
     private readonly host: InteractionHost,
     private readonly random: () => number = Math.random,
+    /** 抽符文候选专用，不复用掉落和宝箱的随机序列。 */
     private readonly affixRandom: () => number = Math.random,
   ) {
     this.objects = new Map(host.objects.map((o) => [o.id, o]));
@@ -75,6 +80,12 @@ export class WorldInteractions {
     if (!this.objects.size) return;
     p.conn.send({ t: 'chests', states: [...this.chests.values()].map((s) => ({ ...s })) });
     p.conn.send({ t: 'interaction', state: this.actions.get(p.id)?.state ?? null });
+    // 重连回到同一个实体时，把还没选的候选补发给玩家。
+    this.sendOffer(p);
+  }
+  private sendOffer(p: Player): void {
+    const offer = p.runeOffer;
+    p.conn.send({ t: 'runeOffer', offerId: offer?.id ?? 0, recipe: offer?.recipe ?? '', candidates: offer?.candidates ?? [] });
   }
   private error(p: Player, reason: InteractionError): false {
     p.conn.send({ t: 'interactionError', reason });
@@ -128,23 +139,41 @@ export class WorldInteractions {
     }
     p.conn.send({ t: 'interaction', state: null });
   }
-  /** 洗练：重洗背包里一件装备的词条，距离、阵营与忙碌校验与打造共用。 */
-  reforge(p: Player, id: string, index: number, item: ItemId, now: number): boolean {
+  /**
+   * 刻符文：付一次材料换三个候选符文，距离、阵营与忙碌校验与打造共用。
+   * 候选先在内存里定下来，材料落库确认后才发给玩家；重新刻会作废上一轮候选，材料不退。
+   */
+  rollRunes(p: Player, id: string, recipe: string, now: number): boolean {
     const object = this.objects.get(id);
     if (!object || object.kind !== 'forge') return this.error(p, 'invalid');
     const problem = this.valid(p, object);
     if (problem) return this.error(p, problem);
     if (object.faction !== p.faction) return this.error(p, 'faction');
     if (this.actions.has(p.id)) return this.error(p, 'busy');
-    const result = prepareReforge(p.bag, index, item, this.affixRandom);
-    if (result.problem) return this.error(p, result.problem);
-    p.bag = result.bag!;
+    const cost = runeRollProblem(p.bag, p.level, recipe);
+    if (cost) {
+      p.conn.send({ t: 'runeError', reason: cost });
+      return false;
+    }
+    const paid = payRuneRoll(p.bag, recipe);
+    if (!paid) {
+      p.conn.send({ t: 'runeError', reason: 'materials' });
+      return false;
+    }
+    p.bag = paid;
+    const offer = {
+      id: this.nextOfferId++,
+      recipe,
+      candidates: rollRuneCandidates(RUNE_RECIPES.find((entry) => entry.id === recipe)!, this.affixRandom),
+    };
+    p.runeOffer = offer;
     const state: InteractionState = { objectId: id, phase: 'settling', until: 0 };
     this.actions.set(p.id, { p, object, state, nextHeal: 0 });
     p.conn.send({ t: 'interaction', state });
     this.host.transfer(p, { kind: 'inventory' }, now, () => {
       this.actions.delete(p.id);
       p.conn.send({ t: 'interaction', state: null });
+      p.conn.send({ t: 'runeOffer', offerId: offer.id, recipe: offer.recipe, candidates: offer.candidates });
     });
     return true;
   }
@@ -159,6 +188,11 @@ export class WorldInteractions {
     const result = prepareForge(p.bag, p.level, recipe, index, item);
     if (result.problem) return this.error(p, result.problem);
     p.bag = result.bag!;
+    // 新装备带不走的符文回到符文袋，不能凭空消失。
+    for (const rune of result.returnedRunes!) {
+      const pouch = addRune(p.runes, rune);
+      if (pouch) p.runes = pouch;
+    }
     const state: InteractionState = { objectId: id, phase: 'settling', until: 0 };
     this.actions.set(p.id, { p, object, state, nextHeal: 0 });
     p.conn.send({ t: 'interaction', state });
@@ -202,10 +236,8 @@ export class WorldInteractions {
         continue;
       }
       const stacks: LootStack[] = chestRewards(object.chest!, this.random).map((r, i) => {
-        const affixes = rollAffixes(r.item, this.affixRandom);
         return {
           ...r,
-          ...(affixes.length ? { affixes } : {}),
           ownerId: p.characterId,
           x: object.at.x + Math.sin(i * 2.4) * 0.35,
           z: object.at.z + Math.cos(i * 2.4) * 0.35,

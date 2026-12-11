@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { CameraRig } from '../src/camera';
+import { Game } from '../src/game';
 import { Input } from '../src/input';
 
 function makeCanvas(): HTMLElement {
@@ -65,6 +66,9 @@ it('摇杆移动时第二指拖动视野，不触发地图点选或移动', () =
     undefined,
     undefined,
     undefined,
+    undefined,
+    undefined,
+    undefined,
     (dx, dy) => pan.push([dx, dy]),
   );
   const touch = { pointerType: 'touch', pointerId: 12, clientX: 70, clientY: 55, button: 0, buttons: 1 };
@@ -80,7 +84,7 @@ it('摇杆移动时第二指拖动视野，不触发地图点选或移动', () =
 it('手机右半屏轻点仍点选，拖动超过阈值后改为平移视野', () => {
   const canvas = makeCanvas();
   const pan: number[][] = [], picks: number[][] = [];
-  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, undefined, undefined, undefined, undefined, undefined, undefined, (dx, dy) => pan.push([dx, dy]));
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, (dx, dy) => pan.push([dx, dy]));
   const point = { pointerType: 'touch', pointerId: 24, clientX: 75, clientY: 48, button: 0, buttons: 1 };
   canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), point));
   canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...point, clientX: 76, clientY: 49 }));
@@ -105,37 +109,41 @@ it('手机右半屏轻点仍点选，拖动超过阈值后改为平移视野', (
   input.dispose();
 });
 
-it('右半屏双指捏合缩放时不会平移地图或触发点选', () => {
+it.each([30, 70])('双指捏合缩放时不会平移地图或触发点选（第一指横坐标：%s）', (firstX) => {
   const canvas = makeCanvas();
   const pan: number[][] = [], picks: number[][] = [], zoom: number[] = [];
-  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, (factor) => zoom.push(factor), undefined, undefined, undefined, undefined, undefined, (dx, dy) => pan.push([dx, dy]));
-  const first = { pointerType: 'touch', pointerId: 30, clientX: 70, clientY: 48, button: 0, buttons: 1 };
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, (factor) => zoom.push(factor), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, (dx, dy) => pan.push([dx, dy]));
+  const first = { pointerType: 'touch', pointerId: 30, clientX: firstX, clientY: 48, button: 0, buttons: 1 };
   const second = { ...first, pointerId: 31, clientX: 90, clientY: 48 };
   canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), first));
   canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), second));
   canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...second, clientX: 100 }));
   canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...first, buttons: 0 }));
   canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...second, buttons: 0 }));
-  expect(zoom).toEqual([2 / 3]);
+  expect(zoom).toEqual([(90 - firstX) / (100 - firstX)]);
   expect(pan).toEqual([]);
   expect(picks).toEqual([]);
   input.dispose();
 });
 
-it('触摸空地点按不触发移动，但场景点选回调仍会运行', () => {
+it.each(['mouse', 'wasd'] as const)('操作模式 %s 下触摸空地点按不触发移动或鼠标技能，但场景点选仍会运行', (mode) => {
   const canvas = makeCanvas();
   const moves: number[][] = [];
   const picks: number[][] = [];
+  const skill = vi.fn();
   const input = new Input(canvas, new PerspectiveCamera(), (x, z) => moves.push([x, z]), (x, y) => {
     picks.push([x, y]);
     return false;
-  });
+  }, undefined, undefined, undefined, undefined, undefined, undefined, skill);
+  input.controlMode = mode;
   const point = { pointerType: 'touch', pointerId: 7, clientX: 35, clientY: 44, button: 0, buttons: 1 };
   canvas.dispatchEvent(Object.assign(new Event('pointerdown'), point));
   input.update(performance.now() + 1000);
   canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...point, buttons: 0 }));
   expect(picks).toEqual([[30, 36]]);
   expect(moves).toEqual([]);
+  expect(skill).not.toHaveBeenCalled();
+  input.dispose();
 });
 
 it('点商人用指针事件触发一次，抬指不再给刚打开的商品补发点击', () => {
@@ -651,4 +659,89 @@ it.each(['pointercancel', 'lostpointercapture', 'blur', 'release'])('拖动遇�
   expect(rotate).not.toHaveBeenCalled();
   expect(pick).not.toHaveBeenCalled();
   expect(canvas.hasPointerCapture(1)).toBe(false);
+});
+
+it('WASD 模式左右键各释放一次鼠标技能，不触发地面移动或点选', () => {
+  const canvas = makeCanvas();
+  const move = vi.fn(), pick = vi.fn(() => true), attackPick = vi.fn(() => true), attackState = vi.fn();
+  const skill = vi.fn(), release = vi.fn();
+  const input = new Input(canvas, new PerspectiveCamera(), move, pick, undefined, undefined, undefined, undefined,
+    attackPick, attackState, skill, release);
+  input.controlMode = 'wasd';
+  mouse(canvas, 'pointerdown', 35, 44, 0, 1);
+  expect(skill).toHaveBeenLastCalledWith(0, 30, 36);
+  expect(attackPick).not.toHaveBeenCalled();
+  expect(attackState).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerup', 35, 44, 0, 0);
+  expect(release).toHaveBeenLastCalledWith(0);
+
+  mouse(canvas, 'pointerdown', 35, 44, 2, 2);
+  expect(skill).toHaveBeenLastCalledWith(1, 30, 36);
+  expect(pick).not.toHaveBeenCalled();
+  expect(move).not.toHaveBeenCalled();
+  mouse(canvas, 'pointerup', 35, 44, 2, 0);
+  expect(release).toHaveBeenLastCalledWith(1);
+  input.dispose();
+});
+
+it('切换操作模式会丢弃未完成的鼠标技能与地面导航，旧默认仍是右键移动', () => {
+  const canvas = makeCanvas();
+  const move = vi.fn(), pick = vi.fn(() => false), skill = vi.fn(), release = vi.fn();
+  const input = new Input(canvas, new PerspectiveCamera(), move, pick, undefined, undefined, undefined, undefined,
+    undefined, undefined, skill, release);
+  mouse(canvas, 'pointerdown', 50, 50, 2, 2);
+  expect(move).toHaveBeenCalledOnce();
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  input.controlMode = 'wasd';
+  mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+  expect(skill).toHaveBeenLastCalledWith(0, 45, 42);
+  input.controlMode = 'mouse';
+  expect(release).toHaveBeenLastCalledWith(0);
+  input.update(performance.now() + 1000);
+  expect(move).toHaveBeenCalledTimes(1);
+  input.dispose();
+});
+
+it('WASD 鼠标长按普通攻击持续续报，切键、抬起和失焦及时停止', (context) => {
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  context.onTestFinished(() => clock.mockRestore());
+  const canvas = makeCanvas();
+  const send = vi.fn();
+  const game = Object.create(Game.prototype) as Game;
+  Object.assign(game, {
+    selfView: {}, selfDead: false, mouseAttackSlot: null,
+    hud: { panelOpen: false, mouseAction: () => ({ kind: 'attack' }) },
+    net: { send }, pickAt: () => 0, onAttackPick: () => true,
+  });
+  const input = new Input(canvas, new PerspectiveCamera(), () => {}, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined,
+    (slot, px, py) => game['onMouseSkill'](slot, px, py),
+    slot => game['onMouseRelease'](slot),
+    slot => game['onMouseHold'](slot));
+  input.controlMode = 'wasd';
+  mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
+  for (let step = 1; step <= 5; step++) {
+    now += 500;
+    input.update(now);
+  }
+  expect(send.mock.calls.filter(([msg]) => msg.pressed).length).toBe(6);
+
+  mouse(canvas, 'pointerdown', 50, 50, 2, 3);
+  expect(send.mock.calls.slice(-2).map(([msg]) => msg.pressed)).toEqual([false, true]);
+  mouse(canvas, 'pointerup', 50, 50, 0, 2);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
+  input.update(performance.now() + 500);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
+  mouse(canvas, 'pointerup', 50, 50, 2, 0);
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: false });
+  const count = send.mock.calls.length;
+  input.update(performance.now() + 2_000);
+  expect(send).toHaveBeenCalledTimes(count);
+
+  mouse(canvas, 'pointerdown', 50, 50, 0, 1);
+  input.cancelMouseSkills();
+  expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: false });
+  input.dispose();
 });

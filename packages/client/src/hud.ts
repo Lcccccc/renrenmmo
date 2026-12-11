@@ -1,6 +1,8 @@
 import type { CharacterClass, MageCast } from '@mmo/shared';
 import { isMageSpell } from '@mmo/shared';
 import { ActionBar } from './actionBar';
+import { MouseSkillBar } from './mouseSkills';
+import type { MouseAction, MouseSlot } from './mouseSkills';
 import {
   attackDamage, bagTotals, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
   totalXpForLevel, xpForNextLevel,
@@ -27,7 +29,7 @@ import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
 import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
-import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
+import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import { ShopPanel } from './shop';
 import { SetStatusPanel } from './setStatus';
 import type { SetStateView } from './setStatus';
@@ -49,6 +51,7 @@ export interface HudData {
 }
 
 const UPDATE_MS = 500;
+const BANNER_NOTICE_MS = 4000;
 
 export type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
   | { kind: 'player'; id: number; portrait: AvatarModel; faction?: Faction; hostile: boolean; duelling?: boolean };
@@ -132,12 +135,15 @@ export class Hud {
   readonly quest = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
+  onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
   onDiscard: ((request: DiscardRequest) => boolean) | null = null;
   onUnequip: ((slot: EquipSlot, item: ItemId) => void) | null = null;
+  onRuneSocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
+  onRuneUnsocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
   onSell: ((item: ItemId, count: number, index?: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
@@ -151,6 +157,12 @@ export class Hud {
   private selfName = '';
   private readonly targetFaction = uiText('target-faction', '');
   private readonly targetAutoAttack = uiText('target-auto-attack', '自动攻击 · 地面移动可取消');
+  /** 目标怪物正在打谁。 */
+  private readonly targetAttacker = uiText('target-attacker', '');
+  /** 自己在目标怪物仇恨里的占比条。 */
+  private readonly threatBar = document.createElement('div');
+  private readonly threatFill = document.createElement('span');
+  private readonly threatValue = uiText('target-threat-value', '');
   private readonly minimap = new Minimap();
   private readonly setStatus = new SetStatusPanel();
   readonly itemTooltip = new ItemTooltip();
@@ -176,13 +188,16 @@ export class Hud {
   private readonly xpFill = document.createElement('span');
   private readonly xpText = uiText('unit-xp-value', 'Lv.1');
   private readonly actionBar = new ActionBar();
+  private readonly mouseSkills = new MouseSkillBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
+  private readonly bannerIcon = uiIcon('skull');
   private readonly bannerText = uiText('banner-text', '');
+  private bannerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly boss = document.createElement('section');
   private readonly bossName = uiText('boss-status-name', '');
   private readonly bossText = uiText('boss-status-text', '');
@@ -236,7 +251,16 @@ export class Hud {
     this.player.details.append(xp);
     this.target.portrait.dataset.portrait = 'monster';
     this.targetAutoAttack.hidden = true;
-    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack);
+    this.targetAttacker.hidden = true;
+    this.threatBar.className = 'target-threat';
+    this.threatBar.hidden = true;
+    this.threatBar.setAttribute('role', 'meter');
+    this.threatBar.setAttribute('aria-label', '仇恨占比');
+    this.threatBar.setAttribute('aria-valuemin', '0');
+    this.threatBar.setAttribute('aria-valuemax', '100');
+    this.threatFill.className = 'target-threat-fill';
+    this.threatBar.append(this.threatFill, this.threatValue);
+    this.target.details.append(this.targetFaction, this.targetHonor, this.targetAutoAttack, this.targetAttacker, this.threatBar);
     this.target.element.hidden = true;
     const frames = document.createElement('div');
     frames.className = 'hud-units';
@@ -266,6 +290,10 @@ export class Hud {
     this.actionBar.onActivate = binding => {
       if (binding.kind === 'skill') this.onSkill?.(binding.id);
       else this.onUsePotion?.(binding.id);
+    };
+    this.mouseSkills.onActivate = (slot, action) => {
+      if (action.kind === 'skill') this.onSkill?.(action.id);
+      else this.onMouseAttack?.(slot);
     };
     this.actionBar.element.querySelectorAll<HTMLButtonElement>('button').forEach((button, index) => {
       this.itemTooltip.bind(button, () => {
@@ -305,7 +333,7 @@ export class Hud {
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
     actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
-    dock.append(weapon, this.actionBar.element, actions);
+    dock.append(weapon, this.actionBar.element, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;
     const ammunition = document.createElement('div');
@@ -336,6 +364,8 @@ export class Hud {
     this.bag.onUse = (item, index) => this.onUsePotion?.(item, index);
     this.bag.onEquip = (item, index) => this.onEquip?.(item, index);
     this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
+    this.bag.onSocket = (target, rune) => this.onRuneSocket?.(target, rune);
+    this.bag.onUnsocket = (target, rune) => this.onRuneUnsocket?.(target, rune);
     this.bag.onSell = (item, index) => this.onSell?.(item, 1, index);
     this.bag.onSwap = (from, to) => this.onSwap?.(from, to);
     this.bag.onDiscard = request => this.onDiscard?.(request) ?? false;
@@ -353,7 +383,7 @@ export class Hud {
     panelLayer.append(panels);
 
     this.banner.setAttribute('role', 'status');
-    this.banner.append(uiIcon('skull'), this.bannerText);
+    this.banner.append(this.bannerIcon, this.bannerText);
     this.quest.className = 'quest-tracker';
     this.quest.setAttribute('aria-label', '冒险日志');
     this.quest.hidden = true;
@@ -373,7 +403,7 @@ export class Hud {
     // 在打开窗口前释放入口焦点，防止 dialog 关闭时将它恢复到动作栏。
     for (const type of ['click', 'contextmenu']) dock.addEventListener(type, releaseDockFocus, true);
     bottom.append(this.chat.element, status, dock);
-    el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor);
+    el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element, this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest);
     this.setPlayer('冒险者', 'male');
@@ -426,6 +456,7 @@ export class Hud {
     this.duel.reset();
     this.party.reset();
     this.actionBar.editor.close();
+    this.mouseSkills.editor.close();
     this.targetMenu.close();
     this.itemTooltip.hide();
     this.setStatus.reset();
@@ -457,8 +488,8 @@ export class Hud {
 
   setPlayer(name: string, portrait: AvatarModel): void {
     this.selfName = name;
-    this.party.selfName = name;
     this.actionBar.setCharacter(name, this.classId);
+    this.mouseSkills.setCharacter(name, this.classId);
     this.player.name.textContent = name;
     this.player.portrait.dataset.portrait = portrait;
   }
@@ -520,10 +551,29 @@ export class Hud {
     this.target.setHp(hp, maxHp);
   }
 
+  /** 目标怪物正在打谁；null 表示它没有目标或者当前看的不是怪物。 */
+  setTargetAttacker(text: string | null): void {
+    this.targetAttacker.textContent = text ?? '';
+    this.targetAttacker.hidden = text === null;
+  }
+
+  /** 自己在目标怪物仇恨里的占比；null 表示还没有仇恨。ot 为 true 时提示它即将转过来攻击自己。 */
+  setThreat(share: number | null, ot: boolean): void {
+    this.threatBar.hidden = share === null;
+    this.threatBar.classList.toggle('ot', ot);
+    if (share === null) return;
+    const percent = Math.round(Math.min(1, Math.max(0, share)) * 100);
+    this.threatFill.style.width = `${percent}%`;
+    this.threatValue.textContent = ot ? `仇恨 ${percent}% · 它即将攻击你` : `仇恨 ${percent}%`;
+    this.threatBar.setAttribute('aria-valuenow', String(percent));
+  }
+
   hideTarget(): void {
     this.targetMenu.setTarget(null);
     this.target.element.hidden = true;
     this.targetAutoAttack.hidden = true;
+    this.setTargetAttacker(null);
+    this.setThreat(null, false);
     this.setTargetPortrait(null);
     delete this.target.portrait.dataset.monsterKind;
   }
@@ -532,6 +582,7 @@ export class Hud {
     this.classId = profile.classId ?? 'adventurer';
     if (this.classId !== 'mage') this.setMana(0, 0);
     this.actionBar.setCharacter(name, this.classId);
+    this.mouseSkills.setCharacter(name, this.classId);
     this.bag.setCharacter(name, profile, assets, items);
     this.menu.setCharacter(name, profile);
   }
@@ -542,9 +593,11 @@ export class Hud {
 
   discardError(requestId: string, reason: DiscardErrorReason): void { this.bag.discardError(requestId, reason); }
 
+  runeError(reason: RuneErrorReason): void { this.bag.runeError(reason); }
+
   resetDiscard(): void { this.bag.resetDiscard(); }
 
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.currentWeapon = weapon;
     this.goldCount = items.gold ?? 0;
@@ -554,7 +607,7 @@ export class Hud {
     this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
     this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
     this.itemTooltip.setEquipment(gear, affixes);
-    this.bag.setInventory(bag, gear, discarded, affixes);
+    this.bag.setInventory(bag, gear, discarded, affixes, runes);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
     this.hasIdleWeapon = weapon === null && ITEM_IDS.some((id) => ITEMS[id].weapon && (items[id] ?? 0) > 0);
@@ -563,6 +616,7 @@ export class Hud {
   }
 
   setPartyState(state: PartyState | null): void { this.party.setState(state); }
+  setPartyError(): void { this.party.error(); }
   setPartyRecruit(posts: PartyRecruitPost[]): void { this.party.setRecruit(posts); }
   setPartyApplications(postId: number, applicants: PartyRecruitApplicant[]): void { this.party.setApplications(postId, applicants); }
   setPartyInvite(invitation: import('@mmo/shared').PartyInvitation): void { this.party.showInvitation(invitation); }
@@ -641,6 +695,7 @@ export class Hud {
   }
 
   closePanels(): void {
+    this.mouseSkills.editor.close();
     if (this.menuOpen) {
       this.closeMenu();
       return;
@@ -658,8 +713,10 @@ export class Hud {
 
   setSettings(settings: GameSettings): void {
     this.menu.setSettings(settings);
+    this.mouseSkills.setControlMode(settings.controlMode);
     this.status.hidden = !settings.showStats;
     this.el.style.setProperty('--hud-scale', String(settings.hudScale / 100));
+    this.el.dataset.hudScale = String(settings.hudScale);
     this.setSoundOn(!settings.muted);
   }
 
@@ -703,20 +760,28 @@ export class Hud {
       this.classId === 'mage' && this.mana < this.maxMana);
     this.actionBar.update({ classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt, casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
       cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt }, now);
+    this.mouseSkills?.update({ classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt, casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
+      cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt }, now);
   }
 
   activateSlot(index: number): void { this.actionBar.activate(index); }
-  get editingActions(): boolean { return this.actionBar.editor.open; }
+  get editingActions(): boolean { return this.actionBar.editor.open || !!this.mouseSkills?.editor.open; }
+  mouseAction(slot: MouseSlot): MouseAction { return this.mouseSkills.actionAt(slot); }
 
   private equipmentWeapon(): ItemId | null {
     return this.currentWeapon;
   }
 
-  setBanner(text: string | null): void {
+  setBanner(text: string | null, kind: 'notice' | 'death' = 'notice'): void {
+    if (this.bannerTimer !== null) clearTimeout(this.bannerTimer);
+    this.bannerTimer = null;
     const next = text ?? '';
-    if (next === this.bannerText.textContent) return;
-    this.bannerText.textContent = next;
+    if (next !== this.bannerText.textContent) this.bannerText.textContent = next;
     this.banner.hidden = !next;
+    this.bannerIcon.style.display = kind === 'death' ? '' : 'none';
+    if (next && kind === 'notice') {
+      this.bannerTimer = setTimeout(() => this.setBanner(null), BANNER_NOTICE_MS);
+    }
   }
 
   showDropTooltip(id: number, item: ItemId, count: number, x: number, y: number): void {

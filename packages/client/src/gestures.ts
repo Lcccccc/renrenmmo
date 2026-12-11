@@ -93,6 +93,14 @@ export class PointerGestures {
     this.finish(id);
   }
 
+  /** 切换输入模式时结束所有指针，避免旧模式继续收到拖动或移动。 */
+  cancelAll(): void {
+    this.pending = null;
+    this.pinch = null;
+    this.points.clear();
+    this.release();
+  }
+
   /** 每帧调用：手指落下够久、又没有第二根手指，就算按下。 */
   update(now: number): void {
     if (!this.pending || now - this.pending.at < TOUCH_PRESS_DELAY_MS) return;

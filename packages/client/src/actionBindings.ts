@@ -13,7 +13,7 @@ export function defaultBindings(classId: CharacterClass = 'adventurer'): (Action
   return [
     { kind: 'skill', id: 'chargedStrike' }, { kind: 'skill', id: 'guard' }, { kind: 'skill', id: 'battleFury' },
     { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' }, { kind: 'skill', id: 'armorBreak' },
-    null, { kind: 'skill', id: 'repel' }, { kind: 'skill', id: 'jump' }, null,
+    { kind: 'skill', id: 'taunt' }, { kind: 'skill', id: 'repel' }, { kind: 'skill', id: 'jump' }, null,
   ];
 }
 export function readBinding(value: unknown): ActionBinding | null {

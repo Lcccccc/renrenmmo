@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { expect, it } from 'vitest';
-import { ANCIENT_DRAGON, readQuestState } from '@mmo/shared';
+import { ANCIENT_DRAGON, DROP_LIFETIME_MS, PARTY_LOOT_PRIORITY_MS, readQuestState } from '@mmo/shared';
 import { CharacterStore } from '../src/characters';
+import { dragonDropKey } from '../src/dragonChallenge';
 import type { DragonBattle } from '../src/dragonChallenge';
 import { DragonConflictError, loadDragonCycle, loadDragonRewards, writeDragonBattle } from '../src/dragonStore';
 import { loadLootStacks, writeLootTransfer } from '../src/pvpLoot';
@@ -27,7 +28,12 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
       equipmentAffixes: [{ kind: 'critRate' as const, tier: 3 as const }] };
     // 固定为提交前的时间，确认数据库保存的是击败时刻而非异步写入时刻。
     const defeatedAt = Date.now() - 5_000;
-    const battle: DragonBattle = { worldKey: key, encounter: 1, defeatedAt, rewards: [reward] };
+    const battle: DragonBattle = { worldKey: key, encounter: 1, defeatedAt, rewards: [reward],
+      equipment: 'blade_5', equipmentAffixes: [],
+      candidates: [{ characterId: c.id as number, damage: 1, threat: 1 }], ownerCharacterId: null,
+      drop: { ownerId: c.id as number, item: 'blade_5', count: 1, x: 85, z: 90,
+        exclusiveMs: 0, lifetimeMs: DROP_LIFETIME_MS,
+        party: { eligibleIds: [c.id as number], publicMs: PARTY_LOOT_PRIORITY_MS } } };
     const state = { x: 85, z: 90, hp: 100, weapon: null, items: { gold: 130, battle_sigil: 6, dragon_ember: 1 },
       xp: 1200, quests: { ...readQuestState(undefined, 1), storyChapter: 7, storyCount: 1 } };
     const lifetime = ANCIENT_DRAGON.reward.privateDropMs;
@@ -50,6 +56,11 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     expect(cycle.defeats).toBe(1);
     expect(cycle.defeatedAt).toBeCloseTo(defeatedAt, 0);
     expect(await pending()).toEqual([reward]);
+    // 场次已经提交而回执丢失时，装备仍须在同一笔事务中可恢复。
+    const committed = (await loadLootStacks(reader, Date.now())).filter(row => row.key === dragonDropKey(battle));
+    expect(committed).toMatchObject([{ item: 'blade_5', count: 1, partyEligibleIds: [c.id] }]);
+    expect(committed[0]!.publicAt).toBe(committed[0]!.settledAt);
+    expect(committed[0]!.expiresAt! - committed[0]!.settledAt).toBeCloseTo(DROP_LIFETIME_MS);
     expect(await durable.load(c.id)).toMatchObject({ xp: 0, items: {} });
     await expect(store.flush()).rejects.toThrow('模拟确认丢失');
     expect(acknowledgements).toEqual([-1]);
@@ -59,10 +70,11 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     expect(store.pendingCount).toBe(0);
     expect(await loadDragonCycle(reader, key)).toEqual(cycle);
     const drops = (await loadLootStacks(reader, Date.now())).filter(row => row.ownerId === c.id);
-    expect(drops).toMatchObject([{ item: 'dragon_pistol', count: 1, affixes: reward.equipmentAffixes,
-      settledAt: acknowledgements[1] }]);
-    expect(drops[0]!.expiresAt! - drops[0]!.settledAt).toBeCloseTo(lifetime);
-    expect(drops[0]!.publicAt).toBe(drops[0]!.expiresAt);
+    expect(drops).toContainEqual(expect.objectContaining({ key: dragonDropKey(battle), item: 'blade_5' }));
+    const legacy = drops.find(row => row.item === 'dragon_pistol')!;
+    expect(legacy).toMatchObject({ count: 1, affixes: reward.equipmentAffixes, settledAt: acknowledgements[1] });
+    expect(legacy.expiresAt! - legacy.settledAt).toBeCloseTo(lifetime);
+    expect(legacy.publicAt).toBe(legacy.expiresAt);
     await expect(writeDragonBattle(reader, randomUUID(), battle)).rejects.toBeInstanceOf(DragonConflictError);
     await expect(writeLootTransfer(reader, randomUUID(), c.id, { ...state, xp: 5000 }, claim)).rejects.toBeInstanceOf(DragonConflictError);
     expect(await durable.load(c.id)).toMatchObject({ xp: 1200 });

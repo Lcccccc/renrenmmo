@@ -24,6 +24,7 @@ import {
   warehousePosition,
   MONSTERS,
   Pathfinder,
+  patrolSites,
   PLAYER_MAX_HP,
   playerMaxHp,
   PLAYER_RESPAWN_MS,
@@ -33,6 +34,8 @@ import {
   SKILLS,
   STATE_DEAD,
   STATE_MOVING,
+  THREAT_OT_MARGIN,
+  THREAT_OT_MIN_MS,
   villageAt,
   villagePvpProblem,
   villagePositions,
@@ -49,6 +52,7 @@ import type {
   MonsterKind,
   Point,
   QuestSnapshot,
+  RunePouch,
   ServerMsg,
   SkillHitFx,
   Village,
@@ -84,6 +88,7 @@ import { RenderQuality } from './renderQuality';
 import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode, SpaceAction } from './settings';
+import type { MouseSlot } from './mouseSkills';
 import { WorldScene } from './scene';
 import { distanceVolume, inventoryFeedbackDelta, inventorySound } from './sound';
 import type { SoundPlayer } from './sound';
@@ -132,8 +137,17 @@ const MIN_PICK_RADIUS = 22;
 const USE_RETRY_MS = 500;
 /** 同时捡到几样东西时，每一行提示文字之间的间隔。 */
 const LOOT_TEXT_GAP = 0.4;
+/** 首领栏只在离中桥这么近或与巨龙交战时显示，避免常驻遮挡画面。 */
+const BOSS_STATUS_RANGE = 30;
+
+/** 首领栏的显示条件：靠近中桥，或正与巨龙交战（选中它、被它攻击）。 */
+export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged: boolean): boolean {
+  return engaged || Math.hypot(bridge.x - x, bridge.z - z) <= BOSS_STATUS_RANGE;
+}
 /** 靠近商人或火台时停在前面，避免模型叠在一起。 */
 const INTERACT_STAND_DISTANCE = 1.6;
+/** F 交互只挑离角色足够近的对象，避免隔着半张地图选中任务点。 */
+const KEY_INTERACT_RANGE = 4.2;
 /** 商店打开之后，走到比打开的距离再远这么多才关上，免得站在边上时开开关关。 */
 const SHOP_CLOSE_MARGIN = 0.6;
 /** 离商人超过这么远就不画他了。和服务器的视野差不多大，画面里本来也看不到那么远。 */
@@ -197,6 +211,8 @@ export class Game {
   private readonly targeting: Targeting;
   private readonly autoAttack: AutoAttack;
   private spaceAction: SpaceAction = 'dodge';
+  private controlMode: 'mouse' | 'wasd' = 'wasd';
+  private mouseAttackSlot: MouseSlot | null = null;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
   private manualTarget = false;
@@ -255,7 +271,8 @@ export class Game {
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
   private bossStatus: BossStatus | null = null;
-  private bossCountdownSeconds = -1;
+  /** 巨龙固定守在中桥；首领栏按与它的距离决定是否显示。 */
+  private readonly dragonPoint: Point;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
   /** 服务器最近一次发来的背包。还没收到过时为 null。 */
@@ -289,6 +306,7 @@ export class Game {
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = generateMap(seed);
     this.map = map;
+    this.dragonPoint = patrolSites(map).middleBridge;
     this.villages = villagePositions(map.size);
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
@@ -377,7 +395,9 @@ export class Game {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', (ev) => {
       this.hud.chat.collapse();
-      if (ev.pointerType !== 'mouse' || (ev.button === 2 && !ev.altKey)) this.yieldKeyboard();
+      // 模式二的鼠标键是技能，不能把正在按住的 WASD 让给指针。
+      if (ev.pointerType !== 'mouse' ||
+        (this.controlMode === 'mouse' && ev.button === 2 && !ev.altKey)) this.yieldKeyboard();
     });
     // 只在进场时读取样式中的默认距离，转屏或回正不能覆盖玩家选好的缩放。
     const cameraDistance = parseFloat(getComputedStyle(container).getPropertyValue('--camera-default-distance'));
@@ -393,10 +413,10 @@ export class Game {
       () => this.rig.smoothResetAngles(),
       (point) => this.onHover(point),
       (px, py) => this.onAttackPick(px, py),
-      (pressed) => {
-        this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
-        if (!pressed) this.attackDirection = undefined;
-      },
+      (pressed) => this.sendAttack(pressed),
+      (slot, px, py) => this.onMouseSkill(slot, px, py),
+      (slot) => this.onMouseRelease(slot),
+      (slot) => this.onMouseHold(slot),
       (dx, dy) => this.rig.panByScreen(dx, dy, canvas.clientHeight),
     );
 
@@ -408,6 +428,7 @@ export class Game {
     this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onCancelCast = () => this.cancelMageCast();
     this.hud.onReload = () => this.reload();
+    this.hud.onMouseAttack = slot => this.pulseMouseAttack(slot);
     this.hud.onDuel = msg => {
       const sent = this.net.send(msg);
       if (!sent) this.hud.duel.error('连接已断开，单挑操作未发送。');
@@ -429,6 +450,12 @@ export class Game {
     };
     this.hud.onUnequip = (slot, item) => {
       if (!this.selfDead) this.net.send({ t: 'unequip', slot, item });
+    };
+    this.hud.onRuneSocket = (target, rune) => {
+      if (!this.selfDead) this.net.send({ t: 'runeSocket', target, rune });
+    };
+    this.hud.onRuneUnsocket = (target, rune) => {
+      if (!this.selfDead) this.net.send({ t: 'runeUnsocket', target, rune });
     };
     this.hud.onSort = () => { if (!this.selfDead) this.net.send({ t: 'sortBag' }); };
     this.hud.onSwap = (from, to) => {
@@ -493,7 +520,7 @@ export class Game {
       case 'partyState': this.hud.setPartyState(msg.state); break;
       case 'partyInvite': this.hud.setPartyInvite(msg.invitation); break;
       case 'partyNotice': this.hud.setBanner(msg.text); break;
-      case 'partyError': this.hud.setBanner(PARTY_ERRORS[msg.reason]); break;
+      case 'partyError': this.hud.setPartyError(); this.hud.setBanner(PARTY_ERRORS[msg.reason]); break;
       case 'partyRecruit': this.hud.setPartyRecruit(msg.posts); break;
       case 'partyApplications': this.hud.setPartyApplications(msg.postId, msg.applicants); break;
       case 'restPose': {
@@ -531,6 +558,11 @@ export class Game {
         }
         break;
       case 'interactionError': this.interactions.error(msg.reason); break;
+      case 'runeOffer': this.interactions.runeOffer(msg.offerId, msg.recipe, msg.candidates); break;
+      case 'runeError':
+        this.interactions.runeError(msg.reason);
+        this.hud.runeError(msg.reason);
+        break;
       case 'enter':
         for (const info of msg.entities) {
           if (info.id === this.selfId && info.kind === 'player') this.selfFaction = info.faction;
@@ -613,6 +645,14 @@ export class Game {
         if (remote) remote.combatTargetId = msg.targetId;
         break;
       }
+      case 'monsterTarget': {
+        const remote = this.remotes.get(msg.id);
+        if (!remote) break;
+        remote.combatTargetId = msg.targetId ?? undefined;
+        if (msg.id === this.selectedId) this.showTargetAttacker(remote);
+        break;
+      }
+      case 'threatState': this.onThreatState(msg); break;
       case 'retaliationHint':
         // 兼容旧服务的提示；主动选敌只看当前状态，迟到的受击通知不再触发战斗。
         break;
@@ -641,8 +681,9 @@ export class Game {
         break;
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
+        this.interactions.runes(msg.runes ?? {});
         const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.warehouseChange);
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.runes ?? {}, msg.warehouseChange);
         break;
       }
       case 'discardError':
@@ -672,6 +713,9 @@ export class Game {
         break;
       case 'storyError':
         this.quest?.dialog.error(msg.chapter, msg.reason);
+        break;
+      case 'weeklyError':
+        this.quest?.weeklyError(msg.reason);
         break;
       case 'combatMotion':
         this.applyCombatMotion(msg.id, msg.motion);
@@ -730,7 +774,6 @@ export class Game {
         break;
       case 'bossStatus':
         this.bossStatus = msg.status;
-        this.bossCountdownSeconds = -1;
         this.updateBossStatus();
         if (msg.notice) this.interactions.systemNotice(msg.notice.text);
         break;
@@ -796,6 +839,8 @@ export class Game {
     this.hud.onSkill = null;
     this.hud.onEquip = null;
     this.hud.onUnequip = null;
+    this.hud.onRuneSocket = null;
+    this.hud.onRuneUnsocket = null;
     this.hud.onBuy = null;
     this.hud.onSell = null;
     this.hud.onEditAppearance = null;
@@ -867,7 +912,8 @@ export class Game {
           this.quest = new QuestView(this.map, info.faction, this.hud, this.world.scene,
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
-            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact());
+            this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact(),
+            () => this.relics.level);
           this.quest.mountActivity(this.relics.journal);
           this.quest.dialog.meritButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('exchange'); };
           this.quest.dialog.deliverButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('deliver'); };
@@ -1168,6 +1214,15 @@ export class Game {
   private updateBossStatus(): void {
     const status = this.bossStatus;
     if (!status) return;
+    let engaged = false;
+    for (const [id, remote] of this.remotes) {
+      if (remote.monsterKind !== 'ancientDragon') continue;
+      if (id === this.targeting.targetId || id === this.selectedId || remote.combatTargetId === this.selfId) engaged = true;
+    }
+    if (!bossStatusRelevant(this.local.x, this.local.z, this.dragonPoint, engaged)) {
+      this.hud.setBossStatus(null);
+      return;
+    }
     const title = `远古巨龙 · 已击败 ${status.defeats} 场`;
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
@@ -1180,8 +1235,6 @@ export class Game {
       return;
     }
     const seconds = Math.max(0, Math.ceil((status.nextSpawnAt - this.net.serverNow()) / 1000));
-    if (seconds === this.bossCountdownSeconds) return;
-    this.bossCountdownSeconds = seconds;
     const pad = (value: number) => String(value).padStart(2, '0');
     const remaining = seconds
       ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)} 后刷新`
@@ -1194,13 +1247,13 @@ export class Game {
    * 扣除确认丢弃和仓库存取的数量后，再判断是否喝了药水并开始冷却。
    */
   private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt,
-    affixes: AffixMap = {}, warehouseChange?: WarehouseBagChange): void {
+    affixes: AffixMap = {}, runes: RunePouch = {}, warehouseChange?: WarehouseBagChange): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
     this.inventory = items;
     this.equipment = gear;
-    this.hud.setInventory(bag, gear, discarded, affixes);
+    this.hud.setInventory(bag, gear, discarded, affixes, runes);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;
@@ -1363,6 +1416,7 @@ export class Game {
   private readonly onBlur = (): void => {
     this.input.cancelRotation();
     this.input.cancelAttack();
+    this.input.cancelMouseSkills();
     this.input.cancelNavigation();
     this.cancelKeyboard();
   };
@@ -1371,6 +1425,7 @@ export class Game {
     if (document.visibilityState === 'hidden') {
       this.input.cancelRotation();
       this.input.cancelAttack();
+      this.input.cancelMouseSkills();
       this.input.cancelNavigation();
       this.cancelKeyboard();
     }
@@ -1414,6 +1469,10 @@ export class Game {
       this.cancelKeyboard();
     } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
+    }
+    else if ((ev.key === 'f' || ev.key === 'F') && this.controlMode === 'wasd' && !this.hud.panelOpen) {
+      ev.preventDefault();
+      this.interactNearby();
     }
     else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
       ev.preventDefault(); this.useSkill(this.spaceAction);
@@ -1459,6 +1518,8 @@ export class Game {
   /** 显式改点优先于旧路线。超时后先恢复普通移动，迟到的确认仍能识别这次改点。 */
   private jumpInput: 'none' | 'pending' | 'sent' = 'none';
   private lastSelfMotionStart = -Infinity;
+  /** 自己的仇恨占比从什么时候开始超过当前目标；不满足时清空。 */
+  private otSince?: number;
 
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
@@ -1486,6 +1547,10 @@ export class Game {
     } else if (skill === 'dodge' && sent) {
       this.local.display.prepareDodge(yaw, now, this.relics.carriedUntil ? RELIC.speed : 1);
       this.selfView.startDodgePrediction(now);
+    } else if (skill === 'taunt' && sent) {
+      // 嘲讽没有命中消息，朝目标挥一下现有攻击动作。
+      const target = this.remotes.get(this.targeting.targetId);
+      if (target) this.selfView.attack(target.x, target.z);
     }
   }
 
@@ -1685,6 +1750,28 @@ export class Game {
     return true;
   }
 
+  /** 模式二的 F 键：在附近找到最近的可交互对象，再复用点选的进场逻辑。 */
+  private interactNearby(): void {
+    if (!this.selfView || this.selfDead) return;
+    let nearestId = 0;
+    let closest = KEY_INTERACT_RANGE;
+    const consider = (id: number, x: number, z: number, reach = 0): void => {
+      const distance = Math.hypot(x - this.local.x, z - this.local.z) - reach;
+      if (distance <= closest) { closest = distance; nearestId = id; }
+    };
+    for (const [id, drop] of this.drops) consider(id, drop.x, drop.z);
+    for (const { id, at } of this.merchants) consider(id, at.x, at.z, 1.2);
+    for (const { id, at } of this.warehouses) consider(id, at.x, at.z, 1.2);
+    for (const site of this.quest?.landmarks ?? []) if (site.mesh.visible) consider(site.pickId, site.x, site.z, 1.2);
+    for (const crate of this.relics.crates.values()) if (crate.root.visible) consider(crate.id, crate.x, crate.z, 1.2);
+    for (const target of this.interactions.targets) if (target.root.visible) consider(target.pickId, target.object.x, target.object.z, 1.2);
+    if (!nearestId) {
+      this.floating.spawn(this.local.x, 2.1, this.local.z, '附近没有可交互目标', 'loot-text');
+      return;
+    }
+    this.handleScenePick(nearestId);
+  }
+
   /** Tab 选敌时，同距离按实体编号固定选择，避免快照顺序影响结果。 */
   private selectNearestTarget(): boolean {
     if (!this.selfView || this.selfDead || this.hud.panelOpen || this.quest?.dialog.open ||
@@ -1709,11 +1796,14 @@ export class Game {
     return true;
   }
 
-  /** 左键选敌并出手；没有目标时也提交一次空挥意图。 */
-  private onAttackPick(px: number, py: number): boolean {
+  /** 左键选敌并出手；没有目标时也提交一次空挥意图。模式二由 onMouseSkill 先处理场景对象，这里只负责战斗。 */
+  private onAttackPick(px: number, py: number, allowScene = true): boolean {
     if (!this.selfView || this.selfDead) return false;
     const picked = this.pickAt(px, py);
-    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return false;
+    if (picked !== 0 && !this.remotes.has(picked)) {
+      if (!allowScene) return false;
+      if (this.handleScenePick(picked)) return false;
+    }
     const id = picked || this.selectedId;
     const remote = this.remotes.get(id);
     if (!remote) {
@@ -1752,6 +1842,52 @@ export class Game {
     }
     const yaw = this.selfView?.root.rotation.y ?? 0;
     return { x: Math.sin(yaw), z: Math.cos(yaw) };
+  }
+
+  private sendAttack(pressed: boolean): void {
+    this.net.send({ t: 'attack', pressed, ...(pressed && this.attackDirection ? { direction: this.attackDirection } : {}) });
+    if (!pressed) this.attackDirection = undefined;
+  }
+
+  /** 模式二：鼠标键点到敌人先选中再释放槽位动作；点到场景对象仍走普通交互。 */
+  private onMouseSkill(slot: MouseSlot, px: number, py: number): void {
+    if (!this.selfView || this.selfDead || this.hud.panelOpen) return;
+    if (this.mouseAttackSlot !== null && this.mouseAttackSlot !== slot) this.onMouseRelease(this.mouseAttackSlot);
+    const picked = this.pickAt(px, py);
+    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return;
+    const action = this.hud.mouseAction(slot);
+    if (action.kind === 'attack') {
+      if (!this.onAttackPick(px, py, false)) return;
+      this.mouseAttackSlot = slot;
+      this.sendAttack(true);
+      return;
+    }
+    const remote = this.remotes.get(picked);
+    if (remote) {
+      if (!this.canAttack(remote)) {
+        this.showVillageAttackProblem(remote);
+        return;
+      }
+      this.selectTarget(picked, remote, false, true, false);
+    }
+    this.useSkill(action.id);
+  }
+
+  private onMouseRelease(slot: MouseSlot): void {
+    if (this.mouseAttackSlot !== slot) return;
+    this.mouseAttackSlot = null;
+    this.sendAttack(false);
+  }
+
+  private onMouseHold(slot: MouseSlot): void {
+    if (this.mouseAttackSlot === slot && !this.selfDead && !this.hud.panelOpen) this.sendAttack(true);
+  }
+
+  /** 动作栏里的鼠标技能格也要能点；普通攻击只发一次短按。 */
+  private pulseMouseAttack(_slot: MouseSlot): void {
+    if (!this.selfView || this.selfDead || this.mouseAttackSlot !== null) return;
+    this.sendAttack(true);
+    window.setTimeout(() => { if (this.mouseAttackSlot === null) this.sendAttack(false); }, 120);
   }
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
@@ -1796,9 +1932,32 @@ export class Game {
       duelling: this.duelSession.opponentId === id,
     } : { kind: 'monster', monsterKind: remote.monsterKind }, automatic);
     this.hud.setTargetHonor(remote.honor ?? '');
-    if (changed) this.portraits.queue.bind('target', remote.kind === 'player'
-      ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
-      image => this.hud.setTargetPortrait(image));
+    this.showTargetAttacker(remote);
+    if (changed) {
+      // 换目标后仇恨占比要等这只怪的新消息，旧条的 OT 计时也一并作废。
+      this.otSince = undefined;
+      this.hud.setThreat(null, false);
+      this.portraits.queue.bind('target', remote.kind === 'player'
+        ? { kind: 'player', name: remote.name, appearance: remote.view.characterAppearance } : monsterPortraitRequest(remote.monsterKind, remote.view.characterLevel),
+        image => this.hud.setTargetPortrait(image));
+    }
+  }
+
+  /** 目标框里显示这只怪正在打谁；看的不是怪物时什么都不显示。 */
+  private showTargetAttacker(remote: Remote): void {
+    const id = remote.kind === 'monster' ? remote.combatTargetId ?? 0 : 0;
+    this.hud.setTargetAttacker(id === 0 ? null : id === this.selfId ? '正在攻击：你'
+      : `正在攻击：${this.remotes.get(id)?.name ?? '其他玩家'}`);
+  }
+
+  /** 自己的仇恨占比超过当前目标的 1.1 倍并持续半秒，才提示它即将转过来攻击自己。 */
+  private onThreatState(msg: Extract<ServerMsg, { t: 'threatState' }>): void {
+    if (msg.id !== this.selectedId) return;
+    const held = msg.top.find(entry => entry.playerId === msg.targetId)?.share ?? 0;
+    const now = performance.now();
+    const overtaking = !!msg.you && msg.you.share > 0 && msg.you.share >= THREAT_OT_MARGIN * held;
+    this.otSince = overtaking ? this.otSince ?? now : undefined;
+    this.hud.setThreat(msg.you?.share ?? null, overtaking && now - this.otSince! >= THREAT_OT_MIN_MS);
   }
 
   /**
@@ -1974,6 +2133,18 @@ export class Game {
 
   setSpaceAction(action: SpaceAction): void { this.spaceAction = action; }
 
+  /** 切换战斗操作模式只丢弃正在按下的键和未完成的鼠标输入，不重置目标、冷却或战斗状态。 */
+  setControlMode(mode: 'mouse' | 'wasd'): void {
+    const changed = this.controlMode !== mode;
+    this.controlMode = mode;
+    this.input.controlMode = mode;
+    if (!changed) return;
+    this.mouseAttackSlot = null;
+    this.cancelKeyboard();
+    this.input.cancelAttack();
+    this.input.cancelNavigation();
+  }
+
   /**
    * 追击当前的目标：服务端只判定伤害，把角色带到目标旁边是客户端的事。
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
@@ -2060,7 +2231,7 @@ export class Game {
     if (this.selfDead) {
       const seconds = Math.ceil((this.respawnAt - now) / 1000);
       const status = this.lostInPvp ? 'PvP 战败 · 装备已保留' : '你倒下了';
-      this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…');
+      this.hud.setBanner(seconds > 0 ? `${status} · ${seconds} 秒后在本村复活` : '正在复活…', 'death');
     } else {
       if (this.movementActive) {
         if (this.hud.panelOpen || this.hud.editingActions || this.hud.menuOpen ||
@@ -2129,7 +2300,7 @@ export class Game {
     this.firearmEffects.update(dt);
     this.hud.setFirearm(this.firearm, this.net.serverNow(), this.local.moving);
     this.telegraphs.update(this.net.serverNow());
-    if (this.bossStatus?.phase === 'cooldown') this.updateBossStatus();
+    this.updateBossStatus();
     this.rig.update(display.x, display.z, dt);
     this.combatFeedback?.update(this.rig.camera, now, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight);
     this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,
