@@ -191,6 +191,7 @@ async function main(): Promise<void> {
   const boss = world.spawnWorldBoss(cycle, performance.now());
   world.scheduleDragonByClock();
   world.scheduleRiftSurge();
+  world.scheduleAfkHunter();
   for (const stack of await loadLootStacks(pool, Date.now())) {
     const point = relocateLoot(map, stack.x, stack.z);
     if (point.x !== stack.x || point.z !== stack.z) {
@@ -630,6 +631,8 @@ async function main(): Promise<void> {
         if (outcome.action === 'verify') { client.conn.send(outcome.msg); return; }
         if (outcome.action === 'kick') { ws.close(outcome.code, outcome.reason); return; }
         if (outcome.action === 'block') return;
+        // 所有操作都算“玩家还在”，包括挂机猎手不关心的界面消息；同步握手不算操作。
+        if (msg.t !== 'syncReady') world.noteInput(client.player.playerId, now);
       }
       switch (msg.t) {
         case 'duelInvite':

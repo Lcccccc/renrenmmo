@@ -51,6 +51,7 @@ import {
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   QUEST_INTERACTION_RANGE,
+  AFK_HUNTER,
   MONSTER_RARE_SPAWNS, MONSTER_RARE_GOLD_MULTIPLIER, RIFT_SURGE, nextRiftSurgeAt, mulberry32,
   isValidMoveTarget,
   isWalkable,
@@ -356,6 +357,15 @@ export class World {
   private riftSurgeIds: number[] = [];
   private riftSurgeUntil = 0;
   private riftSurgeRounds = 0;
+  /** 挂机猎手：调度只由启动入口开启，测试和单世界对局不调用就不会触发。 */
+  private afkHunterEnabled = false;
+  /** 空闲多久算挂机。只有本地预览会传更短的值，正式服沿用 AFK_HUNTER.idleMs。 */
+  private afkHunterIdleMs: number = AFK_HUNTER.idleMs;
+  private afkHunterScanAt = 0;
+  /** 猎手实体编号 → 目标玩家与消散时间。 */
+  private readonly afkHunters = new Map<number, { playerId: number; until: number }>();
+  /** 玩家实体编号 → 下一次可以刷出猎手的世界时间。 */
+  private readonly afkHunterCooldowns = new Map<number, number>();
   /** 全服积分累计：活动期间所有玩家获得积分都会推进，用于全服点亮档位。 */
   private festivalWorldSparks = 0;
   readonly interactions: WorldInteractions;
@@ -780,7 +790,7 @@ export class World {
       mount: quests.meta.mount && mountOwned(quests.meta) ? quests.meta.mount : undefined,
       dodgeUntil: undefined, trialId: undefined, runeOffer: undefined, scavengerPicks: undefined, awaitingWarehouse: undefined,
       lastPvpAt: -Infinity,
-      lastAttacker: 0, attackedAt: -Infinity, enteredWorldAt: now,
+      lastAttacker: 0, attackedAt: -Infinity, lastInputAt: now, enteredWorldAt: now,
       visiblePlayers: new Set(), observers: new Set(), viewRevision: 0, sentViewRevision: -1, monstersChanged: false,
       lastFrame: 0, nextKeyframe: 0,
       moveSeq: 0, requestedAt: now, publishedEquipment: { ...equipment }, publishedAffixes: { ...equipmentAffixes },
@@ -3007,24 +3017,26 @@ export class World {
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
   spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
     habitat?: MonsterHabitat | null, elite = false, relicGuard = false,
-    special?: { rare?: boolean; surge?: boolean }): number {
+    special?: { rare?: boolean; surge?: boolean; hunter?: boolean }): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
     const safeLevel = Math.max(definition.minLevel, Math.min(30, Math.floor(level)));
     const maxHp = monsterMaxHp(monsterKind, safeLevel);
-    const rare = special?.rare === true, surge = special?.surge === true;
+    const rare = special?.rare === true, surge = special?.surge === true, hunter = special?.hunter === true;
     const rareSpawn = rare ? MONSTER_RARE_SPAWNS.find(entry => entry.kind === monsterKind) : undefined;
     // 稀有精英沿用精锐的奖励与掉落路径，生命和伤害再高一档；涌动怪保持普通数值。
-    const hpScale = rare ? 1.6 : elite ? 1.35 : 1;
-    const damageScale = rare ? 1.25 : elite ? 1.2 : 1;
+    const hpScale = rare ? 1.6 : hunter ? AFK_HUNTER.hpMultiplier : elite ? 1.35 : 1;
+    const damageScale = rare ? 1.25 : hunter ? AFK_HUNTER.damageMultiplier : elite ? 1.2 : 1;
     const monster: Monster = {
       kind: 'monster',
       id,
       ...(relicGuard && { relicGuard: true as const }),
       ...(rare && { rare: true as const }),
       ...(surge && { surge: true as const }),
+      ...(hunter && { hunter: true as const }),
       name: relicGuard ? '北二桥遗迹守卫'
         : rare ? `稀有·${rareSpawn?.name ?? definition.name}`
+        : hunter ? AFK_HUNTER.name
         : elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
       level: safeLevel,
@@ -3037,12 +3049,12 @@ export class World {
       hp: Math.round(maxHp * hpScale),
       attackDamage: Math.round(monsterDamage(monsterKind, safeLevel) * damageScale),
       attackIntervalMs: MONSTER_ATTACK_INTERVAL_MS,
-      moveSpeed: definition.speed,
-      aggroRadius: MONSTER_AGGRO_RADIUS,
+      moveSpeed: hunter ? AFK_HUNTER.speed : definition.speed,
+      aggroRadius: hunter ? AFK_HUNTER.aggroRadius : MONSTER_AGGRO_RADIUS,
       stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius,
       combatRadius: definition.combatRadius,
       separationRadius: definition.separationRadius,
-      habitat: relicGuard || surge ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
+      habitat: relicGuard || surge || hunter ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
       // 提前声明，避免首次交战或死亡后给部分怪物动态加字段，拖慢整批 AI 更新。
       recovery: undefined,
       contributions: new Map(),
@@ -3270,6 +3282,79 @@ export class World {
     if (count) this.announceSystem(`${RIFT_SURGE.name}已经平息。`);
   }
 
+  /** 开启挂机猎手调度；只有启动入口调用，测试和单世界对局不调用就不会触发。 */
+  scheduleAfkHunter(idleMs: number = AFK_HUNTER.idleMs): void {
+    this.afkHunterEnabled = true;
+    this.afkHunterIdleMs = idleMs;
+  }
+
+  /** 记录一次玩家操作。挂机猎手只按服务器时钟判断，不信客户端上报的活跃状态。 */
+  noteInput(playerId: number, now: number = this.clock): void {
+    const p = this.players.get(playerId);
+    if (p) p.lastInputAt = now;
+  }
+
+  /** 挂机猎手：玩家连续没有操作时，在他附近刷一只主动索敌的怪，直到它被击败或到点消散。 */
+  private updateAfkHunter(now: number): void {
+    if (!this.afkHunterEnabled) return;
+    for (const [id, state] of this.afkHunters) {
+      const monster = this.monstersById.get(id);
+      const target = this.players.get(state.playerId);
+      const stale = !monster || now >= state.until || !target || target.dead || target.disconnectedUntil !== null
+        // 玩家跑到别处就别再跟着，避免猎手跟着一路追进村庄或过河。
+        || Math.hypot(target.x - monster.x, target.z - monster.z) > MONSTER_LEASH_RADIUS
+        || (monster.dead && now >= monster.hideAt);
+      if (stale) this.removeAfkHunter(id);
+    }
+    if (now < this.afkHunterScanAt) return;
+    this.afkHunterScanAt = now + 2000;
+    if (this.afkHunters.size >= AFK_HUNTER.maxActive) return;
+    const hunted = new Set([...this.afkHunters.values()].map(state => state.playerId));
+    for (const p of this.players.values()) {
+      if (p.dead || p.disconnectedUntil !== null || hunted.has(p.id)) continue;
+      if (now - p.lastInputAt < this.afkHunterIdleMs) continue;
+      if ((this.afkHunterCooldowns.get(p.id) ?? 0) > now) continue;
+      // 安全区里的玩家不受影响：本村休息是正常玩法，不算挂机。
+      if (this.inSafeZone(p.x, p.z)) continue;
+      const point = this.afkHunterPoint(p);
+      if (!point) continue;
+      const id = this.spawnMonster(point.x, point.z, 'wolf', p.level, null, false, false, { hunter: true });
+      this.afkHunters.set(id, { playerId: p.id, until: now + AFK_HUNTER.durationMs });
+      this.afkHunterCooldowns.set(p.id, now + AFK_HUNTER.cooldownMs);
+      p.conn.send(this.chat.systemNotice(`${AFK_HUNTER.name}出现了：长时间没有操作。`));
+      if (this.afkHunters.size >= AFK_HUNTER.maxActive) break;
+    }
+  }
+
+  /** 刷出点必须可走、能直视玩家且不在安全区，否则玩家会被卡在墙后的怪身上。 */
+  private afkHunterPoint(p: Player): Point | undefined {
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2 + (p.id % 7) * .37;
+      const radius = AFK_HUNTER.minRadius + (i % 3) * (AFK_HUNTER.maxRadius - AFK_HUNTER.minRadius) / 2;
+      const x = p.x + Math.cos(angle) * radius, z = p.z + Math.sin(angle) * radius;
+      if (x < 1 || z < 1 || x >= this.map.size - 1 || z >= this.map.size - 1) continue;
+      if (!isWalkable(this.map, x, z) || this.inSafeZone(x, z)) continue;
+      if (!this.pathfinder.lineOfSight(x, z, p.x, p.z)) continue;
+      if (this.monsters.some(m => !m.dead && Math.hypot(m.x - x, m.z - z) < 2)) continue;
+      return { x, z };
+    }
+    return undefined;
+  }
+
+  private removeAfkHunter(id: number): void {
+    const monster = this.monstersById.get(id);
+    if (monster) {
+      if (monster.inWorld) this.removeFromView(monster, false);
+      this.monsterHomes.remove(id);
+      this.entities.delete(id);
+      this.monstersById.delete(id);
+      const index = this.monsters.indexOf(monster);
+      if (index >= 0) this.monsters.splice(index, 1);
+      monster.inWorld = false;
+    }
+    this.afkHunters.delete(id);
+  }
+
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
     const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
@@ -3324,6 +3409,7 @@ export class World {
     const pathsDone = performance.now();
     this.updateDragonSchedule(now);
     this.updateRiftSurge(now);
+    this.updateAfkHunter(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
     if (this.tickCount % 10 === 0) { this.pruneThreat(); this.sendThreatStates(now); }
@@ -4601,7 +4687,8 @@ export class World {
       if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killer = p; }
       const base = monsterXpMilli(monster.level, !!monster.elite, p.level,
         contribution.damage / xpBasis, this.partyXpBonus(p));
-      const milli = monster.surge ? Math.round(base * RIFT_SURGE.xpMultiplier) : base;
+      const milli = monster.surge ? Math.round(base * RIFT_SURGE.xpMultiplier)
+        : monster.hunter ? Math.round(base * AFK_HUNTER.xpMultiplier) : base;
       if (milli > 0 && p.xp < MAX_TOTAL_XP) {
         this.growth.xp(p, monster.elite ? 'elite' : 'monster',
           Math.min(milli, (MAX_TOTAL_XP - p.xp) * XP_SCALE - p.quests.xpRemainder));
@@ -4905,9 +4992,10 @@ export class World {
       batch.push({ item, count, ...this.scatterPoint(m, angle) });
     };
     const gold = GOLD_DROP_MIN + Math.floor(this.lootRandom() * (GOLD_DROP_MAX - GOLD_DROP_MIN + 1));
-    // 稀有精英与涌动怪给更多金币；直接放大已抽好的数量，不额外消耗随机数。
+    // 稀有精英、涌动怪与挂机猎手给更多金币；直接放大已抽好的数量，不额外消耗随机数。
     const goldCount = m.rare ? gold * MONSTER_RARE_GOLD_MULTIPLIER
-      : m.surge ? gold * RIFT_SURGE.goldMultiplier : gold;
+      : m.surge ? gold * RIFT_SURGE.goldMultiplier
+      : m.hunter ? gold * AFK_HUNTER.goldMultiplier : gold;
     // 几样东西落在尸体周围不同的方向上，不会叠在一起。
     const angle = this.lootRandom() * Math.PI * 2;
     add('gold', goldCount, angle);

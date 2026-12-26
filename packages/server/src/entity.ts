@@ -118,6 +118,8 @@ export interface Player extends EntityBase {
   lastPvpAt: number;
   lastAttacker: number;
   attackedAt: number;
+  /** 最近一次收到这个连接的操作意图；挂机猎手据此判断玩家是否长时间没有动作。 */
+  lastInputAt: number;
   enteredWorldAt: number;
   readonly visiblePlayers: Set<number>;
   readonly observers: Set<Player>;
@@ -238,6 +240,8 @@ export interface Monster extends EntityBase {
   readonly rare?: true;
   /** 裂隙涌动的临时怪：没有栖息地，涌动结束由世界统一移除。 */
   readonly surge?: true;
+  /** 挂机猎手：在长时间没有操作的玩家附近刷出，不复活，到点或目标恢复操作后由世界移除。 */
+  readonly hunter?: true;
   readonly relicGuard?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
   homeX: number;

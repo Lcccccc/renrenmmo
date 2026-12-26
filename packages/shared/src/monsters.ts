@@ -117,6 +117,31 @@ export function nextRiftSurgeAt(now: number): number {
   const interval = RIFT_SURGE.intervalMs;
   return Math.floor(now / interval) * interval + interval;
 }
+/**
+ * 挂机猎手：玩家长时间没有任何操作时，在附近刷出一只主动索敌的怪物。
+ * 只在启动入口调用 `World.scheduleAfkHunter` 后启用，单测和单世界对局不受影响。
+ */
+export const AFK_HUNTER = {
+  name: '裂影猎手',
+  /** 连续没有操作的时长。 */
+  idleMs: 5 * 60_000,
+  /** 刷出点与玩家的距离范围，必须小于索敌半径。 */
+  minRadius: 7,
+  maxRadius: 11,
+  aggroRadius: 16,
+  /** 比玩家慢，醒来还来得及跑掉。 */
+  speed: 4.2,
+  /** 同一名玩家两次刷出之间的冷却。 */
+  cooldownMs: 10 * 60_000,
+  /** 同时存在的猎手上限。 */
+  maxActive: 6,
+  /** 没人击败也会在这么久后消散。 */
+  durationMs: 2 * 60_000,
+  hpMultiplier: 1.5,
+  damageMultiplier: 1.1,
+  goldMultiplier: 2,
+  xpMultiplier: 1.5,
+} as const;
 
 export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
 export const MONSTER_QUEST_CREDIT_RATIO = 0.2;

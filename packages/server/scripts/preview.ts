@@ -5,6 +5,7 @@
  * 用法：仓库根目录 `pnpm preview`（会先构建客户端），或先 `pnpm build` 再 `pnpm --filter @mmo/server preview`。
  * 打开 http://127.0.0.1:8791 ，用任意账号名和密码登录即可。
  * 可以在地址后加参数换阵营、职业和等级：?faction=tidebound&class=mage&level=25
+ * 设 PREVIEW_AFK_IDLE_MS 可缩短挂机猎手的空闲判定，方便本地验收。
  */
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -35,6 +36,8 @@ if (NEWYEAR_PREVIEW) (world as unknown as { festivalWorldSparks: number }).festi
 // 预览也要有怪可打：普通怪按标准配额生成，南三桥放一只 20 级巨龙。
 world.spawnMonsters(MONSTER_COUNT);
 world.spawnWorldBoss();
+// 挂机猎手和正式服一样只在启动入口开启；预览默认等满 5 分钟，缩短判定时不要超过冷却时间。
+world.scheduleAfkHunter(Number(process.env.PREVIEW_AFK_IDLE_MS ?? 0) || undefined);
 const wire = { bytes: 0, skippedSnapshots: 0, slowDisconnects: 0 };
 
 const ANTI_CHEAT_PREVIEW = process.env.PREVIEW_ANTI_CHEAT === '1';
@@ -269,6 +272,8 @@ wss.on('connection', (ws, req) => {
       if (outcome.action === 'block') return;
     }
     const id = client.playerId;
+    // 与正式服一致：任何操作都重置挂机计时，入场握手 syncReady 不算操作。
+    if (id !== null && msg.t !== 'syncReady') world.noteInput(id, now);
     switch (msg.t) {
       case 'join': {
         if (msg.mapVersion !== MAP_LAYOUT_VERSION || msg.protocolVersion !== GAME_PROTOCOL_VERSION) {
