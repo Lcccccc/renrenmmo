@@ -33,12 +33,12 @@ import {
 import type { AffixMap, Equipment, ItemId } from '../src';
 
 describe('装备目录和战斗属性', () => {
-  it('463 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
-    expect(ITEM_IDS).toHaveLength(463);
+  it('464 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
+    expect(ITEM_IDS).toHaveLength(464);
     const mageWeapons = ITEM_IDS.filter(id => id.startsWith('mage_staff_') || /^mage_pistol_[2-7]$/.test(id));
     const specialLoot: ItemId[] = ['pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7',
       'treasure_scroll', 'concentrated_potion', 'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember',
-      'apprentice_pistol', 'military_steel'];
+      'apprentice_pistol', 'military_steel', 'teleport_sigil'];
     expect(new Set(['gold', 'battle_sigil', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT,
       ...Object.values(EQUIPMENT_DROP_POOLS).flat(), ...Object.values({ ...EQUIPMENT_SETS, ...ARMOR_SERIES }).flatMap(set => Object.values(set.items)),
       ...mageWeapons, ...specialLoot, ...ITEM_IDS.filter(i => ITEMS[i].mining || ITEMS[i].forestry || ITEMS[i].runeDrop), ...DRAGON_LEGENDARIES])).toEqual(new Set(ITEM_IDS));

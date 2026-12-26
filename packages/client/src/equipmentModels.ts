@@ -73,6 +73,8 @@ export function itemModelRef(id: ItemId): ItemModelRef {
     return wornModelRef(id, 'male')!;
   }
   // 卷起的 Quaternius 卷轴比程序拼出的布卷更接近绷带在地上的轮廓。
+  // 传送符石复用幽蓝晶石的外观，避免为单个道具新增构建产物。
+  if (id === 'teleport_sigil') return { file: 'item_rift_crystal.glb' };
   if (id === 'military_steel') return { file: 'item_refined_iron.glb' };
   if (id === 'bandage') return { file: 'item_scroll.glb' };
   return { file: `item_${id}.glb` };

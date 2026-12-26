@@ -1,8 +1,8 @@
 import { loadMapFont, mapFont } from './mapFonts';
-import { MAP_SIZE, type ChestState, type GameMap, type Point, type WorldObject } from '@mmo/shared';
+import { MAP_SIZE, portals, teleportCost, TELEPORT_QUEST_GOLD, type ChestState, type GameMap, type Point, type TeleportCost, type TeleportQuestState, type WorldObject } from '@mmo/shared';
 import type { QuestMarker } from './minimap';
 import { ParchmentView, tintTerrain } from './parchmentAtlas';
-import { oreMark, woodlandMark } from './worldMapArt';
+import { oreMark, riftMark, woodlandMark } from './worldMapArt';
 import { paintMapLabels } from './worldMapLabels';
 import { MINE_BADGE, mineGroupScale, resourceActive, type MineMarker, type ResourceFilter } from './mineMarkers';
 
@@ -74,6 +74,24 @@ export class WorldMapPanel {
   private center: Point = { x: MAP_SIZE / 2, z: MAP_SIZE / 2 };
   private scale = 1;
   onMine?: (object: WorldObject) => void;
+  /** 传送模式：从某座传送阵里打开整张地图选目的地，报价与服务端共用同一套规则。 */
+  onTeleport?: (dest: WorldObject, cost: TeleportCost) => void;
+  onTeleportClose?: () => void;
+  private teleportSession: {
+    from: WorldObject;
+    quests?: TeleportQuestState;
+    gold: number;
+    sigils: number;
+    stance: boolean;
+    pending: boolean;
+    selected: WorldObject | null;
+    cost: TeleportCost | null;
+  } | null = null;
+  private readonly teleportBar = document.createElement('div');
+  private readonly teleportText = document.createElement('p');
+  private readonly teleportButton = document.createElement('button');
+  private hitPortal?: (tap: Point) => WorldObject | undefined;
+  private tapPortal?: { start: Point; portal: WorldObject };
   private filter: ResourceFilter = 'all';
   private readonly mineralFilter = document.createElement('button');
   private readonly forestFilter = document.createElement('button');
@@ -125,6 +143,15 @@ export class WorldMapPanel {
     guide.className = 'world-map-guide';
     this.note.className = 'world-map-note';
     guide.append(mapLegend(), this.note);
+    this.teleportBar.className = 'world-map-teleport';
+    this.teleportBar.hidden = true;
+    this.teleportBar.setAttribute('role', 'status');
+    this.teleportText.className = 'world-map-teleport-detail';
+    this.teleportButton.type = 'button';
+    this.teleportButton.className = 'world-map-teleport-confirm';
+    this.teleportButton.textContent = '确认传送';
+    this.teleportButton.onclick = () => this.confirmTeleport();
+    this.teleportBar.append(this.teleportText, this.teleportButton);
     const controls = document.createElement('div'); controls.className = 'world-map-controls';
     for (const [direction, label, path, action] of [
       ['left', '向左移动地图', 'M11 5L4 12 11 19M4 12H21', () => this.pan(-96, 0)],
@@ -143,7 +170,7 @@ export class WorldMapPanel {
     }
     const top = document.createElement('div');
     top.className = 'world-map-roller';
-    this.element.append(top, header, frame, guide, controls, top.cloneNode());
+    this.element.append(top, header, frame, guide, this.teleportBar, controls, top.cloneNode());
     this.canvas.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
       const box = this.canvas.getBoundingClientRect();
@@ -155,8 +182,11 @@ export class WorldMapPanel {
       this.pointers.set(event.pointerId, start);
       // 锁住按下那一帧的资源，角色移动或状态更新重绘时也不会点到旁边的图标。
       const k = this.canvas.clientWidth / SIDE;
-      const marker = this.pointers.size === 1 && this.hitResource?.({ x: start.x * k, z: start.z * k });
+      const at = { x: start.x * k, z: start.z * k };
+      const marker = this.pointers.size === 1 && this.hitResource?.(at);
       this.tap = marker ? { start, marker } : undefined;
+      const portal = !marker && this.pointers.size === 1 ? this.hitPortal?.(at) : undefined;
+      this.tapPortal = portal ? { start, portal } : undefined;
     });
     this.canvas.addEventListener('pointermove', event => {
       const previous = this.pointers.get(event.pointerId);
@@ -165,6 +195,7 @@ export class WorldMapPanel {
       if (!this.checkGestureBox(box)) return;
       const current = this.pointer(event, box);
       if (this.tap && !isTap(this.tap.start, current)) this.tap = undefined;
+      if (this.tapPortal && !isTap(this.tapPortal.start, current)) this.tapPortal = undefined;
       this.pointers.set(event.pointerId, current);
       if (this.pointers.size === 1) {
         this.center.x -= (current.x - previous.x) / this.scale;
@@ -189,8 +220,13 @@ export class WorldMapPanel {
       if (!this.checkGestureBox(box)) return;
       this.pointers.delete(event.pointerId);
       if (!this.pointers.size) this.gestureBox = undefined;
-      const tap = this.tap;
+      const tap = this.tap, tapPortal = this.tapPortal;
       this.tap = undefined;
+      this.tapPortal = undefined;
+      if (tapPortal) {
+        if (event.type === 'pointerup' && isTap(tapPortal.start, this.pointer(event, box))) this.pickPortal(tapPortal.portal);
+        return;
+      }
       // 浏览器可能合并移动事件，松开位置也必须在点按范围内。
       if (!tap || event.type !== 'pointerup' || !isTap(tap.start, this.pointer(event, box))) return;
       const { anchor, nodes } = tap.marker;
@@ -215,7 +251,7 @@ export class WorldMapPanel {
   private selectFilter(filter: ResourceFilter) {
     this.cancelGesture();
     this.filter = filter;
-    const titles = { all: '矿脉', mines: '全部矿', normal: '普通矿', rich: '富铁矿', refined: '精铁矿', timber: '矿脉', hearth: '矿脉' };
+    const titles = { all: '矿脉', mines: '全部矿', normal: '普通矿', rich: '富铁矿', refined: '精铁矿', timber: '矿脉', hearth: '矿脉', none: '矿脉' };
     const forest = filter === 'timber' || filter === 'hearth';
     this.mineralFilter.textContent = titles[filter];
     this.forestFilter.textContent = filter === 'timber' ? '林木' : filter === 'hearth' ? '营火' : '林场';
@@ -230,8 +266,10 @@ export class WorldMapPanel {
 
   setMap(map: GameMap, atlas: HTMLCanvasElement | null): void {
     this.mineStates.clear();
+    if (this.teleportSession) this.closeTeleport();
     this.cancelGesture();
     this.hitResource = undefined;
+    this.hitPortal = undefined;
     this.map = map; this.atlas = atlas; this.view = null;
     this.center = { x: map.size / 2, z: map.size / 2 };
     this.scale = SIDE / map.size;
@@ -268,7 +306,7 @@ export class WorldMapPanel {
       ctx.putImageData(pixels, 0, 0);
       this.atlas = atlas;
     }
-    this.selectFilter('all');
+    this.selectFilter(this.teleportSession ? 'none' : 'all');
     this.element.hidden = false;
     this.center = { x: this.map.size / 2, z: this.map.size / 2 };
     this.scale = SIDE / this.map.size;
@@ -280,12 +318,131 @@ export class WorldMapPanel {
     this.element.hidden = true;
     this.cancelGesture();
     this.hitResource = undefined;
+    this.hitPortal = undefined;
+    if (this.teleportSession) this.closeTeleport();
+  }
+
+  get teleportOpen(): boolean { return this.teleportSession !== null; }
+
+  /** 打开全图传送模式，默认选中最近的另一座传送阵。 */
+  openTeleport(from: WorldObject, quests: TeleportQuestState | undefined, gold: number, sigils: number): void {
+    this.teleportSession = { from, quests, gold, sigils, stance: false, pending: false, selected: null, cost: null };
+    this.element.dataset.mode = 'teleport';
+    this.teleportBar.hidden = false;
+    this.updateTeleport();
+    this.show();
+    const map = this.map;
+    if (!map) return;
+    let best: WorldObject | null = null, bestDistance = Infinity;
+    for (const o of portals(map)) {
+      if (o.id === from.id) continue;
+      const distance = Math.hypot(o.at.x - from.at.x, o.at.z - from.at.z);
+      if (distance < bestDistance) { bestDistance = distance; best = o; }
+    }
+    if (best) this.pickPortal(best);
+    else this.updateTeleport();
+  }
+
+  syncTeleport(player: Point, stance: boolean, pending: boolean, quests: TeleportQuestState | undefined, gold: number, sigils: number): void {
+    const session = this.teleportSession;
+    if (!session) return;
+    const moved = player.x !== this.player.x || player.z !== this.player.z;
+    const changed = stance !== session.stance || pending !== session.pending;
+    this.player = { x: player.x, z: player.z };
+    Object.assign(session, { stance, pending, quests, gold, sigils });
+    if (!this.open) return;
+    this.updateTeleport();
+    if (moved || changed) this.draw();
+  }
+
+  private closeTeleport(): void {
+    this.teleportSession = null;
+    this.hitPortal = undefined;
+    this.tapPortal = undefined;
+    this.teleportBar.hidden = true;
+    delete this.element.dataset.mode;
+    this.onTeleportClose?.();
+  }
+
+  private pickPortal(portal: WorldObject): void {
+    const session = this.teleportSession, map = this.map;
+    if (!session || !map || portal.id === session.from.id) return;
+    session.selected = portal;
+    session.cost = teleportCost(map, session.from.at, portal.at, session.quests);
+    this.updateTeleport();
+    this.draw();
+  }
+
+  /** 报价只用于显示，确认后由服务端按同一套规则重算并扣费。 */
+  private confirmTeleport(): void {
+    const session = this.teleportSession;
+    if (!session?.selected || !session.cost || !session.stance || session.pending) return;
+    if (session.cost.gold > session.gold || session.cost.sigils > session.sigils) return;
+    this.onTeleport?.(session.selected, session.cost);
+  }
+
+  private updateTeleport(): void {
+    const session = this.teleportSession;
+    if (!session) return;
+    const dest = session.selected, cost = session.cost;
+    if (!dest || !cost) {
+      this.teleportText.textContent = '选择一座传送阵作为目的地';
+      this.teleportButton.disabled = true;
+      return;
+    }
+    const parts = [`${dest.name} · 距离 ${Math.round(cost.distance)} 米`,
+      `金币 ${cost.gold}（持有 ${session.gold}）`];
+    if (cost.points) parts.push(`任务点 ${cost.points} 处 +${cost.points * TELEPORT_QUEST_GOLD} 金`);
+    parts.push(`符石 ${cost.sigils} 枚（持有 ${session.sigils}）`);
+    const problem = session.pending ? '正在传送…' : !session.stance ? '站到阵中并停步后才能传送' :
+      cost.gold > session.gold ? '金币不足' : cost.sigils > session.sigils ? '传送符石不足' : '';
+    this.teleportText.textContent = parts.join(' · ') + (problem ? ` · ${problem}` : '');
+    this.teleportButton.disabled = !!problem;
+  }
+
+  /** 只画其他传送阵；脚下的阵用“所在”标出，不能再选。 */
+  private drawPortals(ctx: CanvasRenderingContext2D, side: number, scale: number): void {
+    const session = this.teleportSession, map = this.map;
+    if (!session || !map) return;
+    this.hitResource = undefined;
+    const hits: { x: number; z: number; portal: WorldObject }[] = [];
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = mapFont('hud', 12);
+    for (const portal of portals(map)) {
+      const x = side / 2 + (portal.at.x - this.center.x) * scale;
+      const z = side / 2 + (portal.at.z - this.center.z) * scale;
+      if (x < -24 || z < -24 || x > side + 24 || z > side + 24) continue;
+      const current = portal.id === session.from.id;
+      const selected = portal.id === session.selected?.id;
+      ctx.save();
+      ctx.translate(x, z);
+      if (selected) { ctx.strokeStyle = '#ffd98a'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(0, 0, 15, 0, 2 * Math.PI); ctx.stroke(); }
+      riftMark(ctx, selected);
+      ctx.restore();
+      const label = current ? `${portal.name}（所在）` : portal.name;
+      const below = z + 15 + 13 <= side - 2;
+      ctx.strokeStyle = '#2d2013'; ctx.lineWidth = 3;
+      ctx.strokeText(label, x, below ? z + 25 : z - 24);
+      ctx.fillStyle = selected ? '#ffe9b6' : current ? '#d8d2c4' : '#fff3d3';
+      ctx.fillText(label, x, below ? z + 25 : z - 24);
+      if (!current) hits.push({ x, z, portal });
+    }
+    ctx.restore();
+    this.hitPortal = tap => {
+      let best: WorldObject | undefined, bestDistance = 20;
+      for (const { x, z, portal } of hits) {
+        const distance = Math.hypot(tap.x - x, tap.z - z);
+        if (distance < bestDistance) { bestDistance = distance; best = portal; }
+      }
+      return best;
+    };
   }
 
   private cancelGesture(): void {
     this.pointers.clear();
     this.gestureBox = undefined;
     this.tap = undefined;
+    this.tapPortal = undefined;
   }
 
   // 转屏时可能先收到松手、再收到尺寸通知，不能用新画布解释旧触点。
@@ -341,6 +498,8 @@ export class WorldMapPanel {
     ctx.setTransform(resolution / side, 0, 0, resolution / side, 0, 0);
     const { markers, labels, hitResource } = paintMapLabels(ctx, map, side, scale, this.center, this.player, this.yaw, this.questMarkers, this.filter);
     this.hitResource = hitResource;
+    this.hitPortal = undefined;
+    if (this.teleportSession) this.drawPortals(ctx, side, scale);
     const now = this.clock();
     this.lastSecond = Math.floor(now / 1000);
     if (!markers.length) return;

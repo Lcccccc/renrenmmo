@@ -37,6 +37,7 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
       { item: 'whetstone', count: 1 },
     ];
     if (random() < 0.25) rewards.push({ item: 'iron_key', count: 1 });
+    if (random() < 0.2) rewards.push({ item: 'teleport_sigil', count: 1 });
     return rewards;
   }
   if (kind === 'iron') {
@@ -50,6 +51,7 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
     if (random() < 0.2) rewards.push({ item: 'gold_key', count: 1 });
     if (random() < 0.05) rewards.push({ item: 'pistol_2', count: 1 });
     if (random() < 0.08) rewards.push({ item: 'treasure_scroll', count: 1 });
+    if (random() < 0.25) rewards.push({ item: 'teleport_sigil', count: 1 });
     return rewards;
   }
   const equipment: readonly ItemId[] = ['blade_2', 'axe_2', 'hammer_2', 'shield_2'];

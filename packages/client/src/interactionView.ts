@@ -14,7 +14,7 @@ import { PROP_PACKS, queueRemainingProps, takeSceneModel, type SceneModels } fro
 import { WorldLabel } from './worldLabels';
 import { HarvestFx } from './harvestFx';
 import { assembleVein, exposedSeam, seamPoint, silverOre, veinBed, veinGem, veinStyle } from './isleOre';
-import { bagTotals, CLIENT_WORK_STANCE_RANGE, MINES, riverBank, MINING_MS, CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ENHANCE_ERRORS, ITEMS, RUNE_ERRORS, canEquipClass, enhanceCost, prepareEnhance } from '@mmo/shared';
+import { bagTotals, CLIENT_WORK_STANCE_RANGE, MINES, riverBank, MINING_MS, CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ENHANCE_ERRORS, ITEMS, RUNE_ERRORS, canEquipClass, enhanceCost, prepareEnhance, portalById, TELEPORT_ERRORS, TELEPORT_ITEM } from '@mmo/shared';
 import type {
   CampAction, Pickaxe, SmithAction,
   Affix,
@@ -32,6 +32,10 @@ import type {
   ItemId,
   RuneErrorReason,
   RunePouch,
+  ServerMsg,
+  TeleportCost,
+  TeleportError,
+  TeleportQuestState,
   WorldObject,
 } from '@mmo/shared';
 import type { Hud } from './hud';
@@ -140,6 +144,9 @@ export class InteractionView {
   private pickaxe: Pickaxe = 'bronze';
   private requestId = 0;
   private smithPending?: number;
+  private teleportFrom: WorldObject | null = null;
+  private teleportPending?: number;
+  private teleportReady = false;
   private whenArrived: Approach | null = null;
   private onIsle = false;
   private attempt: { requestId: number; index: number; item: ItemId; target: number; object: WorldObject } | null = null;
@@ -157,10 +164,11 @@ export class InteractionView {
     private readonly reflections: WorldReflections,
     private readonly send: (msg: ClientMsg) => void,
     private readonly move: (x: number, z: number) => boolean,
-    private readonly local: Pick<LocalPlayer, 'atWorkStance' | 'atInteractionStance'>,
+    private readonly local: Pick<LocalPlayer, 'atWorkStance' | 'atInteractionStance' | 'x' | 'z'>,
     private readonly cue: (sound: Cue, object: WorldObject) => void = () => {},
     private nature: NatureAssets | null = null,
     private readonly sceneModels?: SceneModels,
+    private readonly quests: () => TeleportQuestState | undefined = () => undefined,
   ) {
     this.fragments = new HarvestFx(scene);
     this.effects = new CampEffects(scene, map.sites?.objects ?? [], undefined, map.obstacles.filter(o => o.kind === 'house'));
@@ -216,6 +224,12 @@ export class InteractionView {
     this.progress.max = 1;
     this.progress.hidden = true;
     this.prompt.replaceChildren(this.title, this.hint, this.progress, this.action, this.ignite, this.split, this.cancel, this.retry);
+    // 点传送阵后直接在世界地图上选目的地，右下角不再另开一块面板。
+    this.hud.worldMap.onTeleport = (dest, cost) => this.confirmTeleport(dest, cost);
+    this.hud.worldMap.onTeleportClose = () => {
+      this.teleportFrom = null;
+      this.teleportReady = false;
+    };
     document.getElementById('hud')!.append(this.panel, this.notice, this.bulletin);
     for (const [i, object] of (map.sites?.objects ?? []).entries()) {
       const root = new THREE.Group();
@@ -240,7 +254,7 @@ export class InteractionView {
     this.retry.hidden = true;
     // 矿石和原石各自下载。任一文件失败都不阻塞原有场景，重试只补缺项。
     const results = await Promise.allSettled([
-      this.loadProps(), this.loadForest(), this.loadMinePart('iron_ore'), this.loadMinePart('raw_gem'), this.loadMinePart('refined_iron'),
+      this.loadProps(), this.loadForest(), this.loadPortals(), this.loadMinePart('iron_ore'), this.loadMinePart('raw_gem'), this.loadMinePart('refined_iron'),
     ]);
     this.loading = false;
     if (this.disposed) return;
@@ -440,7 +454,7 @@ export class InteractionView {
         }
         if (pack === 'core')
           for (const t of this.targets) {
-            if (t.object.mine || t.object.kind==='timber') continue;
+            if (t.object.mine || t.object.kind==='timber' || t.object.kind==='portal') continue;
             const model = create(
               t.object.model,
               t.object.kind === 'campfire' || t.object.kind==='hearth' ? 0.65 : t.object.kind === 'forge' ? 1.0 : 0.85,
@@ -627,6 +641,10 @@ export class InteractionView {
     this.lastUi = 0;
     this.action.hidden = this.ignite.hidden = this.split.hidden = this.progress.hidden = true;
     this.prompt.className = harvest ? 'world-interaction harvest' : 'world-interaction';
+    if (target.object.kind === 'portal') {
+      this.prompt.hidden = true;
+      this.openTeleport(target.object);
+    }
     if (move) this.approach(target.object, gather ? 'interact' : undefined);
     return true;
   }
@@ -699,6 +717,9 @@ export class InteractionView {
   close(): void {
     this.forgePanel.hide();
     this.prompt.hidden = true;
+    if (this.teleportFrom && this.hud.mapOpen) this.hud.closeMap();
+    this.teleportFrom = null;
+    this.teleportReady = false;
     this.hud.setExternalPanel(false);
     this.hud.clearForgeReturn();
     this.returningFromBag = false;
@@ -856,6 +877,7 @@ export class InteractionView {
       this.forgePanel.feedback('PvP 战败，装备与强化等级已保留；请核对金币与补给。', false);
     }
     this.bag = bag;
+    if (this.teleportFrom) this.syncTeleport();
     this.forgePanel.inventory(bag, equipment, enhances, weaponGem, affixes);
     this.syncForge();
     return false;
@@ -964,6 +986,7 @@ export class InteractionView {
     if (island && !this.onIsle) this.notify('铁心洲 · 阵营争夺区域');
     this.onIsle = !!island;
     const frame = performance.now();
+    if (this.teleportFrom) this.syncTeleport();
     this.reduced = reduced;
     this.fragments.update(frame,reduced);
     this.effects.update(x,z,dt,reduced,this.burning,lamps);
@@ -1122,6 +1145,67 @@ export class InteractionView {
     }
     if (this.hint.textContent!==text) this.hint.textContent=text;
   }
+  /** 传送阵用专用模型，符文环、环绕晶片和裂界各自按 Idle 循环，失败时只补缺项。 */
+  private async loadPortals(): Promise<void> {
+    const targets = this.targets.filter(({ object: o }) => o.kind === 'portal');
+    if (!targets.length || this.loaded.has('portal')) return;
+    const { scene, animations } = await takeSceneModel('portal.glb', this.sceneModels);
+    this.resources.push(scene);
+    if (this.disposed) { this.releaseResources(); return; }
+    this.loaded.add('portal');
+    const idle = animations.find((a) => a.name === 'Idle') ?? animations[0];
+    for (const t of targets) {
+      const model = scene.clone(true);
+      model.position.set(0, 0, 0);
+      t.root.add(model);
+      // 阵体动画不能走一次性的阶段播放，这里直接常驻循环。
+      if (idle) {
+        const mixer = new THREE.AnimationMixer(model);
+        const action = mixer.clipAction(idle);
+        action.play();
+        t.mixer = mixer;
+        t.clips = animations;
+        t.action = action;
+      }
+      this.reflections.surfaces.programs?.queue('portal', model);
+    }
+  }
+  private openTeleport(portal: WorldObject): void {
+    this.teleportFrom = portal;
+    this.teleportReady = false;
+    this.hud.openTeleport(portal, this.quests(), this.bag.gold, bagTotals(this.bag)[TELEPORT_ITEM] ?? 0);
+  }
+  private syncTeleport(): void {
+    const from = this.teleportFrom;
+    if (!from) return;
+    this.teleportReady = this.local.atInteractionStance(from.at, this.selectedAt);
+    this.hud.syncTeleport({ x: this.local.x, z: this.local.z }, this.teleportReady, this.teleportPending !== undefined,
+      this.quests(), this.bag.gold, bagTotals(this.bag)[TELEPORT_ITEM] ?? 0);
+  }
+  private confirmTeleport(dest: WorldObject, cost: TeleportCost): void {
+    const from = this.teleportFrom;
+    if (!from || this.teleportPending !== undefined) return;
+    if (!this.local.atInteractionStance(from.at, this.selectedAt)) { this.notify(TELEPORT_ERRORS.distance); return; }
+    if (this.bag.gold < cost.gold) { this.notify(TELEPORT_ERRORS.gold); return; }
+    if ((bagTotals(this.bag)[TELEPORT_ITEM] ?? 0) < cost.sigils) { this.notify(TELEPORT_ERRORS.item); return; }
+    this.teleportPending = ++this.requestId;
+    this.send({ t: 'teleport', to: dest.id, requestId: this.teleportPending });
+    this.syncTeleport();
+  }
+  /** 只有本机请求匹配的回执才结束等待，关面板和普通背包刷新都不解除。 */
+  teleported(msg: Extract<ServerMsg, { t: 'teleported' }>): void {
+    if (this.teleportPending !== msg.requestId) return;
+    this.teleportPending = undefined;
+    const dest = portalById(this.map, msg.portal);
+    this.close();
+    this.notify(`已抵达${dest ? dest.name : '传送阵'}`);
+  }
+  teleportError(reason: TeleportError): void {
+    if (this.teleportPending === undefined) return;
+    this.teleportPending = undefined;
+    this.notify(TELEPORT_ERRORS[reason]);
+    this.syncTeleport();
+  }
   private releaseResources(): void {
     const geometry = new Set<THREE.BufferGeometry>(),
       materials = new Set<THREE.Material>(),
@@ -1158,6 +1242,8 @@ export class InteractionView {
     this.notice.remove();
     this.prompt.replaceChildren();
     this.panel.remove();
+    this.hud.worldMap.onTeleport = undefined;
+    this.hud.worldMap.onTeleportClose = undefined;
     for (const t of this.targets) {
       if (t.object.kind === 'chest') this.reflections.surfaces.programs?.cancel(t.root);
       t.tree?.dispose();

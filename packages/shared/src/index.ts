@@ -33,6 +33,7 @@ export * from './villages';
 export * from './warehouse';
 export * from './interactions';
 export * from './worldObjects';
+export * from './teleport';
 export * from './relics';
 export * from './runes';
 export * from './militaryStyles';

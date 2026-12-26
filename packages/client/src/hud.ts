@@ -10,8 +10,8 @@ import {
   totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
-  AffixMap, AvatarModel, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, NewyearPhase, SkillId, SkillState,
-  PartyRecruitApplicant, PartyRecruitPost, PartyState,
+  AffixMap, AvatarModel, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, NewyearPhase, Point, SkillId, SkillState,
+  PartyRecruitApplicant, PartyRecruitPost, PartyState, TeleportQuestState, WorldObject,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -983,6 +983,21 @@ export class Hud {
     this.worldMap.hide();
     this.syncPanels();
     this.onPanelSound?.();
+  }
+
+  /** 点传送阵后直接用世界地图选目的地，不再另开一块面板。 */
+  openTeleport(from: WorldObject, quests: TeleportQuestState | undefined, gold: number, sigils: number): void {
+    if (this.menuOpen || this.externalPanel) return;
+    this.onBeforePanelOpen?.();
+    if (this.bag.open) this.bag.hide();
+    if (this.shop.open) this.shop.hide();
+    this.worldMap.openTeleport(from, quests, gold, sigils);
+    this.syncPanels();
+    this.onPanelSound?.();
+  }
+
+  syncTeleport(player: Point, stance: boolean, pending: boolean, quests: TeleportQuestState | undefined, gold: number, sigils: number): void {
+    this.worldMap.syncTeleport(player, stance, pending, quests, gold, sigils);
   }
 
   setSettings(settings: GameSettings): void {

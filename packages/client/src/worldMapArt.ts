@@ -160,3 +160,16 @@ export function woodlandMark(ctx:Pen,kind:'timber'|'hearth',active:boolean) {
     else ink(ctx,'M-5 0H5L6 4H-6Z','#f2cf9a',brown,.9);
   }
 }
+
+/** 传送阵：刻符石台加中央裂隙晶石，选中时整圈发亮。 */
+export function riftMark(ctx:Pen,active:boolean) {
+  circle(ctx,10.5,active ? '#5b3d92e6' : '#8a8175d9',active ? '#f0d191' : brown,active ? 1.9 : 1.3);
+  ctx.save();
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ink(ctx,'M0 -10.5V-8.2','',active ? '#f6e3ac' : '#ded6c6',1.2);
+  }
+  ctx.restore();
+  ink(ctx,'M0 -7L5 0 0 7 -5 0Z',active ? '#c3a0ff' : '#a9a396','#33241a',1.1);
+  ink(ctx,'M0 -4L2.8 0 0 4 -2.8 0Z',active ? '#fbf1ff' : '#ded8ca');
+}

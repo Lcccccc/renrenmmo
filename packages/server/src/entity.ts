@@ -193,6 +193,8 @@ export interface Player extends EntityBase {
   lastPathAt: number;
   /** 最近一次打人或挨打的时间，用来判断是否脱离战斗。 */
   lastCombatAt: number;
+  /** 下一次可以再次使用传送阵的时间；只存内存，重连不保留。 */
+  teleportReadyAt?: number;
   /** 只用于交战握姿。出生和复活的脱战等待不触发握姿。 */
   combatStanceUntil?: number;
   bag: Bag;

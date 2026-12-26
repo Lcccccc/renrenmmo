@@ -435,7 +435,7 @@ export class Game {
       this.playAt(sound, object.x, object.z, atForge || sound === 'chestUnlock', undefined,
         sound==='treeFall' ? .45 : 0);
       if (atForge) { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
-    }, nature, sceneModels);
+    }, nature, sceneModels, () => this.questState ?? undefined);
     this.relics = new RelicView(map, this.world.scene, hud, this.interactions, pathfinder, m => net.send(m),
       (x,z) => this.requestMove(x,z), () => this.clearTarget(true, 'stop'), () => {
         this.headingToShop = null; this.headingToWarehouse = null; this.quest?.interrupt(); this.interactions.close();
@@ -791,6 +791,12 @@ export class Game {
         }
         break;
       case 'interactionError': this.interactions.error(msg.reason); break;
+      // 传送回执只在服务端确认落库后到达，位置以消息为准，不做本地预测。
+      case 'teleported':
+        this.interactions.teleported(msg);
+        this.local.place(msg.x, msg.z);
+        break;
+      case 'teleportError': this.interactions.teleportError(msg.reason); break;
       case 'runeOffer': this.interactions.runeOffer(msg.offerId, msg.recipe, msg.candidates); break;
       case 'runeError':
         this.interactions.runeError(msg.reason);

@@ -35,6 +35,7 @@ import { MAX_WEEKLY_OFFER_ID } from './weekly';
 import type { WeeklyErrorReason } from './weekly';
 import { storyClue } from './story';
 import type { StoryRequest, StoryErrorReason } from './story';
+import type { TeleportError } from './teleport';
 
 import type { BagSlots } from './bag';
 import type { FirearmState } from './firearms';
@@ -311,6 +312,8 @@ export type ClientMsg =
   | MilitaryCraft
   | { t: 'reload' }
   | CampRequest
+  /** 从当前传送阵前往另一个传送阵；服务端扣除金币与符石后才移动角色。 */
+  | { t: 'teleport'; to: string; requestId: number }
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
   /** 铁匠强化：只能逐级强化背包里单独一格的装备，失败最多降 1 级。 */
@@ -440,6 +443,8 @@ export type ServerMsg =
   | { t: 'enhanceResult'; index: number; item: ItemId; from: number; to: number; success: boolean;
       downgraded: boolean; gold: number; ingots?: number; requestId: number }
   | { t: 'enhanceError'; reason: EnhanceProblem; requestId: number }
+  | { t: 'teleported'; x: number; z: number; portal: string; requestId: number }
+  | { t: 'teleportError'; reason: TeleportError; requestId: number }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; dayPhaseMs: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
   | { t: 'focusState'; focus: number }
@@ -666,6 +671,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t:'campAction', id:m.id, action:m.action, requestId:m.requestId };
     case 'interact':
       return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) ? { t: 'interact', id: m.id } : null;
+    case 'teleport':
+      return Object.keys(m).length === 3 && typeof m.to === 'string' && /^portal_[a-z_]{1,32}$/.test(m.to) && isPositiveId(m.requestId)
+        ? { t: 'teleport', to: m.to, requestId: m.requestId } : null;
     case 'smith': return readSmith(m);
     case 'enhance':
       if (Object.keys(m).some(k => !['t','id','index','item','target','mode','requestId','gem'].includes(k)) ||

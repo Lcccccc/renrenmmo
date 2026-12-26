@@ -3,7 +3,7 @@ import { bridgeCenter, valleyLayout, VILLAGE_ROAD_OFFSET } from './worldLayout';
 import type { Crossing, Discovery } from './worldLayout';
 import { paintGeography, scatterNature } from './geography';
 import { placeForestry } from './forestry';
-import { placeMines, placeStorySites, placeWorldSites, placeDiscoveries } from './worldObjects';
+import { placeMines, placePortals, placeStorySites, placeWorldSites, placeDiscoveries } from './worldObjects';
 import type { WorldSites } from './worldObjects';
 import { LEGACY_MAP_SIZE, MAP_SIZE, VALLEY_V12_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
@@ -558,6 +558,8 @@ function generateExpandedMap(seed: number, size: number, island = size === MAP_S
       blocked[Math.floor(object.z) * size + Math.floor(object.x)] = 1;
   sites.story = placeStorySites({ ...map, sites });
   if (size === MAP_SIZE) {
+    // 传送阵只属于当前标准布局；迁移用的旧布局地图要保持原有摘要不变。
+    if (capital) placePortals(map, sites, discoveries);
     placeMines(map,sites,discoveries);
     if (island) placeForestry(map,sites,discoveries);
   }

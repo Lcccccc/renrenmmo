@@ -676,6 +676,9 @@ async function main(): Promise<void> {
         case 'interact':
           if (client.player) world.interact(client.player.playerId, msg.id, now);
           break;
+        case 'teleport':
+          if (client.player) world.teleport(client.player.playerId, msg.to, msg.requestId, now);
+          break;
         case 'cancelInteraction':
           if (client.player) world.cancelInteraction(client.player.playerId);
           break;

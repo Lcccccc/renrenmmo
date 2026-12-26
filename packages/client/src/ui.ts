@@ -81,7 +81,7 @@ export function itemIcon(item: ItemId): HTMLElement {
     art.style.backgroundPosition = item === 'mana_potion' ? '0 0' : '100% 0'; icon.append(art); return icon;
   }
   const advanced = ADVANCED_ITEM_ICONS.indexOf(item === 'military_steel' ? 'refined_iron'
-    : item);
+    : item === 'teleport_sigil' ? 'rift_crystal' : item);
   if (advanced >= 0) {
     const art = document.createElement('span');
     art.className = 'advanced-item-art';

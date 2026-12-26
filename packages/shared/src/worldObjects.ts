@@ -1,4 +1,4 @@
-import { bridgeById, valleyLayout } from './worldLayout';
+import { bridgeById, bridgeCenter, valleyLayout } from './worldLayout';
 import type { Biome, Discovery } from './worldLayout';
 import type { GameMap } from './map';
 import { Terrain, riverBank } from './map';
@@ -13,7 +13,7 @@ import type { StoryClueId } from './story';
 
 export interface WorldObject extends Point {
   id: string;
-  kind: 'chest' | 'campfire' | 'forge' | 'mine' | 'timber' | 'hearth';
+  kind: 'chest' | 'campfire' | 'forge' | 'mine' | 'timber' | 'hearth' | 'portal';
   mine?: import('./mining').MineKind;
   rockHeight?: number;
   treeHeight?: number;
@@ -222,6 +222,75 @@ export function placeWorldSites(map: GameMap, reserved: Uint8Array): WorldSites 
         point,
       );
   return { objects, props };
+}
+
+/**
+ * 传送阵沿全图地标分布，不占用阻挡格。玩家站到圆心即可打开世界地图选目的地。
+ * 只放在标准地图，旧布局和小图保持原样，避免迁移后的坐标与新点位冲突。
+ */
+export function placePortals(map: GameMap, sites: WorldSites, discoveries: readonly Discovery[] = []): void {
+  if (map.size < 200) return;
+  const landmark = (name: string): Point | undefined => {
+    const found = map.landmarks.find(l => l.name === name);
+    return found ? { x: found.x, z: found.z } : undefined;
+  };
+  const bridge = (id: Parameters<typeof bridgeById>[1]): Point | undefined => {
+    const plan = bridgeById(map, id);
+    return plan ? bridgeCenter(plan) : undefined;
+  };
+  // 调查点在传送阵之前摆好，锚点用它们的实际位置，别拿布局稿里的坐标。
+  const discovery = (name: string): Point | undefined => {
+    const found = discoveries.find(d => d.name === name);
+    return found ? { x: found.x, z: found.z } : undefined;
+  };
+  const flame = CAPITAL_CITY.firstFlame;
+  // 城心加四角、四边：每片区域都能就近找到一座，不把三座挤在同一条边上。
+  const plans: { key: string; name: string; anchor: Point | undefined }[] = [
+    // 初火台是统一出生点，城里这座阵负责把玩家送回出生地。
+    { key: 'capital', name: '初火台传送阵', anchor: { x: flame.x + flame.w / 2, z: flame.z + flame.d + 7 } },
+    { key: 'north', name: '北三桥传送阵', anchor: bridge('north3') },
+    { key: 'northeast', name: '旧栈道传送阵', anchor: discovery('旧栈道') },
+    { key: 'east', name: '晨渡遗境传送阵', anchor: landmark('晨渡遗境') },
+    { key: 'southeast', name: '东境哨站传送阵', anchor: landmark('东境哨站') },
+    { key: 'south', name: '南三桥传送阵', anchor: bridge('south3') },
+    { key: 'southwest', name: '西境哨站传送阵', anchor: landmark('西境哨站') },
+    { key: 'west', name: '松影林传送阵', anchor: landmark('松影林') },
+    { key: 'northwest', name: '石匠小屋传送阵', anchor: discovery('石匠小屋遗址') },
+  ];
+  // 阵体圆台有六米多宽，离营火、宝箱等物件留出余量，免得压住别人的模型。
+  const taken = (x: number, z: number): boolean =>
+    sites.objects.some(o => Math.hypot(o.at.x - x, o.at.z - z) < 5 || Math.hypot(o.x - x, o.z - z) < 4.5)
+    // 传送阵彼此留出足够距离，避免两个目的地挤在同一片空地。
+    || sites.objects.some(o => o.kind === 'portal' && Math.hypot(o.at.x - x, o.at.z - z) < 24)
+    || (sites.story ?? []).some(s => Math.hypot(s.x - x, s.z - z) < 4)
+    || discoveries.some(d => Math.hypot(d.x - x, d.z - z) < 5)
+    || sites.props.some(p => Math.hypot(p.x - x, p.z - z) < 4);
+  const walkable = (x: number, z: number): boolean => {
+    if (x < 2 || z < 2 || x >= map.size - 2 || z >= map.size - 2) return false;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const i = (z + dz) * map.size + x + dx;
+      if (map.blocked[i] || map.terrain[i] === Terrain.Water || map.terrain[i] === Terrain.Bridge) return false;
+    }
+    return true;
+  };
+  const locate = (anchor: Point): Point | null => {
+    for (let ring = 0; ring <= 36; ring++)
+      for (let dz = -ring; dz <= ring; dz++)
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+          const x = Math.floor(anchor.x) + dx, z = Math.floor(anchor.z) + dz;
+          if (walkable(x, z) && !taken(x + 0.5, z + 0.5)) return { x: x + 0.5, z: z + 0.5 };
+        }
+    return null;
+  };
+  for (const plan of plans) {
+    // 旧布局地图没有这些地标（迁移测试只重建地形），缺锚点时跳过，不阻塞生成。
+    if (!plan.anchor) continue;
+    const point = locate(plan.anchor);
+    if (!point) throw new Error(`地图无法安置传送阵：${plan.key}`);
+    sites.objects.push({ id: `portal_${plan.key}`, kind: 'portal', name: plan.name,
+      model: 'item_rift_crystal', x: point.x, z: point.z, at: point });
+  }
 }
 
 export interface ChestState {

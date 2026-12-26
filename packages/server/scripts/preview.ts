@@ -289,6 +289,7 @@ wss.on('connection', (ws, req) => {
         // 每个号自带测试用的战技徽记、药水、一把稀有武器、军用钢锭和刻符文材料。
         const joinedId = world.join('预览玩家' + joins, client.conn, now, { x: home.x + 1.5, z: home.z + 1.5 }, undefined,
           { gold: 3000, iron_ore: 20, military_steel: 5, battle_sigil: 6, potion: 6, blade_5: 1, whetstone: 12, chain: 8,
+            teleport_sigil: 3,
             ...(options.classId === 'mage' ? { mage_staff_1: 1 } : options.classId === 'archer' ? { pistol_1: 1, apprentice_pistol: 1 } : {}) }, null, {
             characterId: 900000 + joins, faction: options.faction, appearance: defaultAppearance('male'),
             classId: role, equipment: { ...ARMOR_SERIES[CLASS_SERIES[role][0]].items, mainHand, offHand }, xp: totalXpForLevel(options.level), quests,
@@ -330,6 +331,7 @@ wss.on('connection', (ws, req) => {
       case 'buy': if (id !== null) world.buy(id, msg.item, msg.count); break;
       case 'sell': if (id !== null) world.sell(id, msg.item, msg.count, msg.index); break;
       case 'interact': if (id !== null) world.interact(id, msg.id, now); break;
+      case 'teleport': if (id !== null) world.teleport(id, msg.to, msg.requestId, now); break;
       case 'cancelInteraction': if (id !== null) world.cancelInteraction(id); break;
       case 'smith': if (id !== null) world.smith(id, msg, now); break;
       case 'enhance': if (id !== null) world.enhance(id, msg.id, msg.index, msg.item, msg.target, now, msg.mode, msg.requestId, msg.gem); break;

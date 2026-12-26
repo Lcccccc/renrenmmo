@@ -8,7 +8,7 @@ import { TECHNIQUES, rangerMultiplier, checkGear, techniqueDamage, setFocus, pla
 import { CLASS_INFO, readFocus, STARTING_ITEMS, isBow, AFFIX_CAPS, MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
 import { equipmentAttributes, weaponGem, prepareSmith, rollWildRune } from '@mmo/shared';
 import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest, RareMonsterSpawn } from '@mmo/shared';
-import type { EnhanceProblem, EnhanceMap, MageSpell } from '@mmo/shared';
+import type { EnhanceProblem, EnhanceMap, MageSpell, TeleportError } from '@mmo/shared';
 import { prepareEnhance, readEnhanceMap, rollMageWeaponDrop, isStaff, staffSpec, isRangerShot,
   SPARK_MAX_STACKS, SPARK_LIFETIME_MS, MOVING_STAFF_DAMAGE_MULTIPLIER } from '@mmo/shared';
 import { LOOT_RESERVE_MS, lootOwnerParty, pickBlendOwner, pickRandomOwner } from '@mmo/shared';
@@ -41,6 +41,7 @@ import {
   lifestealHeal, thornsDamage, THORNS_ARMOR_BREAK_MS,
   equipFromBag, equipmentDrop, FIELD_LOOT,
   putInBag, readAffixMap, readBag, readEquipment, sameAffixes, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
+  portalById, portals, teleportCost, TELEPORT_COOLDOWN_MS, TELEPORT_ITEM, TELEPORT_SIGIL_COST,
   buyProblem,
   DISCARD_COOLDOWN_MS, prepareDiscard, readDiscardRequestId,
   levelDamage, levelForXp,
@@ -124,6 +125,7 @@ import {
   SET_SUNDRAKE_LOW_HP_BONUS, SET_SUNDRAKE_LOW_HP_THRESHOLD, SET_SUNDRAKE_MS,
   SET_SUNDRAKE_PVP_COST_MULTIPLIER, SET_SUNDRAKE_PVP_CRIT_RATE, SET_SUNDRAKE_PVP_SPELL_POWER,
   SET_SUNDRAKE_SPELL_POWER, SET_SUNDRAKE_THRESHOLD,
+  INTERACTION_RANGE,
   SAFE_ZONE_RADIUS,
   setEffects, hasSetEffect, craftMilitary, militarySteelDrop,
   SHOP_RANGE,
@@ -427,6 +429,7 @@ export class World {
   private readonly persistentDrops = new Set<Drop>();
   private readonly discardRequests = new WeakMap<Connection, { session: string; sequence: number }>();
   private readonly workshopRequests = new WeakMap<Connection, number>();
+  private readonly teleportRequests = new WeakMap<Connection, number>();
   private readonly attributeRequests = new WeakMap<Connection, number>();
   private readonly craftRequests = new WeakMap<Connection, number>();
   private readonly equipRequests = new WeakMap<Connection, { last: number; confirmed?: number }>();
@@ -1195,7 +1198,53 @@ export class World {
     if (p && started) { this.cancelCast(p.id, now); this.relics.cancel(p); this.cancelReload(p); }
     return started;
   }
+  private acceptTeleport(p: Player, requestId: number): boolean {
+    if (!Number.isSafeInteger(requestId) || requestId <= (this.teleportRequests.get(p.conn) ?? 0)) return false;
+    this.teleportRequests.set(p.conn, requestId);
+    return true;
+  }
 
+  /**
+   * 传送阵是服务端权威操作：确认目的地与费用后扣金币和符石，再移动角色。
+   * 先扣费再移动，断线或迟到请求都不会免费送达；失败只回原因，客户端须重新确认。
+   */
+  teleport(id: number, to: string, requestId: number, now: number): boolean {
+    const p = this.players.get(id);
+    if (!p || !this.acceptTeleport(p, requestId)) return false;
+    const conn = p.conn;
+    const reject = (reason: TeleportError) => { conn.send({ t: 'teleportError', reason, requestId }); return false; };
+    if (p.dead || p.disconnectedUntil !== null) return reject('dead');
+    if (p.lootWrites) return reject('busy');
+    if (p.motion || p.mageCast || p.profession.sequence || this.interactions.busy(id) ||
+        this.relics.channeling(p) || this.keyboardSteps.has(p) || p.path || p.pathJobSeq !== null ||
+        p.pendingTarget || p.firearm.reloadUntil !== null || this.duels.opponentId(id)) return reject('busy');
+    if (p.teleportReadyAt !== undefined && now < p.teleportReadyAt) return reject('cooldown');
+    if (now - p.lastCombatAt < REGEN_DELAY_MS) return reject('combat');
+    const source = portals(this.map).find(o => Math.hypot(o.at.x - p.x, o.at.z - p.z) <= INTERACTION_RANGE);
+    if (!source) return reject('distance');
+    const dest = portalById(this.map, to);
+    if (!dest) return reject('invalid');
+    if (dest.id === source.id) return reject('same');
+    const cost = teleportCost(this.map, source.at, dest.at, p.quests);
+    if (p.bag.gold < cost.gold) return reject('gold');
+    if ((bagTotals(p.bag)[TELEPORT_ITEM] ?? 0) < TELEPORT_SIGIL_COST) return reject('item');
+    if (!takeFromBag(p.bag, 'gold', cost.gold) || !takeFromBag(p.bag, TELEPORT_ITEM, TELEPORT_SIGIL_COST))
+      return reject('item');
+    this.stopPlayer(p);
+    this.interactions.cancel(p);
+    this.relics.cancel(p);
+    this.cancelReload(p);
+    this.forgetThreat(p.id);
+    this.removeFromView(p, true);
+    p.x = dest.at.x;
+    p.z = dest.at.z;
+    p.teleportReadyAt = now + TELEPORT_COOLDOWN_MS;
+    this.view.addToView(p);
+    this.commitInventory(p, () => {
+      if (p.conn === conn) conn.send({ t: 'teleported', x: p.x, z: p.z, portal: dest.id, requestId });
+    });
+    return true;
+  }
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
   private acceptWorkshop(p: Player, requestId: number): boolean {
     if (!Number.isSafeInteger(requestId) || requestId <= (this.workshopRequests.get(p.conn) ?? 0)) return false;

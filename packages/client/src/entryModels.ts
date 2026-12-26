@@ -7,7 +7,7 @@ import { loadItemModel, type ItemAssets } from './drops';
 export const PROP_PACKS = ['core', 'market', 'smith', 'camp'] as const;
 const SCENE_FILES = [
   'village/exteriors.glb', 'pickaxe_bronze.glb', ...PROP_PACKS.map(pack => `props/${pack}.glb`),
-  'item_wood_log.glb', 'item_firewood.glb',
+  'item_wood_log.glb', 'item_firewood.glb', 'portal.glb',
   'quest_contract_stand.glb', 'item_iron_ore.glb', 'item_raw_gem.glb', 'item_refined_iron.glb',
 ];
 const EXTRA_WAIT_MS = 2500;
