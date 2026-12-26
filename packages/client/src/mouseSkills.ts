@@ -94,7 +94,7 @@ export class MouseSkillBar {
     }
     this.edit.type = 'button';
     this.edit.className = 'hud-button mouse-edit';
-    this.edit.append(uiIcon('settings'), uiText('hud-action-label', '鼠标键'));
+    this.edit.append(uiIcon('mouse'), uiText('hud-action-label', '鼠标键'));
     this.edit.title = '设置鼠标左右键技能';
     this.edit.onclick = () => this.openEditor();
     this.element.append(this.edit);

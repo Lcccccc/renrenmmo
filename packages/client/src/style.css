@@ -2813,6 +2813,14 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .world-interaction button:disabled { opacity: .5; cursor: default; }
 .world-interaction button:not([hidden]) { white-space: nowrap; }
 .world-interaction progress { width: 100%; accent-color: #cfb263; }
+/* 传送阵：直接用世界地图选目的地，点传送阵查看距离与任务点报价。 */
+.world-map[data-mode="teleport"] .map-filters,
+.world-map[data-mode="teleport"] .world-map-guide { display: none; }
+.world-map-teleport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid #8f784c; background: #22291f; }
+.world-map-teleport[hidden] { display: none; }
+.world-map-teleport-detail { flex: 1 1 240px; margin: 0; font-size: 13px; line-height: 1.45; color: var(--cream); }
+.world-map-teleport-confirm { min-height: var(--control-height); padding: var(--control-padding-block) var(--control-padding-inline); font-size: var(--control-font-size); font-weight: 600; color: #20180d; background: linear-gradient(#e3c47f, #bf9a55); border: 1px solid #e6cf95; border-radius: 4px; cursor: pointer; }
+.world-map-teleport-confirm:disabled { color: #d5c9a8; background: #30382c; border-color: #8f784c; cursor: default; }
 @media (pointer: coarse) {
   .world-interaction {
     --interaction-min: 210px;
@@ -3720,16 +3728,9 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .action-utilities .hud-action-label { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 13px; }
 .action-utilities .hud-key { display: none; }
 /* 按安全区与 HUD 缩放后的可用宽度，依次收起武器、缩短按钮、折成两行。 */
-@container hud-bottom (width < 980px) {
+@container hud-bottom (width < 1004px) {
   .hud-dock { gap: 4px; }
   .hud-weapon { display: none; }
-}
-@container hud-bottom (width < 795px) {
-  .action-slots { width: 457px; }
-  .mouse-slot { width: 58px; }
-  .mouse-edit { width: 40px; }
-  .hud-actions.action-utilities { grid-template-columns: repeat(3, 45px); }
-  .action-utilities .hud-button .ui-icon { width: 10px; }
 }
 @container hud-bottom (width < 752px) {
   .action-slots { grid-template-columns: repeat(5, minmax(0, 1fr)); width: 232px; }
@@ -4760,6 +4761,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .verify-panel h2 { margin: 0; font: 700 22px/1.3 var(--font-title); letter-spacing: .06em; color: #fff0c8; }
 .verify-prompt { margin: 0; color: #f1dfb8; font-size: 15px; line-height: 1.6; }
 .verify-options { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.verify-option:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .verify-option {
   position: relative; display: grid; place-items: center; min-height: 68px; padding: 8px 6px;
   border: 1px solid #987549; border-radius: 6px; color: var(--cream);
@@ -6063,4 +6065,121 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .platform-sheet-body .platform-form { gap: 6px; }
   .platform-sheet .platform-close { min-width: 36px; min-height: 36px; }
   .platform-toolbar { padding: 5px 8px; }
+}
+
+/* ============================================================
+   v1.51 功能菜单顺手化（沿用原版配色：橄榄墨底、羊皮纸、暖金）
+   游戏菜单带图标的页签与操作指南、统一面板页签与主次按钮、
+   商店钱包与买卖层级、铁匠空状态引导；不另立一套色板。
+   ============================================================ */
+
+/* —— 游戏菜单：带图标的页签 + 操作指南 —— */
+.game-menu { width: min(640px, calc(100vw - 24px)); }
+.menu-tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 4px; }
+.menu-tabs button .ui-icon { width: 17px; height: 17px; }
+.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.guide-card {
+  padding: 11px 13px 12px; border: 1px solid #6f6348; border-radius: 4px;
+  background: linear-gradient(180deg, #ffffff0a, transparent 55%), #1a241e;
+  box-shadow: var(--inset);
+}
+.guide-card h3 { margin: 0 0 6px; color: #f3d28c; font: 700 15px/1.3 var(--font-display); letter-spacing: .06em; }
+.guide-card p { margin: 5px 0 0; color: #cfc9b1; font-size: 12.5px; line-height: 1.65; }
+.guide-card kbd {
+  display: inline-block; min-width: 19px; margin: 0 2px; padding: 0 5px;
+  border: 1px solid #7e6c4c; border-radius: 3px; background: #101812; color: #f5dfa5;
+  font: 600 11px/1.55 var(--font-ui); text-align: center; box-shadow: 0 1px 0 #0009;
+}
+/* 触屏只显示触屏操作，键位卡片留给键鼠设备。 */
+.guide-card.touch-card { display: none; }
+@media (pointer: coarse) {
+  .guide-card.desktop-card { display: none; }
+  .guide-card.touch-card { display: block; }
+  .guide-grid { grid-template-columns: 1fr; }
+}
+
+/* —— 所有面板的页签与筛选项统一成同一种橄榄底金边胶囊 —— */
+:is(.forge-page-tab, .military-tabs button, .pack-filter, .armory-tab, .village-cat, .village-side-tabs button, .party-tabs .party-tab, .shop-bulk) {
+  border: 1px solid #6c6047; border-radius: 5px;
+  background: linear-gradient(#30372e, #1a221c); color: #c9c2aa;
+  box-shadow: inset 0 1px #ffffff0f;
+  transition: border-color 120ms, background 120ms, color 120ms;
+}
+:is(.forge-page-tab, .military-tabs button, .pack-filter, .armory-tab, .village-cat, .village-side-tabs button, .party-tabs .party-tab, .shop-bulk):hover:not(:disabled) {
+  border-color: #9a8459; color: #f2e3c2;
+}
+:is(.forge-page-tab, .military-tabs button, .pack-filter, .armory-tab, .village-cat, .village-side-tabs button, .party-tabs .party-tab, .shop-bulk):is([aria-pressed="true"], .on) {
+  border-color: #c2a16b; color: #ffe6b1;
+  background: linear-gradient(#605338, #383729);
+  box-shadow: inset 0 -2px #b89a60, inset 0 1px #f0d49440;
+}
+:is(.forge-page-tab, .military-tabs button, .pack-filter, .armory-tab, .village-cat, .village-side-tabs button, .party-tabs .party-tab, .shop-bulk):focus-visible {
+  outline: 2px solid #ffe8ab; outline-offset: 1px;
+}
+
+/* —— 主次按钮层级：主行动暖金实底深字，次按钮橄榄底描边 —— */
+:is(.story-primary, .forge-submit, .village-transfer):not(:disabled):not([aria-disabled="true"]) {
+  border-color: #d9b573; border-radius: 4px; color: #2a1a08;
+  background: linear-gradient(180deg, #efcf8c, #c1924a);
+  box-shadow: 0 4px 12px #00000047, inset 0 1px #fff3d2a0;
+  font-weight: 600; text-shadow: none;
+}
+:is(.story-primary, .forge-submit, .village-transfer):hover:not(:disabled):not([aria-disabled="true"]) {
+  border-color: #ffe0a0; background: linear-gradient(180deg, #ffe0a0, #d0a257); filter: none;
+}
+:is(.story-primary, .forge-submit, .village-transfer):is(:disabled, [aria-disabled="true"]) {
+  border-color: #665c46; color: #a29a86; background: linear-gradient(#3b3e32, #2b3028);
+  box-shadow: inset 0 1px #ffffff0c; opacity: .85;
+}
+.story-secondary { border: 1px solid #7e6d4c; border-radius: 4px; background: linear-gradient(#333b30, #1c241e); color: #eadcb9; }
+.story-secondary:hover { border-color: #c5a666; background: linear-gradient(#3f4938, #232d25); filter: none; }
+
+/* —— 商人：钱包药丸 + 卡片行两行截断 + 金色购买/描边出售 + Shift 提示 —— */
+.shop-header .shop-wallet {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 3px 9px; border: 1px solid #987e4c; border-radius: 999px;
+  background: #151e18; color: #ffe0a0;
+  font: 600 13px var(--font-number); font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 1px #ffffff0f;
+}
+.shop-header .shop-wallet .item-icon { width: 16px; height: 16px; }
+.shop-row { gap: 9px; border-radius: 4px; }
+.shop-row .shop-item .bag-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.45; }
+.shop-row .bag-action { min-width: 44px; min-height: 28px; padding: 2px 8px; border-radius: 4px; font-size: 13px; font-weight: 600; letter-spacing: .06em; }
+.shop-row:not(:disabled).buy .bag-action { border-color: #c9a35c; color: #2a1a08; background: linear-gradient(#efcf8c, #c1924a); box-shadow: none; }
+.shop-row:not(:disabled).sell .bag-action { border-color: #8a7650; color: #ffe0a8; background: linear-gradient(#3b4536, #20281f); box-shadow: none; }
+.shop-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px; color: #aaa58f; font-size: 12px; }
+.shop-hint kbd, .forge-list-note kbd {
+  display: inline-block; padding: 0 5px; border: 1px solid #7e6c4c; border-radius: 3px;
+  background: #101812; color: #f5dfa5; font: 600 11px/1.55 var(--font-ui);
+}
+
+/* —— 铁匠强化页：未选装备时的引导卡 —— */
+.forge-panel .forge-empty {
+  display: grid; gap: 8px; place-content: center; justify-items: center;
+  box-sizing: border-box; height: 100%; min-height: 220px; padding: 24px;
+  border: 1px dashed #8a7a55; border-radius: 5px; background: #10181280; text-align: center;
+}
+.forge-panel .forge-empty-title { color: #f3d28c; font: 700 16px var(--font-display); letter-spacing: .06em; }
+.forge-panel .forge-empty-hint { max-width: 34em; color: #b9b29b; font-size: 12.5px; line-height: 1.7; }
+
+/* —— 手机窄屏 —— */
+@media (max-width: 680px) {
+  .menu-tabs button { gap: 0; padding-inline: 2px; font-size: 12.5px; }
+  .menu-tabs button .ui-icon { display: none; }
+  .guide-grid { grid-template-columns: 1fr; }
+  .shop-header .shop-wallet { padding: 2px 8px; font-size: 12px; }
+}
+/* 窄桌面窗口：六个功能入口另起一行排成六格，避免挤在动作栏右侧被裁切。 */
+@media (pointer: fine) {
+  @container hud-bottom (width < 840px) {
+    .hud-dock { flex-wrap: wrap; justify-content: center; row-gap: 4px; }
+    .hud-actions.action-utilities {
+      order: 9; flex: 1 0 100%; width: auto;
+      grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px;
+    }
+    .action-utilities .hud-button { height: 28px; min-height: 28px; gap: 5px; justify-content: center; align-items: center; }
+    .action-utilities .hud-button .ui-icon { width: 16px; height: 16px; }
+    .action-utilities .hud-action-label { font-size: 12px; line-height: 14px; }
+  }
 }

@@ -9,7 +9,7 @@ type UiIcon = ItemId | import('@mmo/shared').SkillId
   | 'fire-bolt' | 'frost-spell' | 'arcane-shield' | 'arcane-burst'
   | 'charged-strike' | 'guard' | 'battle-fury' | 'dodge' | 'armor-break' | 'repel' | 'target' | 'jump'
   | 'head' | 'chest' | 'hands' | 'mainHand' | 'offHand' | 'legs' | 'feet'
-  | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'lock' | 'rotate-left' | 'rotate-right';
+  | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'lock' | 'rotate-left' | 'rotate-right' | 'daily' | 'guide' | 'info' | 'mouse';
 
 export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };
 
@@ -80,7 +80,8 @@ export function itemIcon(item: ItemId): HTMLElement {
     const art = document.createElement('span'); art.className = 'mage-item-art';
     art.style.backgroundPosition = item === 'mana_potion' ? '0 0' : '100% 0'; icon.append(art); return icon;
   }
-  const advanced = ADVANCED_ITEM_ICONS.indexOf(item === 'military_steel' ? 'refined_iron' : item);
+  const advanced = ADVANCED_ITEM_ICONS.indexOf(item === 'military_steel' ? 'refined_iron'
+    : item);
   if (advanced >= 0) {
     const art = document.createElement('span');
     art.className = 'advanced-item-art';

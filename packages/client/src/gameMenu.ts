@@ -9,7 +9,7 @@ import { PasswordForm } from './passwordForm';
 
 const CAMERA_STEP = 5;
 const ZOOM_STEP_METRES = 2;
-type MenuPage = 'account' | 'daily' | 'system' | 'about' | 'confirm' | 'password';
+type MenuPage = 'account' | 'daily' | 'system' | 'guide' | 'about' | 'confirm' | 'password';
 
 export interface MenuStyleSummary {
   frame: FrameId | null;
@@ -90,6 +90,8 @@ export class GameMenu {
       else if (ev.key === 'End') next = tabs.length - 1;
       else if (ev.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
       else if (ev.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (ev.key === 'ArrowUp') next = (current - 1 + tabs.length) % tabs.length;
+      else if (ev.key === 'ArrowDown') next = (current + 1) % tabs.length;
       else return;
       ev.preventDefault();
       tabs[next].click();

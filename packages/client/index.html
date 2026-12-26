@@ -53,10 +53,11 @@
         <button type="button" class="panel-close" aria-label="关闭游戏菜单"></button>
       </header>
       <div class="menu-tabs" role="tablist" aria-label="菜单页面">
-        <button type="button" id="menu-account-tab" role="tab" aria-controls="menu-account" aria-selected="true">账号</button>
-        <button type="button" id="menu-daily-tab" role="tab" aria-controls="menu-daily" aria-selected="false" tabindex="-1">每日任务</button>
-        <button type="button" id="menu-system-tab" role="tab" aria-controls="menu-system" aria-selected="false" tabindex="-1">系统设置</button>
-        <button type="button" id="menu-about-tab" role="tab" aria-controls="menu-about" aria-selected="false" tabindex="-1">关于</button>
+        <button type="button" id="menu-account-tab" role="tab" aria-controls="menu-account" aria-selected="true"><svg class="ui-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#crest"></use></svg>账号</button>
+        <button type="button" id="menu-daily-tab" role="tab" aria-controls="menu-daily" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#daily"></use></svg>每日任务</button>
+        <button type="button" id="menu-system-tab" role="tab" aria-controls="menu-system" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#settings"></use></svg>系统设置</button>
+        <button type="button" id="menu-guide-tab" role="tab" aria-controls="menu-guide" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#guide"></use></svg>操作指南</button>
+        <button type="button" id="menu-about-tab" role="tab" aria-controls="menu-about" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#info"></use></svg>关于</button>
       </div>
       <div class="menu-pages">
         <section id="menu-account" role="tabpanel" aria-labelledby="menu-account-tab">
@@ -134,6 +135,42 @@
             <button type="button" id="menu-action-bar" class="menu-action menu-wide-action">快捷栏设置</button>
           </div>
           <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
+        </section>
+        <section id="menu-guide" role="tabpanel" aria-labelledby="menu-guide-tab" hidden>
+          <div class="guide-grid">
+            <article class="guide-card desktop-card">
+              <h3>移动与探索</h3>
+              <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 朝屏幕方向跑动，<kbd>Q</kbd><kbd>E</kbd> 斜向，松键即停；转动镜头后移动方向随画面改变。</p>
+              <p>按 <kbd>F</kbd> 或点击附近的商人、掉落物和交互点。</p>
+              <p>系统设置可切换到鼠标走位：右键点击或按住地面移动。</p>
+            </article>
+            <article class="guide-card desktop-card">
+              <h3>战斗</h3>
+              <p>按 <kbd>Tab</kbd> 锁定最近敌人，再按一次取消；<kbd>Esc</kbd> 取消目标。</p>
+              <p>左键点中敌人即锁定，进入射程且无遮挡时自动攻击，左键不追击。</p>
+              <p>WASD 模式下左右键各绑定一个动作栏技能；鼠标走位下右键点敌人追击并自动攻击。</p>
+              <p>站定且没有目标时会自动攻击射程内的怪物，可在系统设置关闭。</p>
+            </article>
+            <article class="guide-card desktop-card">
+              <h3>镜头</h3>
+              <p>按住鼠标中键，或 <kbd>Alt</kbd> + 右键拖动，左右旋转 360° 并调整俯角。</p>
+              <p>双击中键或快速按两下 <kbd>Alt</kbd> 回正，恢复 45° 俯角。</p>
+              <p>滚轮或系统设置滑条缩放距离；手机双指缩放。</p>
+            </article>
+            <article class="guide-card desktop-card">
+              <h3>背包与聊天</h3>
+              <p><kbd>B</kbd> 背包　<kbd>M</kbd> 世界地图　<kbd>1</kbd>–<kbd>0</kbd> 快捷栏</p>
+              <p>按 <kbd>Enter</kbd> 或点「聊天」输入，回车发送，<kbd>Esc</kbd> 保留草稿返回游戏。</p>
+              <p>鼠标悬停查看物品属性，右键打开快捷操作；拖动整格换位。</p>
+              <p>快捷栏设置、音效开关和更多选项都在系统设置里。</p>
+            </article>
+            <article class="guide-card touch-card">
+              <h3>触屏操作</h3>
+              <p>左下摇杆走位，点地也能移动；点敌人选中并攻击。</p>
+              <p>单指拖动右侧场景转视角，双指缩放。</p>
+              <p>右下按键普攻、闪避与技能，底栏或「更多」里打开背包、菜单、邮箱、悬赏、市场和联盟。</p>
+            </article>
+          </div>
         </section>
         <section id="menu-about" role="tabpanel" aria-labelledby="menu-about-tab" hidden>
           <div class="menu-about-card">
