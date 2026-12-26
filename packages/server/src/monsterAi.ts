@@ -52,6 +52,8 @@ export interface AiHost {
   canRespawn(m: Monster, point: Point): boolean;
   /** 怪物的攻击目标变了，通知能看到它的连接；previousId 是换之前的那个。 */
   targetChanged(m: Monster, previousId: number): void;
+  /** 稀有精英复活到世界后由世界发全图公告；没有实现时静默。 */
+  rareSpawned?(m: Monster): void;
 }
 
 /**
@@ -429,6 +431,7 @@ export class MonsterAi {
     this.finishRecovery(m);
     clearThreat(m);
     this.host.show(m);
+    if (m.rare) this.host.rareSpawned?.(m);
   }
 }
 

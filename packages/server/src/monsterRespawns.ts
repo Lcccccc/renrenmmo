@@ -1,5 +1,5 @@
 import {
-  MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_RESPAWN_CANDIDATES,
+  MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_RARE_RESPAWN_MAX_MS, MONSTER_RARE_RESPAWN_MIN_MS, MONSTER_RESPAWN_CANDIDATES,
   MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS, MONSTER_RESPAWN_RETRY_MS, mulberry32,
 } from '@mmo/shared';
 import type { Point } from '@mmo/shared';
@@ -14,6 +14,11 @@ interface RespawnState {
 /** 死亡时只抽取一次；重试不能延长冷却或消耗掉落、日常活动的随机序列。 */
 export function monsterRespawnDelay(random: number): number {
   return MONSTER_RESPAWN_MIN_MS + Math.floor(random * (MONSTER_RESPAWN_MAX_MS - MONSTER_RESPAWN_MIN_MS + 1));
+}
+
+/** 稀有精英的冷却明显长于普通怪，但仍只抽一次。 */
+export function rareRespawnDelay(random: number): number {
+  return MONSTER_RARE_RESPAWN_MIN_MS + Math.floor(random * (MONSTER_RARE_RESPAWN_MAX_MS - MONSTER_RARE_RESPAWN_MIN_MS + 1));
 }
 
 export class MonsterRespawns {
@@ -32,7 +37,7 @@ export class MonsterRespawns {
       state = { random: mulberry32(this.seed ^ Math.imul(m.id, 0x85ebca6b)), nextTryAt: 0, cursor: 0 };
       this.states.set(m, state);
     }
-    m.respawnAt = now + monsterRespawnDelay(state.random());
+    m.respawnAt = now + (m.rare ? rareRespawnDelay(state.random()) : monsterRespawnDelay(state.random()));
     state.nextTryAt = m.respawnAt;
     state.cursor = Math.floor(state.random() * (m.habitat?.points.length ?? 0));
   }

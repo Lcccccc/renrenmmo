@@ -156,7 +156,9 @@ describe('重生与世界状态', () => {
     world.spawnWorldBoss();
     const monsters = world['monsters'].filter(m => m.monsterKind !== 'ancientDragon');
     expect(monsters).toHaveLength(MONSTER_COUNT);
-    const candidates = monsters.filter(m => m.habitat!.starterVillage ||
+    // 稀有精英有 15–25 分钟的长冷却，由 monsterSpawns.test.ts 单独验收，这里只看普通怪。
+    const regular = monsters.filter(m => !m.rare);
+    const candidates = regular.filter(m => m.habitat!.starterVillage ||
       (m.monsterKind === 'ghost' && m.level <= 20));
     const random = mulberry32(seed ^ 31);
     let now = 0;
@@ -175,30 +177,36 @@ describe('重生与世界状态', () => {
       while (chosen.size < 10) chosen.add(candidates[Math.floor(random() * candidates.length)]);
       for (const m of chosen) now = kill(world, m.id, now);
       const until = now + 450_000;
-      while (monsters.some(m => m.dead) && now < until) world.tick(now += TICK_MS);
+      while (regular.some(m => m.dead) && now < until) world.tick(now += TICK_MS);
       expect(world.playerCount).toBe(0);
-      expect(monsters.filter(m => m.dead).map(m => m.id), `第 ${wave} 轮存在无法重生的怪物`).toEqual([]);
+      expect(regular.filter(m => m.dead).map(m => m.id), `第 ${wave} 轮存在无法重生的怪物`).toEqual([]);
     }
-  }, 30_000);
+    // 三十轮各推进数十秒世界时间，单跑和全量并行都要跑完；超时只用于兜底而不是验收耗时。
+  }, 120_000);
 
   it.each([20261127, 20261201, 1, 42, 20261203])('种子 %i 连续六轮全灭后都能恢复满额，不抢占等待者的驻点', seed => {
     const world = new World(generateMap(seed), () => .9);
     world.spawnMonsters(MONSTER_COUNT);
     const monsters = world['monsters'];
     const habitats = monsters.map(m => m.habitat);
+    // 稀有精英要等 15–25 分钟的长冷却，这里验收普通怪不会永久缺额。
+    const regular = monsters.filter(m => !m.rare), rares = monsters.filter(m => m.rare);
     let now = 0;
     for (let life = 0; life < 6; life++) {
       // 批量死亡夹具隔离攻击与掉落，只验收真实世界的选点、空间索引和重生调度。
       for (const m of monsters) { m.dead = true; m.hp = 0; world['ai'].onDeath(m, now); }
       const limit = now + 400_000;
-      while (world.monsterCount < MONSTER_COUNT && now < limit) world.tick(now += TICK_MS);
-      expect(world.monsterCount, `第 ${life + 1} 轮恢复失败`).toBe(MONSTER_COUNT);
+      while (regular.some(m => m.dead) && now < limit) world.tick(now += TICK_MS);
+      expect(world.monsterCount, `第 ${life + 1} 轮恢复失败`).toBe(MONSTER_COUNT - rares.length);
+      expect(rares.every(m => m.dead && m.respawnAt > now)).toBe(true);
       for (const [i, m] of monsters.entries()) {
+        if (m.rare) continue;
         expect(m.habitat).toBe(habitats[i]);
         expect(m.habitat!.points).toContainEqual({ x: m.homeX, z: m.homeZ });
       }
     }
-  }, 15_000);
+    // 全量测试并行时整个世界 tick 更慢，超时只用于兜底而不是验收耗时。
+  }, 90_000);
 
   it('从候选位置检查玩家，1000 人时也不使用最多 96 人的观察者名单', () => {
     const world = new World(emptyMap(256), () => .9);

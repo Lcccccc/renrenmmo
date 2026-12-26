@@ -54,6 +54,70 @@ export const MONSTER_HABITAT_RADIUS = 46;
 export const STARTER_HIGH_LEVEL_MARGIN = 12;
 export const STARTER_SECTOR_OFFSET = 6;
 export const STARTER_DISTANCE_BAND = 8;
+
+/**
+ * 归桥城城郊四道城门外的练级道：1–9 级怪物沿四门均分，等级越高的种类离城越远。
+ * 半径以城心为原点，每段各占 90°，整圈仍留在归桥城城郊。
+ */
+export const MONSTER_APRON_BANDS: Readonly<Record<'wolf' | 'slime' | 'mushroom', readonly [number, number]>> = {
+  wolf: [50, 72],
+  slime: [68, 84],
+  mushroom: [80, 96],
+};
+/** 11–20 级四片田野：同一片里等级越高的种类离城越远，每片都能从 11 级一路打到 20 级。 */
+export const MONSTER_FIELD_BANDS: Readonly<Record<'bull' | 'ghost' | 'skullGhost' | 'demon', readonly [number, number]>> = {
+  bull: [104, 138],
+  ghost: [134, 170],
+  skullGhost: [166, 206],
+  demon: [200, 262],
+};
+/** 21–30 级边地：四个远角，东西两岸各占一半，每级 8 只。 */
+export const MONSTER_CORNER = { east: 303, north: 272, south: 286, radius: 84 } as const;
+
+export type MonsterQuadrantId = 'nw' | 'ne' | 'sw' | 'se';
+/** 稀有精英：固定驻点、15–25 分钟冷却，刷新时全图公告，掉落与经验按精锐计算并额外加成。 */
+export interface RareMonsterSpawn {
+  readonly id: string;
+  readonly name: string;
+  /** 公告里使用的方位名。 */
+  readonly zone: string;
+  readonly quadrant: MonsterQuadrantId;
+  readonly kind: RegularMonsterKind;
+  readonly level: number;
+}
+export const MONSTER_RARE_SPAWNS: readonly RareMonsterSpawn[] = [
+  { id: 'nw_bull', name: '松影蛮牛王', zone: '西北林间', quadrant: 'nw', kind: 'bull', level: 20 },
+  { id: 'ne_ghost', name: '遗迹幽魂领主', zone: '东北遗迹', quadrant: 'ne', kind: 'ghost', level: 20 },
+  { id: 'sw_skull', name: '草甸骷髅头目', zone: '西南草甸', quadrant: 'sw', kind: 'skullGhost', level: 20 },
+  { id: 'se_demon', name: '裂隙恶魔督军', zone: '东南裂隙', quadrant: 'se', kind: 'demon', level: 20 },
+];
+export const MONSTER_RARE_RESPAWN_MIN_MS = 15 * 60_000;
+export const MONSTER_RARE_RESPAWN_MAX_MS = 25 * 60_000;
+export const MONSTER_RARE_GOLD_MULTIPLIER = 2;
+
+/**
+ * 裂隙涌动：每 30 分钟在西南裂隙石阵出现 5 分钟，全部是 26–30 级恶魔。
+ * 只有启动入口调用 `World.scheduleRiftSurge` 后才会触发，测试与单世界对局不受影响。
+ */
+export const RIFT_SURGE = {
+  name: '裂隙涌动',
+  site: '裂隙石阵',
+  intervalMs: 30 * 60_000,
+  warnMs: 60_000,
+  durationMs: 5 * 60_000,
+  count: 6,
+  minLevel: 26,
+  maxLevel: 30,
+  radius: 16,
+  goldMultiplier: 2,
+  xpMultiplier: 1.5,
+} as const;
+/** 固定钟点：按 30 分钟整点算下一次涌动。 */
+export function nextRiftSurgeAt(now: number): number {
+  const interval = RIFT_SURGE.intervalMs;
+  return Math.floor(now / interval) * interval + interval;
+}
+
 export const MONSTER_CONTRIBUTION_WINDOW_MS = 60_000;
 export const MONSTER_QUEST_CREDIT_RATIO = 0.2;
 export const ANCIENT_DRAGON = {

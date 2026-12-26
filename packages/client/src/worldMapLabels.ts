@@ -1,5 +1,5 @@
 import { mapFont } from './mapFonts';
-import { FOREST_SITES, IRON_ISLE, bridgeCenter, habitatCenter, LAKES, MOUNTAINS, serviceVillages, villageAt } from '@mmo/shared';
+import { FOREST_SITES, IRON_ISLE, MONSTER_APRON_BANDS, MONSTER_CORNER, MONSTER_FIELD_BANDS, MONSTER_GATES, MONSTER_QUADRANTS, bridgeCenter, habitatCenter, LAKES, MOUNTAINS, sectorCenter, serviceVillages, villageAt } from '@mmo/shared';
 import type { GameMap, Point, WorldObject } from '@mmo/shared';
 import type { QuestMarker } from './minimap';
 import { hitMineMarker, isSilver, layoutMineMarkers, mapResources, markerBounds, NORMAL_DETAIL_SCALE, type MineMarker, type ResourceFilter } from './mineMarkers';
@@ -166,7 +166,8 @@ export function paintMapLabels(ctx: CanvasRenderingContext2D, map: GameMap, side
     }
     for (const { v, p, color } of towns) {
       const positions: Position[] = ['below', 'above', 'left', 'right'];
-      if (side < 360 || !label(p, v.name + ' 1–10', color, size + 1, positions, 13 * unit, 'nearby')) {
+      const hint = v.name === '归桥城' ? '1–9' : '1–10';
+      if (side < 360 || !label(p, v.name + ' ' + hint, color, size + 1, positions, 13 * unit, 'nearby')) {
         label(p, v.name, color, size, positions, 13 * unit, 'nearby');
       }
     }
@@ -220,6 +221,29 @@ export function paintMapLabels(ctx: CanvasRenderingContext2D, map: GameMap, side
     }
     for (const l of LAKES) label(project(l), l.name, '#174956');
     for (const v of villages) {
+      if (v.name === '归桥城') {
+        // 1–9 级沿四道城门外的练级道，11–20 级分在城外四片田野，21–30 级在四角边地。
+        const gate = (MONSTER_APRON_BANDS.wolf[0] + MONSTER_APRON_BANDS.mushroom[1]) / 2;
+        for (const g of MONSTER_GATES) {
+          label(project(sectorCenter(v, g.angle, gate)), '1–9 级', '#4d301c', size,
+            ['center', 'above', 'below'], 4 * unit);
+        }
+        const field = (MONSTER_FIELD_BANDS.bull[0] + MONSTER_FIELD_BANDS.demon[1]) / 2;
+        for (const q of MONSTER_QUADRANTS) {
+          label(project(sectorCenter(v, q.angle, field)), '11–20 级', '#4d301c', size,
+            ['above', 'center', 'below'], 8 * unit);
+        }
+        for (const id of ['ne', 'se', 'sw', 'nw'] as const) {
+          const corner = project({
+            x: v.x + (id.endsWith('e') ? MONSTER_CORNER.east : -MONSTER_CORNER.east),
+            z: v.z + (id.startsWith('s') ? MONSTER_CORNER.south : -MONSTER_CORNER.north),
+          });
+          if (!label(corner, '21–30 级', '#7b311f', size, ['above', 'below', 'center'], 14 * unit)) {
+            label(corner, '21–30 级', '#7b311f', size, ['left', 'right'], 36 * unit);
+          }
+        }
+        continue;
+      }
       label(project(habitatCenter(v, 'ghost', 14)), '11–20 级', '#4d301c', size, ['above', 'center', 'below'], 6 * unit);
       const north = project(habitatCenter(v, 'demon', 21));
       if (!label(north, '21–25 级', '#7b311f', size, ['above', 'below', 'center'], 14 * unit)) {

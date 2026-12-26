@@ -1,10 +1,12 @@
 import {
   bridgeById, ELITE_MONSTER_COUNT, habitatCenter, inStarterRegion, isWalkable, patrolSites, QUEST_INTERACTION_RANGE,
-  MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
-  mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND, STARTER_HIGH_LEVEL_MARGIN,
-  STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions, riverBank, WILD_MONSTER_COUNT,
+  MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTERS, MONSTER_APRON_BANDS, MONSTER_CORNER, MONSTER_FIELD_BANDS,
+  MONSTER_HABITAT_RADIUS, MONSTER_QUADRANTS, MONSTER_RARE_SPAWNS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
+  MONSTER_GATES, monsterGate, monsterQuadrant, mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND,
+  STARTER_HIGH_LEVEL_MARGIN, STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions,
+  riverBank, WILD_MONSTER_COUNT,
 } from '@mmo/shared';
-import type { Faction, GameMap, HouseObstacle, Point, RegularMonsterKind, Village } from '@mmo/shared';
+import type { Faction, GameMap, HouseObstacle, MonsterGateId, MonsterQuadrantId, Point, RegularMonsterKind, Village } from '@mmo/shared';
 
 const baseRoster = REGULAR_MONSTER_KINDS.flatMap(kind => Array.from({ length: MONSTERS[kind].baseCount }, () => kind));
 const housesByMap = new WeakMap<GameMap, readonly HouseObstacle[]>();
@@ -24,7 +26,34 @@ export interface MonsterSpawn extends Point {
   starterVillage?: Faction;
   habitatId?: string;
   elite?: true;
+  /** 稀有精英：长冷却、刷新公告、掉落与经验加成。 */
+  rare?: true;
 }
+
+/** 城郊每种怪物的总配额，以及其中按「新手怪」统计的数量；1–9 级沿四道城门均分。 */
+const starterQuota = (kind: 'wolf' | 'slime'): number => STARTER_MONSTERS.find(entry => entry.kind === kind)!.perVillage * 2;
+const APRON_QUOTAS = [
+  { kind: 'wolf' as const, levels: [1, 2, 3], total: MONSTERS.wolf.count + starterQuota('wolf'), starter: starterQuota('wolf') },
+  { kind: 'slime' as const, levels: [4, 5, 6], total: MONSTERS.slime.count + starterQuota('slime'), starter: starterQuota('slime') },
+  { kind: 'mushroom' as const, levels: [7, 8, 9], total: MONSTERS.mushroom.count, starter: 0 },
+];
+/** 11–20 级四片田野：每片都从 10 级走到 20 级。 */
+const FIELD_QUOTAS = [
+  { kind: 'bull' as const, levels: [10, 11, 12], perQuadrant: 16 },
+  { kind: 'ghost' as const, levels: [13, 14, 15], perQuadrant: 16 },
+  { kind: 'skullGhost' as const, levels: [16, 17, 18], perQuadrant: 18 },
+  { kind: 'demon' as const, levels: [19, 20], perQuadrant: 12 },
+];
+
+function splitQuota(total: number, parts: number): number[] {
+  const base = Math.floor(total / parts), extra = total - base * parts;
+  return Array.from({ length: parts }, (_, i) => base + (i < extra ? 1 : 0));
+}
+
+/** 单个栖息地保留的候选点数：重生随机取点足够，也避免几十个分区各存几万个格子。 */
+const HABITAT_POINTS = 2400;
+/** 距离带两侧的兜底余量，带里挤不下时允许稍微外溢。 */
+const widen = ([min, max]: readonly [number, number], margin = 8): [number, number] => [min - margin, max + margin];
 
 /** 固定候选区域不随驻点移动，避免连续重生后逐渐漂出生态区。 */
 export interface MonsterHabitat {
@@ -313,6 +342,164 @@ export class MonsterHabitatPlanner {
   }
 
   private planExpanded(count: number, seed: number): MonsterSpawnPlan {
+    if (this.villages.length === 2 && this.villages[0]!.name === '归桥城') return this.planCapital(count, seed);
+    return this.planExpandedLegacy(count, seed);
+  }
+
+  /**
+   * 归桥城：全部怪物围绕唯一的新手城分布。
+   * - 四道城门各一条 1–9 级练级道，等级越高的种类离城越远；
+   * - 城外四片田野各从 10 级走到 20 级，四角是 21–30 级边地，东西两岸均分；
+   * - 每片田野最外侧驻一只稀有精英，长冷却、刷新公告，计入原有配额。
+   */
+  private planCapital(count: number, seed: number): MonsterSpawnPlan {
+    const home = this.villages[0]!, size = this.map.size;
+    const habitats = new Map<string, MonsterHabitat>();
+    const spawns: MonsterSpawn[] = [];
+    const placed: Point[] = [];
+    const cache = new Map<string, MonsterHabitat[]>();
+    const near = (point: Point, margin = MONSTER_SPAWN_SPACING) =>
+      placed.some(p => (p.x - point.x) ** 2 + (p.z - point.z) ** 2 < margin * margin);
+
+    /** 扫描矩形里的合法候选格；只收陆路连通区域内、能直接走到的点。 */
+    const scan = (minX: number, minZ: number, maxX: number, maxZ: number): Point[] => {
+      const points: Point[] = [];
+      for (let z = Math.max(0, Math.floor(minZ)); z < Math.min(size, Math.ceil(maxZ)); z++) {
+        for (let x = Math.max(0, Math.floor(minX)); x < Math.min(size, Math.ceil(maxX)); x++) {
+          if (this.land[z * size + x] <= 0) continue;
+          const point = { x: x + .5, z: z + .5 };
+          if (validSpawn(this.map, this.villages, point)) points.push(point);
+        }
+      }
+      return points;
+    };
+
+    /** 同一区域按陆路连通分量切成若干栖息地；重生不能跨河。 */
+    const zoneHabitats = (key: string, points: Point[]): MonsterHabitat[] => {
+      const cached = cache.get(key);
+      if (cached) return cached;
+      const byComponent = new Map<number, Point[]>();
+      for (const point of shuffled(points, mulberry32(seed ^ hashId(key)))) {
+        const component = this.component(point);
+        const list = byComponent.get(component);
+        if (list) list.push(point); else byComponent.set(component, [point]);
+      }
+      const list = [...byComponent.entries()].map(([component, points]) => {
+        const habitat: MonsterHabitat = { id: `${key}:${component}`, points: points.slice(0, HABITAT_POINTS) };
+        habitats.set(habitat.id, habitat);
+        return habitat;
+      });
+      cache.set(key, list);
+      return list;
+    };
+
+    /**
+     * 在区域里按配额铺怪，东西两岸轮流取点，保证一岸不会被另一岸抢空。
+     * `preferred` 是等级距离带：先在这条带里铺，带里实在没位置时再用整个区域兜底。
+     */
+    const placeZone = (key: string, points: Point[], roster: readonly { kind: RegularMonsterKind; level: number }[],
+      quota: number, extra?: (spawn: MonsterSpawn) => void, preferred?: (point: Point) => boolean): void => {
+      if (quota <= 0) return;
+      const list = zoneHabitats(key, points);
+      const cursors = list.map(() => 0);
+      let remaining = quota, index = 0, pass = 0;
+      while (remaining > 0) {
+        let progress = false;
+        for (let i = 0; i < list.length && remaining > 0; i++) {
+          const habitat = list[i]!, candidates = habitat.points;
+          let at = -1;
+          for (let j = cursors[i]!; j < candidates.length; j++) {
+            const candidate = candidates[j]!;
+            if (near(candidate) || (pass === 0 && preferred && !preferred(candidate))) continue;
+            at = j; break;
+          }
+          if (at < 0) { cursors[i] = candidates.length; continue; }
+          cursors[i] = at + 1;
+          const point = candidates[at]!;
+          const entry = roster[index++ % roster.length]!;
+          const spawn: MonsterSpawn = { ...point, kind: entry.kind, level: entry.level, habitatId: habitat.id };
+          extra?.(spawn);
+          placed.push(point);
+          spawns.push(spawn);
+          remaining--; progress = true;
+        }
+        if (progress) continue;
+        if (pass === 0 && preferred) { pass = 1; cursors.fill(0); continue; }
+        break;
+      }
+      if (remaining > 0) throw new Error('无法安置怪物 ' + key);
+    };
+
+    const radius = (point: Point) => Math.hypot(point.x - home.x, point.z - home.z);
+    const pool = scan(home.x - 272, home.z - 272, home.x + 272, home.z + 272);
+    const byGate = new Map<MonsterGateId, Point[]>(), byQuadrant = new Map<MonsterQuadrantId, Point[]>();
+    for (const point of pool) {
+      const gate = monsterGate(point.x, point.z, home), quadrant = monsterQuadrant(point.x, point.z, home);
+      const gates = byGate.get(gate), quadrants = byQuadrant.get(quadrant);
+      if (gates) gates.push(point); else byGate.set(gate, [point]);
+      if (quadrants) quadrants.push(point); else byQuadrant.set(quadrant, [point]);
+    }
+    const band = (point: Point, [min, max]: readonly [number, number]) => {
+      const r = radius(point);
+      return r >= min && r <= max;
+    };
+
+    for (const [index, gate] of MONSTER_GATES.entries()) {
+      const points = byGate.get(gate.id) ?? [];
+      for (const config of APRON_QUOTAS) {
+        const quota = splitQuota(config.total, MONSTER_GATES.length)[index]!;
+        let starters = splitQuota(config.starter, MONSTER_GATES.length)[index]!;
+        placeZone(`apron:${gate.id}:${config.kind}`, points.filter(p => band(p, widen(MONSTER_APRON_BANDS[config.kind]))),
+          config.levels.map(level => ({ kind: config.kind, level })), quota, spawn => {
+            if (starters <= 0) return;
+            starters--;
+            spawn.starterVillage = riverBank(this.map, spawn.x, spawn.z) === 'east' ? 'tidebound' : 'stonewatch';
+          }, point => band(point, MONSTER_APRON_BANDS[config.kind]));
+      }
+    }
+
+    for (const quadrant of MONSTER_QUADRANTS) {
+      const points = byQuadrant.get(quadrant.id) ?? [];
+      for (const config of FIELD_QUOTAS) {
+        const rare = MONSTER_RARE_SPAWNS.some(entry => entry.quadrant === quadrant.id && entry.kind === config.kind);
+        const [min, max] = MONSTER_FIELD_BANDS[config.kind];
+        placeZone(`field:${quadrant.id}:${config.kind}`, points.filter(p => band(p, widen([min, max]))),
+          config.levels.map(level => ({ kind: config.kind, level })), config.perQuadrant - (rare ? 1 : 0),
+          undefined, point => band(point, [min, max]));
+      }
+    }
+
+    for (const rare of MONSTER_RARE_SPAWNS) {
+      const points = (byQuadrant.get(rare.quadrant) ?? []).filter(p => band(p, [230, 268]));
+      placeZone(`rare:${rare.id}`, points, [{ kind: rare.kind, level: rare.level }], 1, spawn => {
+        spawn.rare = true;
+        spawn.elite = true;
+      });
+    }
+
+    const eliteRandom = mulberry32(seed ^ 0x21e1a7e5), copies = Math.round(ELITE_MONSTER_COUNT / 10);
+    const corners = new Map<string, Point[]>();
+    for (const id of ['nw', 'ne', 'sw', 'se'] as const) {
+      const x = home.x + (id.endsWith('e') ? MONSTER_CORNER.east : -MONSTER_CORNER.east);
+      const z = home.z + (id.startsWith('s') ? MONSTER_CORNER.south : -MONSTER_CORNER.north);
+      corners.set(id, scan(x - MONSTER_CORNER.radius, z - MONSTER_CORNER.radius,
+        x + MONSTER_CORNER.radius, z + MONSTER_CORNER.radius)
+        .filter(p => Math.hypot(p.x - x, p.z - z) <= MONSTER_CORNER.radius));
+    }
+    for (let level = 21; level <= 30; level++) {
+      const kind: RegularMonsterKind = level <= 25 ? (level % 2 ? 'ghost' : 'skullGhost') : (level % 2 ? 'skullGhost' : 'demon');
+      const ids = level <= 25 ? ['nw', 'ne'] : ['sw', 'se'];
+      for (let copy = 0; copy < copies; copy++) {
+        const elite = eliteRandom() < 0.1;
+        const id = ids[copy % 2]!;
+        placeZone(`corner:${id}:${level <= 25 ? 25 : 30}`, corners.get(id) ?? [], [{ kind, level }], 1,
+          spawn => { if (elite) spawn.elite = true; });
+      }
+    }
+    return { spawns: spawns.slice(0, Math.min(count, spawns.length)), habitats };
+  }
+
+  private planExpandedLegacy(count: number, seed: number): MonsterSpawnPlan {
     const habitats = new Map<string, MonsterHabitat>();
     const starters = starterSpawns(this.map, this.villages, Math.max(0, count - WILD_MONSTER_COUNT), seed);
     const capital = this.villages[0]?.name === '归桥城';

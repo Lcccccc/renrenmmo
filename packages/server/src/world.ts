@@ -7,7 +7,7 @@ import { militarySupplyItems, type BagStack, type MilitaryRequest } from '@mmo/s
 import { TECHNIQUES, rangerMultiplier, checkGear, techniqueDamage, setFocus, playerSpeed, attackDistance, type Technique } from './professionCombat';
 import { CLASS_INFO, readFocus, STARTING_ITEMS, isBow, AFFIX_CAPS, MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
 import { equipmentAttributes, weaponGem, prepareSmith, rollWildRune } from '@mmo/shared';
-import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest } from '@mmo/shared';
+import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest, RareMonsterSpawn } from '@mmo/shared';
 import type { EnhanceProblem, EnhanceMap, MageSpell } from '@mmo/shared';
 import { prepareEnhance, readEnhanceMap, rollMageWeaponDrop, isStaff, staffSpec, isRangerShot,
   SPARK_MAX_STACKS, SPARK_LIFETIME_MS, MOVING_STAFF_DAMAGE_MULTIPLIER } from '@mmo/shared';
@@ -51,6 +51,7 @@ import {
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   QUEST_INTERACTION_RANGE,
+  MONSTER_RARE_SPAWNS, MONSTER_RARE_GOLD_MULTIPLIER, RIFT_SURGE, nextRiftSurgeAt, mulberry32,
   isValidMoveTarget,
   isWalkable,
   ITEMS,
@@ -347,6 +348,14 @@ export class World {
   private dragonLastEngagedAt: number | null = null;
   /** 本轮刷新是否已经预告过。 */
   private dragonWarned = false;
+  /** 稀有精英的驻点定义，复活时按实体编号查公告里的地名。 */
+  private readonly rareById = new Map<number, RareMonsterSpawn>();
+  /** 裂隙涌动：调度由启动入口开启，测试和单世界对局不调用就不会触发。 */
+  private riftSurgeNextAt = 0;
+  private riftSurgeWarned = false;
+  private riftSurgeIds: number[] = [];
+  private riftSurgeUntil = 0;
+  private riftSurgeRounds = 0;
   /** 全服积分累计：活动期间所有玩家获得积分都会推进，用于全服点亮档位。 */
   private festivalWorldSparks = 0;
   readonly interactions: WorldInteractions;
@@ -590,6 +599,10 @@ export class World {
         this.view.addToView(m);
       },
       targetChanged: (m, previousId) => this.monsterTargetChanged(m, previousId),
+      rareSpawned: (m) => {
+        const rare = this.rareById.get(m.id);
+        if (rare) this.announceSystem(`稀有精英「${rare.name}」在${rare.zone}刷新了。`);
+      },
     };
     this.ai = new MonsterAi(host, map.seed);
     this.interactions = new WorldInteractions({
@@ -1172,6 +1185,7 @@ export class World {
     if (p && started) { this.cancelCast(p.id, now); this.relics.cancel(p); this.cancelReload(p); }
     return started;
   }
+
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
   private acceptWorkshop(p: Player, requestId: number): boolean {
     if (!Number.isSafeInteger(requestId) || requestId <= (this.workshopRequests.get(p.conn) ?? 0)) return false;
@@ -2992,33 +3006,43 @@ export class World {
 
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
   spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
-    habitat?: MonsterHabitat, elite = false, relicGuard = false): number {
+    habitat?: MonsterHabitat | null, elite = false, relicGuard = false,
+    special?: { rare?: boolean; surge?: boolean }): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
     const safeLevel = Math.max(definition.minLevel, Math.min(30, Math.floor(level)));
     const maxHp = monsterMaxHp(monsterKind, safeLevel);
+    const rare = special?.rare === true, surge = special?.surge === true;
+    const rareSpawn = rare ? MONSTER_RARE_SPAWNS.find(entry => entry.kind === monsterKind) : undefined;
+    // 稀有精英沿用精锐的奖励与掉落路径，生命和伤害再高一档；涌动怪保持普通数值。
+    const hpScale = rare ? 1.6 : elite ? 1.35 : 1;
+    const damageScale = rare ? 1.25 : elite ? 1.2 : 1;
     const monster: Monster = {
       kind: 'monster',
       id,
       ...(relicGuard && { relicGuard: true as const }),
-      name: relicGuard ? '北二桥遗迹守卫' : elite ? `精锐·${definition.name}` : definition.name,
+      ...(rare && { rare: true as const }),
+      ...(surge && { surge: true as const }),
+      name: relicGuard ? '北二桥遗迹守卫'
+        : rare ? `稀有·${rareSpawn?.name ?? definition.name}`
+        : elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
       level: safeLevel,
-      ...(elite ? { elite: true, rewards: new BattleContributions() } : {}),
+      ...(elite || rare ? { elite: true, rewards: new BattleContributions() } : {}),
       x,
       z,
       path: null,
       pathIndex: 0,
-      maxHp: elite ? Math.round(maxHp * 1.35) : maxHp,
-      hp: elite ? Math.round(maxHp * 1.35) : maxHp,
-      attackDamage: Math.round(monsterDamage(monsterKind, safeLevel) * (elite ? 1.2 : 1)),
+      maxHp: Math.round(maxHp * hpScale),
+      hp: Math.round(maxHp * hpScale),
+      attackDamage: Math.round(monsterDamage(monsterKind, safeLevel) * damageScale),
       attackIntervalMs: MONSTER_ATTACK_INTERVAL_MS,
       moveSpeed: definition.speed,
       aggroRadius: MONSTER_AGGRO_RADIUS,
       stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius,
       combatRadius: definition.combatRadius,
       separationRadius: definition.separationRadius,
-      habitat: relicGuard ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
+      habitat: relicGuard || surge ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
       // 提前声明，避免首次交战或死亡后给部分怪物动态加字段，拖慢整批 AI 更新。
       recovery: undefined,
       contributions: new Map(),
@@ -3046,6 +3070,7 @@ export class World {
     this.entities.set(id, monster);
     this.monsterHomes.add(id, x, z);
     this.view.addToView(monster);
+    if (rareSpawn) this.rareById.set(id, rareSpawn);
     return id;
   }
 
@@ -3174,11 +3199,83 @@ export class World {
     this.dragon.remember(rewards);
   }
 
+  /** 按墙钟推导下一次涌动钟点并开启调度；只有启动入口调用，测试不调用就不会触发。 */
+  scheduleRiftSurge(): number {
+    this.riftSurgeNextAt = this.toWorldTime(nextRiftSurgeAt(this.wallClock()));
+    return this.riftSurgeNextAt;
+  }
+
+  /** 裂隙涌动：到点在裂隙石阵刷出一批临时恶魔，持续一段时间后全部移除。 */
+  private updateRiftSurge(now: number): void {
+    if (!(this.riftSurgeNextAt > 0)) return;
+    if (this.riftSurgeIds.length && now >= this.riftSurgeUntil) this.endRiftSurge();
+    if (now >= this.riftSurgeNextAt) {
+      this.startRiftSurge(now);
+      this.riftSurgeNextAt = this.toWorldTime(nextRiftSurgeAt(this.wallClock()));
+      this.riftSurgeWarned = false;
+      return;
+    }
+    if (!this.riftSurgeWarned && now >= this.riftSurgeNextAt - RIFT_SURGE.warnMs) {
+      this.riftSurgeWarned = true;
+      this.announceSystem(`${RIFT_SURGE.name}将在 ${Math.round(RIFT_SURGE.warnMs / 60_000)} 分钟后出现在${RIFT_SURGE.site}。`);
+    }
+  }
+
+  private startRiftSurge(now: number): void {
+    const site = this.map.expansion?.discoveries.find(entry => entry.name === RIFT_SURGE.site);
+    if (!site) return;
+    const random = mulberry32(this.map.seed ^ Math.imul(++this.riftSurgeRounds, 0x9e3779b1));
+    const candidates: Point[] = [];
+    for (let z = Math.max(0, Math.floor(site.z - RIFT_SURGE.radius)); z <= Math.min(this.map.size - 1, site.z + RIFT_SURGE.radius); z++) {
+      for (let x = Math.max(0, Math.floor(site.x - RIFT_SURGE.radius)); x <= Math.min(this.map.size - 1, site.x + RIFT_SURGE.radius); x++) {
+        const point = { x: x + .5, z: z + .5 };
+        if (Math.hypot(point.x - site.x, point.z - site.z) > RIFT_SURGE.radius
+          || !isWalkable(this.map, point.x, point.z) || this.inSafeZone(point.x, point.z)) continue;
+        candidates.push(point);
+      }
+    }
+    // 用地图种子推导的随机源打乱，位置可复现，也不占用掉落随机序列。
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j]!, candidates[i]!];
+    }
+    const taken: Point[] = [];
+    for (const point of candidates) {
+      if (taken.length >= RIFT_SURGE.count) break;
+      if (taken.some(p => Math.hypot(p.x - point.x, p.z - point.z) < 4)) continue;
+      taken.push(point);
+      const level = RIFT_SURGE.minLevel + Math.floor(random() * (RIFT_SURGE.maxLevel - RIFT_SURGE.minLevel + 1));
+      this.riftSurgeIds.push(this.spawnMonster(point.x, point.z, 'demon', level, null, false, false, { surge: true }));
+    }
+    if (!this.riftSurgeIds.length) return;
+    this.riftSurgeUntil = now + RIFT_SURGE.durationMs;
+    this.announceSystem(`${RIFT_SURGE.name}：${taken.length} 只裂隙恶魔出现在${RIFT_SURGE.site}（${RIFT_SURGE.minLevel}–${RIFT_SURGE.maxLevel} 级）。`);
+  }
+
+  private endRiftSurge(): void {
+    for (const id of this.riftSurgeIds) {
+      const monster = this.monstersById.get(id);
+      if (!monster) continue;
+      if (monster.inWorld) this.removeFromView(monster, false);
+      this.monsterHomes.remove(id);
+      this.entities.delete(id);
+      this.monstersById.delete(id);
+      const index = this.monsters.indexOf(monster);
+      if (index >= 0) this.monsters.splice(index, 1);
+      monster.inWorld = false;
+    }
+    const count = this.riftSurgeIds.length;
+    this.riftSurgeIds = [];
+    this.riftSurgeUntil = 0;
+    if (count) this.announceSystem(`${RIFT_SURGE.name}已经平息。`);
+  }
+
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
     const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
     for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level,
-      habitats.get(point.habitatId!), point.elite === true);
+      point.habitatId ? habitats.get(point.habitatId) : undefined, point.elite === true, false,
+      point.rare ? { rare: true } : undefined);
     return spawns.length;
   }
 
@@ -3226,6 +3323,7 @@ export class World {
     this.processPathQueue(now);
     const pathsDone = performance.now();
     this.updateDragonSchedule(now);
+    this.updateRiftSurge(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
     if (this.tickCount % 10 === 0) { this.pruneThreat(); this.sendThreatStates(now); }
@@ -4501,8 +4599,9 @@ export class World {
       const p = this.players.get(id);
       if (!p) continue;
       if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killer = p; }
-      const milli = monsterXpMilli(monster.level, !!monster.elite, p.level,
+      const base = monsterXpMilli(monster.level, !!monster.elite, p.level,
         contribution.damage / xpBasis, this.partyXpBonus(p));
+      const milli = monster.surge ? Math.round(base * RIFT_SURGE.xpMultiplier) : base;
       if (milli > 0 && p.xp < MAX_TOTAL_XP) {
         this.growth.xp(p, monster.elite ? 'elite' : 'monster',
           Math.min(milli, (MAX_TOTAL_XP - p.xp) * XP_SCALE - p.quests.xpRemainder));
@@ -4806,9 +4905,12 @@ export class World {
       batch.push({ item, count, ...this.scatterPoint(m, angle) });
     };
     const gold = GOLD_DROP_MIN + Math.floor(this.lootRandom() * (GOLD_DROP_MAX - GOLD_DROP_MIN + 1));
+    // 稀有精英与涌动怪给更多金币；直接放大已抽好的数量，不额外消耗随机数。
+    const goldCount = m.rare ? gold * MONSTER_RARE_GOLD_MULTIPLIER
+      : m.surge ? gold * RIFT_SURGE.goldMultiplier : gold;
     // 几样东西落在尸体周围不同的方向上，不会叠在一起。
     const angle = this.lootRandom() * Math.PI * 2;
-    add('gold', gold, angle);
+    add('gold', goldCount, angle);
     if (this.lootRandom() < POTION_DROP_CHANCE) add('potion', 1, angle + Math.PI);
     // 青铜剑只从低等级怪物身上掉；随机数照读，高等级怪物只是永远不会命中。
     if (this.lootRandom() < SWORD_DROP_CHANCE && m.level <= SWORD_DROP_MAX_LEVEL) {
@@ -4825,6 +4927,8 @@ export class World {
     const material: ItemId | null = m.monsterKind === 'skullGhost' ? 'guard_bone'
       : m.monsterKind === 'demon' || m.level > 20 ? 'rift_crystal' : null;
     if (material && this.lootRandom() < (m.level > 20 ? 0.15 : 0.12)) add(material, 1, angle - Math.PI / 3);
+    // 稀有精英额外必掉两枚裂隙结晶，仍放在原有随机数读取之后。
+    if (m.rare) add('rift_crystal', 2, angle + Math.PI / 7);
     // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
     const equipment = equipmentDrop(m.level, this.lootRandom, this.setRandom, lootClass);
     if (equipment) add(equipment, 1, angle + Math.PI / 6);

@@ -190,6 +190,7 @@ async function main(): Promise<void> {
   world.restoreDragonRewards(await loadDragonRewards(pool));
   const boss = world.spawnWorldBoss(cycle, performance.now());
   world.scheduleDragonByClock();
+  world.scheduleRiftSurge();
   for (const stack of await loadLootStacks(pool, Date.now())) {
     const point = relocateLoot(map, stack.x, stack.z);
     if (point.x !== stack.x || point.z !== stack.z) {

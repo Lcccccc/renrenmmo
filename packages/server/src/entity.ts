@@ -234,6 +234,10 @@ export interface Monster extends EntityBase {
   /** 试炼场怪物所属的独立会话；开放世界怪物省略。 */
   trialId?: number;
   readonly elite?: true;
+  /** 稀有精英：长冷却、刷新公告、掉落与经验加成，按精锐结算奖励。 */
+  readonly rare?: true;
+  /** 裂隙涌动的临时怪：没有栖息地，涌动结束由世界统一移除。 */
+  readonly surge?: true;
   readonly relicGuard?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
   homeX: number;
