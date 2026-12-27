@@ -55,6 +55,7 @@ import type {
   Inventory,
   ItemId,
   MonsterKind,
+  MonsterSpawn,
   Point,
   QuestSnapshot,
   RunePouch,
@@ -350,6 +351,7 @@ export class Game {
     terrainData?: TerrainLayerData,
     private readonly profile?: RenderProfile,
     private readonly sceneModels?: SceneModels,
+    private readonly monsterSpawns: readonly MonsterSpawn[] = [],
   ) {
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = preparedMap ?? generateMap(seed);
@@ -1172,7 +1174,8 @@ export class Game {
             this.assets, this.itemAssets, this.world.reflections,
             (message) => this.net.send(message),
             this.pathfinder, (x, z) => { this.relics.interrupt(); return this.requestMove(x, z); }, () => this.selfView?.interact(),
-            () => this.relics.level, this.sceneModels);
+            () => this.relics.level, this.sceneModels, this.monsterSpawns,
+            (kind, minLevel) => this.nearestLiveMonster(kind, minLevel), this.dragonPoint);
           this.quest.mountActivity(this.relics.journal);
           this.quest.dialog.militaryButton.onclick = () => { this.quest?.dialog.close(); this.relics.onSupply?.(); };
           this.quest.dialog.meritButton.onclick = () => { this.quest?.dialog.close(); this.relics.mentor('exchange'); };
@@ -2756,6 +2759,18 @@ export class Game {
    * 追击当前的目标：服务端只判定伤害，把角色带到目标旁边是客户端的事。
    * 这里发出的移动和点击地面完全一样，走的是同一套预测和校验。
    */
+  private nearestLiveMonster(kind: MonsterKind, minLevel = 0): Point | null {
+    let best: { x: number; z: number; distance: number } | null = null;
+    for (const remote of this.remotes.values()) {
+      if (remote.kind !== 'monster' || remote.monsterKind !== kind || remote.dead) continue;
+      if (minLevel && remote.view.characterLevel < minLevel) continue;
+      const dx = remote.x - this.local.x, dz = remote.z - this.local.z;
+      const distance = dx * dx + dz * dz;
+      if (!best || distance < best.distance) best = { x: remote.x, z: remote.z, distance };
+    }
+    return best ? { x: best.x, z: best.z } : null;
+  }
+
   private chaseTarget(now: number): void {
     if (this.mageCast || this.castRequestedUntil > now || this.local.inCombatMotion || this.local.display.preparing || !this.selectedId) return;
     const remote = this.remotes.get(this.selectedId);

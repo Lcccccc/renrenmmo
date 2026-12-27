@@ -781,6 +781,15 @@ input, select { font-weight: 400; }
   cursor: pointer; pointer-events: auto;
 }
 .quest-row button:disabled, .quest-story-action:disabled { opacity: .48; cursor: default; }
+.quest-tracker .quest-monster-link {
+  display: inline; min-width: 0; min-height: 0; margin: 0; padding: 0 2px; border: 0; border-radius: 0;
+  background: none; box-shadow: none; color: #ffd98a; font: inherit; line-height: inherit;
+  text-wrap: nowrap; text-decoration: underline dotted #c9a65c; text-underline-offset: 2px;
+  cursor: pointer; pointer-events: auto;
+}
+.quest-tracker .quest-row button.quest-monster-link { min-width: 0; justify-self: auto; }
+.quest-tracker .quest-monster-link:hover { color: #fff0bd; border: 0; background: none; text-decoration-color: #f0d08a; }
+.quest-tracker .quest-monster-link:focus-visible { outline: 2px solid #e4b956; outline-offset: 2px; }
 .quest-weekly { margin-top: 6px; padding-top: 5px; border-top: 1px solid #b1936144; }
 .quest-weekly-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
 .quest-weekly-head strong { color: #e8ca8a; }
@@ -2111,6 +2120,20 @@ button.bag-cell { cursor: pointer; }
   border-radius: 2px; font-size: 10px; font-weight: bold; line-height: 1.1; pointer-events: none;
 }
 .pack-cell[data-set] .enhance-badge { top: auto; bottom: 2px; }
+/* 可穿戴且试穿后纯属性提升的行囊装备：绿色边框光晕与右下角「可提升」角标。 */
+.pack-cell.upgrade {
+  border-color: #9fe28d;
+  box-shadow: inset 0 0 0 2px #111c14, inset 0 0 0 3px #bdf3a3b8, 0 0 10px #78e07e85, 0 0 2px #deffc7;
+}
+.pack-cell.upgrade:hover {
+  box-shadow: inset 0 0 0 2px #111c14, inset 0 0 0 3px #d4ffbecc, 0 0 13px #8df08be0, 0 0 3px #efffd9;
+}
+.pack-cell .upgrade-badge {
+  position: absolute; right: 1px; bottom: 1px; z-index: 1; padding: 0 2px;
+  border: 1px solid #8dd67e; border-radius: 2px; background: #12351fee; color: #d7ffbf;
+  font-size: 9px; font-weight: 700; line-height: 1.35; letter-spacing: .2px; text-shadow: 0 1px 2px #000;
+  box-shadow: 0 0 4px #70e27980; pointer-events: none; white-space: nowrap;
+}
 .item-tooltip-facts [data-tone="bad"] dd, .forge-recipe-level.level-warning, .level-warning { color: #ff9b7b; }
 .armory .level-warning { font-size: 12px; }
 .village-list .merit-level { margin-left: auto; white-space: nowrap; }
@@ -2125,6 +2148,7 @@ button.bag-cell { cursor: pointer; }
 .enhance-badge { position: absolute; left: 2px; top: 1px; color: #ffe6a1; font: 700 11px var(--font-number); letter-spacing: .3px; text-shadow: 0 1px 2px #000,1px 0 #000,-1px 0 #000; pointer-events: none; }
 .pack-empty { grid-column: 1/-1; padding: 25px 4px; text-align: center; color: var(--muted); font-size: 13px; }
 .armory-detail { display: flex; gap: 10px; align-items: center; min-height: 60px; margin-top: 10px; padding: 8px 12px; border: 1px solid #716147; background: linear-gradient(110deg,#2f3227,#1e251f); }
+.armory-detail[hidden] { display: none; }
 .armory-detail > .item-icon { width: 37px; height: 37px; }
 .item-detail-name { display: grid; gap: 3px; min-width: 0; }
 .detail-title { color: var(--item-name,#ebd8ab); font: 600 15px var(--font-display); }
@@ -2184,6 +2208,7 @@ button.bag-cell { cursor: pointer; }
 
 .item-tooltip {
   position: fixed; z-index: 10020; width: max-content; max-width: min(292px,calc(100vw - 16px));
+  max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: 10px 11px; border: 1px solid var(--rim,#a98a55); border-radius: 3px;
   background: repeating-linear-gradient(110deg,#ffffff05 0 1px,transparent 1px 5px),
     linear-gradient(145deg,#293229f7,#111714fc 76%);
@@ -2213,16 +2238,105 @@ button.bag-cell { cursor: pointer; }
 .item-tooltip-set-label { color: #e0cb9a; font-size: 11px; font-weight: 600; }
 .item-tooltip-set-desc { color: #b8b7a0; font-size: 11px; line-height: 1.4; }
 .item-tooltip-comparison, .item-tooltip-prices { margin-top: 8px; padding-top: 7px; border-top: 1px solid #c6ad7638; }
-.item-tooltip-comparison h4 { margin: 0 0 4px; color: #d9c18c; font-size: 11px; font-weight: 600; }
-.item-tooltip-comparison > div {
-  display: grid; grid-template-columns: minmax(62px,auto) minmax(0,1fr) auto; gap: 7px; align-items: baseline;
-  padding-block: 1px;
+.item-tooltip:has(.item-tooltip-comparison) { width: 396px; max-width: calc(100vw - 16px); }
+.item-tooltip-comparison-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.item-tooltip-comparison h4 { margin: 0; color: #f0dfb7; font-size: 12px; font-weight: 750; }
+.item-tooltip-comparison-summary {
+  padding: 3px 6px; border: 1px solid #b9b19b55; border-radius: 3px;
+  color: #e4d6b2; font-size: 11px; font-weight: 750; white-space: nowrap;
 }
-.item-tooltip-compare-label { color: #b4b6a2; }
-.item-tooltip-compare-values { color: #dfd6ba; text-align: right; white-space: nowrap; }
-.item-tooltip-compare-delta { min-width: 48px; text-align: right; white-space: nowrap; }
-.item-tooltip [data-tone="good"] .item-tooltip-compare-delta { color: #91df8a; }
-.item-tooltip [data-tone="bad"] .item-tooltip-compare-delta { color: #ee9b88; }
+.item-tooltip-comparison-summary[data-tone="good"] { border-color: #80c97788; background: #508a3d38; color: #a7f19a; }
+.item-tooltip-comparison-summary[data-tone="bad"] { border-color: #e18e7788; background: #9b493d38; color: #ffb0a0; }
+.item-tooltip-comparison-count, .item-tooltip-comparison-note { display: block; margin-top: 5px; color: #c9c5ad; font-size: 11px; line-height: 1.4; }
+.item-tooltip-comparison-count { color: #b3b6a0; }
+.item-tooltip-comparison-note { color: #f0c18b; }
+.item-tooltip-comparison-summary[data-tone="muted"] { border-color: #b9b19b55; color: #e4d6b2; }
+.equip-compare-table {
+  width: 100%; margin-top: 6px; border-collapse: separate; border-spacing: 4px 0; table-layout: fixed;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.equip-compare-table thead th {
+  padding: 0 3px 4px; color: #aeb19b; font-size: 10px; font-weight: 500; text-align: left; white-space: nowrap;
+}
+.equip-compare-table td {
+  vertical-align: top; padding: 6px; border: 1px solid #c6ad7638; border-radius: 3px; background: #0d1411a6;
+}
+.equip-compare-table[data-columns="3"] th:nth-child(1) { width: 27%; }
+.equip-compare-table[data-columns="3"] th:nth-child(2) { width: 27%; }
+.equip-compare-table[data-columns="3"] th:nth-child(3) { width: 46%; }
+.equip-compare-table[data-columns="2"] th:nth-child(1) { width: 40%; }
+.equip-compare-table[data-columns="2"] th:nth-child(2) { width: 60%; }
+.equip-compare-item { min-width: 0; }
+.equip-compare-item-card { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.equip-compare-item-card .item-icon {
+  flex: none; width: 32px; height: 32px; padding: 2px; border: 1px solid var(--rim,#947b50); border-radius: 3px;
+  background: #20281f; box-sizing: border-box;
+}
+.equip-compare-item-name { min-width: 0; color: #f0dfb7; font: 600 12px/1.3 var(--font-display); overflow-wrap: anywhere; }
+.equip-compare-changes { min-width: 0; }
+.equip-compare-change-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.equip-compare-change-list li {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding: 2px 5px; border-left: 2px solid transparent; border-radius: 2px;
+}
+.equip-compare-change-list li[data-tone="good"] { border-left-color: #91df8a; background: #4e8b4d22; }
+.equip-compare-change-list li[data-tone="bad"] { border-left-color: #ee9b88; background: #a8584622; }
+.equip-compare-change-name { color: #e4ddc7; }
+.equip-compare-change-value { color: #dfd6ba; font-weight: 800; white-space: nowrap; }
+.equip-compare-change-list li[data-tone="good"] .equip-compare-change-value { color: #a7f19a; }
+.equip-compare-change-list li[data-tone="bad"] .equip-compare-change-value { color: #ffb0a0; }
+.equip-compare-empty { color: #b3b6a0; font-size: 11px; line-height: 1.4; }
+
+.equip-compare-dialog {
+  width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;
+  margin: auto; padding: 16px 18px; border: 2px solid #92794e; border-radius: 5px;
+  background: linear-gradient(140deg, #30382b, #171f1b 70%); color: var(--cream);
+  box-shadow: 0 12px 50px #000b, var(--inset); font-family: var(--font-ui);
+}
+.equip-compare-dialog::backdrop { background: #070c09b0; }
+.equip-compare-dialog-body { min-width: 0; }
+.equip-compare-dialog .armory-detail {
+  display: grid; grid-template-columns: auto minmax(0,1fr);
+  grid-template-areas: "icon title" "comparison comparison" "runes actions";
+  gap: 10px 12px; align-items: start; min-height: 0; margin: 0; padding: 0; border: 0; background: none;
+}
+.equip-compare-dialog .armory-detail > .item-icon {
+  grid-area: icon; width: 46px; height: 46px; padding: 4px; border: 1px solid var(--rim,#947b50); border-radius: 3px;
+  background: radial-gradient(circle at 35% 20%,#ffffff1c,transparent 70%),#20281f; box-sizing: border-box;
+}
+.equip-compare-dialog .armory-detail > .item-detail-name { grid-area: title; align-self: center; }
+.equip-compare-dialog .armory-detail > .item-tooltip-comparison {
+  grid-area: comparison; margin-top: 0; padding: 10px 0 0; border-top: 1px solid #c6ad7638;
+}
+.equip-compare-dialog .armory-detail > .rune-sockets { grid-area: runes; min-width: 0; margin-top: 0; padding-top: 0; border-top: 0; }
+.equip-compare-dialog .armory-detail > .armory-actions {
+  grid-area: actions; align-self: end; justify-self: end; margin-left: 0; flex-wrap: wrap; justify-content: flex-end;
+}
+.equip-compare-dialog .equip-dialog-notice { grid-column: 1 / -1; color: #e3c98b; }
+.equip-compare-dialog .item-tooltip-comparison { margin-top: 0; padding-top: 0; border-top: 0; }
+.equip-compare-dialog .item-tooltip-comparison h4 { color: #f5d798; font: 700 18px var(--font-display); }
+.equip-compare-dialog .item-tooltip-comparison-summary { padding: 4px 8px; font-size: 12px; }
+.equip-compare-dialog .equip-compare-table { margin-top: 10px; border-spacing: 8px 0; font-size: 13px; }
+.equip-compare-dialog .equip-compare-table thead th { padding: 0 4px 5px; font-size: 11px; }
+.equip-compare-dialog .equip-compare-table td { padding: 9px; }
+.equip-compare-dialog .equip-compare-item-card { gap: 8px; }
+.equip-compare-dialog .equip-compare-item-card .item-icon { width: 40px; height: 40px; padding: 3px; }
+.equip-compare-dialog .equip-compare-item-name { font-size: 14px; }
+.equip-compare-dialog .equip-compare-change-list { gap: 4px; }
+.equip-compare-dialog .equip-compare-change-list li { padding: 4px 6px; }
+.equip-compare-dialog .item-tooltip-comparison-count, .equip-compare-dialog .item-tooltip-comparison-note { font-size: 12px; }
+.equip-compare-dialog .equip-compare-close { min-width: 88px; }
+@media (max-width: 520px) {
+  .equip-compare-dialog { padding: 12px; }
+  .equip-compare-dialog .armory-detail {
+    grid-template-areas: "icon title" "comparison comparison" "runes runes" "actions actions"; gap: 8px 10px;
+  }
+  .equip-compare-dialog .equip-compare-table { border-spacing: 4px 0; font-size: 12px; }
+  .equip-compare-dialog .equip-compare-table td { padding: 6px; }
+  .equip-compare-dialog .equip-compare-item-card { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .equip-compare-dialog .equip-compare-item-card .item-icon { width: 34px; height: 34px; }
+  .equip-compare-dialog .equip-compare-item-name { font-size: 12px; }
+}
 .item-tooltip-prices { display: flex; flex-wrap: wrap; gap: 3px 12px; color: #edcb82; font-size: 11px; }
 
 /* 横屏手机高度只有 390，套装提示比普通提示多一段效果，压紧行距并省掉重复的描述。 */
@@ -2237,10 +2351,16 @@ button.bag-cell { cursor: pointer; }
   .item-tooltip-set > div { padding-block: 1px; }
   .item-tooltip-set-desc { line-height: 1.3; }
   .item-tooltip[data-set] .item-tooltip-description { display: none; }
+  .equip-compare-dialog { padding: 10px 12px; }
+  .equip-compare-dialog .armory-detail { gap: 6px 10px; }
+  .equip-compare-dialog .item-tooltip-comparison h4 { font-size: 15px; }
+  .equip-compare-dialog .equip-compare-table { margin-top: 5px; }
+  .equip-compare-dialog .equip-compare-table td { padding: 5px 6px; }
+  .equip-compare-dialog .equip-compare-item-card .item-icon { width: 28px; height: 28px; }
 }
 
 @media (pointer: coarse) {
-  .armory :is(.panel-close,.armory-action,.pack-filter,.armory-tab,.avatar-rotate) { min-width: 44px; min-height: 44px; }
+  .armory :is(.panel-close,.armory-action,.pack-filter,.armory-tab,.avatar-rotate), .equip-compare-close { min-width: 44px; min-height: 44px; }
   .bag-context-action { min-height: 44px; }
   .pack-grid { grid-template-columns: repeat(auto-fill,minmax(44px,1fr)); }
   .armory .pack-cell { min-height: 44px; }
@@ -3950,6 +4070,12 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
     font-size: var(--quest-button-size); line-height: 1.1; padding: 0 2px;
     text-wrap: balance;
   }
+  .quest-tracker button.quest-monster-link {
+    display: inline-flex; align-items: center; min-width: 0; max-width: none; min-height: var(--quest-button-height);
+    padding: 0 2px; border: 0; background: none; box-shadow: none;
+    font-size: var(--quest-button-size); line-height: 1.1; text-wrap: nowrap; vertical-align: middle;
+  }
+  .quest-tracker .quest-row button.quest-monster-link { min-width: 0; justify-self: auto; }
   .quest-toggle > span { font-size: var(--quest-button-size); }
   .quest-tracker .quest-story-actions { gap: 2px; margin: 2px 0; }
   .quest-content > .quest-story-actions { flex-wrap: nowrap; }

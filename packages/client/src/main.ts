@@ -334,7 +334,8 @@ async function enterWorld(automatic = false): Promise<void> {
           return;
         }
         game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, assets.nature,
-          msg.selfId, msg.seed, settings.quality, stage.renderer, prepared.map, prepared.atlases, prepared.terrainData, profile, models);
+          msg.selfId, msg.seed, settings.quality, stage.renderer, prepared.map, prepared.atlases, prepared.terrainData, profile, models,
+          msg.monsterSpawns ?? []);
         game.setAutoAttack(settings.autoAttack);
         game.setCombatFeedback(settings.combatFeedback);
         game.setSpaceAction(settings.spaceAction);

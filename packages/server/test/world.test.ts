@@ -50,7 +50,7 @@ describe('World', () => {
 
     const [welcome, inv, firearm, progression, attributes, quests, skills, merit, enter, ...rest] = conn.take();
     expect(rest).toEqual([]);
-    expect(welcome).toEqual({ t: 'welcome', selfId: id, seed: 4242, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION, serverTime: 1000, dayPhaseMs: 450_000 });
+    expect(welcome).toEqual({ t: 'welcome', selfId: id, seed: 4242, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION, serverTime: 1000, dayPhaseMs: 450_000, monsterSpawns: [] });
     expect(firearm).toEqual({ t: 'firearmState', rounds: 0, reloadUntil: null, charge: 0, chargeUntil: null });
     expect(inv).toEqual({ t: 'inv', gold: 0, slots: [], equipment: {} });
     expect(progression).toEqual({ t: 'progression', level: 1, xp: 0 });

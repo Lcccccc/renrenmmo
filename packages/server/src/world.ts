@@ -26,7 +26,7 @@ import { dragonDropKey, dragonMageDropKey } from './dragonChallenge';
 import type { DragonBattle, DragonCycle, DragonReward } from './dragonChallenge';
 import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
-import type { MonsterHabitat } from './monsterSpawns';
+import type { MonsterHabitat, MonsterSpawn } from './monsterSpawns';
 import {
   ANCIENT_DRAGON, bridgeById, dragonLevelFor, dragonStats, dragonWindowStart, nextDragonSpawnAt,
   APPEARANCE_CHANGE_COOLDOWN_MS, appearanceAvailable, sameAppearance, EQUIP_SLOTS,
@@ -382,6 +382,8 @@ export class World {
   /** 驻点与怪物当前位置分开索引，追击离家后也不能让另一只怪占据它的家。 */
   private readonly monsterHomes: AoiGrid;
   private habitatPlanner?: MonsterHabitatPlanner;
+  /** 登录欢迎包携带的怪物刷新点，供客户端任务日志点击怪物名时寻路；不参与服务端判定。 */
+  private spawnHints: MonsterSpawn[] = [];
   /** 所有实体，包括玩家、怪物和地上的物品。AOI 里的 id 都能在这里找到。 */
   private readonly entities = new Map<number, Entity>();
   private readonly players = new Map<number, Player>();
@@ -999,6 +1001,7 @@ export class World {
   private sendWelcome(p: Player, now: number): void {
     p.conn.send({ t: 'welcome', selfId: p.id, seed: this.map.seed, mapVersion: MAP_LAYOUT_VERSION,
       protocolVersion: GAME_PROTOCOL_VERSION, serverTime: now, dayPhaseMs: valleyPhase(this.wallClock()),
+      monsterSpawns: this.spawnHints,
       ...(p.conn.chatVersion ? { chatVersion: p.conn.chatVersion } : {}) });
     if (!this.checkWornSets(p, now)) this.sendInventory(p);
     this.sendFirearmState(p);
@@ -2836,6 +2839,7 @@ export class World {
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
     const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
+    this.spawnHints = spawns.map(({ kind, x, z, level, elite }) => ({ kind, x, z, level, ...(elite ? { elite: true as const } : {}) }));
     for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level,
       habitats.get(point.habitatId!), point.elite === true);
     return spawns.length;

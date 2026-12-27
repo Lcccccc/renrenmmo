@@ -1,6 +1,6 @@
 import { rankEmblem, rankRequirement } from './militaryBadge';
 import {
-  affixValue, EQUIPMENT_SETS, meetsRank,
+  affixValue, attackProfile, EQUIPMENT_SETS, meetsRank,
   ATTRIBUTE_KEYS, attributeStats, equipmentAttributes,
   CLASS_NAMES, attackDamage, matchesEquipped, SPARK_MAX_STACKS, SPARK_LIFETIME_MS,
   canEquipClass,
@@ -16,7 +16,9 @@ import {
   levelDamage,
   QUALITY_NAMES,
   setInfoFor,
+  sameAffixes,
   SLOT_NAMES,
+  threatRuneBonus,
 } from '@mmo/shared';
 import type { Affix, AffixMap, AttributePoints, CharacterClass, EnhanceMap, Equipment, EquipSlot, GemId, ItemId, Quality } from '@mmo/shared';
 import { ATTRIBUTE_LABELS, itemAttributes, itemIcon, uiText, weaponRangeLabel } from './ui';
@@ -51,6 +53,16 @@ export interface ItemTooltipSet {
   bonuses: readonly { pieces: number; name: string; description: string; active: boolean }[];
 }
 
+export interface ItemTooltipComparisonSummary {
+  current: string;
+  /** 当前部位原本穿着的装备；空部位时省略，弹窗只显示两列。 */
+  currentItem?: ItemId;
+  currentEnhance?: number;
+  summary: string;
+  tone: ItemTooltipTone;
+  note?: string;
+}
+
 export interface ItemTooltipModel {
   item: ItemId;
   name: string;
@@ -63,6 +75,7 @@ export interface ItemTooltipModel {
   stats: ItemTooltipStat[];
   description?: string;
   comparisons: ItemTooltipComparison[];
+  comparison?: ItemTooltipComparisonSummary;
   buyPrice?: string;
   sellPrice?: string;
 }
@@ -231,6 +244,7 @@ export function buildItemTooltip(
   if (def.weapon?.brokenMonsterBonus) stats.push({ label: '破甲伤害', value: `+${Math.round(def.weapon.brokenMonsterBonus * 100)}%` });
 
   let status: string | undefined;
+  let comparison: ItemTooltipModel['comparison'];
   const comparisons = attributeChanges(equipment, equippedGem, preview, level, classId, allocation);
   if (def.slot) {
     if (request.equipped) status = '当前已装备';
@@ -253,6 +267,10 @@ export function buildItemTooltip(
           format: (value: number) => `${number(value)}%`, suffix: '%', lowerIsBetter: false,
         },
         {
+          label: '护甲', before: before.armor, after: after.armor,
+          format: (value: number) => number(value), suffix: '', lowerIsBetter: false,
+        },
+        {
           label: '减伤', before: reduction(before.armor), after: reduction(after.armor),
           format: (value: number) => `${number(value)}%`, suffix: '%', lowerIsBetter: false,
         },
@@ -270,6 +288,45 @@ export function buildItemTooltip(
           format: (value: number) => `${number(value, digits)}%`, suffix: '%', lowerIsBetter: false,
         });
       }
+      values.push({
+        label: '法力回复', before: before.mage.manaRegen, after: after.mage.manaRegen,
+        format: (value: number) => `${number(value, 2)}/秒`, suffix: '/秒', lowerIsBetter: false,
+      });
+      for (const [label, key] of [
+        ['法术暴击率', 'spellCritRate'], ['法术暴击伤害', 'spellCritDamage'],
+        ['法力药水加成', 'manaPotionBonus'], ['奥术爆破加成', 'burstPower'],
+      ] as const) {
+        values.push({
+          label, before: before.mage[key] * 100, after: after.mage[key] * 100,
+          format: (value: number) => `${number(value)}%`, suffix: '%', lowerIsBetter: false,
+        });
+      }
+      const oldRange = attackProfile(equipment, level).range;
+      const nextRange = attackProfile(preview.equipment, level).range;
+      if (oldRange !== nextRange) values.push({
+        label: '攻击射程', before: oldRange, after: nextRange,
+        format: (value: number) => `${number(value)}米`, suffix: '米', lowerIsBetter: false,
+      });
+      const oldThreat = threatRuneBonus(equippedAffixes) * 100;
+      const nextThreat = threatRuneBonus(preview.affixes) * 100;
+      if (oldThreat !== nextThreat) values.push({
+        label: '仇恨产生', before: oldThreat, after: nextThreat,
+        format: (value: number) => `${number(value)}%`, suffix: '%', lowerIsBetter: false,
+      });
+      const oldStaff = equipment.mainHand ? ITEMS[equipment.mainHand].staffWeapon : undefined;
+      const nextStaff = preview.equipment.mainHand ? ITEMS[preview.equipment.mainHand].staffWeapon : undefined;
+      const oldStillPower = before.mage.spellPower + (oldStaff?.stillSpellPower ?? 0);
+      const nextStillPower = after.mage.spellPower + (nextStaff?.stillSpellPower ?? 0);
+      if (oldStillPower !== nextStillPower) values.push({
+        label: '站定法术伤害', before: oldStillPower * 100, after: nextStillPower * 100,
+        format: (value: number) => `${number(value)}%`, suffix: '%', lowerIsBetter: false,
+      });
+      const oldSpellRange = oldStaff?.spellRange ?? 0;
+      const nextSpellRange = nextStaff?.spellRange ?? 0;
+      if (oldSpellRange !== nextSpellRange) values.push({
+        label: '法术射程加成', before: oldSpellRange, after: nextSpellRange,
+        format: (value: number) => `${number(value)}米`, suffix: '米', lowerIsBetter: false,
+      });
       for (const value of values) {
         const delta = value.after - value.before;
         if (Math.abs(delta) < 0.001) continue;
@@ -281,6 +338,20 @@ export function buildItemTooltip(
           delta: signed(delta, value.suffix, value.suffix.endsWith('秒') ? 2 : 1),
           tone: better ? 'good' : 'bad',
         });
+      }
+      if (preview.slot) {
+        const improved = comparisons.filter(row => row.tone === 'good').length;
+        const worsened = comparisons.length - improved;
+        const current = equipment[def.slot];
+        const removed = EQUIP_SLOTS.filter(slot => slot !== def.slot && equipment[slot] && !preview.equipment[slot]);
+        comparison = {
+          current: current ? enhanceName(ITEMS[current].name, equippedEnhance[def.slot] ?? 0) : SLOT_NAMES[def.slot] + '未装备',
+          ...(current ? { currentItem: current, currentEnhance: equippedEnhance[def.slot] ?? 0 } : {}),
+          summary: improved && worsened ? '各有升降' : improved ? '属性提升' : worsened ? '属性下降' : '属性相同',
+          tone: improved && worsened ? 'muted' : improved ? 'good' : worsened ? 'bad' : 'muted',
+          ...(removed.length ? { note: '同时卸下：' + removed.map(slot =>
+            enhanceName(ITEMS[equipment[slot]!].name, equippedEnhance[slot] ?? 0)).join('、') } : {}),
+        };
       }
       if (preview.gem !== equippedGem) {
         const before = equippedGem ? ITEMS[equippedGem].name : '空';
@@ -315,9 +386,84 @@ export function buildItemTooltip(
       },
     } : {}),
     comparisons,
+    ...(comparison ? { comparison } : {}),
     ...(def.buyPrice === undefined ? {} : { buyPrice: `${def.buyPrice.toLocaleString('zh-CN')} 金币` }),
     ...(def.sellPrice === undefined ? {} : { sellPrice: `${def.sellPrice.toLocaleString('zh-CN')} 金币` }),
   };
+}
+
+/** 悬停提示与背包弹窗共用同一张对比卡：空部位两列（要装备的物品 / 提升属性），替换三列（原装备 / 替换装备 / 提升属性）。 */
+export function renderItemComparison(model: ItemTooltipModel): HTMLElement | null {
+  const comparison = model.comparison;
+  if (!comparison) return null;
+  const replacing = !!comparison.currentItem;
+  const section = document.createElement('section');
+  section.className = 'item-tooltip-comparison';
+  section.ariaLabel = '装备属性对比';
+  const heading = document.createElement('div');
+  heading.className = 'item-tooltip-comparison-heading';
+  const title = document.createElement('h4');
+  title.textContent = replacing ? '替换属性对比' : '装备属性对比';
+  const summary = uiText('item-tooltip-comparison-summary', comparison.summary);
+  summary.dataset.tone = comparison.tone;
+  heading.append(title, summary);
+  section.append(heading);
+
+  const table = document.createElement('table');
+  table.className = 'equip-compare-table';
+  table.dataset.columns = replacing ? '3' : '2';
+  table.ariaLabel = replacing ? '原装备、替换装备与提升属性' : '要装备的物品与提升属性';
+  const head = table.createTHead().insertRow();
+  for (const label of replacing ? ['原装备', '要替换的装备', '提升属性'] : ['要装备的物品', '提升属性']) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = label;
+    head.append(cell);
+  }
+  const row = table.createTBody().insertRow();
+  const itemCell = (item: ItemId, name: string): HTMLTableCellElement => {
+    const cell = document.createElement('td');
+    cell.className = 'equip-compare-item';
+    cell.dataset.quality = ITEMS[item].quality;
+    const card = document.createElement('div');
+    card.className = 'equip-compare-item-card';
+    card.append(itemIcon(item), uiText('equip-compare-item-name', name));
+    cell.append(card);
+    return cell;
+  };
+  if (replacing && comparison.currentItem) row.append(itemCell(comparison.currentItem, comparison.current));
+  row.append(itemCell(model.item, model.name));
+  const changes = row.insertCell();
+  changes.className = 'equip-compare-changes';
+  if (model.comparisons.length) {
+    const list = document.createElement('ul');
+    list.className = 'equip-compare-change-list';
+    for (const comparisonRow of model.comparisons) {
+      const entry = document.createElement('li');
+      entry.dataset.tone = comparisonRow.tone;
+      entry.title = `${comparisonRow.label}：${comparisonRow.before} → ${comparisonRow.after}`;
+      const change = comparisonRow.delta.startsWith('-') ? '减少 ' : '增加 ';
+      entry.ariaLabel = `${comparisonRow.label}，${comparisonRow.tone === 'good' ? '有利变化，' : '不利变化，'}${change}${comparisonRow.delta.replace(/^[+-]/, '')}`;
+      entry.append(
+        uiText('equip-compare-change-name', comparisonRow.label),
+        uiText('equip-compare-change-value', comparisonRow.delta),
+      );
+      list.append(entry);
+    }
+    changes.append(list);
+  } else {
+    changes.append(uiText('equip-compare-empty', model.status ?? '战斗属性无变化'));
+  }
+  section.append(table);
+  if (model.comparisons.length) {
+    const improved = model.comparisons.filter(item => item.tone === 'good').length;
+    section.append(uiText('item-tooltip-comparison-count', [
+      improved ? '提升 ' + improved + ' 项' : '',
+      improved < model.comparisons.length ? '下降 ' + (model.comparisons.length - improved) + ' 项' : '',
+    ].filter(Boolean).join(' · ')));
+  }
+  if (comparison.note) section.append(uiText('item-tooltip-comparison-note', comparison.note));
+  return section;
 }
 
 function naturallyFocusable(element: HTMLElement): boolean {
@@ -380,6 +526,18 @@ export class ItemTooltip {
     return attributeChanges(this.equipment, this.gem, preview, this.level, this.classId, this.allocation);
   }
 
+  createComparison(request: ItemTooltipRequest): HTMLElement | null {
+    return renderItemComparison(buildItemTooltip(request, this.equipment, this.level, this.affixes, this.enhances,
+      this.classId, this.rank, this.gem, this.allocation));
+  }
+
+  /** 只有确实发生试穿替换（含空部位首次装备）时才返回对比数据，供弹窗展示。 */
+  comparisonModel(request: ItemTooltipRequest): ItemTooltipModel | null {
+    const model = buildItemTooltip(request, this.equipment, this.level, this.affixes, this.enhances,
+      this.classId, this.rank, this.gem, this.allocation);
+    return model.comparison ? model : null;
+  }
+
   /** 给 DOM 物品入口接入鼠标悬停与键盘焦点；触摸产生的焦点不会弹提示。 */
   bind(element: HTMLElement, request: () => ItemTooltipRequest | null, focusable = true): void {
     this.boundRequests.set(element, request);
@@ -414,7 +572,8 @@ export class ItemTooltip {
     if (this.active?.owner === owner) {
       const changed = this.active.request.item !== request.item ||
         this.active.request.count !== request.count || this.active.request.equipped !== request.equipped ||
-        this.active.request.enhance !== request.enhance || this.active.request.gem !== request.gem;
+        this.active.request.enhance !== request.enhance || this.active.request.gem !== request.gem ||
+        !sameAffixes(this.active.request.affixes, request.affixes);
       this.active = { owner, request, placement };
       if (changed) this.render(request);
       this.position(placement);
@@ -527,24 +686,8 @@ export class ItemTooltip {
       }
       content.push(section);
     }
-    if (model.comparisons.length) {
-      const section = document.createElement('section');
-      section.className = 'item-tooltip-comparison';
-      const title = document.createElement('h4');
-      title.textContent = '装备后变化';
-      section.append(title);
-      for (const comparison of model.comparisons) {
-        const row = document.createElement('div');
-        row.dataset.tone = comparison.tone;
-        row.append(
-          uiText('item-tooltip-compare-label', comparison.label),
-          uiText('item-tooltip-compare-values', `${comparison.before} → ${comparison.after}`),
-          uiText('item-tooltip-compare-delta', comparison.delta),
-        );
-        section.append(row);
-      }
-      content.push(section);
-    }
+    const comparison = renderItemComparison(model);
+    if (comparison) content.push(comparison);
     if (model.buyPrice || model.sellPrice) {
       const prices = document.createElement('footer');
       prices.className = 'item-tooltip-prices';

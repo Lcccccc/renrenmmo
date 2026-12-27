@@ -35,6 +35,7 @@ import { MAX_WEEKLY_OFFER_ID } from './weekly';
 import type { WeeklyErrorReason } from './weekly';
 import { storyClue } from './story';
 import type { StoryRequest, StoryErrorReason } from './story';
+import type { MonsterSpawn } from './monsterSpawns';
 
 import type { BagSlots } from './bag';
 import type { FirearmState } from './firearms';
@@ -402,7 +403,7 @@ export type ServerMsg =
   | { t: 'enhanceResult'; index: number; item: ItemId; from: number; to: number; success: boolean;
       downgraded: boolean; gold: number; ingots?: number; requestId: number }
   | { t: 'enhanceError'; reason: EnhanceProblem; requestId: number }
-  | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; dayPhaseMs: number; chatVersion?: typeof CHAT_VERSION }
+  | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; dayPhaseMs: number; chatVersion?: typeof CHAT_VERSION; monsterSpawns?: MonsterSpawn[] }
   | ChatMessage | ChatError
   | { t: 'focusState'; focus: number }
   | { t: 'technique'; id: number; skill: SkillId; target?: number; center: Point; at: number;

@@ -701,6 +701,7 @@ export class Hud {
 
   setCharacter(name: string, profile: CharacterProfile, assets: CharacterAssets, items: ItemAssets): void {
     this.classId = profile.classId ?? 'adventurer';
+    this.itemTooltip.setPlayer(this.level, this.classId);
     // 资源消息可能先于形象加载抵达，按本次职业刷新已经收到的数值、标签及颜色。
     if (this.classId === 'mage' || this.classId === 'archer') this.setMana(this.mana, this.maxMana);
     else this.setMana(0, 0);

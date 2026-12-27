@@ -568,7 +568,7 @@ describe('背包和药水', () => {
     const saved = { gold: 12, potion: 2 };
     const id = world.join('a', conn, 0, { x: 40.5, z: 40.5 }, undefined, saved);
     expect(conn.take().slice(0, 2)).toEqual([
-      { t: 'welcome', selfId: id, seed: 0, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION, serverTime: 0, dayPhaseMs: expect.any(Number) },
+      { t: 'welcome', selfId: id, seed: 0, mapVersion: MAP_LAYOUT_VERSION, protocolVersion: GAME_PROTOCOL_VERSION, serverTime: 0, dayPhaseMs: expect.any(Number), monsterSpawns: [] },
       { t: 'inv', gold: 12, slots: [{ item: 'potion', count: 2 }], equipment: {} },
     ]);
 

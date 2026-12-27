@@ -9,7 +9,7 @@ import {
   WEEKLY_REFRESH_COSTS, WEEKLY_SLOTS, WEEKLY_UNLOCK_LEVEL, WEEKLY_UNLOCK_STORY,
 } from '@mmo/shared';
 import type {
-  ContractOffer, Faction, GameMap, Pathfinder, Point, QuestSnapshot, StoryRequest, StorySite,
+  ContractOffer, Faction, GameMap, MonsterKind, MonsterSpawn, Pathfinder, Point, QuestSnapshot, StoryRequest, StorySite,
   WeeklyErrorReason, WeeklyOffer, WeeklyProgress,
 } from '@mmo/shared';
 import type { Hud } from './hud';
@@ -55,7 +55,7 @@ function offerTitle(offer: ContractOffer): string {
   return `筹集 ${ITEMS[offer.item!].name}`;
 }
 
-function monsterName(kind: keyof typeof MONSTERS | 'ancientDragon'): string {
+function monsterName(kind: MonsterKind): string {
   return kind === 'ancientDragon' ? ANCIENT_DRAGON.name : MONSTERS[kind].name;
 }
 
@@ -135,6 +135,8 @@ export class QuestView {
     else this.navigationFailed(result);
   }
   private pendingVisit: QuestLandmark | null = null;
+  /** 点击任务里的怪物名后自动前往最近的刷新点或视野内最近的该怪物。 */
+  private huntVisit: { name: string; destination: Point; live: boolean } | null = null;
   private x = 0;
   private z = 0;
   private moving = false;
@@ -153,6 +155,9 @@ export class QuestView {
     interact: () => void,
     private readonly level: () => number,
     models?: SceneModels,
+    private readonly monsterSpawns: readonly MonsterSpawn[] = [],
+    private readonly nearestLiveMonster?: (kind: MonsterKind, minLevel?: number) => Point | null,
+    private readonly dragonPoint?: Point,
   ) {
     this.navigation = new QuestNavigation(pathfinder, map);
     this.mentorPoint = mentorPosition(map.size, faction);
@@ -290,7 +295,7 @@ export class QuestView {
     this.weeklyNotice.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  get busy(): boolean { return !!this.mineVisit || this.pendingVisit !== null || this.dialog.open; }
+  get busy(): boolean { return !!this.mineVisit || this.pendingVisit !== null || this.huntVisit !== null || this.dialog.open; }
 
   /** 导航仍走普通移动，到达后才打开对话，不在移动途中提交任务。 */
   select(id: number): boolean {
@@ -304,8 +309,51 @@ export class QuestView {
   }
 
   interrupt(): void {
-    this.mineVisit = undefined; this.pendingVisit = null; this.navigation.clear(); this.dialog.close();
+    this.mineVisit = undefined; this.pendingVisit = null; this.huntVisit = null; this.navigation.clear(); this.dialog.close();
     this.navigationNotice.hidden = true; this.navigationNotice.textContent = '';
+  }
+
+  /** 任务里的怪物名入口：优先前往最近的该怪物刷新点，视野里有该怪物时也作为候选。 */
+  navigateToMonster(kind: MonsterKind, minLevel?: number): boolean {
+    this.interrupt();
+    const name = monsterName(kind);
+    const candidates = this.monsterTargets(kind, minLevel);
+    if (!candidates.length) {
+      this.navigationFailed('unreachable');
+      return false;
+    }
+    let problem: NavigationProblem = 'unreachable';
+    for (const candidate of candidates) {
+      const result = this.navigation.start({ x: this.x, z: this.z }, candidate.point, this.move);
+      if (result === 'moving') {
+        this.huntVisit = { name, destination: candidate.point, live: candidate.live };
+        return true;
+      }
+      problem = result;
+      if (result === 'rejected') break;
+    }
+    this.navigationFailed(problem);
+    return false;
+  }
+
+  private monsterTargets(kind: MonsterKind, minLevel?: number): Array<{ point: Point; live: boolean }> {
+    const candidates: Array<{ point: Point; live: boolean; distance: number }> = [];
+    const live = this.nearestLiveMonster?.(kind, minLevel);
+    if (live) candidates.push({ point: live, live: true, distance: distance(live, this.x, this.z) });
+    let spawns: readonly Point[];
+    if (kind === 'ancientDragon') spawns = this.dragonPoint ? [this.dragonPoint] : [];
+    else {
+      const matching = this.monsterSpawns.filter(spawn => spawn.kind === kind);
+      const qualified = minLevel ? matching.filter(spawn => spawn.level >= minLevel) : matching;
+      spawns = qualified.length ? qualified : matching;
+    }
+    for (const spawn of spawns) {
+      const point = { x: spawn.x, z: spawn.z };
+      if (candidates.some(candidate => Math.hypot(candidate.point.x - point.x, candidate.point.z - point.z) < 1)) continue;
+      candidates.push({ point, live: false, distance: distance(point, this.x, this.z) });
+    }
+    return candidates.sort((a, b) => a.distance - b.distance).slice(0, 8)
+      .map(({ point, live }) => ({ point, live }));
   }
 
   private canReach(x: number, z: number, point: Point): boolean {
@@ -313,7 +361,7 @@ export class QuestView {
   }
 
   private navigationFailed(problem: NavigationProblem): void {
-    this.mineVisit = undefined; this.pendingVisit = null; this.navigation.clear();
+    this.mineVisit = undefined; this.pendingVisit = null; this.huntVisit = null; this.navigation.clear();
     this.navigationNotice.textContent = NAVIGATION_PROBLEMS[problem];
     this.navigationNotice.hidden = false;
     this.setCollapsed(false);
@@ -371,11 +419,22 @@ export class QuestView {
       }
       else if (result !== 'moving' && result !== 'idle') this.navigationFailed(result);
     }
+    if (this.huntVisit && !dead) {
+      const result = this.navigation.update({ x, z }, moving, this.move);
+      if (result === 'arrived') {
+        const visit = this.huntVisit;
+        this.huntVisit = null;
+        this.navigationNotice.textContent = visit.live ? `已到达${visit.name}附近。` : `已到达${visit.name}的刷新地点附近。`;
+        this.navigationNotice.hidden = false;
+      } else if (result !== 'moving' && result !== 'idle') this.navigationFailed(result);
+    }
     // 新的任务快照已在 render 中刷新按钮。沿途只在交互条件变化时重算。
     if (nearMentor !== this.nearMentor || nearBoard !== this.nearBoard ||
         nearOfficer !== this.nearOfficer || wasMoving !== moving) this.renderActions();
     const next = this.mineVisit ? `正在前往${this.mineVisit.object.name} · ${Math.ceil(distance(this.mineVisit.object.at,x,z))} 米` : this.pendingVisit ? `正在前往${this.pendingVisit.kind === 'mentor' ? '导师' : this.pendingVisit.kind === 'board' ? '告示牌' : this.pendingVisit.kind === 'officer' ? '悬赏官' : '调查点'} · ` +
-      `${Math.ceil(distance(this.pendingVisit, x, z))} 米 · 点地面可取消` :
+      `${Math.ceil(distance(this.pendingVisit, x, z))} 米 · 点地面可取消` : this.huntVisit ?
+      `正在前往${this.huntVisit.live ? '最近的' : ''}${this.huntVisit.name}${this.huntVisit.live ? '' : '的刷新地点'} · ` +
+      `${Math.ceil(distance(this.huntVisit.destination, x, z))} 米 · 点地面可取消` :
       this.nearMentor ? '导师就在身边' : this.nearBoard ? '可在告示牌管理委托' : this.nearOfficer ? '可在悬赏官处管理本周悬赏' :
       `导师 ${heading(this.mentorPoint, x, z)} ${Math.ceil(distance(this.mentorPoint, x, z))} 米 · ` +
       `告示牌 ${heading(this.boardPoint, x, z)} ${Math.ceil(distance(this.boardPoint, x, z))} 米 · ` +
@@ -399,10 +458,13 @@ export class QuestView {
     const clue = storyClue(state.storyChapter);
     if (chapter) {
       const title = `第 ${state.storyChapter + 1} 章 · ${STORY_CONTENT[state.storyChapter].title}`;
-      let progress = `\n击败 ${monsterName(chapter.target)} ${state.storyCount}/${chapter.count}`;
-      if (clue) progress += '\n' + (!state.storyAccepted ? '先与导师交谈'
+      const progress = uiText('quest-progress', '\n击败 ');
+      progress.append(this.monsterButton(chapter.target));
+      let rest = ` ${state.storyCount}/${chapter.count}`;
+      if (clue) rest += '\n' + (!state.storyAccepted ? '先与导师交谈'
         : state.storyClues.includes(clue.id) ? '调查已完成' : '待调查：' + clue.name);
-      this.story.replaceChildren(uiText('quest-title', title), uiText('quest-progress', progress));
+      progress.append(uiText('', rest));
+      this.story.replaceChildren(uiText('quest-title', title), progress);
     } else this.story.textContent = '主线已完成 · 远古威胁暂时平息';
     this.clueDetails.hidden = !clue || !state.storyClues.includes(clue.id);
     this.clueText.textContent = this.clueDetails.hidden ? '' : clue!.discovery;
@@ -418,7 +480,7 @@ export class QuestView {
       const row = document.createElement('div');
       row.className = 'quest-row active';
       const text = document.createElement('span');
-      text.append(uiText('quest-title', offerTitle(offer)), uiText('quest-progress', ` ${Math.min(progress.count, offer.required)}/${offer.required}`));
+      text.append(this.offerTitleElement(offer), uiText('quest-progress', ` ${Math.min(progress.count, offer.required)}/${offer.required}`));
       const turnIn = document.createElement('button');
       turnIn.type = 'button';
       turnIn.textContent = progress.count >= offer.required ? '交付' : '进行中';
@@ -440,7 +502,7 @@ export class QuestView {
       const row = document.createElement('div');
       row.className = 'quest-row';
       const text = document.createElement('span');
-      text.append(uiText('quest-title', DIFFICULTY[offer.difficulty] + ' · ' + offerTitle(offer)),
+      text.append(this.offerTitleElement(offer, DIFFICULTY[offer.difficulty] + ' · '),
         uiText('quest-reward', ` · ${offer.xp} 经验 / ${offer.gold} 金 / ${offer.sigils} 徽记`));
       const accept = document.createElement('button');
       accept.type = 'button';
@@ -455,15 +517,50 @@ export class QuestView {
     this.updateMarkers();
   }
 
-  private weeklyRow(offer: WeeklyOffer, progress: WeeklyProgress | undefined): HTMLElement {
+  private monsterButton(kind: MonsterKind, minLevel?: number): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'quest-monster-link';
+    button.dataset.monster = kind;
+    const name = monsterName(kind);
+    button.textContent = name;
+    button.title = `寻路到最近的${name}刷新地点`;
+    button.setAttribute('aria-label', button.title);
+    button.onclick = () => { this.navigateToMonster(kind, minLevel); };
+    return button;
+  }
+
+  private offerTitleElement(offer: ContractOffer, prefix = ''): HTMLElement {
+    if (offer.kind === 'hunt' && offer.target) {
+      const title = uiText('quest-title', `${prefix}讨伐 ${offer.minLevel ? `${offer.minLevel} 级以上` : ''}`);
+      title.append(this.monsterButton(offer.target, offer.minLevel));
+      return title;
+    }
+    return uiText('quest-title', prefix + offerTitle(offer));
+  }
+
+  private weeklyTitleElement(offer: WeeklyOffer, count: string, carried = false): HTMLElement {
+    const prefix = carried ? '上周遗留 · Ⅰ 档 · ' : `${TIER_NAMES[offer.tier]} · `;
+    if (offer.kind === 'hunt' && offer.target) {
+      const title = uiText('quest-weekly-title', `${prefix}讨伐 `);
+      title.append(this.monsterButton(offer.target, offer.minLevel), uiText('', ` ${offer.required} 只 ${count}`));
+      return title;
+    }
+    if (offer.kind === 'dragon') {
+      const title = uiText('quest-weekly-title', `${prefix}击败`);
+      title.append(this.monsterButton('ancientDragon'), uiText('', ` ${offer.required} 次 ${count}`));
+      return title;
+    }
+    return uiText('quest-weekly-title', `${prefix}${weeklyTitle(offer)} ${count}`);
+  }
+
+  private weeklyRow(offer: WeeklyOffer, progress: WeeklyProgress | undefined, carried = false): HTMLElement {
     const row = document.createElement('div');
     row.className = 'quest-row weekly';
     const body = document.createElement('div');
     body.className = 'quest-weekly-body';
-    const name = document.createElement('span');
-    name.className = 'quest-weekly-title';
     const count = progress ? `${Math.min(progress.count, offer.required)}/${offer.required}` : `0/${offer.required}`;
-    name.textContent = `${TIER_NAMES[offer.tier]} · ${weeklyTitle(offer)} ${count}`;
+    const name = this.weeklyTitleElement(offer, count, carried);
     const detail = document.createElement('span');
     detail.className = 'quest-weekly-detail';
     detail.textContent = weeklyDetail(offer);
@@ -537,11 +634,9 @@ export class QuestView {
       else { free++; rows.append(this.weeklyRow(offer, undefined)); }
     }
     for (const entry of weekly.carried) {
-      const row = this.weeklyRow(entry.offer, entry);
+      const row = this.weeklyRow(entry.offer, entry, true);
       // 遗留条目只能交付，不能放弃。
       row.querySelector('button[data-weekly-action="abandon"]')?.remove();
-      const name = row.querySelector('.quest-weekly-title');
-      if (name) name.textContent = `上周遗留 · Ⅰ 档 · ${weeklyTitle(entry.offer)} ${Math.min(entry.count, entry.offer.required)}/${entry.offer.required}`;
       const detail = row.querySelector('.quest-weekly-detail');
       if (detail) detail.textContent = '已达成未交付；本周交付按 Ⅰ 档发奖，不占名额、不计全清。';
       const reward = row.querySelector('.quest-weekly-reward');
@@ -597,7 +692,7 @@ export class QuestView {
     const clue = state && storyClue(state.storyChapter);
     this.inspectButton.hidden = !clue || !state?.storyAccepted || state.storyClues.includes(clue.id);
     this.storyButton.title = this.nearMentor && !this.moving ? '站定后与导师交谈' : '走到本村导师附近';
-    const offerButtons = this.offers.querySelectorAll<HTMLButtonElement>('button');
+    const offerButtons = this.offers.querySelectorAll<HTMLButtonElement>('button[data-action="accept"]');
     offerButtons.forEach((button, index) => {
       const offer = state?.offers[index];
       const accepted = offer ? state?.active.some((entry) => entry.offerId === offer.id) : false;
@@ -613,7 +708,7 @@ export class QuestView {
     activeRows.forEach((row, index) => {
       const progress = state?.active[index];
       const offer = progress && state?.offers[progress.slot];
-      for (const button of row.querySelectorAll<HTMLButtonElement>('button')) {
+      for (const button of row.querySelectorAll<HTMLButtonElement>('button[data-action]')) {
         button.disabled = !this.nearBoard || !progress || !offer ||
           (button.dataset.action === 'turnIn' && progress.count < offer.required);
       }
@@ -640,7 +735,7 @@ export class QuestView {
 
   dispose(): void {
     this.disposed = true;
-    this.navigation.clear(); this.pendingVisit = null;
+    this.navigation.clear(); this.pendingVisit = null; this.huntVisit = null;
     this.dialog.dispose();
     this.hud.setQuestMarkers([]);
     this.hud.quest.hidden = true;

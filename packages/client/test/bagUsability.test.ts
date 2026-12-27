@@ -11,6 +11,7 @@ describe('穿戴请求确认', () => {
   it('等待回执时保留详情高度，恢复操作后交回布局计算', () => {
     const panel = setup().hud['bag'];
     const detail = panel['detail'];
+    panel['choice'] = undefined;
     Object.defineProperty(detail, 'offsetHeight', { value: 165 });
     panel['pendingEquip'] = 1;
     panel['render']();
@@ -108,7 +109,8 @@ function setup() {
   Object.assign(bag, {
     classId: 'mage', alive: true, canHeal: false, canUseOther: false, canRestoreMana: false,
     canHealReason: '生命已满', bag: readBag({ mana_potion: 3 }), gear: {},
-    choice: { item: 'mana_potion', index: 0 }, element: { hidden: false }, detail,
+    choice: { item: 'mana_potion', index: 0 }, element: { hidden: false }, detail, dialogDetail: detail,
+    notice: { textContent: '' }, actionDialog: { show: vi.fn(), close: vi.fn() },
     discardDialog: { pending: false, close: vi.fn() }, closeContextMenu: closeMenu,
     attributes: { setAlive: vi.fn(), update: vi.fn() }, tooltip: { setAllocation: vi.fn() },
     strength: new Element(), dexterity: new Element(), intelligence: new Element(),
@@ -172,13 +174,19 @@ it.skipIf(!chromiumPath)('桌面悬浮与横竖屏触摸试穿都显示实际属
         await cell.hover();
         const popup = page.locator('#item-tooltip');
         await popup.waitFor({ state: 'visible' });
-        expect(await popup.textContent()).toContain('敏捷26 → 27+1');
+        const hoverTable = await popup.locator('.equip-compare-table').textContent();
+        expect(hoverTable).toContain('力量-3');
+        expect(hoverTable).toContain('敏捷+1');
       }
       await cell[mobile ? 'tap' : 'click']();
-      const detail = page.locator('.item-detail-name');
+      const dialog = page.locator('dialog.equip-compare-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      const detail = dialog.locator('.item-detail-name');
+      const table = dialog.locator('.equip-compare-table');
       const summary = page.locator('.armory-summary');
-      expect(await detail.textContent()).toContain('敏捷 +1');
-      expect(await detail.textContent()).toContain('装备后变化 · 力量 10 → 7 · 敏捷 26 → 27');
+      expect(await detail.textContent()).toContain('试穿 · 白蜡短弓');
+      expect(await table.textContent()).toContain('力量-3');
+      expect(await table.textContent()).toContain('敏捷+1');
       expect(await summary.textContent()).toBe('力量10敏捷26智慧7');
       expect(await page.locator('#item-tooltip').isVisible()).toBe(false);
       expect(await detail.evaluate(async (el: HTMLElement) => {
@@ -188,11 +196,13 @@ it.skipIf(!chromiumPath)('桌面悬浮与横竖屏触摸试穿都显示实际属
         return rect.top >= 0 && rect.bottom <= innerHeight && el.scrollWidth <= el.clientWidth &&
           el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 5));
       }), `${width}×${height}`).toBe(true);
+      const before = await table.textContent();
       await handle.evaluate((hud: Hud, msg: AttributeState) => hud.setAttributes(msg), state(11));
-      expect(await detail.textContent()).not.toContain('敏捷 26 → 27');
+      expect(await table.textContent()).not.toBe(before);
       expect(await summary.textContent()).toBe('力量10敏捷27智慧7');
       await handle.evaluate((hud: Hud) => hud.setInventory({ gold: 0, slots: [] }, { mainHand: 'bow_1' },
         undefined, {}, {}, {}, 'gem_green_3'));
+      expect(await dialog.evaluate((el: HTMLDialogElement) => el.open)).toBe(false);
       expect(await summary.textContent()).toBe('力量10敏捷27智慧7');
       await page.close();
     }

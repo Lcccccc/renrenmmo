@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ATTRIBUTE_KEYS, EMPTY_ALLOCATION, ITEM_IDS, ITEMS, prepareEquipFromBag, readBag } from '@mmo/shared';
+import { ATTRIBUTE_KEYS, EMPTY_ALLOCATION, ITEM_IDS, ITEMS, SLOT_NAMES, prepareEquipFromBag, readBag } from '@mmo/shared';
 import { BagPanel } from '../src/bag';
 import { itemNote } from '../src/ui';
 import { ItemTooltip, buildItemTooltip, equipmentPreview, equipmentSlotTooltipRequest } from '../src/itemTooltip';
@@ -166,6 +166,7 @@ describe('物品属性提示数据', () => {
     expect(tooltip.stats).toContainEqual({ label: '射程', value: '10 米' });
     expect(tooltip.stats).toContainEqual({ label: '弹匣', value: '8 发 · 无限备用弹药' });
     expect(tooltip.comparisons).toContainEqual(expect.objectContaining({ label: '减伤', tone: 'bad' }));
+    expect(tooltip.comparisons).toContainEqual(expect.objectContaining({ label: '攻击射程', tone: 'good' }));
     expect(equipmentSlotTooltipRequest('offHand', { offHand: 'shield_1' }, 'pistol_1')).toBeNull();
     expect(equipmentSlotTooltipRequest('mainHand', { mainHand: 'pistol_1' }, 'shield_1')).toBeNull();
   });
@@ -275,6 +276,62 @@ describe('物品属性提示数据', () => {
       equipped: true,
     });
     expect(equipmentSlotTooltipRequest('head', equipment, 'potion')).toBeNull();
+  });
+
+  it('同款强化与符文不同仍显示提升和损失，并总结替换结果', () => {
+    const model = buildItemTooltip({ item: 'blade_5', enhance: 7, affixes: [{ kind: 'critRate', tier: 2 }] },
+      { mainHand: 'blade_5' }, 1, { mainHand: [{ kind: 'lifesteal', tier: 1 }] }, { mainHand: 1 });
+    expect(model.comparisons).toContainEqual(expect.objectContaining({ label: '攻击力', tone: 'good' }));
+    expect(model.comparisons).toContainEqual(expect.objectContaining({ label: '暴击率', tone: 'good' }));
+    expect(model.comparisons).toContainEqual(expect.objectContaining({ label: '吸血', tone: 'bad' }));
+    expect(model.comparison).toMatchObject({ summary: '各有升降', tone: 'muted' });
+    expect(model.comparison?.current).toContain(ITEMS.blade_5.name);
+  });
+
+  it('试穿候选只覆盖自己部位的强化和符文，同款候选也来自背包', () => {
+    const gear = { mainHand: 'blade_5', chest: 'plate_chest_1' } as const;
+    const affixes = { mainHand: [{ kind: 'critRate', tier: 2 }] } as const;
+    expect(equipmentSlotTooltipRequest('mainHand', gear, 'cloth_chest_1', affixes,
+      [{ kind: 'thorns', tier: 1 }], { mainHand: 7 }, 3)).toEqual({
+      item: 'blade_5', equipped: true, affixes: affixes.mainHand, enhance: 7,
+    });
+    expect(equipmentSlotTooltipRequest('mainHand', gear, 'blade_5', affixes, [], { mainHand: 7 }, 3))
+      .toEqual({ item: 'blade_5', equipped: false, enhance: 3 });
+  });
+
+  it('法杖升级比较法伤和回蓝，不遗漏法师的主要收益', () => {
+    const model = buildItemTooltip({ item: 'mage_staff_2' }, { mainHand: 'mage_staff_1' });
+    expect(model.comparisons).toContainEqual(expect.objectContaining({ label: '法术伤害', tone: 'good' }));
+    expect(model.comparisons).toContainEqual(expect.objectContaining({ label: '法力回复', tone: 'good' }));
+    const higherTier = buildItemTooltip({ item: 'mage_staff_4' }, { mainHand: 'mage_staff_3' });
+    expect(higherTier.comparisons).toContainEqual(expect.objectContaining({ label: '法术射程加成', tone: 'good' }));
+  });
+
+  it('仇恨符文和装备替换后失去的另一只手装备也计入对比', () => {
+    const model = buildItemTooltip({ item: 'mage_staff_2' },
+      { mainHand: 'sword', offHand: 'shield_1' }, 15,
+      { offHand: [{ kind: 'threat', tier: 1 }] }, { mainHand: 2, offHand: 1 }, 'mage');
+    expect(model.comparison?.note).toContain('同时卸下');
+    expect(model.comparisons).toContainEqual(expect.objectContaining({ label: '仇恨产生', tone: 'bad' }));
+  });
+
+  it('空部位只有两列对比数据，替换时带出原装备及其强化等级', () => {
+    const empty = buildItemTooltip({ item: 'cloth_head_1' }, {}, 5, {}, {}, 'mage');
+    expect(empty.comparison).toMatchObject({ current: `${SLOT_NAMES.head}未装备`, summary: '属性提升' });
+    expect(empty.comparison?.currentItem).toBeUndefined();
+    expect(empty.comparisons.some(row => row.tone === 'good' && row.delta.startsWith('+'))).toBe(true);
+
+    const replace = buildItemTooltip({ item: 'cloth_head_2' }, { head: 'cloth_head_1' }, 10,
+      {}, { head: 3 }, 'mage');
+    expect(replace.comparison).toMatchObject({ currentItem: 'cloth_head_1', currentEnhance: 3 });
+    expect(replace.comparison?.current).toContain(ITEMS.cloth_head_1.name);
+    expect(replace.comparison?.current).toContain('+3');
+    expect(replace.comparisons.length).toBeGreaterThan(0);
+  });
+
+  it('没有发生替换（已装备同款、职业不符）时没有对比弹窗数据', () => {
+    expect(buildItemTooltip({ item: 'cloth_head_1' }, { head: 'cloth_head_1' }).comparison).toBeUndefined();
+    expect(buildItemTooltip({ item: 'cloth_head_1' }, {}, 5, {}, {}, 'knight').comparison).toBeUndefined();
   });
 });
 

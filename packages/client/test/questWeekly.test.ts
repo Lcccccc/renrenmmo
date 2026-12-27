@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
-  bountyOfficerPosition, emptyMap, questSnapshot, readQuestState, WEEKLY_SLOTS, weeklyOffer, weeklyOffers,
+  bountyOfficerPosition, emptyMap, MONSTERS, questSnapshot, readQuestState, WEEKLY_SLOTS, weeklyOffer, weeklyOffers,
 } from '@mmo/shared';
-import type { QuestSnapshot } from '@mmo/shared';
+import type { MonsterKind, MonsterSpawn, Point, QuestSnapshot } from '@mmo/shared';
 import type { Hud } from '../src/hud';
 import { QuestView } from '../src/questView';
 
@@ -135,16 +135,24 @@ function close(state: QuestSnapshot, slot: number, how: 'deliver' | 'abandon'): 
   weekly.offers = weeklyOffers(weekly, CHARACTER_ID);
 }
 
-function setup(state: QuestSnapshot) {
+interface NavigationOptions {
+  spawns?: readonly MonsterSpawn[];
+  live?: (kind: MonsterKind, minLevel?: number) => Point | null;
+  dragonPoint?: Point;
+}
+
+function setup(state: QuestSnapshot, options: NavigationOptions = {}) {
   const hud = { quest: new FakeElement('section'), setQuestMarkers: vi.fn() } as unknown as Hud;
+  const move = vi.fn((_x: number, _z: number) => true);
+  const pathfinder = { findPath: (_x: number, _z: number, tx: number, tz: number) => [{ x: _x, z: _z }, { x: tx, z: tz }], lineOfSight: () => true };
   const view = new QuestView(map, 'stonewatch', hud, new THREE.Scene(), {} as never, {} as never, undefined,
-    vi.fn(), { findPath: () => null, lineOfSight: () => true }, () => true, () => {}, () => 15);
+    vi.fn(), pathfinder, move, () => true, () => 15, undefined, options.spawns ?? [], options.live, options.dragonPoint);
   view.setState(state);
   const at = (point: { x: number; z: number }) => view.update(point.x, point.z, 0, false, 0);
   const weekly = view['weekly'] as unknown as FakeElement;
   const mine = weekly.querySelector('.quest-weekly-mine')!;
   const board = view['weeklyBoard'] as unknown as FakeElement;
-  return { view, at, weekly, mine, board };
+  return { view, at, weekly, mine, board, move };
 }
 
 beforeEach(() => {
@@ -239,5 +247,98 @@ describe('冒险日志里的每周悬赏', () => {
     expect(mine.textContent).toContain('上周遗留');
     expect(mine.querySelectorAll('button[data-weekly-action="abandon"]')).toHaveLength(0);
     expect(mine.querySelectorAll('button[data-weekly-action="turnIn"]')).toHaveLength(1);
+  });
+});
+
+describe('冒险日志里的怪物寻路', () => {
+  it('主线里的怪物名可点击，优先前往最近的刷新点并在到达后提示', () => {
+    const state = makeState();
+    const { view, at, move } = setup(state, {
+      spawns: [
+        { kind: 'slime', x: far.x + 80, z: far.z, level: 5 },
+        { kind: 'slime', x: far.x + 30, z: far.z, level: 8 },
+      ],
+    });
+    at(far);
+    const button = (view['story'] as unknown as FakeElement).querySelector('.quest-monster-link')!;
+    expect(button.textContent).toBe(MONSTERS.slime.name);
+    expect(button.dataset.monster).toBe('slime');
+    expect(button.disabled).toBe(false);
+    button.onclick?.();
+    expect(move).toHaveBeenCalled();
+    expect(move.mock.calls.at(-1)![0]).toBeCloseTo(far.x + 30 - 1.4, 5);
+    expect(move.mock.calls.at(-1)![1]).toBeCloseTo(far.z, 5);
+    expect(view['huntVisit']).toMatchObject({ name: MONSTERS.slime.name, live: false });
+    const [legX, legZ] = move.mock.calls.at(-1)!;
+    view.update(legX, legZ, 0, false, 0, false);
+    expect(view['huntVisit']).toBeNull();
+    expect(view['navigationNotice'].hidden).toBe(false);
+    expect(view['navigationNotice'].textContent).toContain('刷新地点');
+  });
+
+  it('讨伐委托按等级筛选刷新点，视野内最近的怪物也是候选，且怪物按钮不受交付距离禁用', () => {
+    const state = makeState();
+    const offer = { ...state.offers[0]!, kind: 'hunt' as const, target: 'ghost' as const, minLevel: 21 };
+    state.offers[0] = offer;
+    state.active.push({ offerId: offer.id, slot: 0, count: 0 });
+    let hasLive = true;
+    const { view, at, move } = setup(state, {
+      spawns: [
+        { kind: 'ghost', x: far.x + 60, z: far.z, level: 15 },
+        { kind: 'ghost', x: far.x + 20, z: far.z, level: 21 },
+      ],
+      live: (kind, minLevel) => hasLive && kind === 'ghost' && (minLevel ?? 0) <= 21 ? { x: far.x + 8, z: far.z } : null,
+    });
+    at(far);
+    const row = (view['active'] as unknown as FakeElement).querySelector('.quest-row')!;
+    expect(row.querySelector('button[data-action="turnIn"]')!.disabled).toBe(true);
+    const button = row.querySelector('.quest-monster-link')!;
+    expect(button.disabled).toBe(false);
+    button.onclick?.();
+    expect(move.mock.calls.at(-1)![0]).toBeCloseTo(far.x + 8 - 1.4, 5);
+    expect(view['huntVisit']).toMatchObject({ live: true });
+
+    // 没有视野内怪物时回退到满足等级要求且最近的刷新点。
+    view['interrupt']();
+    hasLive = false;
+    const targets = view['monsterTargets']('ghost', 21);
+    expect(targets[0]).toEqual({ point: { x: far.x + 20, z: far.z }, live: false });
+    expect(targets.some(candidate => candidate.point.x === far.x + 60)).toBe(false);
+  });
+
+  it('每周悬赏的怪物名可点击，巨龙使用南三桥刷新点', () => {
+    const state = makeState();
+    const offer = { ...state.weekly.offers[0]!, kind: 'hunt' as const, target: 'wolf' as const, required: 3, minLevel: undefined };
+    state.weekly.offers[0] = offer;
+    state.weekly.accepted.push({ offerId: offer.id, slot: offer.slot, offer, count: 0 });
+    const { at, weekly, move } = setup(state, {
+      spawns: [{ kind: 'wolf', x: far.x + 24, z: far.z, level: 6 }],
+      dragonPoint: { x: far.x + 50, z: far.z },
+    });
+    at(far);
+    const button = weekly.querySelector('.quest-monster-link')!;
+    expect(button.dataset.monster).toBe('wolf');
+    button.onclick?.();
+    expect(move.mock.calls.at(-1)![0]).toBeCloseTo(far.x + 24 - 1.4, 5);
+
+    const dragonState = makeState();
+    dragonState.storyChapter = 7;
+    const dragon = setup(dragonState, { dragonPoint: { x: far.x + 50, z: far.z } });
+    dragon.at(far);
+    const dragonButton = (dragon.view['story'] as unknown as FakeElement).querySelector('.quest-monster-link')!;
+    expect(dragonButton.dataset.monster).toBe('ancientDragon');
+    expect(dragonButton.textContent).toBe('远古巨龙');
+    dragonButton.onclick?.();
+    expect(dragon.move.mock.calls.at(-1)![0]).toBeCloseTo(far.x + 50 - 1.4, 5);
+  });
+
+  it('没有可用刷新点和视野目标时提示无法找到路线', () => {
+    const { view, at } = setup(makeState(), { spawns: [] });
+    at(far);
+    const button = (view['story'] as unknown as FakeElement).querySelector('.quest-monster-link')!;
+    button.onclick?.();
+    expect(view['huntVisit']).toBeNull();
+    expect(view['navigationNotice'].hidden).toBe(false);
+    expect(view['navigationNotice'].textContent).toBe('暂时找不到前往该地点的路线，请靠近后重试。');
   });
 });

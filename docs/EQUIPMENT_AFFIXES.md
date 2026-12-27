@@ -87,6 +87,8 @@
 
 ### client
 
+悬停提示与背包点选弹窗（`EquipCompareDialog` + `renderItemComparison`）共用装备属性对比表。点选行囊物品时，原装备栏下方的详情与操作框直接改为模态弹窗，包含物品详情、确认装备／取消／丢弃等操作、符文槽和属性对比表，不再在装备栏下方内联显示。表格以当前装备为基准，比较战斗属性、攻击与法术射程、法师施法属性和仇恨符文，并标出双手装备替换时卸下的副手；强化或符文不同的同款装备也显示差异，且提示需先卸下当前装备。空部位只显示两列（要装备的物品、提升属性），有替换时显示三列（原装备、要替换的装备、提升属性）。行囊格中已通过 `canEquip` 的职业、等级和军衔校验，且 `comparison.summary` 为「属性提升」的装备会加 `.upgrade` 绿色光晕与「可提升」角标，升级、换装或属性刷新后随 `renderGrid` 重算。
+
 `itemTooltip.ts`（词条行与装备对比 delta、`setEquipment`、`equipmentSlotTooltipRequest`）、`hud.ts`、`bag.ts`（装备详情的符文槽、镶嵌 / 拆卸按钮）、`bagActions.ts`、`game.ts`（`onHeal` 的 `source`、暴击 / 反伤飘字、`onInventory` 带词条与符文袋、`runeOffer` / `runeError`）、`forgePanel.ts` + `interactionView.ts`（符文工坊页、候选与消息）、`style.css`（`.damage-text.crit` / `.thorns`、`.heal-text.lifesteal`、`.forge-runes` / `.rune-sockets`）。
 
 ## 随机源隔离

@@ -18,6 +18,7 @@ export * from './sets';
 export * from './firearms';
 export * from './map';
 export * from './monsters';
+export * from './monsterSpawns';
 export * from './movement';
 export * from './pathfinding';
 export * from './party';

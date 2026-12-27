@@ -30,16 +30,17 @@ import {
   socketProblem,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
+import type { Affix, AffixMap, Appearance, Bag, BagStack, CharacterProfile, EnhanceMap, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
+import { EquipCompareDialog } from './equipCompareDialog';
 import { AttributePanel } from './attributePanel';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { equipmentContextActions, itemContextActions } from './bagActions';
 import type { BagAction } from './bagActions';
-import { equipmentPreview, equipmentSlotTooltipRequest } from './itemTooltip';
-import type { ItemTooltip } from './itemTooltip';
+import { equipmentPreview, equipmentSlotTooltipRequest, renderItemComparison } from './itemTooltip';
+import type { ItemTooltip, ItemTooltipModel } from './itemTooltip';
 import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', loose: '非套装', set: '套装', supply: '补给', loot: '战利品' } as const;
@@ -92,11 +93,13 @@ export class BagPanel {
   private readonly stats = block('gear-stats');
   private readonly setSummary = block('gear-sets');
   private readonly detail = block('armory-detail');
+  private readonly dialogDetail = block('armory-detail');
   private readonly notice = block('bag-notice');
   private readonly discardDialog = new DiscardDialog(request => this.onDiscard?.(request) ?? false, message => {
     this.notice.textContent = message;
     if (this.open) this.render();
   });
+  private readonly actionDialog = new EquipCompareDialog(() => this.dismissDetailDialog());
   private readonly filters = block('pack-filters');
   private readonly mobileTabs = block('armory-tabs');
   private readonly sortButton: HTMLButtonElement;
@@ -281,6 +284,7 @@ export class BagPanel {
     this.pendingSwap = false;
     this.runePending = false;
     this.discardDialog.reset();
+    this.actionDialog?.close();
     this.notice.textContent = '';
   }
 
@@ -294,7 +298,9 @@ export class BagPanel {
     this.strength.textContent = String(state.total.strength);
     this.dexterity.textContent = String(state.total.dexterity);
     this.intelligence.textContent = String(state.total.intelligence);
-    if (this.open && this.previewCandidate) {
+    if (!this.open) return;
+    if (this.grid) this.renderGrid();
+    if (this.previewCandidate) {
       this.renderDetail(equipmentPreview(this.gear, this.affixes, this.enhances, this.previewCandidate, this.gem));
     }
   }
@@ -335,6 +341,7 @@ export class BagPanel {
     this.attributes.clearDraft();
     this.tooltip.hide();
     this.discardDialog.close();
+    this.actionDialog?.close();
     this.closeContextMenu();
     this.element.hidden = true;
     this.choice = this.slot = undefined;
@@ -397,6 +404,7 @@ export class BagPanel {
     this.closeContextMenu();
     if (!alive) {
       this.discardDialog.close();
+      this.actionDialog?.close();
       this.moveMode = false;
       this.moveFrom = undefined;
     }
@@ -435,15 +443,39 @@ export class BagPanel {
       this.selectMoveTarget(index, true);
       return;
     }
+    this.notice.textContent = '';
     this.choice = { item, index };
     if (ITEMS[item].slot) this.tab('character');
     this.render();
+  }
+
+  private dismissDetailDialog(): boolean {
+    if (this.busy) return false;
+    this.choice = undefined;
+    this.tooltip.hide();
+    this.closeContextMenu();
+    this.actionDialog?.close();
+    if (this.open) this.render();
+    return true;
   }
 
   // 强化或换符文后格子编号不变，每次从最新确认的背包中取数。
   private get previewCandidate() {
     if (!this.choice || !canEquipClass(this.classId, this.choice.item)) return undefined;
     return this.bag.slots[this.choice.index] ?? undefined;
+  }
+
+  private compareModel(): ItemTooltipModel | null {
+    const choice = this.choice;
+    if (!choice || this.moveMode || this.busy) return null;
+    const def = ITEMS[choice.item];
+    if (!def.slot) return null;
+    const stack = this.bag.slots[choice.index];
+    if (stack?.item !== choice.item) return null;
+    const request = equipmentSlotTooltipRequest(def.slot, this.gear, choice.item, this.affixes, stack.affixes,
+      this.enhances, stack.enhance ?? 0, this.gem, stack.gem);
+    return request && typeof this.tooltip.comparisonModel === 'function'
+      ? this.tooltip.comparisonModel(request) : null;
   }
 
   private render(): void {
@@ -616,9 +648,14 @@ export class BagPanel {
         if (setId !== 'scavenger') cell.dataset.setTier = String(EQUIPMENT_SETS[setId].tier);
       }
       cell.ariaPressed = String(index === this.choice?.index);
+      const upgrade = this.isUpgrade(stack);
       const setLabel = setId ? `，${EQUIPMENT_SETS[setId].name} ${setProgress(this.gear, setId).progress}` : '';
       cell.ariaLabel = `${enhanceName(def.name, enhance)}，${QUALITY_NAMES[def.quality]}${setLabel}，${count} 件`;
       cell.classList.toggle('move-source', index === this.moveFrom);
+      if (upgrade) {
+        cell.classList.add('upgrade');
+        cell.dataset.upgrade = 'true';
+      }
       cell.addEventListener('contextmenu', ev => this.openItemMenu(ev, item, index, cell));
       this.tooltip.bind(cell, () => ({ item, count, gem: stack.gem, ...(stack.affixes?.length ? { affixes: stack.affixes } : {}), ...(enhance ? { enhance } : {}) }));
       this.addDragSource(cell, index, !filtered && this.alive && !this.busy);
@@ -636,6 +673,10 @@ export class BagPanel {
         cell.dataset.rankLocked = String(!meetsRank(item, this.rank));
         cell.ariaLabel += '，' + rankRequirement(item, this.rank);
       }
+      if (upgrade) {
+        cell.append(uiText('upgrade-badge', '可提升'));
+        cell.ariaLabel += '，可穿戴并提升属性';
+      }
       if (def.stackSize > 1) cell.append(uiText('stack-count', String(count)));
       cells.push(cell);
     }
@@ -645,6 +686,17 @@ export class BagPanel {
     this.grid.replaceChildren(...cells);
     if (focus !== undefined)
       this.grid.querySelector<HTMLElement>(`[data-index="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** 满足当前职业、等级和军衔门槛，且试穿对比为纯属性提升的行囊装备。 */
+  private isUpgrade(stack: BagStack): boolean {
+    const def = ITEMS[stack.item];
+    if (!def.slot || !canEquip(this.classId, this.level, stack.item, this.rank)) return false;
+    if (typeof this.tooltip.comparisonModel !== 'function') return false;
+    const request = equipmentSlotTooltipRequest(def.slot, this.gear, stack.item, this.affixes, stack.affixes,
+      this.enhances, stack.enhance ?? 0, this.gem, stack.gem);
+    const model = request && this.tooltip.comparisonModel(request);
+    return model?.comparison?.summary === '属性提升';
   }
 
   private openItemMenu(ev: MouseEvent, item: ItemId, index: number, source: HTMLElement): void {
@@ -824,8 +876,11 @@ export class BagPanel {
 
   private renderDetail(view: ReturnType<typeof equipmentPreview>): void {
     // 等待回执时保留详情区高度，避免确认按钮下的背包格或快捷栏接到第二次点击。
-    this.detail.style.minHeight = this.pendingEquip !== undefined ? `${this.detail.offsetHeight}px` : '';
-    if (this.moveMode || this.busy) {
+    this.detail.style.minHeight = this.pendingEquip !== undefined && !this.choice ? `${this.detail.offsetHeight}px` : '';
+    const choice = this.choice;
+    if (this.moveMode || (this.busy && !choice)) {
+      this.actionDialog?.close();
+      this.detail.hidden = false;
       const title = block('item-detail-name');
       const source = this.moveFrom === undefined ? null : this.bag.slots[this.moveFrom];
       const waiting = this.pendingEquip !== undefined ? '正在确认穿戴…'
@@ -839,6 +894,39 @@ export class BagPanel {
       this.detail.replaceChildren(title);
       return;
     }
+    if (choice) {
+      // 点选行囊物品时，原本贴在装备栏下方的详情与操作直接改为弹出。
+      this.detail.hidden = true;
+      this.detail.replaceChildren();
+      this.renderChoiceDialog(view);
+      return;
+    }
+    this.actionDialog?.close();
+    this.detail.hidden = false;
+    this.renderDetailInto(this.detail, view, false);
+  }
+
+  private renderChoiceDialog(view: ReturnType<typeof equipmentPreview>): void {
+    const waiting = this.pendingEquip !== undefined ? '正在确认穿戴…'
+      : this.discardDialog.pending ? '正在确认丢弃…' : undefined;
+    if (waiting) {
+      const title = block('item-detail-name');
+      title.append(
+        uiText('detail-title', waiting),
+        uiText('detail-note', '服务器确认后会更新背包，请勿重复操作。'),
+      );
+      this.dialogDetail.replaceChildren(title);
+    } else {
+      this.renderDetailInto(this.dialogDetail, view, true);
+    }
+    this.actionDialog?.show(this.dialogDetail);
+  }
+
+  private renderDetailInto(
+    target: HTMLElement,
+    view: ReturnType<typeof equipmentPreview>,
+    inDialog: boolean,
+  ): void {
     const choice = this.choice,
       slot = this.slot;
     const id = choice?.item ?? (slot && this.gear[slot]);
@@ -852,7 +940,7 @@ export class BagPanel {
           slot ? '可在行囊中查看此部位的装备' : '点选物品可查看属性，右键可打开快捷操作；拖动或点「调整位置」可换位。',
         ),
       );
-      this.detail.replaceChildren(title);
+      target.replaceChildren(title);
       return;
     }
     const def = ITEMS[id];
@@ -861,7 +949,7 @@ export class BagPanel {
     const trying = !!view.slot;
     title.dataset.quality = def.quality;
     title.append(
-        uiText('detail-title', (trying ? '试穿 · ' : '') + enhanceName(def.name, enhance)),
+      uiText('detail-title', (trying ? '试穿 · ' : '') + enhanceName(def.name, enhance)),
       uiText(
         'detail-note',
         [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : def.usable ? '补给' : '战利品',
@@ -871,15 +959,6 @@ export class BagPanel {
     if (def.weapon) {
       const gem = choice ? this.bag.slots[choice.index]?.gem : this.gem;
       title.append(uiText('detail-note', gem ? '宝石 · ' + ITEMS[gem].name + ' · ' + ITEMS[gem].description : '宝石孔 · 空 · 可在铁匠处镶嵌'));
-    }
-    if (trying) {
-      const changes = this.tooltip.attributeChanges(view);
-      if (changes.length) {
-        const line = uiText('detail-note', '装备后变化');
-        for (const { label, before, after, tone } of changes)
-          line.append(uiText(tone === 'good' ? 'stat-up' : 'stat-down', ` · ${label} ${before} → ${after}`));
-        title.append(line);
-      }
     }
     if (def.requiredLevel && choice) title.firstElementChild?.append(
       uiText(locked ? 'level-warning' : 'detail-note', ` · ${def.requiredLevel} 级`));
@@ -897,6 +976,17 @@ export class BagPanel {
           `${setInfo.name}套装 ${setInfo.progress}${active ? ` · ${trying ? '试穿预览' : '已生效'} ${active}` : ''}`));
       }
     }
+    const dismiss = (label: string): HTMLButtonElement => button(
+      inDialog ? 'armory-action equip-compare-close' : 'armory-action',
+      label,
+      () => {
+        if (inDialog) this.dismissDetailDialog();
+        else {
+          this.choice = undefined;
+          this.render();
+        }
+      },
+    );
     if (choice && (def.slot || def.usable)) {
       const action = button(
         'armory-action primary',
@@ -913,18 +1003,9 @@ export class BagPanel {
       else if (locked) { action.disabled = true; action.textContent = '等级不足'; }
       else if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';
       if (def.manaRestore && !this.canRestoreMana) { action.disabled = true; action.textContent = this.classId === 'mage' ? '法力已满' : '仅法师使用'; }
-      actions.append(
-        action,
-        button('armory-action', '取消', () => {
-          this.choice = undefined;
-          this.render();
-        }),
-      );
+      actions.append(action, dismiss('取消'));
     } else if (choice) {
-      actions.append(button('armory-action', '收起详情', () => {
-        this.choice = undefined;
-        this.render();
-      }));
+      actions.append(dismiss('收起详情'));
     } else if (slot) {
       const room = bagRoom(this.bag, id);
       const remove = button('armory-action', room ? '卸下' : '背包已满', () => this.onUnequip?.(slot, id));
@@ -937,12 +1018,19 @@ export class BagPanel {
       discard.disabled = !this.alive || this.busy;
       actions.append(discard);
     }
-    this.detail.replaceChildren(itemIcon(id), title, actions);
     // 装备才显示符文槽：背包里选中的那一件，或者已穿戴的部位。
-    const target: RuneTarget | null = def.slot
+    const runeTarget: RuneTarget | null = def.slot
       ? choice ? { item: id, index: choice.index } : slot ? { item: id, slot } : null
       : null;
-    if (target) this.detail.append(this.renderRunes(id, target));
+    const runes = runeTarget ? this.renderRunes(id, runeTarget) : null;
+    if (inDialog) {
+      const model = this.compareModel();
+      const comparison = model ? renderItemComparison(model) : null;
+      target.replaceChildren(itemIcon(id), title, ...(comparison ? [comparison] : []), ...(runes ? [runes] : []), actions);
+      if (this.notice.textContent) target.append(uiText('detail-note equip-dialog-notice', this.notice.textContent));
+    } else {
+      target.replaceChildren(itemIcon(id), title, actions, ...(runes ? [runes] : []));
+    }
   }
 
   private renderRunes(id: ItemId, target: RuneTarget): HTMLElement {
