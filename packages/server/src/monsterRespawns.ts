@@ -1,6 +1,7 @@
 import {
-  MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MONSTER_RARE_RESPAWN_MAX_MS, MONSTER_RARE_RESPAWN_MIN_MS, MONSTER_RESPAWN_CANDIDATES,
-  MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS, MONSTER_RESPAWN_RETRY_MS, mulberry32,
+  MAX_MONSTER_RESPAWN_CHECKS_PER_TICK, MEME_MONSTER_RESPAWN_MAX_MS, MEME_MONSTER_RESPAWN_MIN_MS, MONSTER_RARE_RESPAWN_MAX_MS,
+  MONSTER_RARE_RESPAWN_MIN_MS, MONSTER_RESPAWN_CANDIDATES, MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS, MONSTER_RESPAWN_RETRY_MS,
+  mulberry32,
 } from '@mmo/shared';
 import type { Point } from '@mmo/shared';
 import type { Monster } from './entity';
@@ -21,6 +22,11 @@ export function rareRespawnDelay(random: number): number {
   return MONSTER_RARE_RESPAWN_MIN_MS + Math.floor(random * (MONSTER_RARE_RESPAWN_MAX_MS - MONSTER_RARE_RESPAWN_MIN_MS + 1));
 }
 
+/** 梗怪换一只回来得更快，死了不用等十几分钟。 */
+export function memeRespawnDelay(random: number): number {
+  return MEME_MONSTER_RESPAWN_MIN_MS + Math.floor(random * (MEME_MONSTER_RESPAWN_MAX_MS - MEME_MONSTER_RESPAWN_MIN_MS + 1));
+}
+
 export class MonsterRespawns {
   private readonly states = new WeakMap<Monster, RespawnState>();
   private cursor = 0;
@@ -37,7 +43,8 @@ export class MonsterRespawns {
       state = { random: mulberry32(this.seed ^ Math.imul(m.id, 0x85ebca6b)), nextTryAt: 0, cursor: 0 };
       this.states.set(m, state);
     }
-    m.respawnAt = now + (m.rare ? rareRespawnDelay(state.random()) : monsterRespawnDelay(state.random()));
+    m.respawnAt = now + (m.memeId ? memeRespawnDelay(state.random())
+      : m.rare ? rareRespawnDelay(state.random()) : monsterRespawnDelay(state.random()));
     state.nextTryAt = m.respawnAt;
     state.cursor = Math.floor(state.random() * (m.habitat?.points.length ?? 0));
   }

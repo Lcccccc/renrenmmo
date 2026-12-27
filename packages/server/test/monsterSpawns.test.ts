@@ -3,6 +3,7 @@ import {
   defaultAppearance, ELITE_MONSTER_COUNT, emptyMap, generateMap, isWalkable, MONSTER_COUNT,
   MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTER_APRON_BANDS, MONSTER_FIELD_BANDS, MONSTER_GATES,
   MONSTER_QUADRANTS, MONSTER_RARE_RESPAWN_MAX_MS, MONSTER_RARE_RESPAWN_MIN_MS, MONSTER_RARE_SPAWNS,
+  MEME_MONSTER_SLOTS, MEME_MONSTER_SPAWNS, RARE_ELITE_SPAWNS,
   MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS, monsterGate, monsterMaxHp, monsterPopulation,
   monsterQuadrant, monsterXpMilli, questSnapshot, readQuestState, MONSTER_HABITAT_RADIUS,
   REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, riverBank, Terrain, TICK_MS,
@@ -48,22 +49,40 @@ describe('归桥城城郊怪物规划', () => {
     expect(starters.filter(s => s.kind === 'slime').every(s => s.level >= 4 && s.level <= 6)).toBe(true);
     expect(starters.some(s => s.level === 6)).toBe(true);
 
-    // 稀有精英：每片田野最外侧一只，固定 20 级，计入精锐配额。
+    // 稀有精英：每片田野最外侧一只，固定 20 级；梗怪刷新位只定物种，每格一只，具体哪只在入场时随机抽。
     const rare = spawns.filter(s => s.rare);
-    expect(rare).toHaveLength(MONSTER_RARE_SPAWNS.length);
-    for (const entry of MONSTER_RARE_SPAWNS) {
-      const own = rare.filter(s => monsterQuadrant(s.x, s.z, home) === entry.quadrant);
+    const memeSlots = Object.values(MEME_MONSTER_SLOTS).flat();
+    expect(rare).toHaveLength(RARE_ELITE_SPAWNS.length + memeSlots.length);
+    for (const entry of RARE_ELITE_SPAWNS) {
+      const own = rare.filter(s => s.rareId === entry.id);
       expect(own).toHaveLength(1);
       expect(own[0]).toMatchObject({ kind: entry.kind, level: entry.level, elite: true });
+      expect(monsterQuadrant(own[0]!.x, own[0]!.z, home)).toBe(entry.quadrant);
       expect(distance(own[0]!)).toBeGreaterThanOrEqual(230);
       expect(distance(own[0]!)).toBeLessThanOrEqual(268);
     }
+    const slots = rare.filter(s => s.memeSlot);
+    expect(slots).toHaveLength(memeSlots.length);
+    for (const slot of slots) {
+      expect(slot).toMatchObject({ elite: true });
+      expect(slot.rareId).toBeUndefined();
+      expect(monsterQuadrant(slot.x, slot.z, home)).toBe(slot.memeSlot);
+      expect(distance(slot)).toBeGreaterThanOrEqual(230);
+      expect(distance(slot)).toBeLessThanOrEqual(268);
+    }
+    // 每个刷新位的物种要能在同象限名册里找到至少两只，否则随机刷新没有意义。
+    for (const [quadrant, kinds] of Object.entries(MEME_MONSTER_SLOTS)) {
+      for (const kind of new Set(kinds)) {
+        const pool = MEME_MONSTER_SPAWNS.filter(e => e.quadrant === quadrant && e.kind === kind);
+        expect(pool.length, `${quadrant} ${kind} 名册`).toBeGreaterThanOrEqual(2);
+      }
+    }
 
-    // 21–30 级固定 80 只待在四角，精锐仍只有少数。
-    const elites = spawns.filter(s => s.elite);
+    // 21–30 级固定 80 只待在四角，精锐仍只有少数；稀有精英和梗怪单独统计。
+    const elites = spawns.filter(s => s.elite && !s.rare);
     expect(elites.length).toBeGreaterThan(0);
     expect(elites.length).toBeLessThanOrEqual(16);
-    const high = spawns.filter(s => s.level >= 21);
+    const high = spawns.filter(s => s.level >= 21 && !s.rare);
     expect(high).toHaveLength(ELITE_MONSTER_COUNT);
     expect(high.every(s => s.level <= 30 && villages.every(v => Math.hypot(s.x - v.x, s.z - v.z) >= 130))).toBe(true);
     expect(high.filter(s => !s.elite).length).toBeGreaterThan(60);
@@ -148,7 +167,7 @@ describe('归桥城城郊怪物规划', () => {
       const { spawns, habitats } = planner.plan(count);
       expect(spawns).toHaveLength(Math.min(count, MONSTER_COUNT));
       expect(spawns.filter(s => s.starterVillage).length).toBeLessThanOrEqual(60);
-      expect(spawns.filter(s => s.elite).length).toBeLessThanOrEqual(16);
+      expect(spawns.filter(s => s.elite && !s.rare).length).toBeLessThanOrEqual(16);
       expect(spawns.every(s => habitats.has(s.habitatId!))).toBe(true);
     }
   }, 30_000);

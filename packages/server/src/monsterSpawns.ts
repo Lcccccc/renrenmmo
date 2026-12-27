@@ -1,8 +1,9 @@
 import {
   bridgeById, ELITE_MONSTER_COUNT, habitatCenter, inStarterRegion, isWalkable, patrolSites, QUEST_INTERACTION_RANGE,
   MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTERS, MONSTER_APRON_BANDS, MONSTER_CORNER, MONSTER_FIELD_BANDS,
-  MONSTER_HABITAT_RADIUS, MONSTER_QUADRANTS, MONSTER_RARE_SPAWNS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
+  MONSTER_HABITAT_RADIUS, MONSTER_QUADRANTS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
   MONSTER_GATES, monsterGate, monsterQuadrant, mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND,
+  MEME_MONSTER_SLOTS, RARE_ELITE_SPAWNS,
   STARTER_HIGH_LEVEL_MARGIN, STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions,
   riverBank, WILD_MONSTER_COUNT,
 } from '@mmo/shared';
@@ -28,6 +29,10 @@ export interface MonsterSpawn extends Point {
   elite?: true;
   /** 稀有精英：长冷却、刷新公告、掉落与经验加成。 */
   rare?: true;
+  /** 稀有精英的驻点编号，用于给梗怪配上专属名字和机制。 */
+  rareId?: string;
+  /** 梗怪刷新位：每次刷新从同象限同物种的名册里随机抽一只。 */
+  memeSlot?: MonsterQuadrantId;
 }
 
 /** 城郊每种怪物的总配额，以及其中按「新手怪」统计的数量；1–9 级沿四道城门均分。 */
@@ -461,19 +466,34 @@ export class MonsterHabitatPlanner {
     for (const quadrant of MONSTER_QUADRANTS) {
       const points = byQuadrant.get(quadrant.id) ?? [];
       for (const config of FIELD_QUOTAS) {
-        const rare = MONSTER_RARE_SPAWNS.some(entry => entry.quadrant === quadrant.id && entry.kind === config.kind);
+        // 田野里属于稀有精英和梗怪刷新位的格子都在下面单独放置，按实际数量扣减配额。
+        const rare = RARE_ELITE_SPAWNS.filter(entry => entry.quadrant === quadrant.id && entry.kind === config.kind).length +
+          MEME_MONSTER_SLOTS[quadrant.id].filter(kind => kind === config.kind).length;
         const [min, max] = MONSTER_FIELD_BANDS[config.kind];
         placeZone(`field:${quadrant.id}:${config.kind}`, points.filter(p => band(p, widen([min, max]))),
-          config.levels.map(level => ({ kind: config.kind, level })), config.perQuadrant - (rare ? 1 : 0),
+          config.levels.map(level => ({ kind: config.kind, level })), config.perQuadrant - rare,
           undefined, point => band(point, [min, max]));
       }
     }
 
-    for (const rare of MONSTER_RARE_SPAWNS) {
+    for (const rare of RARE_ELITE_SPAWNS) {
       const points = (byQuadrant.get(rare.quadrant) ?? []).filter(p => band(p, [230, 268]));
       placeZone(`rare:${rare.id}`, points, [{ kind: rare.kind, level: rare.level }], 1, spawn => {
         spawn.rare = true;
+        spawn.rareId = rare.id;
         spawn.elite = true;
+      });
+    }
+
+    // 梗怪刷新位只定物种，具体哪只梗怪在入场和每次重生时随机抽，位置也随栖息地随机点变化。
+    for (const quadrant of MONSTER_QUADRANTS) {
+      const points = (byQuadrant.get(quadrant.id) ?? []).filter(p => band(p, [230, 268]));
+      MEME_MONSTER_SLOTS[quadrant.id].forEach((kind, slot) => {
+        placeZone(`meme:${quadrant.id}:${slot}`, points, [{ kind, level: 23 }], 1, spawn => {
+          spawn.rare = true;
+          spawn.memeSlot = quadrant.id;
+          spawn.elite = true;
+        });
       });
     }
 

@@ -7,7 +7,7 @@ import { militarySupplyItems, type BagStack, type MilitaryRequest } from '@mmo/s
 import { TECHNIQUES, rangerMultiplier, checkGear, techniqueDamage, setFocus, playerSpeed, attackDistance, type Technique } from './professionCombat';
 import { CLASS_INFO, readFocus, STARTING_ITEMS, isBow, AFFIX_CAPS, MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
 import { equipmentAttributes, weaponGem, prepareSmith, rollWildRune } from '@mmo/shared';
-import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest, RareMonsterSpawn } from '@mmo/shared';
+import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest, MemeMonsterSpawn, MonsterQuadrantId, RareMonsterSpawn } from '@mmo/shared';
 import type { EnhanceProblem, EnhanceMap, MageSpell, TeleportError } from '@mmo/shared';
 import { prepareEnhance, readEnhanceMap, rollMageWeaponDrop, isStaff, staffSpec, isRangerShot,
   SPARK_MAX_STACKS, SPARK_LIFETIME_MS, MOVING_STAFF_DAMAGE_MULTIPLIER } from '@mmo/shared';
@@ -53,7 +53,7 @@ import {
   GOLD_DROP_MIN,
   QUEST_INTERACTION_RANGE,
   AFK_HUNTER,
-  MONSTER_RARE_SPAWNS, MONSTER_RARE_GOLD_MULTIPLIER, RIFT_SURGE, nextRiftSurgeAt, mulberry32,
+  MONSTER_RARE_SPAWNS, MONSTER_RARE_GOLD_MULTIPLIER, MEME_MONSTER_ATTACKS, MEME_MONSTER_TUNING, MONSTER_ATTACKS, memeMonsterPool, RIFT_SURGE, nextRiftSurgeAt, mulberry32,
   isValidMoveTarget,
   isWalkable,
   ITEMS,
@@ -353,6 +353,10 @@ export class World {
   private dragonWarned = false;
   /** 稀有精英的驻点定义，复活时按实体编号查公告里的地名。 */
   private readonly rareById = new Map<number, RareMonsterSpawn>();
+  /** 梗怪刷新位抽签用的随机源，跟地图种子走，刷新顺序可复现。 */
+  private memeRandom: () => number = Math.random;
+  /** 复读机分裂出的分身：不复活，尸体消失后要移除，避免长局不断堆积。 */
+  private readonly memeClones = new Set<number>();
   /** 裂隙涌动：调度由启动入口开启，测试和单世界对局不调用就不会触发。 */
   private riftSurgeNextAt = 0;
   private riftSurgeWarned = false;
@@ -599,8 +603,29 @@ export class World {
       findPlayer: (id) => this.players.get(id),
       inSafeZone: (x, z) => this.inSafeZone(x, z),
       canRespawn: (m, point) => this.canRespawnMonster(m, point),
-      dealDamage: (attacker, target, amount, now) => this.dealDamage(attacker, target, amount, now),
+      dealDamage: (attacker, target, amount, now, fx) => this.dealDamage(attacker, target, amount, now, undefined, fx ?? {}),
       healed: (m, amount) => this.messages.broadcastNear(m.id, { t: 'heal', id: m.id, amount }),
+      // 黏糊和孢子复用寒霜减速，同时广播状态让受击者和其他玩家看到减速图标。
+      slowed: (p, until, now) => {
+        if (until <= (p.frostUntil ?? 0)) return;
+        p.frostUntil = until;
+        this.broadcastEffects(p, now);
+      },
+      // 范围出手：孢子云、横扫和裂地打到落点周围的玩家，安全区里和墙后的不受伤。
+      areaDamage: (m, center, radius, damage, now, fx, slowMs) => {
+        for (const p of this.playersNear(m)) {
+          if (p.dead || p.disconnectedUntil !== null || this.inSafeZone(p.x, p.z)) continue;
+          if (Math.hypot(p.x - center.x, p.z - center.z) > radius) continue;
+          if (!this.monsterPathfinder.lineOfSight(center.x, center.z, p.x, p.z)) continue;
+          const dealt = this.dealDamage(m, p, damage, now, undefined, fx ?? {});
+          if (typeof dealt === 'number' && dealt > 0 && slowMs > 0) {
+            if (now + slowMs > (p.frostUntil ?? 0)) {
+              p.frostUntil = now + slowMs;
+              this.broadcastEffects(p, now);
+            }
+          }
+        }
+      },
       moved: (m) => this.view.afterMove(m),
       hide: (m) => {
         this.removeFromView(m, false);
@@ -614,10 +639,24 @@ export class World {
       targetChanged: (m, previousId) => this.monsterTargetChanged(m, previousId),
       rareSpawned: (m) => {
         const rare = this.rareById.get(m.id);
-        if (rare) this.announceSystem(`稀有精英「${rare.name}」在${rare.zone}刷新了。`);
+        if (!rare) return;
+        this.announceSystem(`${rare.meme ? '梗怪' : '稀有精英'}「${rare.name}」在${rare.zone}刷新了。`);
       },
+      memeAggroed: (m) => {
+        if (m.memeTaunt) this.tellNear(m, m.memeTaunt);
+        // 奥利给：开打时给自己打气，只提高这只怪的普攻。
+        if (m.meme === 'cheer' && !m.cheered) {
+          m.cheered = true;
+          m.attackDamage = Math.max(1, Math.round((m.baseDamage ?? m.attackDamage) * MEME_MONSTER_TUNING.cheer.damageMultiplier));
+          this.tellNear(m, '「奥利给」给自己打了口气：普攻 +25%。');
+        }
+      },
+      memeFled: (m) => this.tellNear(m, `「${m.name}」血量见底，掉头就跑！`),
+      memeStrike: (m, text) => this.memeStrike(m, text),
+      memeReroll: (m) => this.dressMemeSlot(m),
     };
     this.ai = new MonsterAi(host, map.seed);
+    this.memeRandom = mulberry32(map.seed ^ 0x51ed270b);
     this.interactions = new WorldInteractions({
       seed: map.seed,
       blocked: p => !!this.duels.opponentId(p.id) || this.keyboardSteps.has(p) || this.relics.channeling(p),
@@ -3066,16 +3105,34 @@ export class World {
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
   spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
     habitat?: MonsterHabitat | null, elite = false, relicGuard = false,
-    special?: { rare?: boolean; surge?: boolean; hunter?: boolean }): number {
+    special?: { rare?: boolean; rareId?: string; memeSlot?: MonsterQuadrantId; surge?: boolean; hunter?: boolean; clone?: boolean; cloneOf?: string }): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
-    const safeLevel = Math.max(definition.minLevel, Math.min(30, Math.floor(level)));
-    const maxHp = monsterMaxHp(monsterKind, safeLevel);
     const rare = special?.rare === true, surge = special?.surge === true, hunter = special?.hunter === true;
-    const rareSpawn = rare ? MONSTER_RARE_SPAWNS.find(entry => entry.kind === monsterKind) : undefined;
+    const clone = special?.clone === true;
+    // 梗怪刷新位每次入场都随机抽一只：物种由刷新位定下，名字、机制和等级随抽到的名册走。
+    const rareSpawn = rare ? (special?.rareId ? MONSTER_RARE_SPAWNS.find(entry => entry.id === special.rareId)
+      : special?.memeSlot ? this.drawMemeSlot(special.memeSlot, monsterKind) : undefined) : undefined;
+    const safeLevel = Math.max(definition.minLevel, Math.min(30, Math.floor(rareSpawn?.level ?? level)));
+    const maxHp = monsterMaxHp(monsterKind, safeLevel);
+    const meme = rareSpawn?.meme;
+    const ranged = meme === 'ranged';
+    // 键盘侠和蓝瘦香菇都能隔着一段距离出手，停步距离要跟着放宽，不能贴到近战位才停。
+    const memeReach = meme ? Math.max(MEME_MONSTER_ATTACKS[meme].reach ?? 0, ranged ? MEME_MONSTER_TUNING.ranged.reach : 0) : 0;
+    // 普通怪按物种轮换招式，停步距离取轮换里最长的一段射程，免得只有远程那一下够得着。
+    const reach = meme ? memeReach : Math.max(...MONSTER_ATTACKS[monsterKind].map(step => step.reach ?? 0));
     // 稀有精英沿用精锐的奖励与掉落路径，生命和伤害再高一档；涌动怪保持普通数值。
     const hpScale = rare ? 1.6 : hunter ? AFK_HUNTER.hpMultiplier : elite ? 1.35 : 1;
-    const damageScale = rare ? 1.25 : hunter ? AFK_HUNTER.damageMultiplier : elite ? 1.2 : 1;
+    const damageScale = (rare ? 1.25 : hunter ? AFK_HUNTER.damageMultiplier : elite ? 1.2 : 1) *
+      (ranged ? MEME_MONSTER_TUNING.ranged.damageMultiplier : 1) *
+      (meme === 'boast' ? MEME_MONSTER_TUNING.boast.damageMultiplier : 1);
+    // 显眼包的满血加成不算进基础伤害，挨一下后按 baseDamage 恢复。
+    const boast = meme === 'boast' ? MEME_MONSTER_TUNING.boast.damageMultiplier : 1;
+    // 复读机分身按原怪的同级数值打折，重生、公告和独特机制都不继承。
+    const cloneHp = clone ? MEME_MONSTER_TUNING.split.hpRatio : 1;
+    const cloneDamage = clone ? MEME_MONSTER_TUNING.split.damageRatio : 1;
+    const hp = Math.round(maxHp * hpScale * cloneHp);
+    const damage = Math.round(monsterDamage(monsterKind, safeLevel) * damageScale * cloneDamage);
     const monster: Monster = {
       kind: 'monster',
       id,
@@ -3083,8 +3140,14 @@ export class World {
       ...(rare && { rare: true as const }),
       ...(surge && { surge: true as const }),
       ...(hunter && { hunter: true as const }),
+      ...(clone && { clone: true as const }),
+      ...(rareSpawn?.meme ? { meme: rareSpawn.meme, memeTaunt: rareSpawn.taunt } : {}),
+      ...(special?.memeSlot && rareSpawn ? { memeSlot: special.memeSlot, memeId: rareSpawn.id } : {}),
+      ...(meme === 'ambush' ? { ambushReady: true } : {}),
+      ...(meme === 'boast' ? { boasting: true } : {}),
       name: relicGuard ? '北二桥遗迹守卫'
-        : rare ? `稀有·${rareSpawn?.name ?? definition.name}`
+        : clone ? `${special?.cloneOf ?? '复读机'}·分身`
+        : rare ? `${rareSpawn?.meme ? '梗怪' : '稀有'}·${rareSpawn?.name ?? definition.name}`
         : hunter ? AFK_HUNTER.name
         : elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
@@ -3094,16 +3157,19 @@ export class World {
       z,
       path: null,
       pathIndex: 0,
-      maxHp: Math.round(maxHp * hpScale),
-      hp: Math.round(maxHp * hpScale),
-      attackDamage: Math.round(monsterDamage(monsterKind, safeLevel) * damageScale),
+      maxHp: hp,
+      hp,
+      attackDamage: damage,
+      baseDamage: Math.round(damage / boast),
       attackIntervalMs: MONSTER_ATTACK_INTERVAL_MS,
       moveSpeed: hunter ? AFK_HUNTER.speed : definition.speed,
-      aggroRadius: hunter ? AFK_HUNTER.aggroRadius : MONSTER_AGGRO_RADIUS,
-      stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius,
+      aggroRadius: hunter ? AFK_HUNTER.aggroRadius : meme === 'ambush' ? MEME_MONSTER_TUNING.ambush.aggroRadius : MONSTER_AGGRO_RADIUS,
+      // 键盘侠的射程同时作用于停步距离，免得它贴到近战位才出手。
+      stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius + reach,
+      reach: reach || undefined,
       combatRadius: definition.combatRadius,
       separationRadius: definition.separationRadius,
-      habitat: relicGuard || surge || hunter ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
+      habitat: relicGuard || surge || hunter || clone ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
       // 提前声明，避免首次交战或死亡后给部分怪物动态加字段，拖慢整批 AI 更新。
       recovery: undefined,
       contributions: new Map(),
@@ -3115,6 +3181,7 @@ export class World {
       dead: false,
       targetId: 0,
       nextAttackAt: 0,
+      attackStep: 0,
       respawnAt: 0,
       homeX: x,
       homeZ: z,
@@ -3196,7 +3263,7 @@ export class World {
       contributions: new Map(), rewards: this.dragon.contributions, bossCast: null,
       threat: new Map(), lastAttacked: new Map(), threatSwitchAt: 0, tauntUntil: 0, tauntBy: null,
       nextBossSkillAt: now + ANCIENT_DRAGON.skillIntervalMs, nextBossSkill: 'breath',
-      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, respawnAt: 0,
+      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, attackStep: 0, respawnAt: 0,
       ai: 'idle', inWorld: !sleeping, nextThinkAt: Infinity, nextPathAt: Infinity,
       chaseX: x, chaseZ: z, hideAt: 0,
     };
@@ -3390,6 +3457,210 @@ export class World {
     return undefined;
   }
 
+  /** 梗怪台词只发给能看到它的连接，不让整张地图刷屏。 */
+  private tellNear(m: Monster, text: string): void {
+    for (const p of this.playersNear(m)) p.conn.send(this.chat.systemNotice(text));
+  }
+
+  /** 梗怪的特殊出手喊一句；同一只怪 6 秒内只喊一次，连击不会刷屏。 */
+  private memeStrike(m: Monster, text: string): void {
+    if ((m.memeLineAt ?? 0) > this.clock) return;
+    m.memeLineAt = this.clock + 6000;
+    this.tellNear(m, text);
+  }
+
+  /**
+   * 梗怪刷新位随机抽一只：同象限同物种里优先抽当前不在场的，全部在场时才允许重复。
+   * 物种由刷新位固定，换的只是名字、机制和等级，模型和位置不受影响。
+   */
+  private drawMemeSlot(quadrant: MonsterQuadrantId, kind: RegularMonsterKind, exclude?: Monster): MemeMonsterSpawn {
+    const pool = memeMonsterPool(quadrant, kind);
+    const alive = new Set<string>();
+    for (const m of this.monsters) {
+      if (m === exclude || m.dead || !m.memeId || m.memeSlot !== quadrant) continue;
+      alive.add(m.memeId);
+    }
+    const free = pool.filter(entry => !alive.has(entry.id));
+    const list = free.length ? free : pool;
+    return list[Math.min(list.length - 1, Math.floor(this.memeRandom() * list.length))]!;
+  }
+
+  /** 梗怪的数值：生命和伤害按稀有精英加成，射程、索敌和停步距离随机制变化。 */
+  private memeStats(kind: RegularMonsterKind, entry: MemeMonsterSpawn):
+    { maxHp: number; damage: number; baseDamage: number; reach: number; aggroRadius: number; stopDistance: number } {
+    const tuning = MEME_MONSTER_TUNING;
+    const reach = Math.max(MEME_MONSTER_ATTACKS[entry.meme].reach ?? 0, entry.meme === 'ranged' ? tuning.ranged.reach : 0);
+    const boast = entry.meme === 'boast' ? tuning.boast.damageMultiplier : 1;
+    const damage = Math.round(monsterDamage(kind, entry.level) * 1.25 *
+      (entry.meme === 'ranged' ? tuning.ranged.damageMultiplier : 1) * boast);
+    return {
+      maxHp: Math.round(monsterMaxHp(kind, entry.level) * 1.6),
+      damage,
+      baseDamage: Math.round(damage / boast),
+      reach,
+      aggroRadius: entry.meme === 'ambush' ? tuning.ambush.aggroRadius : MONSTER_AGGRO_RADIUS,
+      stopDistance: MONSTER_STOP_DISTANCE + MONSTERS[kind].combatRadius + reach,
+    };
+  }
+
+  /** 梗怪重生时换一只：名字、机制、等级和数值按新抽到的名册重算，位置由栖息地随机点给出。 */
+  private dressMemeSlot(m: Monster): void {
+    const slot = m.memeSlot;
+    // 巨龙没有刷新位；梗怪位只会是普通物种。
+    if (!slot || m.monsterKind === 'ancientDragon') return;
+    const entry = this.drawMemeSlot(slot, m.monsterKind, m);
+    const stats = this.memeStats(m.monsterKind, entry);
+    m.memeId = entry.id;
+    m.name = `梗怪·${entry.name}`;
+    m.meme = entry.meme;
+    m.memeTaunt = entry.taunt;
+    m.level = entry.level;
+    m.maxHp = stats.maxHp;
+    m.hp = stats.maxHp;
+    m.attackDamage = stats.damage;
+    m.baseDamage = stats.baseDamage;
+    m.aggroRadius = stats.aggroRadius;
+    m.stopDistance = stats.stopDistance;
+    m.reach = stats.reach || undefined;
+    m.ambushReady = entry.meme === 'ambush';
+    m.boasting = entry.meme === 'boast';
+    m.laststood = false;
+    m.laststandUntil = undefined;
+    m.lazyAt = 0;
+    m.lazyUntil = undefined;
+    m.woken = false;
+    m.clumsyStrikes = 0;
+    m.nightowlAt = undefined;
+    this.rareById.set(m.id, entry);
+  }
+
+  /** 受击后的梗怪反应：显眼包挨打就萜，电子木鱼敲四下回一点血。 */
+  private memeOnDamaged(m: Monster): void {
+    if (m.clone || m.dead || m.hp <= 0) return;
+    if (m.meme === 'boast' && m.boasting) {
+      m.boasting = false;
+      m.attackDamage = m.baseDamage ?? m.attackDamage;
+      this.memeStrike(m, `「${m.name}」挨了一下就不吹了。`);
+    } else if (m.meme === 'bounce') {
+      const tuning = MEME_MONSTER_TUNING.bounce;
+      m.taps = (m.taps ?? 0) + 1;
+      if (m.taps % tuning.everyHits !== 0) return;
+      const before = m.hp;
+      m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * tuning.healRatio));
+      if (m.hp <= before) return;
+      this.messages.broadcastNear(m.id, { t: 'heal', id: m.id, amount: m.hp - before });
+      this.memeStrike(m, `「${m.name}」敲了一下木鱼：功德+1，生命回复。`);
+    }
+  }
+
+  /**
+   * 复读机和芭比Q的死亡效果。分身只出现在可走、能直视且不在安全区的位置；
+   * 爆炸走普通伤害结算，安全区里的玩家不会被炸到。
+   */
+  private memeDeath(m: Monster, now: number): void {
+    if (m.clone || m.monsterKind === 'ancientDragon') return;
+    if (m.meme === 'split') {
+      const tuning = MEME_MONSTER_TUNING.split;
+      for (let i = 0; i < tuning.count; i++) {
+        const angle = (i / tuning.count) * Math.PI * 2 + (m.id % 7) * .37;
+        const x = m.x + Math.cos(angle) * tuning.radius, z = m.z + Math.sin(angle) * tuning.radius;
+        if (!isWalkable(this.map, x, z) || this.inSafeZone(x, z)) continue;
+        if (!this.pathfinder.lineOfSight(m.x, m.z, x, z)) continue;
+        if (this.monsters.some(other => !other.dead && Math.hypot(other.x - x, other.z - z) < 1)) continue;
+        const id = this.spawnMonster(x, z, m.monsterKind, m.level, null, false, false, { clone: true, cloneOf: m.name });
+        this.memeClones.add(id);
+      }
+    } else if (m.meme === 'explode') {
+      const tuning = MEME_MONSTER_TUNING.explode;
+      const damage = Math.max(1, Math.round(m.maxHp * tuning.damageRatio));
+      for (const p of this.playersNear(m)) {
+        if (p.dead || p.disconnectedUntil !== null) continue;
+        if (Math.hypot(p.x - m.x, p.z - m.z) > tuning.radius) continue;
+        if (!this.pathfinder.lineOfSight(m.x, m.z, p.x, p.z)) continue;
+        this.dealDamage(m, p, damage, now, undefined, {}, 'ground');
+      }
+    }
+  }
+
+  /**
+   * 梗怪的生命阈值事件：破防、真香干饭、难受想哭、躺平。每次刷新只触发一次，
+   * 只改这只怪自己的普攻和周围玩家，不改变伤害计算本身。
+   */
+  private memeThreshold(m: Monster, now: number): void {
+    if (m.clone || m.dead || m.hp <= 0) return;
+    const ratio = m.hp / m.maxHp;
+    if (m.meme === 'enrage' && !m.enraged && ratio <= MEME_MONSTER_TUNING.enrage.hpRatio) {
+      m.enraged = true;
+      m.attackDamage = Math.max(1, Math.round((m.baseDamage ?? m.attackDamage) * MEME_MONSTER_TUNING.enrage.damageMultiplier));
+      this.tellNear(m, `「${m.name}」破防了：普攻更痛，别再站桩。`);
+    } else if (m.meme === 'feast' && !m.feasted && ratio <= MEME_MONSTER_TUNING.feast.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.feast;
+      m.feasted = true;
+      const before = m.hp;
+      m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * tuning.healRatio));
+      this.messages.broadcastNear(m.id, { t: 'heal', id: m.id, amount: m.hp - before });
+      m.attackDamage = Math.max(1, Math.round((m.baseDamage ?? m.attackDamage) * tuning.damageMultiplier));
+      this.tellNear(m, `「${m.name}」真香：当场干了一碗饭，生命回复、普攻更痛。`);
+    } else if (m.meme === 'wail' && !m.wailed && ratio <= MEME_MONSTER_TUNING.wail.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.wail;
+      m.wailed = true;
+      this.tellNear(m, `「${m.name}」哭了出来：附近的你蓝瘦香菇，走不动道。`);
+      for (const p of this.playersNear(m)) {
+        if (p.dead || p.disconnectedUntil !== null) continue;
+        if (Math.hypot(p.x - m.x, p.z - m.z) > tuning.radius) continue;
+        p.frostUntil = Math.max(p.frostUntil ?? 0, now + tuning.slowMs);
+        p.conn.send(this.chat.systemNotice(`你被「${m.name}」哭得难受想哭：移动减速 ${Math.round(tuning.slowMs / 1000)} 秒。`));
+      }
+    } else if (m.meme === 'slack' && !m.slacked && ratio <= MEME_MONSTER_TUNING.slack.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.slack;
+      m.slacked = true;
+      m.slackUntil = now + tuning.durationMs;
+      this.tellNear(m, `「${m.name}」就地躺平：${Math.round(tuning.durationMs / 1000)} 秒不还手，但打它更痛。`);
+    } else if (m.meme === 'laststand' && !m.laststood && ratio <= MEME_MONSTER_TUNING.laststand.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.laststand;
+      m.laststood = true;
+      m.laststandUntil = now + tuning.durationMs;
+      this.tellNear(m, `「${m.name}」硬气了：${(tuning.durationMs / 1000).toFixed(1)} 秒内不吃伤害。`);
+    }
+  }
+
+  /** 杠精反伤：按减伤前的近战伤害计算，封顶攻击者最大生命的 5%，不递归触发反甲。 */
+  private reflectMemeThorns(m: Monster, attacker: Player, raw: number, now: number): void {
+    const damage = thornsDamage(raw, MEME_MONSTER_TUNING.thorns.rate, attacker.maxHp, false, false);
+    // 挨了近战就安排一次抬杠反击，冷却期间不重复安排。
+    const riposte = MEME_MONSTER_TUNING.thorns.riposte;
+    if ((m.nextRiposteAt ?? 0) <= now) {
+      m.riposteAt = now + riposte.delayMs;
+      m.nextRiposteAt = now + riposte.cooldownMs;
+    }
+    if (damage <= 0 || attacker.dead || this.inSafeZone(attacker.x, attacker.z)) return;
+    attacker.hp = Math.max(0, attacker.hp - damage);
+    attacker.lastAttacker = m.id;
+    attacker.attackedAt = attacker.lastCombatAt = now;
+    this.stats.hits++;
+    this.messages.broadcastNear(attacker.id, { t: 'hit', from: m.id, to: attacker.id, damage, skillFx: { thorns: true } });
+    if (attacker.hp === 0) this.kill(attacker, m, now);
+  }
+
+  /** 复读机分身不复活，尸体消失后直接移除，避免长局里不断堆积。 */
+  private updateMemeClones(now: number): void {
+    if (!this.memeClones.size) return;
+    for (const id of this.memeClones) {
+      const monster = this.monstersById.get(id);
+      if (monster && (!monster.dead || now < monster.hideAt)) continue;
+      if (monster) {
+        if (monster.inWorld) this.removeFromView(monster, false);
+        this.monsterHomes.remove(id);
+        this.entities.delete(id);
+        this.monstersById.delete(id);
+        const index = this.monsters.indexOf(monster);
+        if (index >= 0) this.monsters.splice(index, 1);
+        monster.inWorld = false;
+      }
+      this.memeClones.delete(id);
+    }
+  }
+
   private removeAfkHunter(id: number): void {
     const monster = this.monstersById.get(id);
     if (monster) {
@@ -3409,7 +3680,7 @@ export class World {
     const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
     for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level,
       point.habitatId ? habitats.get(point.habitatId) : undefined, point.elite === true, false,
-      point.rare ? { rare: true } : undefined);
+      point.rare ? { rare: true, rareId: point.rareId, memeSlot: point.memeSlot } : undefined);
     return spawns.length;
   }
 
@@ -3459,6 +3730,7 @@ export class World {
     this.updateDragonSchedule(now);
     this.updateRiftSurge(now);
     this.updateAfkHunter(now);
+    this.updateMemeClones(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
     if (this.tickCount % 10 === 0) { this.pruneThreat(); this.sendThreatStates(now); }
@@ -4374,6 +4646,8 @@ export class World {
       return false;
     }
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now) amount = Math.round(amount * ARMOR_BREAK_MONSTER_MULTIPLIER);
+    // 绝绝子：濒死硬气的 1.5 秒内完全不吃伤害。
+    if (target.kind === 'monster' && (target.laststandUntil ?? 0) > now) return 0;
     if (target.kind === 'player') {
       this.setCombatStance(target, now + REGEN_DELAY_MS);
       this.interactions.cancel(target);
@@ -4445,8 +4719,27 @@ export class World {
       return 0;
     }
     const defeated = duel && amount >= target.hp - 1;
+    // 摸鱼佬：摸鱼期间挨打更疼，鼓励趁它停手时打完。
+    if (target.kind === 'monster' && (target.lazyUntil ?? 0) > now)
+      amount = Math.max(1, Math.round(amount * MEME_MONSTER_TUNING.lazy.damageTakenMultiplier));
+    // 躺平：摆烂期间受到更多伤害，鼓励趁它躺下时打完。
+    if (target.kind === 'monster' && (target.slackUntil ?? 0) > now)
+      amount = Math.max(1, Math.round(amount * MEME_MONSTER_TUNING.slack.damageTakenMultiplier));
+    // 尊嘟假嘟：每第 3 次受击装傻，只吃一半伤害。
+    if (target.kind === 'monster' && target.meme === 'dodge' && amount > 0) {
+      const tuning = MEME_MONSTER_TUNING.dodge;
+      target.dodges = (target.dodges ?? 0) + 1;
+      if (target.dodges % tuning.everyHits === 0) {
+        amount = Math.max(1, Math.round(amount * tuning.damageMultiplier));
+        this.memeStrike(target, `「${target.name}」装傻：尊嘟假嘟，这一下没完全打到。`);
+      }
+    }
     amount = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
     target.hp = Math.max(0, target.hp - amount);
+    if (target.kind === 'monster') {
+      this.memeThreshold(target, now);
+      if (amount > 0) this.memeOnDamaged(target);
+    }
     if (amount > 0 && shot && attacker.kind === 'player' && attacker.classId === 'archer') {
       this.rewardRangerHit(attacker, now);
     }
@@ -4477,6 +4770,9 @@ export class World {
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
       this.recordMonsterHit(target, attacker, amount, now, skillFx);
+      // 杠精：近战反伤，走独立的 hit，不再递归触发反甲。
+      if (target.meme === 'thorns' && amount > 0 && damageKind === 'melee' && target.hp > 0)
+        this.reflectMemeThorns(target, attacker, raw, now);
     } else if (attacker.kind === 'monster' && target.kind === 'player') {
       // 命中就记时刻，治疗仇恨靠它判断「正被这只怪攻击」。
       attacker.lastAttacked.set(target.id, now);
@@ -4690,6 +4986,7 @@ export class World {
       if (e.monsterKind === 'ancientDragon') {
         this.settleDragon(e, now);
       } else {
+        this.memeDeath(e, now);
         this.rewardRegularMonster(e, now);
         this.dropLoot(e, now);
         e.rewards?.clear();
