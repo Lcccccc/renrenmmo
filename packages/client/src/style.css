@@ -1686,6 +1686,20 @@ button.bag-cell { cursor: pointer; }
 
 .avatar-rotate { position: absolute; display: grid; place-items: center; bottom: 7px; left: 7px; min-width: 36px; min-height: 36px; font-size: 22px; cursor: pointer; }
 .avatar-rotate:last-child { right: 7px; left: auto; }
+.avatar-focus {
+  position: absolute; z-index: 1; right: 7px; top: 6px; width: 44px; min-height: 32px;
+  border: 1px solid #96784e; border-radius: 4px; color: #f4dba8; background: #12221fdf;
+  font: 500 12px var(--font-hud); padding: 0; cursor: pointer; box-shadow: 0 1px 4px #0007;
+}
+.avatar-focus.active, .avatar-focus:hover { border-color: #e6c988; background: #493b24ec; color: #fff2c8; }
+.avatar-focus[hidden] { display: none; }
+.paperdoll .avatar-focus { right: calc(4% + 53px); }
+@media (pointer: coarse) {
+  .avatar-focus { min-height: 44px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .paperdoll .avatar-focus { top: 4px; right: calc(4% + 49px); }
+}
 
 .auth-field {
   display: grid;

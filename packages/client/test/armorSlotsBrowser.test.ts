@@ -29,7 +29,7 @@ describe.skipIf(!chromiumPath)('九格装备栏', () => {
         },WOLF_GUARD);
         await page.evaluate(() => document.fonts.ready);
         const slots = await page.locator('.gear-socket').evaluateAll((buttons: HTMLElement[]) => {
-          const all = [...buttons,...document.querySelectorAll('.paperdoll .avatar-rotate,.armory-summary')];
+          const all = [...buttons,...document.querySelectorAll('.paperdoll .avatar-rotate,.paperdoll .avatar-focus,.armory-summary')];
           const stats = document.querySelector('.armory-summary')!;
           const summary = stats.getBoundingClientRect();
           if (!stats.contains(document.elementFromPoint(summary.x+summary.width/2,summary.y+summary.height/2)))
@@ -50,6 +50,12 @@ describe.skipIf(!chromiumPath)('九格装备栏', () => {
         });
         expect(slots).toEqual(EQUIP_SLOTS);
         const activate = (selector:string) => mobile ? page.locator(selector).tap() : page.locator(selector).click();
+        const focus = '.paperdoll .avatar-focus';
+        await activate(focus);
+        expect(await page.locator(focus).getAttribute('aria-label')).toBe('查看全身');
+        await activate(focus);
+        expect(await page.locator(focus).getAttribute('aria-label')).toBe('近看头部');
+        expect(await sent.jsonValue()).toEqual([]);
         for (const [slot,index] of [['shoulders',0],['belt',1]] as const) {
           const selector = '.gear-socket[data-slot="'+slot+'"]';
           await activate(selector);

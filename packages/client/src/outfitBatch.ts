@@ -2,6 +2,7 @@ import {
   BufferAttribute, BufferGeometry, Matrix4, MeshStandardMaterial, Skeleton,
   type Material, type SkinnedMesh, type TypedArrayConstructor,
 } from 'three';
+import { registerLodParts } from './playerLod';
 import type { ItemId } from '@mmo/shared';
 
 export interface OutfitPart { mesh: SkinnedMesh; key: string }
@@ -92,6 +93,9 @@ function combine(meshes: SkinnedMesh[]): BufferGeometry | null {
   geometry.setIndex(new BufferAttribute(triangles, 1));
   copyVertices(meshes, geometry, vertices);
   geometry.setAttribute('skinIndex', new BufferAttribute(data, 4));
+  // 预览需要单独量取首件头盔的外轮廓，不能把合批后的胸甲与靴子算进去。
+  geometry.userData.firstPartVertices = meshes[0].geometry.attributes.position.count;
+  if (geometry.attributes.position.normalized) registerLodParts(geometry, meshes);
   return geometry;
 }
 

@@ -30,6 +30,17 @@ function glbJson(file: string): {
   return JSON.parse(data.subarray(20, 20 + length).toString('utf8').trim());
 }
 
+// 七个部位共用一个 GLB，按文件读一次 JSON，避免对贴图重复做二进制子串搜索。
+const partsByFile = new Map<string, Set<string | undefined>>();
+function modelParts(file: string) {
+  let parts = partsByFile.get(file);
+  if (!parts) {
+    parts = new Set(glbJson(file).nodes?.map(node => node.name));
+    partsByFile.set(file, parts);
+  }
+  return parts;
+}
+
 describe('道具发布素材', () => {
   it('合并服装骨架的运行时重名后缀不会破坏原骨骼名', () => {
     expect(outfitTargetBoneName('root', 'root')).toBe('root');
@@ -38,13 +49,13 @@ describe('道具发布素材', () => {
     expect(outfitTargetBoneName('thumb_04_leaf_r_3', 'root_3')).toBe('thumb_04_leaf_r');
   });
 
-  it('每种物品都映射到可按需载入的 Quaternius GLB', () => {
+  it('每种物品都映射到可按需载入的 GLB 和对应节点', () => {
     for (const id of ITEM_IDS) {
       const ref = itemModelRef(id);
       const file = path.join(publicDir, 'models', ref.file);
       expect(fs.existsSync(file), `${id} 缺少模型`).toBe(true);
-      expect(fs.readFileSync(file).subarray(0, 4).toString('ascii')).toBe('glTF');
-      for (const part of ref.parts ?? []) expect(fs.readFileSync(file).includes(Buffer.from(part)), `${id} 缺少 ${part}`).toBe(true);
+      const parts = modelParts(file);
+      for (const part of ref.parts ?? []) expect(parts.has(part), `${id} 缺少 ${part}`).toBe(true);
     }
   });
 
@@ -103,7 +114,7 @@ describe('道具发布素材', () => {
         const ref = wornModelRef(id, model);
         expect(ref, `${id} 缺少 ${model} 穿戴映射`).not.toBeNull();
         const file = path.join(publicDir, 'models', ref!.file);
-        for (const part of ref!.parts) expect(fs.readFileSync(file).includes(Buffer.from(part)), `${id} 缺少 ${part}`).toBe(true);
+        for (const part of ref!.parts) expect(modelParts(file).has(part), `${id} 缺少 ${part}`).toBe(true);
         expect(itemModelRef(id).parts).toEqual(ref!.parts);
       }
     }

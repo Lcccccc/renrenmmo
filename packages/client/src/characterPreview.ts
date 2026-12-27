@@ -3,6 +3,7 @@ import type { Appearance, Equipment } from '@mmo/shared';
 import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
+import { helmetFrame } from './armorFocus';
 import { PreviewStudio } from './previewStudio';
 import { createGameRenderer } from './renderer';
 import { uiIcon } from './ui';
@@ -21,15 +22,30 @@ export class CharacterPreview {
   private viewName = '';
   private viewClass?: import('@mmo/shared').CharacterClass;
   private request = 0;
+  private replacing = false;
   private gear: Equipment = {};
   private yaw = -0.37;
   private last = 0;
 
-  constructor() {
+  private readonly headButton?: HTMLButtonElement;
+  private readonly center = new THREE.Vector3();
+  private closeUp = false;
+  private frameScale = 1;
+
+  constructor({ inspectHead = false } = {}) {
     this.surface.className = 'avatar-preview';
     this.status.className = 'avatar-preview-status';
     this.status.setAttribute('role', 'status');
     this.surface.append(this.status);
+    if (inspectHead) {
+      const button = this.headButton = document.createElement('button');
+      button.type = 'button';
+      button.className = 'avatar-focus';
+      button.hidden = true;
+      button.onclick = () => this.focusHead(!this.closeUp);
+      this.focusHead(false);
+      this.surface.append(button);
+    }
     for (const [label, icon, angle] of [
       ['向左旋转', 'rotate-left', -1],
       ['向右旋转', 'rotate-right', 1],
@@ -86,9 +102,12 @@ export class CharacterPreview {
     if (this.view && this.viewName === name && this.viewClass === classId && current?.model === appearance.model &&
       current.body === appearance.body && current.hair === appearance.hair) {
       this.view.setAppearance(appearance);
+      if (this.replacing) this.setEquipment(this.gear);
+      this.replacing = false;
       this.status.textContent = '';
       return;
     }
+    this.replacing = true;
     this.status.textContent = '正在加载造型…';
     void assets.load(appearance).then((outfit) => {
       if (!this.renderer || request !== this.request) return;
@@ -107,6 +126,7 @@ export class CharacterPreview {
         items,
         this.studio.reflections,
       );
+      this.replacing = false;
       this.view.setEquipment(this.gear);
       this.stage.add(this.view.root);
       this.status.textContent = '';
@@ -121,11 +141,23 @@ export class CharacterPreview {
 
   setEquipment(gear: Equipment): void {
     this.gear = gear;
-    this.view?.setEquipment(gear);
+    if (this.headButton) {
+      this.headButton.hidden = !gear.head;
+      if (this.closeUp && !gear.head) this.focusHead(false);
+    }
+    // 新体型尚未到达时，保留上一幅预览。不能拿待装配的物品去请求旧体型的整套模型。
+    // 选角和军装窗口会先交装备再换人，背包也可能先换人再交装备。合并同一轮的更新。
+    const current = this.view;
+    if (!current) return;
+    queueMicrotask(() => {
+      if (!this.replacing && this.view === current && this.gear === gear) current.setEquipment(gear);
+    });
   }
   hide(): void {
     this.request++;
+    this.replacing = false;
     this.resize.disconnect();
+    if (this.closeUp) this.focusHead(false);
     this.view?.dispose();
     this.view = null;
     if (!this.renderer) return;
@@ -142,9 +174,48 @@ export class CharacterPreview {
     if (!this.renderer || !w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    if (this.closeUp) this.measureFrame();
+    else this.frameBody();
+  }
+  private frameBody(): void {
     this.camera.position.set(0, 1.35, Math.max(4.28, (this.surface.closest('#character-creation') ? 4.35 : 2.2) / this.camera.aspect));
     this.camera.lookAt(0, 0.92, 0);
-    this.camera.updateProjectionMatrix();
+  }
+  private focusHead(enabled: boolean): void {
+    const button = this.headButton;
+    if (!button) return;
+    this.closeUp = enabled;
+    button.textContent = enabled ? '全身' : '近看';
+    button.title = button.ariaLabel = enabled ? '查看全身' : '近看头部';
+    button.classList.toggle('active', enabled);
+    if (enabled) this.measureFrame();
+    else this.frameBody();
+  }
+  private measureFrame(): void {
+    // 只在进入近看和窗口尺寸变动时量取画布中心到各控件的净空。
+    // 装备格相对人物栏定位，背包预览的原点与它重合。军装页只需避让自身按钮。
+    const { clientWidth: w, clientHeight: h } = this.surface;
+    const box = this.surface.closest('.paperdoll') ?? this.surface;
+    let diameter = Math.min(w, h);
+    for (const el of box.querySelectorAll<HTMLElement>('.gear-socket,.avatar-rotate,.avatar-focus')) {
+      if (!el.offsetWidth) continue;
+      const x = Math.max(0, el.offsetLeft - w / 2, w / 2 - el.offsetLeft - el.offsetWidth);
+      const y = Math.max(0, el.offsetTop - h / 2, h / 2 - el.offsetTop - el.offsetHeight);
+      diameter = Math.min(diameter, 2 * Math.hypot(x, y));
+    }
+    this.frameScale = h / Math.max(1, diameter);
+  }
+  private frameHead(): void {
+    if (!this.view) return;
+    const span = helmetFrame(this.view.root, this.center);
+    if (!span) return this.frameBody();
+    const height = span * this.frameScale;
+    const distance = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * .5)));
+    this.camera.position.copy(this.center);
+    this.camera.position.z += distance;
+    this.camera.position.y += distance * .065;
+    this.camera.lookAt(this.center);
   }
   private bindRotation(canvas: HTMLCanvasElement): void {
     let pressed: { id: number; x: number } | null = null;
@@ -170,6 +241,7 @@ export class CharacterPreview {
     this.stage.rotation.y = this.yaw;
     this.view?.update(THREE.MathUtils.clamp((now - this.last) / 1000, 0, 0.06));
     this.last = now;
+    if (this.closeUp) this.frameHead();
     this.studio?.update(this.stage, now);
     this.renderer?.render(this.scene, this.camera);
   };

@@ -6,6 +6,7 @@ import type { DropInfo, EquipSlot, ItemId } from '@mmo/shared';
 import { equipmentArt, equipmentTint, isOutfitSkinMaterial, itemModelRef } from './equipmentModels';
 import { weaponEnchantment } from './enchantments';
 import { tintOutfitMaterial } from './outfitMaterials';
+import { onArmorEviction, retainArmor } from './armorCache';
 import { loadModelSource } from './modelSources';
 import { SceneModelLoader } from './sceneModelLoader';
 import { ModelSubscriptions } from './modelSubscriptions';
@@ -141,7 +142,10 @@ export async function loadQuiver(): Promise<THREE.Object3D> {
 function loadFile(file: string): Promise<THREE.Object3D> {
   let pending = fileLoads.get(file);
   if (!pending) {
-    pending = loadModelSource(loader, file).then(({ scene }) => scene).catch((err: unknown) => {
+    pending = loadModelSource(loader, file).then(({ scene }) => {
+      onArmorEviction(file, fileLoads, files => files.delete(file));
+      return scene;
+    }).catch((err: unknown) => {
       // 短暂断网不能把失败结果永久留在共享缓存里；下一次进入视野时应当重新请求。
       fileLoads.delete(file);
       throw err;
@@ -237,6 +241,12 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
       } : { inner: new THREE.Vector3(0, reach * 0.32, 0), tip: new THREE.Vector3(0, reach, 0) };
       model.held = { object, edge };
     }
+    const file = itemModelRef(id).file;
+    onArmorEviction(file, assets, current => {
+      if (current[id] === model) delete current[id];
+      loads.get(current)?.delete(id);
+      for (const copy of materials.values()) copy.dispose();
+    });
     return assets[id] = model;
   }).catch((err: unknown) => {
     pending.delete(id);
@@ -384,6 +394,7 @@ export class DropView {
   private readonly text: string;
   private age = 0;
   private disposed = false;
+  private releaseArmor?: () => void;
 
   constructor(readonly info: DropInfo, assets: ItemAssets, reflections: WorldReflections) {
     this.x = info.x;
@@ -398,6 +409,7 @@ export class DropView {
     const model = assets[info.item];
     if (model) {
       this.body.add(cloneModel(model.object));
+      this.releaseArmor = retainArmor(itemModelRef(info.item).file);
       this.height = model.height + HOVER_HEIGHT;
     } else {
       // 新枪械加载前保留拾取标签与光晕，不能用程序化网格冒充原素材。
@@ -412,6 +424,7 @@ export class DropView {
       void loadItemModel(assets, info.item).then(asset => {
         if (!asset || this.disposed) return;
         this.body.clear().add(cloneModel(asset.object));
+        this.releaseArmor = retainArmor(itemModelRef(info.item).file);
         reflections.lightItem(this.body);
         this.height = asset.height + HOVER_HEIGHT;
       });
@@ -462,5 +475,6 @@ export class DropView {
     this.root.removeFromParent();
     this.label.element.remove();
     disposeSkeletons(this.body);
+    this.releaseArmor?.();
   }
 }

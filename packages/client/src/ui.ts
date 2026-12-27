@@ -52,14 +52,14 @@ export function itemIcon(item: ItemId): HTMLElement {
   const icon = document.createElement('span');
   icon.className = `item-icon ${item}`;
   const def = ITEMS[item];
+  const sprite = equipmentIcon(item);
   if (def.set && def.set !== 'scavenger') {
     const style = MILITARY_STYLES[def.tier - 1]!;
     icon.style.setProperty('--uniform-base', '#' + style.base.toString(16).padStart(6, '0'));
     icon.style.setProperty('--uniform-trim', '#' + style.trim.toString(16).padStart(6, '0'));
-    icon.style.setProperty('--uniform-filter', style.iconFilter);
+    icon.style.setProperty('--uniform-filter', sprite?.file.startsWith('armor-') ? 'brightness(1)' : style.iconFilter);
     icon.classList.add('uniform-art');
   }
-  const sprite = equipmentIcon(item);
   if (ITEMS[item].quality === 'legendary') icon.classList.add('legendary-art');
   if (sprite && sprite.index === undefined) {
     const art = document.createElement('img');

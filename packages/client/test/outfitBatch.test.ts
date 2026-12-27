@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { batchOutfit, outfitPart, type OutfitPart } from '../src/outfitBatch';
+import { lodInput } from '../src/playerLod';
+import { simplifyPlayer } from '../src/playerLodSimplify';
 import { equipmentSkin } from '../src/skinnedEquipment';
 
 describe('蒙皮服装合批', () => {
@@ -175,4 +177,57 @@ it('WebGPU 已上传的关节索引可以与新换上的紧凑索引合批，拆
   original.attributes.skinIndex.setX(0, 65537);
   expect(batchOutfit(pieces)).toBeUndefined();
   expect(first.geometry).toBe(original);
+});
+
+it.each(['female_CW6', 'male_CM5', 'male_CK2', 'female_CM4'])('精修装 %s 合批远景与七件单独简化逐索引一致', async id => {
+  const loader = new GLTFLoader().register(parser => {
+    parser.loadTextureImage = async () => new THREE.Texture();
+    return { name: 'test-texture' };
+  });
+  const file = new URL('../public/models/armor-v1/' + id + '.glb', import.meta.url);
+  const { scene } = await loader.parseAsync(Uint8Array.from(readFileSync(file)).buffer, '');
+  const parts: OutfitPart[] = [];
+  scene.traverse(mesh => {
+    if (mesh instanceof THREE.SkinnedMesh) parts.push(outfitPart(mesh, mesh.material)!);
+  });
+  expect(parts).toHaveLength(7);
+  const originals = parts.map(p => p.mesh.geometry);
+  const undo = batchOutfit(parts)!;
+  try {
+    expect(parts.filter(p => p.mesh.visible)).toHaveLength(1);
+    expect(parts[0].mesh.name).toBe('Outfit_head');
+    expect(parts[0].mesh.geometry.userData.firstPartVertices).toBe(originals[0].attributes.position.count);
+    const input = lodInput(parts[0].mesh.geometry)!;
+    const reduced = (await simplifyPlayer(input))!;
+    expect(reduced.length).toBeLessThan(input.indices.length);
+    const wide = id === 'female_CW6' || id === 'male_CM5';
+    expect(reduced).toBeInstanceOf(wide ? Uint32Array : Uint16Array);
+    let offset = 0, index = 0;
+    for (const [i, geometry] of originals.entries()) {
+      const child = lodInput(geometry, parts[i].mesh.name)!;
+      expect(child.detail).toBe(i === 0 ? 'helmet' : 'armor');
+      expect(input.parts?.[i].detail).toBe(child.detail);
+      if (i === 0) expect(lodInput(geometry, 'WolfGuard_head_0')?.detail).toBeUndefined();
+      const result = (await simplifyPlayer(child)) ?? geometry.index!.array;
+      // 女款裂界的腿甲存在 UV 接缝。若去掉重复索引，接缝上的受保护点仍须随同一组关节运动。
+      const kept = new Set(result);
+      const { position, skinIndex, skinWeight } = geometry.attributes;
+      const samePoint = (a: number, b: number) => [position, skinIndex, skinWeight].every(attr => {
+        for (let c = 0; c < attr.itemSize; c++)
+          if (attr.getComponent(a, c) !== attr.getComponent(b, c)) return false;
+        return true;
+      });
+      for (const vertex of new Set(child.indices)) if (child.locked[vertex] && !kept.has(vertex))
+        expect([...kept].some(other => samePoint(vertex, other)), id + ' ' + i + ' ' + vertex).toBe(true);
+      expect(result.every(value => reduced[index++] === offset + value)).toBe(true);
+      offset += geometry.attributes.position.count;
+    }
+    expect(index).toBe(reduced.length);
+    expect(input.parts).toHaveLength(7);
+    input.indices[0] = offset;
+    expect(await simplifyPlayer(input)).toBeNull();
+  } finally {
+    undo();
+  }
+  expect(parts.every((p, i) => p.mesh.visible && p.mesh.geometry === originals[i])).toBe(true);
 });

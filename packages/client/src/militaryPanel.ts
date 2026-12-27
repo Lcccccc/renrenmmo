@@ -250,7 +250,7 @@ export class MilitaryPanel {
     const columns = node('div', 'uniform-columns');
     const model = node('div', 'uniform-model');
     if (this.showPreview) {
-      this.preview ??= new CharacterPreview();
+      this.preview ??= new CharacterPreview({ inspectHead: true });
       this.preview.setEquipment(set.items);
       model.append(this.preview.surface);
       this.showPreview(this.preview);

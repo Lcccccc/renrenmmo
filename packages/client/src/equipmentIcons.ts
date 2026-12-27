@@ -1,6 +1,6 @@
 import { ITEMS, ITEM_IDS, isWolfGuard } from '@mmo/shared';
 import type { ItemId } from '@mmo/shared';
-import { equipmentArt } from './equipmentModels';
+import { armorDesign, equipmentArt } from './equipmentModels';
 
 const QUATERNIUS_WEAPON_ITEMS: readonly ItemId[] = [
   'blade_1', 'blade_2', 'blade_3', 'blade_4', 'blade_5',
@@ -29,6 +29,8 @@ function setIconKey(item: ItemId): ItemId {
 export function equipmentIcon(item: ItemId) {
   if (isWolfGuard(item) || ITEMS[item].mining || ITEMS[item].forestry || ITEMS[item].runeDrop) return { file: item + '.webp' };
   const slot = ITEMS[item].slot;
+  const design = armorDesign(item);
+  if (design) return { file: `armor-${design.code}-${slot}.webp` };
   if (slot === 'shoulders' || slot === 'belt') return { file: setIconKey(item) + '.webp' };
   const source = ITEMS[item].set || ITEMS[item].series ? setIconKey(item) : equipmentArt(item);
   if (/^(pistol|mage_staff|bow|mail)_/.test(source)) return { file: source + '.webp' };

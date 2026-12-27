@@ -1,7 +1,25 @@
 import { ARMOR_SERIES, EQUIPMENT_SETS, MILITARY_STYLES, ITEMS, isWolfGuard } from '@mmo/shared';
-import type { AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
+import type { Appearance, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
 import { militaryTint } from './militaryFabric';
 import catalog from './outfitCatalog.json';
+import wardrobe from './armorCatalog.json';
+
+// 对应 364 个既有物品，掉落、计件、职业要求仍由 shared 决定。
+type ArmorDesign = (typeof wardrobe.sets)[number];
+const armorById = new Map<string, ArmorDesign>();
+for (const design of wardrobe.sets)
+  for (const id of Object.values(design.items)) armorById.set(id, design);
+
+export function armorDesign(item: ItemId): ArmorDesign | undefined {
+  return armorById.get(item);
+}
+
+export function fittedBodyFile(model: AvatarModel, body: Appearance['body']): string | undefined {
+  if (model !== 'female' || (body !== 'regular' && body !== 'superhero')) return;
+  return wardrobe.directory + '/' + wardrobe.bodies[body];
+}
+
+export const armorDirectory = wardrobe.directory;
 
 export type OutfitStyle = 'peasant' | 'ranger' | 'wizard' | 'knight' | 'mail';
 // 名字兼容旧模型与 NPC；玩家将这些分区显示为原素材皮肤，而不是纯色衣服。
@@ -82,13 +100,21 @@ export function itemModelRef(id: ItemId): ItemModelRef {
   return { file: `item_${id}.glb` };
 }
 
-export function wornModelRef(id: ItemId, model: AvatarModel): WornModelRef | null {
+export function wornModelRef(id: ItemId, model: AvatarModel, body?: Appearance['body']): WornModelRef | null {
   const def = ITEMS[id];
   if (!def.material || !def.slot) return null;
   if (isWolfGuard(id)) return {
     file: `${catalog.directory}/wolf_guard.glb`,
     parts: [`Outfit_${def.slot}`],
     covers: def.slot === 'head' ? ['Skin', 'Eyes', 'Hair'] : COVERED_LAYERS[def.slot] ?? [],
+  };
+  // 成年两档共用同一版型。少年沿用原本按材质选出的衣物。
+  const design = body !== 'teen' && armorDesign(id);
+  if (design) return {
+    file: `${armorDirectory}/${model}_${design.code}.glb`,
+    parts: [`Outfit_${def.slot}`],
+    covers: def.slot !== 'head' ? COVERED_LAYERS[def.slot] ?? [] :
+      design.hair ? [] : design.face ? ['Hair'] : ['Skin', 'Eyes', 'Hair'],
   };
   const definition = catalog.armor[def.material];
   // 独立装备只绑定自己的节点。法师的兜帽和肩饰均使用游侠原件。

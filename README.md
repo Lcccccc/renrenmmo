@@ -652,9 +652,9 @@ Quaternius 的人物、基础动作、怪物、自然模型、三维道具和装
 
 五种盾牌分别在 `build-weapons.mjs` 中按量化后的实际顶点标定背面握把中段的截面中心，通过场景的 `shieldGrip` 导出位置和旋转。挂载时将该坐标系对准左手握点，盾面朝手背外侧，另一条握带朝向前臂；网格原点、量化缩放、掉落姿态与图标保持兼容。调整盾牌时须配套核对人物握点和手型。此调整只改善装备显示，不增加举盾防御动作或格挡规则。
 
-玩家装备与 NPC 衣物来自 Modular Character Outfits - Fantasy Source。构建保留男女农夫、法师、游侠和骑士共八个原版包，另有男女锁甲两个衍生包，输出到 `models/outfits-v2/`；农夫包用于 NPC，新客户端的玩家出生、预览和脱装均不再请求农夫包。NPC 四个部位作为整套绑定，完整校验通过后才遮盖基础身体；加载或绑定失败时保留原完整外观，衣物不进入装备格或背包。布甲用法师服、游侠兜帽和游侠肩甲，皮甲用游侠服，板甲用骑士甲、Armet 头盔和一阶圆肩甲或高阶尖肩甲。胸甲只装配胸部节点。护肩和腰带各自绑定，卸下时保留衣身和腿甲。
+[成年男女防具](#成年男女防具)使用新画稿与独立模型。普通防具、少年用的基础款和 NPC 衣物来自 Modular Character Outfits - Fantasy Source。构建保留男女农夫、法师、游侠和骑士共八个原版包，另有男女锁甲两个衍生包，输出到 `models/outfits-v2/`；农夫包用于 NPC，新客户端的玩家出生、预览和脱装均不再请求农夫包。NPC 四个部位作为整套绑定，完整校验通过后才遮盖基础身体；加载或绑定失败时保留原完整外观，衣物不进入装备格或背包。布甲用法师服、游侠兜帽和游侠肩甲，皮甲用游侠服，板甲用骑士甲、Armet 头盔和一阶圆肩甲或高阶尖肩甲。胸甲只装配胸部节点。护肩和腰带各自绑定，卸下时保留衣身和腿甲。
 
-图鉴的 `scripts/outfit-catalog.json` 维护部件和染色，`scripts/outfit-parts.mjs` 维护网格拆分和腰带贴合。游侠和法师按原件节点拆出腰带，女法师使用适配后的男款。板甲和锁甲的腰带来自骑士内衬的两个独立连通片。游戏的 `build-outfits.mjs` 同步生成 `packages/client/src/outfitCatalog.json`，`build-professions.mjs` 共用同一拆分规则生成锁甲，合并后只保留一个包含骨架和网格的装配场景。原有图集 `ui/quaternius-outfits-v2.webp` 保持格序，新增图标见 `ui/*_shoulders_*.webp` 和 `ui/*_belt_*.webp`。
+基础款在图鉴的 `scripts/outfit-catalog.json` 维护部件和染色，`scripts/outfit-parts.mjs` 维护网格拆分和腰带贴合。游侠和法师按原件节点拆出腰带，女法师使用适配后的男款。板甲和锁甲的腰带来自骑士内衬的两个独立连通片。游戏的 `build-outfits.mjs` 同步生成 `packages/client/src/outfitCatalog.json`，`build-professions.mjs` 共用同一拆分规则生成锁甲，合并后只保留一个包含骨架和网格的装配场景。原有图集 `ui/quaternius-outfits-v2.webp` 保持格序，新增图标见 `ui/*_shoulders_*.webp` 和 `ui/*_belt_*.webp`。
 
 服装保留原网格、蒙皮、颜色、法线和 ORM 贴图，GLB 内嵌贴图最长边缩为 512 像素并转为 WebP，不保留服装附带的演示动作。八包合计约 7.76 MiB，单包上限 3 MiB，总上限 12 MiB，按需加载并缓存。运行时将整件衣物的全部子网格校验后绑定到当前人物同名骨骼，成功才隐藏对应身体分区；卸装或装备加载失败时显示完整基础身体。玩家全身皮肤和装备露肤共用肤色设置，等级染色不再改变未装备的身体，也不覆盖装备原有金属与粗糙度分区。地图保留天光反射。旧 `models/outfits/` 与 `ui/quaternius-outfits.webp` 保留，供已打开旧页面的客户端延迟加载。
 
@@ -712,6 +712,7 @@ npm run generate:preview -- /root/workspace/default --check
 | --- | --- | --- |
 | 配乐、环境声与短音 | 按[七桥之声](docs/AUDIO.md#文件与制作)在素材库重建，从游戏执行 `node tools/models/build-audio.mjs`，再回图鉴用 `python scripts/audio/preview.py --game /游戏仓库绝对路径` 更新试听 | 素材库 `python scripts/audio/verify.py` 验证时间、音量与接缝，游戏 `node tools/models/build-audio.mjs --check` 检查时间表、来源指纹与 MP3 |
 | 人物、怪物、建筑、植被或道具 | 在素材库保留原件与改进版的制作规则，更新预览，再用[对应工具](#从素材库重建)重建游戏资源 | 按完整路径追溯来源，核对尺寸、朝向、骨骼和材质分区 |
+| [成年男女防具](#成年男女防具) | 图鉴 `npm run generate:armor` 读取画稿和制作文件，游戏 `node tools/models/build-armor.mjs` 导出。再导出装配表并在图鉴导入预览 | 两边执行 `--check`，核对 104 个防具模型、两款成年女体、364 个图标、七个部位和动作适配文件 |
 | 人物远景网格 | 图鉴维护 `src/lib/playerLod*.ts`，游戏运行 `node tools/models/import-player-lod.mjs`，基础库和图鉴分开放置时设置 `MATERIAL_ROOT` 和 `MATERIAL_VIEWER` | 加 `--check` 比对规则。在图鉴「职业装备」的「视角与显示设置」内切换「远景网格」，再用游戏 `pnpm render:profile --scene mixed --quality low --gpu` 复测 |
 | 怪物移动动画 | 图鉴维护 `src/lib/creatureGait.ts`，游戏运行 `node tools/models/import-creature-gait.mjs` | 同命令追加 `--check`，图鉴核对游戏预览。游戏 `entityAnimation.test.ts` 用真实 GLB 检查走跑切换、短暂停包、原始弹跳和停步 |
 | 跑步节奏、横移与斜跑 | 在素材库维护 `src/lib/runGaits.json`、`src/lib/stridePose.ts` 和 `scripts/bake-gaits.mjs`，运行 `npm run generate:gaits`。在游戏运行 `node tools/models/build.mjs --complete --bodies-only` | 在素材库运行 `npm run generate:gaits -- --check`。比对两仓的步频表和斜跑姿势代码，游戏用 `footprints.test.ts` 检查六种体型四向跑步及左右偏转 45° 的落脚滑移 |
@@ -734,7 +735,7 @@ npm run generate:preview -- /root/workspace/default --check
 
 ### 核对游戏模型基准
 
-图鉴维护 `generated/game-baseline.json`。本版以游戏 v1.2.0 已使用的文件为准，登记 166 个公开模型、12 份独立持械动作和 10 个旧路径兼容模型。兼容模型只核对摘要。图鉴的 `material-store/` 仍是只读的原始素材库。游戏成品和原件可以有不同的网格、材质和挂点。
+图鉴维护 `generated/game-baseline.json`。当前基准登记 300 个公开模型、12 份独立持械动作和 10 个旧路径兼容模型。兼容模型只核对摘要。图鉴的 `material-store/` 仍是只读的原始素材库。游戏成品和原件可以有不同的网格、材质和挂点。
 
 先安装两仓依赖、[模型工具依赖](#从素材库重建)、基础库和持械动作包。第一步比对游戏文件、清单和专用动作来源。图鉴还会调用游戏的 `build-items.mjs`，在游戏的 `test/` 下从 Pro 原件独立生成未校准烛台，重新计算并核对法线差异。第二步需要另行安装原始工程，路径按本机调整。它将模型、图标和相关清单重建到 `test/`，逐字节比对。两步都会清理各自的临时目录，保留原有基准和发布文件。
 
@@ -860,6 +861,43 @@ node tools/models/build-portraits.mjs --chromium /path/to/chromium
 
 场景交互资源使用 `pnpm --dir tools/models build:props` 构建，清单和许可证位于 `packages/client/public/models/props/`。四包合计约 4.15 MiB，优先加载核心交互包。村庄摊位和营地的装饰就近按材质合批，所有画质都保留小摆件。远处的宝箱也会完整播放开盖和关盖动作。距离宝箱、营火或铁砧不足 48 米时才显示名称并接受点选，实际操作仍需走近。详见[场景道具与性能验收](CAMP_INTERACTIONS.md#资源与性能预算)。营火、锻造与战技特效使用 Kenney Particle Pack 的 CC0 贴图，七张 256×256 的火焰、火星、斩光、符文环、光圈与柔光贴图的来源哈希见 `public/effects/manifest.json`，可运行 `node tools/models/build-effects.mjs` 重新生成。战技粒子按贴图合批，最多增加六次绘制；高／低画质分别最多增强 8／4 名其他玩家，瞬时效果上限 32／12 组，粒子上限 256／96。Bestiary 包不在本次资源构建中。
 
+### 成年男女防具
+
+四个职业各有六套职业装和七套军装。每套各有一份成年男款和女款。素材库的 `scripts/armor/` 维护 104 份版型的制作规则，含两款成年女性基础体型。游戏按现有 364 个物品 ID 选择性别版、七个节点和图标。常规和健壮体型复用同性别的版型，按各自的骨架驱动，少年沿用原版分件。拾荒者、银狼卫、普通防具、传奇防具和村民仍用原有映射。女靴设计跟高为游侠 3、战士 4、骑士 5、法师 6 厘米。人物动画、武器和技能按原体型名加载。
+
+先在图鉴按「男女职业装和军装」重建并核对独立工作库。默认使用相邻的 `renrenmmo-3dview`。若目录不同，另设 `MATERIAL_VIEWER` 指向图鉴根目录，`MATERIAL_ROOT` 仍指向只读基础库。以下命令从游戏根目录执行。
+
+```bash
+node tools/models/build-armor.mjs
+node tools/models/build-armor.mjs --check
+node tools/models/import-player-lod.mjs
+node tools/models/import-player-lod.mjs --check
+pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts
+pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts --check
+```
+
+`build-armor.mjs` 与 `armor-pack.mjs` 将男女模型、体型、图标、装配索引和来源摘要一并校验后写入。试做时可使用 `--output /独立客户端目录`。精修版每份游戏防具嵌入一张 1024 × 1408 的 WebP 颜色图和一张 384 × 528 的线性材质图，七个部位按节点取用。目录在 `packages/client/public/models/armor-v1/`，清单在同级的 `armor-v1-manifest.json`。物品映射见 `packages/client/src/armorCatalog.json`，图标见 `packages/client/public/ui/armor-*.webp`。同一物品共用一张图标和一个地面模型，按男款出图。`armorMotion.ts` 和 `armorFocus.ts` 从素材库 `src/lib/` 同步，分别适配两种成年女体的外部动作和计算头饰的取景范围。运行游戏只用发布文件。
+
+背包的角色装备栏与「军衔套装」预览在装备头部防具时显示「近看」。切到头部后可拖动角色或用左右旋转按钮，点「全身」可保留朝向回到原距离。关闭窗口或卸下头饰会恢复全身。近看的镜头跟随头骨，以当前头饰的量化框和实际顶点计算留白，并在调整窗口大小时避让装备格和控件。合批时保留首件的顶点数，避免将其他部件一并量入头盔。切换镜头复用当前模型。
+
+客户端需要支持 `EXT_texture_webp` 与 `KHR_mesh_quantization`。位置量化按部位进行，逆绑定矩阵含解码变换。摆放、掉落或计算边界时按蒙皮后的顶点测量。单款客户端 GLB 仍小于 3 MiB。归档 `GLB/` 提供浮点位置和法线，适合近看头部防具。详见[服装与景物](docs/CLIENT_RENDERING.md#服装与景物)。
+
+生成后在图鉴核对变更的游戏模型基准，再按[素材同步与验收](#素材同步与验收)刷新预览并核对两份对照表。回归时在选角、人物装备窗和地图分别检查露发头冠、全盔、单独卸肩、卸腰带、换靴、混搭和掉落。新装保留画稿配色。军衔光效和计件规则仍依据头、胸、手、腿、脚。动作、贴图缓存和换装验证见[客户端渲染](docs/CLIENT_RENDERING.md#服装与景物)。
+
+#### 在 Blender 里调一件护肩
+
+使用 Blender 5.3.1，环境变量 `BLENDER_BIN` 指向可执行程序。先复制归档 `Blender/` 中的单款工程，在编辑模式改网格后另存。保留七个部位、物品属性、原骨架、顶点组、材质槽和四张内嵌图。原画、纹样和表面材质的摘要会在导出时核对。每个顶点最多分配四个非零权重，权重和为 1。
+
+```bash
+BOOK=/path/to/人人大陆·防具3D精修版
+node tools/models/armor-from-blend.mjs --check --archive "$BOOK"
+node tools/models/armor-from-blend.mjs --key CM2F --blend /path/to/霜语修改副本.blend --output /path/to/新目录
+```
+
+第一条命令直接从已保存的工程读回七件网格和贴图，逐字节比对制作源、归档 GLB、客户端 GLB 和男版共用图标。可加 `--key CM2F` 只核对一款。第二条命令在仓库外的新目录生成三份 GLB 与转换记录。使用归档内的「打开3D试穿.html」→「试改对照」，载入输出的「试穿」或「客户端」版。左边为原版，右边为本机试改，二者同步动作、视角和分件开关。
+
+初版的双图工程只支持单款试改。正式精修版按四张内嵌图验收。试改不改动任何发布物、工作库或基准。仅导出网格、顶点权重、UV 和装饰顶点色，材质仍按登记的原画与制作规则生成。要正式采用改动，需同步调整图鉴制作源，经重建、两仓比对与预览确认后再更新基准。
+
 ### 四职业素材与专项验证
 
 职业模型、动作与分件接缝由素材库的 `scripts/professions.mjs`、`src/lib/professionPose.ts`、`src/lib/skinSeams.ts` 维护。重建游戏的七阶弓、箭袋、男女锁甲、缩略图与动作后，在素材库导入预览，再做双向核对。按实际路径设置两个仓库的位置。
@@ -871,6 +909,7 @@ MATERIAL_VIEWER="$VIEWER" node tools/models/import-military.mjs
 MATERIAL_VIEWER="$VIEWER" node tools/models/import-military.mjs --check
 MATERIAL_VIEWER="$VIEWER" node tools/models/build-professions.mjs
 MATERIAL_VIEWER="$VIEWER" node tools/models/build-professions.mjs --check
+MATERIAL_VIEWER="$VIEWER" node tools/models/build-armor.mjs --check
 pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts
 pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts --check
 (cd "$VIEWER" && npm run generate:preview -- "$GAME" && npm run generate:preview -- "$GAME" --check)
@@ -878,7 +917,7 @@ pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts --check
 
 [银狼卫](docs/PLAYER_CATALOG.md#银狼卫战士锁甲)为 15 级战士锁甲。图鉴仓库保留确认稿 `generated/wolf-guard/male_wolf_guard.glb` 和分件脚本 `scripts/wolf-guard.mjs`。该脚本统一调整战盔和甲片的贴合度，生成披风的骨骼权重及形态键。披风动作由图鉴 `src/lib/wolfMantle.ts` 维护，重建时同步到 `packages/client/src/wolfMantle.ts`。跑动时随步频、斜跑角度和起停状态摆动。跳跃时按 `Jump_Start`、`Jump_Loop`、`Jump_Land` 的连续进度展开和收回。图鉴内的「跳起竖劈」另有专用曲线，游戏未启用这个攻击片段。在游戏根目录运行 `node tools/models/build-wolf-guard.mjs`，加 `--check` 可复核。依赖安装在 `tools/models`，图鉴路径沿用 `MATERIAL_VIEWER`。肩甲取自 W03，腰带取自 W05，披风留在胸甲。七件装备使用 `outfits-v2/wolf_guard.glb` 的七个独立节点和 `ui/wolf_guard_*.webp`。模型、图标、配方和确认稿摘要见 `public/models/wolf-guard-manifest.json`。角色穿戴时按骨名绑定，掉落时复制单件子树。全盔只隐藏头颈、眼睛和头发，保留衣物接缝。更新后重新导出装备快照、核对模型基准并同步图鉴预览。
 
-装备快照由 `tools/models/export-atlas.mts` 读取共享物品表和客户端穿戴逻辑生成，使用工作区已有的 tsx 和模型工具依赖。产物为本地 `local-assets/atlas/manifest.json` 和青铜剑图标。更新职业归属、套装、模型、图标、握点或穿戴变换后重新导出并在图鉴中校验。第 2 版快照覆盖六种体型、24 个职业散件系列、28 套军装、拾荒者和银狼卫，共 565 件装备，另含军用钢锭及所需的发布文件摘要。套装物品导出 `countsForSet` 标记，预览用它计算光效。该格式要求数字等级，军装导出为 1 表示从建角起只按职业与军衔解锁，游戏内不显示等级要求。军装配色、图标滤镜、镶边和光效从图鉴 `src/lib/militaryStyles.ts`、`militaryFabric.ts`、`militaryGlow.ts` 导入，两仓校验要同时通过。预览不需要访问游戏服务器或连接数据库。
+装备快照由 `tools/models/export-atlas.mts` 读取共享物品表和客户端穿戴逻辑生成，使用工作区已有的 tsx 和模型工具依赖。产物为本地 `local-assets/atlas/manifest.json` 和青铜剑图标。更新职业归属、套装、模型、图标、握点或穿戴变换后重新导出并在图鉴中校验。第 2 版快照覆盖六种体型、24 个职业散件系列、28 套军装、拾荒者和银狼卫，共 565 件装备，另含军用钢锭及所需的发布文件摘要。套装物品导出 `countsForSet` 标记，预览用它计算光效。该格式要求数字等级，军装导出为 1 表示从建角起只按职业与军衔解锁，游戏内不显示等级要求。成年防具附带 `armor` 款号、`teenWorn` 少年分件、头饰露发规则及女靴跟高。女体的 `fit` 路径指向调整后的骨架。基础款军装配色、图标滤镜、镶边和共用光效从图鉴 `src/lib/militaryStyles.ts`、`militaryFabric.ts`、`militaryGlow.ts` 导入，两仓校验要同时通过。预览不需要访问游戏服务器或连接数据库。
 
 只在使用 dev schema 和 Redis 1 的独立测试服执行四职业混合压测。每两名机器人轮换一次职业，带 30 级装备入场，使用普通攻击与对应技能。脚本只处理本轮新建的开发账号。
 

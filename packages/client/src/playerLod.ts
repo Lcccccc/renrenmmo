@@ -1,7 +1,28 @@
 // 图鉴和游戏共用。只替换实例的索引，骨架、顶点属性、材质、挂点仍使用原件。
 import { BufferAttribute, BufferGeometry, type SkinnedMesh } from 'three';
 
+export type LodIndex = Uint16Array | Uint32Array;
+type Detail = 'helmet' | 'armor';
+interface PartRange { vertices: number; indices: number; detail?: Detail }
+const parts = new WeakMap<BufferGeometry, PartRange[]>();
+
+// 精修防具使用独立的量化框。旧服装、身体和银狼卫沿用原简化规则。
+function detailOf(g: BufferGeometry, name: string): Detail | undefined {
+  if (!g.attributes.position?.normalized) return;
+  if (name === 'Outfit_head') return 'helmet';
+  if (/^Outfit_(chest|shoulders|hands|belt|legs|feet)$/.test(name)) return 'armor';
+}
+
+// 只存各部位的范围与简化类别，不额外持有角色、材质或原网格。
+export function registerLodParts(geometry: BufferGeometry, meshes: SkinnedMesh[]): void {
+  parts.set(geometry, meshes.map(({ geometry: g, name }) => ({
+    vertices: g.attributes.position.count, indices: g.index!.count, detail: detailOf(g, name),
+  })));
+}
+
 export interface LodInput {
+  detail?: Detail;
+  parts?: PartRange[];
   indices: Uint32Array;
   positions: Float32Array;
   surface: Float32Array;
@@ -9,11 +30,11 @@ export interface LodInput {
 }
 
 // 只拷贝实际属性。GLB 可能用了交错缓冲和归一化整数，不能直接传整份底层文件。
-export function lodInput(g: BufferGeometry): LodInput | undefined {
+export function lodInput(g: BufferGeometry, name = ''): LodInput | undefined {
   const { position, normal, uv, skinWeight } = g.attributes;
   if (!g.index || g.index.count < 768 || g.index.count % 3 || g.groups.length ||
     g.drawRange.start || g.drawRange.count < g.index.count || Object.keys(g.morphAttributes).length ||
-    !position || position.itemSize !== 3 || position.count > 65535 ||
+    !position || position.itemSize !== 3 || (position.count > 65535 && !parts.has(g)) ||
     normal?.itemSize !== 3 || uv?.itemSize !== 2 || skinWeight?.itemSize !== 4 ||
     normal.count !== position.count || uv.count !== position.count || skinWeight.count !== position.count) return;
   const positions = new Float32Array(position.count * 3), surface = new Float32Array(position.count * 5);
@@ -30,10 +51,11 @@ export function lodInput(g: BufferGeometry): LodInput | undefined {
     // 多关节共同驱动的屈伸处优先保形。变形前后都不重排关节或改写权重。
     if (Math.max(skinWeight.getX(i), skinWeight.getY(i), skinWeight.getZ(i), skinWeight.getW(i)) < .6) locked[i] = 1;
   }
-  return { positions, surface, locked, indices: new Uint32Array(g.index.array) };
+  return { positions, surface, locked, detail: detailOf(g, name), parts: parts.get(g), indices: new Uint32Array(g.index.array) };
 }
 
 interface Level {
+  name: string;
   source: BufferGeometry;
   reduced?: BufferGeometry;
   ready: boolean;
@@ -60,7 +82,7 @@ function next(worker?: Worker): void {
     scheduled = false;
   };
   try {
-    const job = lodInput(level.source);
+    const job = lodInput(level.source, level.name);
     if (!job) {
       level.ready = true;
       setTimeout(() => next(worker), 0);
@@ -68,7 +90,7 @@ function next(worker?: Worker): void {
     }
     worker ??= new Worker(new URL('./playerLodWorker.ts', import.meta.url), { type: 'module' });
     worker.onerror = worker.onmessageerror = stop;
-    worker.onmessage = (event: MessageEvent<Uint16Array | null>) => {
+    worker.onmessage = (event: MessageEvent<LodIndex | null>) => {
       const index = event.data;
       if (cache.get(level.source) === level && index?.length) {
         const geometry = new BufferGeometry();
@@ -85,10 +107,10 @@ function next(worker?: Worker): void {
   }
 }
 
-function request(source: BufferGeometry): Level {
+function request({ geometry: source, name }: SkinnedMesh): Level {
   const previous = cache.get(source);
   if (previous) return previous;
-  const level: Level = { source, ready: typeof Worker === 'undefined' };
+  const level: Level = { source, name, ready: typeof Worker === 'undefined' };
   cache.set(source, level);
   function release() {
     source.removeEventListener('dispose', release);
@@ -118,7 +140,7 @@ export class PlayerLod {
   private active = false;
 
   constructor(meshes: SkinnedMesh[]) {
-    this.parts = meshes.map(mesh => ({ mesh, level: request(mesh.geometry) }));
+    this.parts = meshes.map(mesh => ({ mesh, level: request(mesh) }));
   }
 
   get applied(): boolean { return this.active && this.parts.some(p => p.level.reduced === p.mesh.geometry); }

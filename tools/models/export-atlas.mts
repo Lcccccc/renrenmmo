@@ -7,7 +7,7 @@ import { Object3D } from 'three';
 import { AVATAR_BODY_SCALES, AVATAR_MODELS, BODY_TYPES, CHARACTER_CLASSES, CLASS_NAMES, CLASS_SETS, CLASS_SERIES, ARMOR_SERIES, MILITARY_RANKS, MILITARY_STYLES,
   EQUIPMENT_SETS, ITEMS, ITEM_IDS, SET_PIECE_SLOTS, STARTING_ITEMS, canEquipClass, isTwoHanded } from '../../packages/shared/src/index';
 import { itemLook } from '../../packages/client/src/drops';
-import { itemModelRef, wornModelRef, equipmentTint } from '../../packages/client/src/equipmentModels';
+import { armorDesign, fittedBodyFile, itemModelRef, wornModelRef, equipmentTint } from '../../packages/client/src/equipmentModels';
 import { equipmentIcon } from '../../packages/client/src/equipmentIcons';
 import { applyMotionMount, handScale, motionStyle, quiverTransform } from '../../packages/client/src/weaponMotions';
 import { materialOutput, materialRoot } from './material-store.mjs';
@@ -41,7 +41,8 @@ const bodies = AVATAR_MODELS.flatMap(sex => BODY_TYPES.map(type => {
   const bag = new Object3D();
   quiverTransform(bag, scale);
   const file = include(`models/characters-v2/human_${sex}${type === 'superhero' ? '' : '_' + type}.glb`);
-  return { sex, type, file, scale, quiver: transform(bag) };
+  const fitted = fittedBodyFile(sex,type);
+  return { sex, type, file, ...(fitted && { fit:include('models/' + fitted) }), scale, quiver: transform(bag) };
 }));
 const classes = CHARACTER_CLASSES.map(id => ({
   id, name: CLASS_NAMES[id], start: STARTING_ITEMS[id],
@@ -68,11 +69,15 @@ const items = ITEM_IDS.filter(id => ITEMS[id].slot).map(id => {
       ...(suit.tier && { style: MILITARY_STYLES[suit.tier - 1]!.name }) }), icon: sprite ?? { file:'sword.webp' },
     classes: CHARACTER_CLASSES.filter(role => canEquipClass(role, id)) };
   if (material) {
-    const worn = Object.fromEntries(AVATAR_MODELS.map(sex => {
-      const ref = wornModelRef(id, sex)!;
+    const outfit = (body?: 'teen') => Object.fromEntries(AVATAR_MODELS.map(sex => {
+      const ref = wornModelRef(id, sex, body)!;
       return [sex, { ...ref, file: include('models/' + ref.file) }];
     }));
-    return { ...common, worn, tint: equipmentTint(id) };
+    const design = armorDesign(id);
+    return { ...common, worn:outfit(), tint:equipmentTint(id), ...(design && {
+      armor:design.code, teenWorn:outfit('teen'),
+      ...(slot === 'head' && {hair:design.hair}), ...(slot === 'feet' && {heel:design.heel}),
+    }) };
   }
   const file = include('models/' + itemModelRef(id).file);
   const { held, tint } = itemLook(id);

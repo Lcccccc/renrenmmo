@@ -1,0 +1,893 @@
+{
+  "directory": "armor-v1",
+  "bodies": {
+    "regular": "human_female_regular_fit.glb",
+    "superhero": "human_female_fit.glb"
+  },
+  "sets": [
+    {
+      "code": "CW1",
+      "id": "pioneer",
+      "role": "adventurer",
+      "items": {
+        "head": "pioneer_head",
+        "chest": "pioneer_chest",
+        "shoulders": "pioneer_shoulders",
+        "hands": "pioneer_hands",
+        "belt": "pioneer_belt",
+        "legs": "pioneer_legs",
+        "feet": "pioneer_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "CW2",
+      "id": "garrison",
+      "role": "adventurer",
+      "items": {
+        "head": "garrison_head",
+        "chest": "garrison_chest",
+        "shoulders": "garrison_shoulders",
+        "hands": "garrison_hands",
+        "belt": "garrison_belt",
+        "legs": "garrison_legs",
+        "feet": "garrison_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "CW3",
+      "id": "windstalker",
+      "role": "adventurer",
+      "items": {
+        "head": "windstalker_head",
+        "chest": "windstalker_chest",
+        "shoulders": "windstalker_shoulders",
+        "hands": "windstalker_hands",
+        "belt": "windstalker_belt",
+        "legs": "windstalker_legs",
+        "feet": "windstalker_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "CW4",
+      "id": "breaker",
+      "role": "adventurer",
+      "items": {
+        "head": "breaker_head",
+        "chest": "breaker_chest",
+        "shoulders": "breaker_shoulders",
+        "hands": "breaker_hands",
+        "belt": "breaker_belt",
+        "legs": "breaker_legs",
+        "feet": "breaker_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "CW5",
+      "id": "oathkeeper",
+      "role": "adventurer",
+      "items": {
+        "head": "oathkeeper_head",
+        "chest": "oathkeeper_chest",
+        "shoulders": "oathkeeper_shoulders",
+        "hands": "oathkeeper_hands",
+        "belt": "oathkeeper_belt",
+        "legs": "oathkeeper_legs",
+        "feet": "oathkeeper_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "CW6",
+      "id": "dragonspawn",
+      "role": "adventurer",
+      "items": {
+        "head": "dragonspawn_head",
+        "chest": "dragonspawn_chest",
+        "shoulders": "dragonspawn_shoulders",
+        "hands": "dragonspawn_hands",
+        "belt": "dragonspawn_belt",
+        "legs": "dragonspawn_legs",
+        "feet": "dragonspawn_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "CK1",
+      "id": "squire",
+      "role": "knight",
+      "items": {
+        "head": "squire_head",
+        "chest": "squire_chest",
+        "shoulders": "squire_shoulders",
+        "hands": "squire_hands",
+        "belt": "squire_belt",
+        "legs": "squire_legs",
+        "feet": "squire_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "CK2",
+      "id": "silverguard",
+      "role": "knight",
+      "items": {
+        "head": "silverguard_head",
+        "chest": "silverguard_chest",
+        "shoulders": "silverguard_shoulders",
+        "hands": "silverguard_hands",
+        "belt": "silverguard_belt",
+        "legs": "silverguard_legs",
+        "feet": "silverguard_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "CK3",
+      "id": "bulwark",
+      "role": "knight",
+      "items": {
+        "head": "bulwark_head",
+        "chest": "bulwark_chest",
+        "shoulders": "bulwark_shoulders",
+        "hands": "bulwark_hands",
+        "belt": "bulwark_belt",
+        "legs": "bulwark_legs",
+        "feet": "bulwark_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "CK4",
+      "id": "templar",
+      "role": "knight",
+      "items": {
+        "head": "templar_head",
+        "chest": "templar_chest",
+        "shoulders": "templar_shoulders",
+        "hands": "templar_hands",
+        "belt": "templar_belt",
+        "legs": "templar_legs",
+        "feet": "templar_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "CK5",
+      "id": "dawn",
+      "role": "knight",
+      "items": {
+        "head": "dawn_head",
+        "chest": "dawn_chest",
+        "shoulders": "dawn_shoulders",
+        "hands": "dawn_hands",
+        "belt": "dawn_belt",
+        "legs": "dawn_legs",
+        "feet": "dawn_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "CK6",
+      "id": "dragonvow",
+      "role": "knight",
+      "items": {
+        "head": "dragonvow_head",
+        "chest": "dragonvow_chest",
+        "shoulders": "dragonvow_shoulders",
+        "hands": "dragonvow_hands",
+        "belt": "dragonvow_belt",
+        "legs": "dragonvow_legs",
+        "feet": "dragonvow_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "CM1",
+      "id": "firststar",
+      "role": "mage",
+      "items": {
+        "head": "firststar_head",
+        "chest": "firststar_chest",
+        "shoulders": "firststar_shoulders",
+        "hands": "firststar_hands",
+        "belt": "firststar_belt",
+        "legs": "firststar_legs",
+        "feet": "firststar_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "CM2",
+      "id": "frostwhisper",
+      "role": "mage",
+      "items": {
+        "head": "frostwhisper_head",
+        "chest": "frostwhisper_chest",
+        "shoulders": "frostwhisper_shoulders",
+        "hands": "frostwhisper_hands",
+        "belt": "frostwhisper_belt",
+        "legs": "frostwhisper_legs",
+        "feet": "frostwhisper_feet"
+      },
+      "face": true,
+      "hair": true,
+      "heel": 6
+    },
+    {
+      "code": "CM3",
+      "id": "firefly",
+      "role": "mage",
+      "items": {
+        "head": "firefly_head",
+        "chest": "firefly_chest",
+        "shoulders": "firefly_shoulders",
+        "hands": "firefly_hands",
+        "belt": "firefly_belt",
+        "legs": "firefly_legs",
+        "feet": "firefly_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "CM4",
+      "id": "riftweaver",
+      "role": "mage",
+      "items": {
+        "head": "riftweaver_head",
+        "chest": "riftweaver_chest",
+        "shoulders": "riftweaver_shoulders",
+        "hands": "riftweaver_hands",
+        "belt": "riftweaver_belt",
+        "legs": "riftweaver_legs",
+        "feet": "riftweaver_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "CM5",
+      "id": "moonveil",
+      "role": "mage",
+      "items": {
+        "head": "moonveil_head",
+        "chest": "moonveil_chest",
+        "shoulders": "moonveil_shoulders",
+        "hands": "moonveil_hands",
+        "belt": "moonveil_belt",
+        "legs": "moonveil_legs",
+        "feet": "moonveil_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "CM6",
+      "id": "sundrake",
+      "role": "mage",
+      "items": {
+        "head": "sundrake_head",
+        "chest": "sundrake_chest",
+        "shoulders": "sundrake_shoulders",
+        "hands": "sundrake_hands",
+        "belt": "sundrake_belt",
+        "legs": "sundrake_legs",
+        "feet": "sundrake_feet"
+      },
+      "face": true,
+      "hair": true,
+      "heel": 6
+    },
+    {
+      "code": "CR1",
+      "id": "woodland",
+      "role": "archer",
+      "items": {
+        "head": "woodland_head",
+        "chest": "woodland_chest",
+        "shoulders": "woodland_shoulders",
+        "hands": "woodland_hands",
+        "belt": "woodland_belt",
+        "legs": "woodland_legs",
+        "feet": "woodland_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "CR2",
+      "id": "scout",
+      "role": "archer",
+      "items": {
+        "head": "scout_head",
+        "chest": "scout_chest",
+        "shoulders": "scout_shoulders",
+        "hands": "scout_hands",
+        "belt": "scout_belt",
+        "legs": "scout_legs",
+        "feet": "scout_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "CR3",
+      "id": "gale",
+      "role": "archer",
+      "items": {
+        "head": "gale_head",
+        "chest": "gale_chest",
+        "shoulders": "gale_shoulders",
+        "hands": "gale_hands",
+        "belt": "gale_belt",
+        "legs": "gale_legs",
+        "feet": "gale_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "CR4",
+      "id": "shadow",
+      "role": "archer",
+      "items": {
+        "head": "shadow_head",
+        "chest": "shadow_chest",
+        "shoulders": "shadow_shoulders",
+        "hands": "shadow_hands",
+        "belt": "shadow_belt",
+        "legs": "shadow_legs",
+        "feet": "shadow_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "CR5",
+      "id": "falcon",
+      "role": "archer",
+      "items": {
+        "head": "falcon_head",
+        "chest": "falcon_chest",
+        "shoulders": "falcon_shoulders",
+        "hands": "falcon_hands",
+        "belt": "falcon_belt",
+        "legs": "falcon_legs",
+        "feet": "falcon_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "CR6",
+      "id": "dragonfang",
+      "role": "archer",
+      "items": {
+        "head": "dragonfang_head",
+        "chest": "dragonfang_chest",
+        "shoulders": "dragonfang_shoulders",
+        "hands": "dragonfang_hands",
+        "belt": "dragonfang_belt",
+        "legs": "dragonfang_legs",
+        "feet": "dragonfang_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MW1",
+      "id": "mil_adventurer_1",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_1_head",
+        "chest": "mil_adventurer_1_chest",
+        "shoulders": "mil_adventurer_1_shoulders",
+        "hands": "mil_adventurer_1_hands",
+        "belt": "mil_adventurer_1_belt",
+        "legs": "mil_adventurer_1_legs",
+        "feet": "mil_adventurer_1_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MW2",
+      "id": "mil_adventurer_2",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_2_head",
+        "chest": "mil_adventurer_2_chest",
+        "shoulders": "mil_adventurer_2_shoulders",
+        "hands": "mil_adventurer_2_hands",
+        "belt": "mil_adventurer_2_belt",
+        "legs": "mil_adventurer_2_legs",
+        "feet": "mil_adventurer_2_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MW3",
+      "id": "mil_adventurer_3",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_3_head",
+        "chest": "mil_adventurer_3_chest",
+        "shoulders": "mil_adventurer_3_shoulders",
+        "hands": "mil_adventurer_3_hands",
+        "belt": "mil_adventurer_3_belt",
+        "legs": "mil_adventurer_3_legs",
+        "feet": "mil_adventurer_3_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MW4",
+      "id": "mil_adventurer_4",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_4_head",
+        "chest": "mil_adventurer_4_chest",
+        "shoulders": "mil_adventurer_4_shoulders",
+        "hands": "mil_adventurer_4_hands",
+        "belt": "mil_adventurer_4_belt",
+        "legs": "mil_adventurer_4_legs",
+        "feet": "mil_adventurer_4_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MW5",
+      "id": "mil_adventurer_5",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_5_head",
+        "chest": "mil_adventurer_5_chest",
+        "shoulders": "mil_adventurer_5_shoulders",
+        "hands": "mil_adventurer_5_hands",
+        "belt": "mil_adventurer_5_belt",
+        "legs": "mil_adventurer_5_legs",
+        "feet": "mil_adventurer_5_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MW6",
+      "id": "mil_adventurer_6",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_6_head",
+        "chest": "mil_adventurer_6_chest",
+        "shoulders": "mil_adventurer_6_shoulders",
+        "hands": "mil_adventurer_6_hands",
+        "belt": "mil_adventurer_6_belt",
+        "legs": "mil_adventurer_6_legs",
+        "feet": "mil_adventurer_6_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MW7",
+      "id": "mil_adventurer_7",
+      "role": "adventurer",
+      "items": {
+        "head": "mil_adventurer_7_head",
+        "chest": "mil_adventurer_7_chest",
+        "shoulders": "mil_adventurer_7_shoulders",
+        "hands": "mil_adventurer_7_hands",
+        "belt": "mil_adventurer_7_belt",
+        "legs": "mil_adventurer_7_legs",
+        "feet": "mil_adventurer_7_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 4
+    },
+    {
+      "code": "MK1",
+      "id": "mil_knight_1",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_1_head",
+        "chest": "mil_knight_1_chest",
+        "shoulders": "mil_knight_1_shoulders",
+        "hands": "mil_knight_1_hands",
+        "belt": "mil_knight_1_belt",
+        "legs": "mil_knight_1_legs",
+        "feet": "mil_knight_1_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MK2",
+      "id": "mil_knight_2",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_2_head",
+        "chest": "mil_knight_2_chest",
+        "shoulders": "mil_knight_2_shoulders",
+        "hands": "mil_knight_2_hands",
+        "belt": "mil_knight_2_belt",
+        "legs": "mil_knight_2_legs",
+        "feet": "mil_knight_2_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MK3",
+      "id": "mil_knight_3",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_3_head",
+        "chest": "mil_knight_3_chest",
+        "shoulders": "mil_knight_3_shoulders",
+        "hands": "mil_knight_3_hands",
+        "belt": "mil_knight_3_belt",
+        "legs": "mil_knight_3_legs",
+        "feet": "mil_knight_3_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MK4",
+      "id": "mil_knight_4",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_4_head",
+        "chest": "mil_knight_4_chest",
+        "shoulders": "mil_knight_4_shoulders",
+        "hands": "mil_knight_4_hands",
+        "belt": "mil_knight_4_belt",
+        "legs": "mil_knight_4_legs",
+        "feet": "mil_knight_4_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MK5",
+      "id": "mil_knight_5",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_5_head",
+        "chest": "mil_knight_5_chest",
+        "shoulders": "mil_knight_5_shoulders",
+        "hands": "mil_knight_5_hands",
+        "belt": "mil_knight_5_belt",
+        "legs": "mil_knight_5_legs",
+        "feet": "mil_knight_5_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MK6",
+      "id": "mil_knight_6",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_6_head",
+        "chest": "mil_knight_6_chest",
+        "shoulders": "mil_knight_6_shoulders",
+        "hands": "mil_knight_6_hands",
+        "belt": "mil_knight_6_belt",
+        "legs": "mil_knight_6_legs",
+        "feet": "mil_knight_6_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MK7",
+      "id": "mil_knight_7",
+      "role": "knight",
+      "items": {
+        "head": "mil_knight_7_head",
+        "chest": "mil_knight_7_chest",
+        "shoulders": "mil_knight_7_shoulders",
+        "hands": "mil_knight_7_hands",
+        "belt": "mil_knight_7_belt",
+        "legs": "mil_knight_7_legs",
+        "feet": "mil_knight_7_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 5
+    },
+    {
+      "code": "MM1",
+      "id": "mil_mage_1",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_1_head",
+        "chest": "mil_mage_1_chest",
+        "shoulders": "mil_mage_1_shoulders",
+        "hands": "mil_mage_1_hands",
+        "belt": "mil_mage_1_belt",
+        "legs": "mil_mage_1_legs",
+        "feet": "mil_mage_1_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MM2",
+      "id": "mil_mage_2",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_2_head",
+        "chest": "mil_mage_2_chest",
+        "shoulders": "mil_mage_2_shoulders",
+        "hands": "mil_mage_2_hands",
+        "belt": "mil_mage_2_belt",
+        "legs": "mil_mage_2_legs",
+        "feet": "mil_mage_2_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MM3",
+      "id": "mil_mage_3",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_3_head",
+        "chest": "mil_mage_3_chest",
+        "shoulders": "mil_mage_3_shoulders",
+        "hands": "mil_mage_3_hands",
+        "belt": "mil_mage_3_belt",
+        "legs": "mil_mage_3_legs",
+        "feet": "mil_mage_3_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MM4",
+      "id": "mil_mage_4",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_4_head",
+        "chest": "mil_mage_4_chest",
+        "shoulders": "mil_mage_4_shoulders",
+        "hands": "mil_mage_4_hands",
+        "belt": "mil_mage_4_belt",
+        "legs": "mil_mage_4_legs",
+        "feet": "mil_mage_4_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MM5",
+      "id": "mil_mage_5",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_5_head",
+        "chest": "mil_mage_5_chest",
+        "shoulders": "mil_mage_5_shoulders",
+        "hands": "mil_mage_5_hands",
+        "belt": "mil_mage_5_belt",
+        "legs": "mil_mage_5_legs",
+        "feet": "mil_mage_5_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MM6",
+      "id": "mil_mage_6",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_6_head",
+        "chest": "mil_mage_6_chest",
+        "shoulders": "mil_mage_6_shoulders",
+        "hands": "mil_mage_6_hands",
+        "belt": "mil_mage_6_belt",
+        "legs": "mil_mage_6_legs",
+        "feet": "mil_mage_6_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MM7",
+      "id": "mil_mage_7",
+      "role": "mage",
+      "items": {
+        "head": "mil_mage_7_head",
+        "chest": "mil_mage_7_chest",
+        "shoulders": "mil_mage_7_shoulders",
+        "hands": "mil_mage_7_hands",
+        "belt": "mil_mage_7_belt",
+        "legs": "mil_mage_7_legs",
+        "feet": "mil_mage_7_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 6
+    },
+    {
+      "code": "MR1",
+      "id": "mil_archer_1",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_1_head",
+        "chest": "mil_archer_1_chest",
+        "shoulders": "mil_archer_1_shoulders",
+        "hands": "mil_archer_1_hands",
+        "belt": "mil_archer_1_belt",
+        "legs": "mil_archer_1_legs",
+        "feet": "mil_archer_1_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MR2",
+      "id": "mil_archer_2",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_2_head",
+        "chest": "mil_archer_2_chest",
+        "shoulders": "mil_archer_2_shoulders",
+        "hands": "mil_archer_2_hands",
+        "belt": "mil_archer_2_belt",
+        "legs": "mil_archer_2_legs",
+        "feet": "mil_archer_2_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MR3",
+      "id": "mil_archer_3",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_3_head",
+        "chest": "mil_archer_3_chest",
+        "shoulders": "mil_archer_3_shoulders",
+        "hands": "mil_archer_3_hands",
+        "belt": "mil_archer_3_belt",
+        "legs": "mil_archer_3_legs",
+        "feet": "mil_archer_3_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MR4",
+      "id": "mil_archer_4",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_4_head",
+        "chest": "mil_archer_4_chest",
+        "shoulders": "mil_archer_4_shoulders",
+        "hands": "mil_archer_4_hands",
+        "belt": "mil_archer_4_belt",
+        "legs": "mil_archer_4_legs",
+        "feet": "mil_archer_4_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MR5",
+      "id": "mil_archer_5",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_5_head",
+        "chest": "mil_archer_5_chest",
+        "shoulders": "mil_archer_5_shoulders",
+        "hands": "mil_archer_5_hands",
+        "belt": "mil_archer_5_belt",
+        "legs": "mil_archer_5_legs",
+        "feet": "mil_archer_5_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MR6",
+      "id": "mil_archer_6",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_6_head",
+        "chest": "mil_archer_6_chest",
+        "shoulders": "mil_archer_6_shoulders",
+        "hands": "mil_archer_6_hands",
+        "belt": "mil_archer_6_belt",
+        "legs": "mil_archer_6_legs",
+        "feet": "mil_archer_6_feet"
+      },
+      "face": true,
+      "hair": false,
+      "heel": 3
+    },
+    {
+      "code": "MR7",
+      "id": "mil_archer_7",
+      "role": "archer",
+      "items": {
+        "head": "mil_archer_7_head",
+        "chest": "mil_archer_7_chest",
+        "shoulders": "mil_archer_7_shoulders",
+        "hands": "mil_archer_7_hands",
+        "belt": "mil_archer_7_belt",
+        "legs": "mil_archer_7_legs",
+        "feet": "mil_archer_7_feet"
+      },
+      "face": false,
+      "hair": false,
+      "heel": 3
+    }
+  ]
+}

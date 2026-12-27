@@ -34,7 +34,7 @@ function source(file: string) {
   const scene = new Group(), mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
   mesh.name = file;
   scene.add(mesh);
-  if (file.startsWith('characters-v2/')) {
+  if ((file.startsWith('characters-v2/') || file.startsWith('armor-v1/human_female'))) {
     const hair = new Group(), hand = new Group(), bone = new Bone();
     hair.name = `Hair_${file.includes('_female') ? 'female' : 'male'}${file.includes('_teen') ? '-teen' : ''}`;
     hand.name = 'Weapon_R';
@@ -54,7 +54,7 @@ function spawn(assets: CharacterAssets, monsterKind: MonsterKind, level: number)
 it('游侠背物资时暂时隐藏箭袋，交付或丢下物资后恢复同一件箭袋', async () => {
   load.mockImplementation(async (_, file) => {
     const model = source(file);
-    if (file.startsWith('characters-v2/')) {
+    if ((file.startsWith('characters-v2/') || file.startsWith('armor-v1/human_female'))) {
       const spine = new Bone(), hand = new Bone();
       spine.name = 'spine_02'; hand.name = 'Shield_L';
       model.scene.add(spine, hand);
@@ -126,19 +126,19 @@ it('换发型时保留同一身体和旧头发，新发型到达后才替换并�
   views.push(view);
   await vi.advanceTimersByTimeAsync(0);
   view.installPendingOutfit();
-  const body = view.root.getObjectByName('characters-v2/human_female.glb');
+  const body = view.root.getObjectByName('armor-v1/human_female_fit.glb');
   const oldHair = view.root.getObjectByName('hair/long.glb') as Mesh<BoxGeometry, MeshStandardMaterial>;
   const release = vi.spyOn(oldHair.material, 'dispose');
   view.setAppearance({ ...appearance, hair: 'buns' });
   await vi.advanceTimersByTimeAsync(0);
   expect(view.installPendingOutfit()).toBe(false);
-  expect(view.root.getObjectByName('characters-v2/human_female.glb')).toBe(body);
+  expect(view.root.getObjectByName('armor-v1/human_female_fit.glb')).toBe(body);
   expect(view.root.getObjectByName('hair/long.glb')).toBe(oldHair);
   expect(release).not.toHaveBeenCalled();
   available = true;
   await vi.advanceTimersByTimeAsync(1000);
   expect(view.installPendingOutfit()).toBe(true);
-  expect(view.root.getObjectByName('characters-v2/human_female.glb')).toBe(body);
+  expect(view.root.getObjectByName('armor-v1/human_female_fit.glb')).toBe(body);
   expect(view.root.getObjectByName('hair/long.glb')).toBeUndefined();
   expect(view.root.getObjectByName(slow)).toBeDefined();
   expect(release).toHaveBeenCalledOnce();
@@ -268,7 +268,7 @@ it('发型失败时先显示真实身体，重试只补头发；期间离场会�
   views.push(first, second, left);
   await vi.advanceTimersByTimeAsync(0);
   for (const view of [first, second]) expect(view.installPendingOutfit()).toBe(true);
-  const bodyFile = 'characters-v2/human_female.glb';
+  const bodyFile = 'armor-v1/human_female_fit.glb';
   const original = [first, second].map(view => view.root.getObjectByName(bodyFile));
   expect(original.every(Boolean)).toBe(true);
   expect(first.root.getObjectByName('hair/long.glb')).toBeUndefined();
@@ -276,7 +276,7 @@ it('发型失败时先显示真实身体，重试只补头发；期间离场会�
   await vi.advanceTimersByTimeAsync(1000);
   const paths = load.mock.calls.map(([, file]) => file);
   expect(paths.filter(file => file.startsWith('hair/'))).toHaveLength(2);
-  const bodies = paths.filter(file => file.startsWith('characters-v2/'));
+  const bodies = paths.filter(file => (file.startsWith('characters-v2/') || file.startsWith('armor-v1/human_female')));
   expect(bodies).toHaveLength(1);
   for (const [i, view] of [first, second].entries()) {
     expect(view.installPendingOutfit()).toBe(true);
@@ -299,7 +299,7 @@ it('等待入场时修订体型或离场，只挂载仍然有效的身体', asyn
   expect(view.installPendingOutfit()).toBe(true);
   finishBody(source('旧身体'));
   await vi.advanceTimersByTimeAsync(0);
-  expect(view.root.getObjectByName('characters-v2/human_female.glb')).toBeDefined();
+  expect(view.root.getObjectByName('armor-v1/human_female_fit.glb')).toBeDefined();
   expect(view.root.getObjectByName('旧身体')).toBeUndefined();
   expect(view.installPendingOutfit()).toBe(false);
   view.setAppearance(defaultAppearance('male', 'superhero'));

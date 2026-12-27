@@ -70,6 +70,68 @@ describe('人物与装备资源加载', () => {
     expect(loader.mock.calls).toHaveLength(3);
   });
 
+  it('七个装备位共用一份防具源，失败会重试，体型不会混入装备缓存', async () => {
+    const { loadModelSource } = await import('../src/modelSources');
+    const loader = new GLTFLoader();
+    const load = vi.spyOn(loader, 'loadAsync').mockRejectedValueOnce(new Error('测试离线'))
+      .mockImplementation(async () => gltf());
+    const file = 'armor-v1/female_MR7.glb';
+    await expect(loadModelSource(loader,file)).rejects.toThrow('测试离线');
+    const pieces = await Promise.all(Array.from({length:7}, () => loadModelSource(loader,file)));
+    expect(new Set(pieces).size).toBe(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    await loadModelSource(loader,'armor-v1/male_MR7.glb');
+    const body = 'armor-v1/human_female_regular_fit.glb';
+    await loadModelSource(loader,body);
+    await loadModelSource(loader,body);
+    expect(load).toHaveBeenCalledTimes(5);
+  });
+
+  it('换过整批防具后按套释放，衣服、预览和掉落的最后一个引用离场前保留共用资源', async () => {
+    const { loadModelSource } = await import('../src/modelSources');
+    const { retainArmor } = await import('../src/armorCache');
+    const { CharacterAssets } = await import('../src/entities');
+    const loader = new GLTFLoader();
+    vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async () => gltf());
+    const file = 'armor-v1/male_MR7.glb';
+    const assets = new CharacterAssets();
+    const outfit = await assets.loadEquipment('mil_archer_7_feet','male');
+    const first = await loadModelSource(loader,file);
+    expect(outfit?.model.scene).toBe(first.scene);
+    const mesh = first.scene.children[0] as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+    mesh.material.map = new THREE.Texture();
+    mesh.material.roughnessMap = mesh.material.metalnessMap = new THREE.Texture();
+    mesh.material.envMap = new THREE.Texture();
+    const releaseFinish = vi.spyOn(mesh.material.roughnessMap,'dispose');
+    const releaseLight = vi.spyOn(mesh.material.envMap,'dispose');
+    const releaseMap = vi.spyOn(mesh.material.map,'dispose');
+    const releaseMesh = vi.spyOn(mesh.geometry,'dispose');
+    const wearer = retainArmor(first.scene)!, second = retainArmor(first.scene)!, drop = retainArmor(file)!;
+    wearer();
+    wearer();
+    const browse = async (sex: string) => {
+      for (const role of ['W','M']) for (let tier = 1; tier <= 6; tier++)
+        await loadModelSource(loader, 'armor-v1/' + sex + '_C' + role + tier + '.glb');
+      await new Promise(resolve => setTimeout(resolve, 5));
+    };
+    await browse('male');
+    expect(await loadModelSource(loader,file)).toBe(first);
+    second();
+    expect(releaseMap).not.toHaveBeenCalled();
+    expect(releaseFinish).not.toHaveBeenCalled();
+    expect(releaseMesh).not.toHaveBeenCalled();
+    drop();
+    await browse('female');
+    expect(releaseMesh).toHaveBeenCalledTimes(1);
+    expect(releaseMap).toHaveBeenCalledTimes(1);
+    expect(releaseFinish).toHaveBeenCalledTimes(1);
+    expect(releaseLight).not.toHaveBeenCalled();
+    expect(assets.cachedEquipment('mil_archer_7_feet','male')).toBeNull();
+    const fresh = await assets.loadEquipment('mil_archer_7_feet','male');
+    expect(fresh?.model.scene).not.toBe(first.scene);
+    expect(fresh?.model.scene).toBe((await loadModelSource(loader,file)).scene);
+  });
+
   it('穿戴和掉落同时请求同一套装时共用解析结果，其他模型仍由原有缓存管理', async () => {
     const { loadModelSource } = await import('../src/modelSources');
     const load = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async () => gltf());

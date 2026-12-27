@@ -42,6 +42,8 @@ try {
   build('outfits', originals, path.join(models, 'outfits-v2'));
   build('professions', '--output', work);
   build('wolf-guard', '--output', work);
+  // 工作库内的未压缩模型来自图鉴的 Blender 制作文件，独立于游戏扩展预览。
+  build('armor', '--output', work);
 
   const errors = [];
   const missing = new Set(Object.keys(baseline.models));

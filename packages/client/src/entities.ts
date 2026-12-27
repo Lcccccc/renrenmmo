@@ -21,11 +21,13 @@ import { isBowShot, mountBowRelease, ProfessionPose } from './professionPose';
 import { BowDraw } from './bowEffects';
 import { createHeldWeapon, loadQuiver, watchItemModel } from './drops';
 import type { ItemAssets, ItemModel } from './drops';
-import { BASE_BODY_LAYERS, npcOutfitRef, wornModelRef } from './equipmentModels';
+import { BASE_BODY_LAYERS, armorDesign, fittedBodyFile, npcOutfitRef, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
 import { bestSetGlow, SetGlow } from './setVisuals';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { batchOutfit, outfitPart, type OutfitPart } from './outfitBatch';
+import { fitArmorMotion } from './armorMotion';
+import { onArmorEviction, retainArmor } from './armorCache';
 import { loadModelSource } from './modelSources';
 import { SceneModelLoader } from './sceneModelLoader';
 import { ModelSubscriptions } from './modelSubscriptions';
@@ -75,7 +77,7 @@ interface WornSource {
   covers: readonly BodyLayer[];
 }
 
-interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[]; batch?: OutfitPart[]; mantle?: WolfMantle }
+interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[]; batch?: OutfitPart[]; mantle?: WolfMantle; release?: () => void }
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
@@ -278,15 +280,15 @@ export class CharacterAssets {
     return this.loadFile(this.files(appearance).body.replace('characters-v2/', 'mage/'));
   }
 
-  cached(appearance: Appearance, bald = false): Outfit | null {
-    const { body, hair, anchor } = this.files(appearance);
+  cached(appearance: Appearance, bald = false, player = true): Outfit | null {
+    const { body, hair, anchor } = this.files(appearance, player);
     const model = this.ready.get(body);
     const style = bald ? null : this.ready.get(hair);
     return model && (bald || style) ? { model, hair: style ?? null, anchor } : null;
   }
 
-  async load(appearance: Appearance, bald = false): Promise<Outfit | null> {
-    const { body, hair, anchor } = this.files(appearance);
+  async load(appearance: Appearance, bald = false, player = true): Promise<Outfit | null> {
+    const { body, hair, anchor } = this.files(appearance, player);
     const [model, style] = await Promise.all([
       this.loadFile(body), bald ? null : this.loadFile(hair),
     ]);
@@ -294,7 +296,7 @@ export class CharacterAssets {
   }
 
   watchPlayerOutfit(appearance: Appearance, show: (outfit: Outfit) => void): () => void {
-    const { body, hair, anchor } = this.files(appearance);
+    const { body, hair, anchor } = this.files(appearance, true);
     let model: CharacterModel | null = null, style: CharacterModel | null = null;
     const stopBody = this.watchFile(body, source => {
       model = source;
@@ -307,22 +309,22 @@ export class CharacterAssets {
     return () => { stopBody?.(); stopHair?.(); };
   }
 
-  cachedEquipment(item: ItemId, model: AvatarModel): WornSource | null {
-    const ref = wornModelRef(item, model);
+  cachedEquipment(item: ItemId, model: AvatarModel, body?: Appearance['body']): WornSource | null {
+    const ref = wornModelRef(item, model, body);
     if (!ref) return null;
     const source = this.ready.get(ref.file);
     return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
   }
 
-  async loadEquipment(item: ItemId, model: AvatarModel): Promise<WornSource | null> {
-    const ref = wornModelRef(item, model);
+  async loadEquipment(item: ItemId, model: AvatarModel, body?: Appearance['body']): Promise<WornSource | null> {
+    const ref = wornModelRef(item, model, body);
     if (!ref) return null;
     const source = await this.loadFile(ref.file);
     return source ? { model: source, parts: ref.parts, covers: ref.covers } : null;
   }
 
-  watchEquipment(item: ItemId, model: AvatarModel, show: (source: WornSource) => void): (() => void) | undefined {
-    const ref = wornModelRef(item, model);
+  watchEquipment(item: ItemId, model: AvatarModel, show: (source: WornSource) => void, body?: Appearance['body']): (() => void) | undefined {
+    const ref = wornModelRef(item, model, body);
     if (!ref) return;
     return this.watchFile(ref.file, source => {
       if (source) show({ model: source, parts: ref.parts, covers: ref.covers });
@@ -369,13 +371,13 @@ export class CharacterAssets {
     return this.watchedFiles.watch(file, notify);
   }
 
-  private files(appearance: Appearance): { body: string; hair: string; anchor: string } {
+  private files(appearance: Appearance, player = false): { body: string; hair: string; anchor: string } {
     const { model } = appearance;
     const body = bodyAvailable(model, appearance.body) ? appearance.body : 'superhero';
     const anchors: Readonly<Record<string, string>> = AVATAR_HAIR_ANCHORS;
     const hair = Object.hasOwn(anchors, appearance.hair) ? appearance.hair : defaultAppearance(model).hair;
     return {
-      body: `characters-v2/${body === 'superhero' ? `human_${model}.glb` : `human_${model}_${body}.glb`}`,
+      body: (player ? fittedBodyFile(model, body) : undefined) ?? `characters-v2/${body === 'superhero' ? `human_${model}.glb` : `human_${model}_${body}.glb`}`,
       hair: `hair/${hair}.glb`,
       anchor: anchors[hair] ?? model,
     };
@@ -386,6 +388,10 @@ export class CharacterAssets {
     if (existing) return existing;
     const loading = loadModel(this.loader, file).then((model) => {
       this.ready.set(file, model);
+      onArmorEviction(file,this,assets => {
+        assets.ready.delete(file);
+        assets.pending.delete(file);
+      });
       return model;
     }).catch((err: unknown) => {
       this.pending.delete(file);
@@ -769,7 +775,7 @@ export class EntityView {
       }
       return;
     }
-    const cached = this.assets.cached(this.appearance, this.look.bald);
+    const cached = this.assets.cached(this.appearance, this.look.bald, this.player);
     if (this.player) {
       this.pendingOutfit = null;
       const ready = (outfit: Outfit) => {
@@ -789,7 +795,7 @@ export class EntityView {
     }
     this.installOutfit(cached);
     if (!cached) {
-      void this.assets.load(this.appearance, this.look.bald).then((outfit) => {
+      void this.assets.load(this.appearance, this.look.bald, false).then((outfit) => {
         if (outfit && revision === this.loadRevision && !this.disposed && !this.model) this.installOutfit(outfit);
       });
     }
@@ -899,6 +905,8 @@ export class EntityView {
       let copy = copies.get(mesh.material);
       if (!copy) {
         copy = (mesh.material as THREE.MeshStandardMaterial).clone();
+        // 身体自带的眉毛与可换发型共用材质名，开脸头饰只收起外层发型。
+        if (copy.name === 'Hair' && mesh.name === 'Eyebrows') copy.userData.avatarBrow = true;
         const bareSkin = this.player && (copy.name === 'Skin' || (BASE_BODY_LAYERS as readonly string[]).includes(copy.name));
         if (bareSkin) {
           copy.map = skinMap;
@@ -938,7 +946,7 @@ export class EntityView {
     this.hairAnchor = anchor;
     anchor.add(object);
     this.shadowDirty = true;
-    anchor.visible = !this.worn.has('head');
+    anchor.visible = this.canShowHair();
     return true;
   }
 
@@ -1070,7 +1078,7 @@ export class EntityView {
       if (this.mage) void this.assets.loadMage(this.appearance).then(addon => {
         if (!addon || this.disposed || this.model !== model || this.mixer !== mixer) return;
         const upper = splitMotionClips(addon).upper;
-        for (const animation of addon.animations) {
+        for (const animation of this.fitExternalClips(addon)) {
           this.mageActions.set(animation.name, mixer.clipAction(animation));
           const part = upper.get(animation.name); if (part) this.mageUpper.set(animation.name, mixer.clipAction(part));
         }
@@ -1348,7 +1356,7 @@ export class EntityView {
     };
     if (ITEMS[item].material && slot !== 'mainHand' && slot !== 'offHand') {
       this.stopEquipmentLoads[slot] = this.assets.watchEquipment(item, appearance.model, source =>
-        ready(() => this.attachSkinnedEquipment(slot, item, source)));
+        ready(() => this.attachSkinnedEquipment(slot, item, source)), appearance.body);
       return;
     }
     const bodyScales: Readonly<Record<string, number>> = AVATAR_BODY_SCALES;
@@ -1358,6 +1366,12 @@ export class EntityView {
       ready(() => this.mountItem(slot, item, asset, bodyScale)));
   }
 
+  private fitExternalClips(addon: CharacterModel): THREE.AnimationClip[] {
+    const bind = this.bindPose, appearance = this.mountedAppearance;
+    if (!this.player || !bind || !appearance || !fittedBodyFile(appearance.model, appearance.body)) return addon.animations;
+    return addon.animations.map(clip => fitArmorMotion(clip, addon.scene, bind));
+  }
+
   private loadHeldMotions(): void {
     const request = ++this.motionRequest;
     const style = motionStyle(this.equipment);
@@ -1365,7 +1379,7 @@ export class EntityView {
     if (!style || !body || !mixer || !appearance || this.motionSets.has(style)) return;
     void this.assets.loadWeaponMotions(appearance, style).then(addon => {
       if (!addon || this.disposed || this.model !== body || this.mixer !== mixer || request !== this.motionRequest) return;
-      const motions = new WeaponMotions(style, body, mixer, addon.scene, addon.animations, splitMotionClips(addon).upper);
+      const motions = new WeaponMotions(style, body, mixer, addon.scene, this.fitExternalClips(addon), splitMotionClips(addon).upper);
       this.motionSets.set(style, motions);
       if (this.weaponObject && this.weaponKind) motions.mount(this.weaponObject, this.weaponKind);
       this.refreshAction();
@@ -1529,7 +1543,7 @@ export class EntityView {
     target.add(group);
     if (batch.length) this.outfitDirty = true;
     const mantle = item === 'wolf_guard_chest' ? WolfMantle.bind(group) : undefined;
-    return { parts: [group], covers: source.covers, batch, mantle };
+    return { parts: [group], covers: source.covers, batch, mantle, release:retainArmor(source.model.scene) };
   }
 
   private unbatchOutfit(): void {
@@ -1559,6 +1573,7 @@ export class EntityView {
       });
       part.removeFromParent();
     }
+    layer?.release?.();
     this.worn.delete(slot);
     this.refreshBaseLayers();
   }
@@ -1569,6 +1584,12 @@ export class EntityView {
     material.dispose();
   }
 
+  private canShowHair(): boolean {
+    if (!this.worn.has('head')) return true;
+    const id = this.equipment.head;
+    return !!id && this.mountedAppearance?.body !== 'teen' && !!armorDesign(id)?.hair;
+  }
+
   private refreshBaseLayers(initial = false): void {
     this.clearPlayerLod();
     const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
@@ -1576,14 +1597,14 @@ export class EntityView {
     for (const { material } of this.ownedMaterials) {
       if (!material.userData.entityOutfit && (material.name === 'Eyes' || material.name === 'Hair' ||
           (BASE_BODY_LAYERS as readonly string[]).includes(material.name))) {
-        material.visible = !hidden.has(material.name as BodyLayer);
+        material.visible = !hidden.has(material.userData.avatarBrow ? 'Eyes' : material.name as BodyLayer);
       }
     }
     // 身体首次装配需要立即建立投影。换装仍立即更新遮盖标记，只在绘制前为最终组合重算接缝。
     if (initial) this.bodyBatch?.update(hidden);
     else if (this.bodyBatch) this.pendingBodyLayers = hidden;
     this.shadowDirty = true;
-    if (this.hairAnchor) this.hairAnchor.visible = !this.worn.has('head');
+    if (this.hairAnchor) this.hairAnchor.visible = this.canShowHair();
   }
 
   /** 手持模型延迟加载时仍使用当前左手。远端简化模型没有骨骼才回退至身体。 */
@@ -2091,6 +2112,7 @@ export class EntityView {
     this.quiver = undefined;
     this.trail?.dispose();
     this.trail = null;
+    for (const layer of this.worn.values()) layer.release?.();
     this.worn.clear();
     this.npcOutfit = null;
     this.bindPose = null;
