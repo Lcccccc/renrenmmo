@@ -29,9 +29,9 @@ function rest(entry: Suit): void {
     mesh.geometry.dispose();
     for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       materials.add(mat);
-      const { map, roughnessMap, metalnessMap } = mat as MeshStandardMaterial;
-      // 粗糙度和金属度共用一张工艺贴图，同套每张纹理只释放一次。
-      for (const texture of [map, roughnessMap, metalnessMap]) if (texture) maps.add(texture);
+      const { map, roughnessMap, metalnessMap, aoMap, normalMap } = mat as MeshStandardMaterial;
+      // 共用的 ORM 与独立的颜色、法线贴图都按对象去重。
+      for (const texture of [map, roughnessMap, metalnessMap, aoMap, normalMap]) if (texture) maps.add(texture);
     }
   });
   for (const material of materials) material.dispose();

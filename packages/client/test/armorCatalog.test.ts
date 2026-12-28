@@ -79,16 +79,20 @@ describe('成人防具与少年原版分件', () => {
         expect(doc.images).toMatchObject([
           { mimeType:'image/webp', bufferView:0 },
           { mimeType:'image/webp', bufferView:1 },
+          { mimeType:'image/webp', bufferView:2 },
         ]);
         expect(doc.textures).toMatchObject([
           { extensions:{ EXT_texture_webp:{ source:0 } } },
           { extensions:{ EXT_texture_webp:{ source:1 } } },
+          { extensions:{ EXT_texture_webp:{ source:2 } } },
         ]);
         expect(doc.extensionsRequired).toContain('KHR_mesh_quantization');
         expect(doc.materials[0].pbrMetallicRoughness).toMatchObject({
           baseColorTexture:{ index:0 }, metallicRoughnessTexture:{ index:1 }, roughnessFactor:1, metallicFactor:1,
         });
         expect(doc.materials[0].name).toBe('RRA_Armor');
+        expect(doc.materials[0].normalTexture).toMatchObject({ index:2, scale:0.65 });
+        expect(doc.materials[0].occlusionTexture).toMatchObject({ index:1, strength:0.84 });
         const scene = doc.scenes[0];
         expect(scene.extras.heightHeelCM).toBe(sex === 'female' ? set.heel : 1);
         expect(scene.nodes).toHaveLength(7);
@@ -100,6 +104,7 @@ describe('成人防具与少年原版分件', () => {
           expect(skin.joints.length).toBeGreaterThan(0);
           expect(skin.joints.length).toBeLessThanOrEqual(65);
           const attr = doc.meshes[part.mesh].primitives[0].attributes;
+          expect(doc.accessors[attr.TANGENT]).toMatchObject({ componentType:5120, type:'VEC4', normalized:true });
           const pos = doc.accessors[attr.POSITION];
           expect(pos).toMatchObject({ componentType:5122, type:'VEC3', normalized:true });
           expect(pos.extras.restBounds[3] / 65534).toBeLessThan(.00002);

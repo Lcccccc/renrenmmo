@@ -5,11 +5,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { materialBatch } from './material-store.mjs';
-import { packArmor, armorIcons } from './armor-pack.mjs';
+import master from './armor-master.cjs';
+
+const { packMaster, approvedIcons } = master;
 
 const game = fileURLToPath(new URL('../../',import.meta.url));
 const viewer = path.resolve(process.env.MATERIAL_VIEWER || path.join(game,'../renrenmmo-3dview'));
-const { sourceDir, registryFile, sha, readRegistry, readSource, readPlan, jsonOf, normalize } =
+const { sourceDir, registryFile, sha, readRegistry, readWorkshop, readSource, readPlan, jsonOf, normalize } =
   await import(pathToFileURL(path.join(viewer,'scripts/armor/registry.mjs')));
 const { armorVariants, armorSlots, armorModel, armorIcon, fittingBodies } =
   await import(pathToFileURL(path.join(viewer,'server/armor-files.js')));
@@ -18,6 +20,7 @@ const check = process.argv.includes('--check');
 const i = process.argv.indexOf('--output');
 if (i >= 0 && (!process.argv[i+1] || process.argv[i+1].startsWith('--'))) throw Error('--output 需要独立客户端目录');
 const registry = readRegistry(game);
+const workshop = readWorkshop(registry);
 const batch = materialBatch(sourceDir,[viewer]);
 const output = name => batch.output(i < 0 ? new URL('../../packages/client/'+name+'/',import.meta.url) : path.join(process.argv[i+1],name));
 const pub = output('public'), client = output('src');
@@ -52,7 +55,7 @@ for (const file of fittingBodies) {
 async function prepare(set,g) {
   const key = set.code+g, plan = readPlan(key), input = key+'.glb';
   const source = readSource(registry,input);
-  const bytes = await packArmor(source,{key,id:set.id,parts:plan.parts,heavy:/[WK]/.test(key[1]),runtime:true});
+  const bytes = await packMaster(source,{key,id:set.id,parts:plan.parts,heavy:/[WK]/.test(key[1])},workshop.normal);
   const name = catalog.directory+'/'+armorModel(set.code,armorVariants[g]);
   const valid = await inspect(name,bytes);
   assert.equal(valid.issues.numWarnings,0);
@@ -62,7 +65,7 @@ async function prepare(set,g) {
   assert.equal(obj.meshes.length,7);
   assert(obj.meshes.every(m=>m.primitives.length===1));
   assert.equal(obj.scenes[0].extras.heightHeelCM,plan.height);
-  const icons = g==='M' ? await armorIcons(bytes) : {};
+  const icons = g==='M' ? approvedIcons(workshop,set) : {};
   return {bytes,icons,entry:{output:name, source:input,sourceSha256:registry.sources[input], sha256:sha(bytes),
     triangles:valid.info.totalTriangleCount, bytes:bytes.length}};
 }
