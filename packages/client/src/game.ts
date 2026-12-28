@@ -2,6 +2,7 @@ import { MilitaryPanel } from './militaryPanel';
 import { RUNE_IDS, runeName, parseRuneId, killPoints, withinMilitaryLevelGap, MILITARY_RANKS, MILITARY_TITLES, type MilitaryBadge } from '@mmo/shared';
 import { threatMeter } from './threatMeter';
 import { MageEffects } from './mageEffects';
+import { SkillRangePreview } from './skillRangePreview';
 import type { BowImpact } from './bowEffects';
 import { isBowShot } from './professionPose';
 import { STAFF_FLIGHT_MS, STAFF_RELEASE_MS } from './weaponMotions';
@@ -106,6 +107,7 @@ import { ValleyAudio, meleeCue, stepCue, rangedImpactCue, SPELL_CUES, region } f
 import type { Cue } from './valleyAudio';
 import { Targeting } from './targeting';
 import { AutoAttack } from './autoAttack';
+import { AUTO_PICKUP_RANGE, nearestAutoPickup } from './autoPickup';
 import type { LandscapeTextures, TerrainLayerData } from './terrain';
 import type { MapAtlases } from './prepareMap';
 import type { NatureAssets } from './natureAssets';
@@ -244,6 +246,10 @@ export class Game {
   private directionalInput?: { keyboard: true } | { joystick: true };
   private readonly targeting: Targeting;
   private readonly autoAttack: AutoAttack;
+  private autoPickup = true;
+  /** 正在执行的自动拾取路线；只有目标仍是该掉落物且没被手动移动覆盖时才自动停步。 */
+  private autoPickupMove: { id: number; x: number; z: number } | null = null;
+  private autoPickupRetryAt = 0;
   private spaceAction: SpaceAction = 'dodge';
   private controlMode: 'mouse' | 'wasd' = 'wasd';
   private mouseAttackSlot: MouseSlot | null = null;
@@ -271,6 +277,8 @@ export class Game {
   private readonly combatFeedback = new CombatFeedback();
   private readonly skillEffects: SkillEffects;
   private readonly mageEffects: MageEffects;
+  private readonly rangePreview: SkillRangePreview;
+  private previewSkill: SkillId | null = null;
   private firearm: FirearmState = { rounds: 0, reloadUntil: null };
   private readonly muzzle = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
@@ -381,6 +389,7 @@ export class Game {
     this.firearmEffects = new FirearmEffects(this.world.scene);
     this.skillEffects = new SkillEffects(this.world.scene);
     this.mageEffects = new MageEffects(this.world.scene);
+    this.rangePreview = new SkillRangePreview(this.world.scene);
     this.mageEffects.bows.onRelease = (id, at) => this.playAt('bowString', at.x, at.z, id === this.selfId);
     this.mageEffects.bows.onCancel = hit => this.sound.cancel(hit);
     this.telegraphs = new BossTelegraphs(this.world.scene);
@@ -516,6 +525,7 @@ export class Game {
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
+    this.hud.onPreviewSkill = skill => { this.previewSkill = skill; };
     this.hud.onCancelCast = () => this.cancelMageCast();
     this.hud.onReload = () => this.reload();
     this.hud.onMouseAttack = slot => this.pulseMouseAttack(slot);
@@ -551,7 +561,7 @@ export class Game {
       if (!this.selfDead) this.net.send({ t: 'swapBag', from, to });
     };
     this.hud.onDiscard = request => this.net.send({ t: 'discard', ...request });
-    this.hud.attributes.onSubmit = msg => !this.selfDead && this.net.send(msg);
+    this.hud.talents.onSubmit = msg => !this.selfDead && this.net.send(msg);
     this.hud.onBuy = (item, count) => {
       if (!this.selfDead) this.net.send({ t: 'buy', item, count });
     };
@@ -746,6 +756,7 @@ export class Game {
             this.hud.hideItemTooltip(id);
             drop.dispose();
             this.drops.delete(id);
+            if (this.autoPickupMove?.id === id) this.cancelAutoPickup();
           }
         }
         break;
@@ -880,7 +891,12 @@ export class Game {
         this.setSelfMaxHp(msg.maxHp);
         break;
       case 'attributeError':
-        this.hud.attributes.error(msg.requestId, msg.text);
+        break;
+      case 'talentState':
+        this.hud.setTalents(msg);
+        break;
+      case 'talentError':
+        this.hud.talents.error(msg.requestId, msg.text);
         break;
       case 'progression': {
         const changed = this.hud.characterLevel !== msg.level;
@@ -919,20 +935,26 @@ export class Game {
         if (msg.weapon === 'pistol' && isRangerShot(msg.skill)) {
           this.rangerShot(msg.id, actor, center, msg.target ? this.viewOf(msg.target)?.height : undefined, msg.skill, msg.overcharge);
           if (msg.skill === 'arrowRain') this.mageEffects.release(msg.id, 'bulletRain', origin, center, msg.at);
+          else if (msg.skill === 'volleyShot' || msg.skill === 'piercingShot')
+            this.mageEffects.release(msg.id, msg.skill, origin, center, msg.at);
           break;
         }
         // 持枪的印记与后跃保留原持枪／装填动画，不能套用弓或盾的手臂姿势。
         if (msg.weapon !== 'pistol') actor.performTechnique(msg.skill, center.x, center.z);
         if (msg.weapon === 'bow' && isBowShot(msg.skill)) {
+          // 每个游侠射击技能都播一次清楚的起手与命中特效；箭矢和命中反馈仍由实际命中驱动。
+          this.mageEffects.release(msg.id, msg.skill, origin, center, msg.at);
           // 强力射击有唯一目标。多重射击和连射等实际 hit 再登记各支箭。
           if (msg.skill === 'powerShot' && msg.target)
             this.fireBow(msg.id, actor, msg.target, center);
+          else if (msg.skill === 'volleyShot' || msg.skill === 'piercingShot')
+            this.playAt('bowString', origin.x, origin.z, msg.id === this.selfId);
           break;
         }
         this.mageEffects.release(msg.id, msg.skill, origin, center, msg.at);
-        if (msg.skill !== 'taunt' && msg.skill !== 'backstep') {
-          const cue = msg.skill === 'mark' ? 'charge' : msg.weapon === 'bow' ? 'bowString' :
-            msg.skill === 'whirlwind' ? 'slash' : msg.skill === 'shieldBash' ? 'block' : 'shield';
+        if (!['taunt', 'warTaunt', 'backstep', 'battleShout', 'block', 'counter'].includes(msg.skill)) {
+          const cue = msg.skill === 'charge' ? 'charge' : msg.skill === 'mark' ? 'charge' : msg.weapon === 'bow' ? 'bowString' :
+            msg.skill === 'whirlwind' || msg.skill === 'rend' ? 'slash' : msg.skill === 'shieldBash' ? 'block' : 'shield';
           this.playAt(cue, origin.x, origin.z, msg.id === this.selfId);
         }
         break;
@@ -945,7 +967,10 @@ export class Game {
       case 'skillState': {
         // 初次同步和重发不重放技能起手。使用服务器截止时间，避免本地时钟漂移重复触发。
         if (this.skillAudio) {
-          const start = { chargedStrike:'charged', taunt:'taunt', guard:'guard', battleFury:'battleFury' } as const;
+          const start = {
+            chargedStrike:'charged', taunt:'taunt', warTaunt:'taunt', guard:'guard', battleFury:'battleFury',
+            battleShout:'roar', block:'shield', counter:'heavy',
+          } as const;
           for (const key of Object.keys(start) as (keyof typeof start)[]) {
             const until = msg.cooldowns[key];
             if (until && until !== this.skillAudio[key] && until > this.net.serverNow()) this.sound.play(start[key]);
@@ -954,9 +979,12 @@ export class Game {
         this.skillAudio = msg.cooldowns;
         const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
           [skill, performance.now() + Math.max(0, until - this.net.serverNow())]));
-        this.hud.setSkillState({ cooldowns, effects: msg.effects, spellReadyAt: performance.now() + Math.max(0, (msg.spellReadyAt ?? 0) - this.net.serverNow()) });
+        const serverNow = this.net.serverNow();
+        const localOffset = performance.now() - serverNow;
+        const localEffects = msg.effects.map(effect => ({ ...effect, until: effect.until + localOffset }));
+        this.hud.setSkillState({ cooldowns, effects: localEffects, spellReadyAt: performance.now() + Math.max(0, (msg.spellReadyAt ?? 0) - serverNow) });
         this.applySkillPose(this.selfId, msg.effects);
-        this.skillEffects.set(this.selfId, msg.effects, this.net.serverNow());
+        this.skillEffects.set(this.selfId, msg.effects, serverNow);
         break;
       }
       case 'skillError':
@@ -980,7 +1008,7 @@ export class Game {
           if (msg.t === 'level') {
             this.sound.play('levelUp');
             const gained = msg.level - this.hud.characterLevel;
-            if (gained > 0 && !this.selfDead) this.hud.setBanner(`恭喜升至 ${msg.level} 级，获得 ${gained} 点自由属性点。`);
+            if (gained > 0 && !this.selfDead) this.hud.setBanner(`恭喜升至 ${msg.level} 级，获得 ${gained} 点天赋点。`);
           }
           this.setSelfMaxHp(msg.maxHp);
         } else {
@@ -1065,6 +1093,7 @@ export class Game {
     this.sound.leaveWorld();
     this.cancelKeyboard();
     this.autoAttack.reset();
+    this.autoPickupMove = null;
     this.renderer.setAnimationLoop(null);
     this.modelFrames.dispose();
     this.profile?.dispose();
@@ -1086,10 +1115,12 @@ export class Game {
     this.hud.onSort = null;
     this.hud.onSwap = null;
     this.hud.onDiscard = null;
-    this.hud.attributes.onSubmit = undefined;
+    this.hud.talents.onSubmit = undefined;
     this.hud.resetBagRequests();
     this.hud.onUsePotion = null;
     this.hud.onSkill = null;
+    this.hud.onPreviewSkill = null;
+    this.previewSkill = null;
     this.hud.onEquip = null;
     this.hud.onUnequip = null;
     this.hud.onRuneSocket = null;
@@ -1123,6 +1154,7 @@ export class Game {
     this.firearmEffects.dispose();
     this.skillEffects.dispose();
     this.mageEffects.dispose();
+    this.rangePreview.dispose();
     this.combatFeedback?.dispose();
     this.hud.onReload = null;
     this.hud.onCancelCast = null;
@@ -1484,7 +1516,8 @@ export class Game {
     if (attacker && skillFx?.technique && isBowShot(skillFx.technique)) {
       if (skillFx.pistolShot === 'extra') {
         this.rangerShot(from, attacker, target.root.position, target.height, skillFx.technique, skillFx.overcharge, skillFx.technique === 'multiShot');
-      } else if (!skillFx.pistolShot && attacker.bowDraw?.skill === skillFx.technique) {
+      } else if (!skillFx.pistolShot && attacker.bowDraw?.skill === skillFx.technique &&
+        skillFx.technique !== 'volleyShot' && skillFx.technique !== 'piercingShot') {
         bow = this.fireBow(from, attacker, to, target.root.position, skillFx.flurryIndex);
       }
     }
@@ -1604,8 +1637,8 @@ export class Game {
     }[busyReason];
     const text = {
       class: '当前职业无法使用', mana: '法力不足', manaFull: '法力已满', focus: '专注不足', ammo: '弹匣已空，请换弹', reloading: '正在换弹', moving: '请站定后施法', busy: busy ?? '请先结束当前动作', target: '需要近处可攻击的目标', weapon: '需要装备适合此技能的武器', blocked: '前方空间不足',
-      range: '目标距离过远', obstructed: '目标被障碍物挡住',
-      locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
+      range: '目标距离过远', obstructed: '目标被障碍物挡住', close: '距离太近，无法冲锋', combo: '需要先使用格挡',
+      locked: '技能尚未解锁', unlearned: '技能尚未学习，请先在天赋页学习', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
     const now = performance.now();
     if (this.lastSkillError?.text === text && now < this.lastSkillError.until) return;
@@ -1908,9 +1941,9 @@ export class Game {
   private readonly onLandscapeTouchChange = (): void => {
     const landscape = this.landscapeTouchQuery.matches;
     this.hud.touch.cancel();
-    this.joystick.setFixedHost(this.hud.touch.media.matches ? this.hud.touch.stick : null);
+    this.joystick.setFixedHost(null);
     this.joystick.setVisible(landscape && !this.selfDead && !this.hud.panelOpen);
-    this.input.setLandscapeTouchMode(landscape, this.hud.touch.media.matches);
+    this.input.setLandscapeTouchMode(landscape, false);
   };
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => this.handleKeyDown(ev);
@@ -2018,8 +2051,29 @@ export class Game {
   private lastSelfMotionStart = -Infinity;
   private threatExpiresAt = 0;
 
+  private updateRangePreview(now: number): void {
+    if (!this.previewSkill || this.selfDead || !this.selfView || this.hud?.menuOpen) {
+      this.rangePreview.setPreview(null);
+      this.rangePreview.update(now, this.rig.camera);
+      return;
+    }
+    const origin = { x: this.selfView.root.position.x, z: this.selfView.root.position.z };
+    const targetView = this.targeting.targetId ? this.viewOf(this.targeting.targetId) : undefined;
+    const target = targetView?.alive ? { x: targetView.root.position.x, z: targetView.root.position.z } : null;
+    const yaw = this.selfView.root.rotation.y;
+    let direction = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    if (target) {
+      const dx = target.x - origin.x, dz = target.z - origin.z;
+      const length = Math.hypot(dx, dz);
+      if (length > .001) direction = { x: dx / length, z: dz / length };
+    }
+    this.rangePreview.setPreview(this.previewSkill, origin, direction, target);
+    this.rangePreview.update(now, this.rig.camera);
+  }
+
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
+    if (this.hud?.hasLearnedSkill?.(skill) === false) { this.showSkillError('unlearned'); return; }
     // 场景里的鼠标绑定可以绕过动作栏，选敌和交互完成后再拦截不可释放的射击。
     if (isRangerShot(skill) && isPistol(this.equipment)) {
       const problem = firearmProblem(this.firearm);
@@ -2040,7 +2094,26 @@ export class Game {
     if (skill === 'dodge') {
       this.headingToShop = null; this.headingToWarehouse = null; this.quest?.interrupt(); this.interactions.close();
     }
-    const sent = this.net.send({ t: 'skill', skill, ...((skill === 'dodge' || skill === 'jump' || skill === 'backstep') ? { direction: { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
+    const aimed = skill === 'volleyShot' || skill === 'piercingShot';
+    let aimDirection: Point | undefined;
+    if (aimed) {
+      const target = this.targeting.targetId ? this.viewOf(this.targeting.targetId) : undefined;
+      if (target?.alive) {
+        const dx = target.root.position.x - this.selfView.root.position.x;
+        const dz = target.root.position.z - this.selfView.root.position.z;
+        const length = Math.hypot(dx, dz);
+        if (length > .001) aimDirection = { x: dx / length, z: dz / length };
+      }
+      aimDirection ??= { x: Math.sin(yaw), z: Math.cos(yaw) };
+    }
+    const directed = skill === 'dodge' || skill === 'jump' || skill === 'backstep' || aimed;
+    const sent = this.net.send({ t: 'skill', skill, ...(directed ? { direction: aimDirection ?? { x: Math.sin(yaw), z: Math.cos(yaw) } } : {}) });
+    if (sent) {
+      const targetView = this.targeting.targetId ? this.viewOf(this.targeting.targetId) : undefined;
+      const target = targetView?.alive ? { x: targetView.root.position.x, z: targetView.root.position.z } : null;
+      this.rangePreview?.flash(skill, { x: this.selfView.root.position.x, z: this.selfView.root.position.z },
+        aimDirection ?? { x: Math.sin(yaw), z: Math.cos(yaw) }, target, now);
+    }
     if ((skill === 'arcaneBurst' || skill === 'starfall') && sent) {
       this.castRequestedUntil = now + 1500;
       this.hud.touch?.cancelAttack();
@@ -2123,7 +2196,7 @@ export class Game {
     }
     this.skillEffects?.motion(id, motion, serverNow);
     if (motion.until <= serverNow) return;
-    if (!restore && id === this.selfId && motion.skill !== 'repel') this.sound?.play(motion.skill === 'jump' ? 'jump' : 'roll');
+    if (!restore && id === this.selfId && motion.skill !== 'repel' && motion.skill !== 'charge') this.sound?.play(motion.skill === 'jump' ? 'jump' : 'roll');
     const until = motion.until + offset;
     // 其他角色的脚下位置来自稍早的插值快照，动作本身仍沿用原来的时间轴。
     const displayedUntil = until + (id === this.selfId ? 0 : INTERP_DELAY_MS);
@@ -2740,6 +2813,74 @@ export class Game {
     this.autoAttack.reset();
   }
 
+  setAutoPickup(enabled: boolean): void {
+    if (this.autoPickup === enabled) return;
+    this.autoPickup = enabled;
+    if (!enabled) this.cancelAutoPickup();
+  }
+
+  /** 目标离开视野、被拾取或关闭自动拾取时，只收回自己发起的自动路线。 */
+  private cancelAutoPickup(): void {
+    const goal = this.autoPickupMove;
+    this.autoPickupMove = null;
+    if (goal && !this.movementActive && this.moveGoal &&
+        Math.hypot(this.moveGoal.x - goal.x, this.moveGoal.z - goal.z) < 0.05) {
+      this.stopAutomaticMove();
+    }
+  }
+
+  private hasNearbyMonster(radius: number): boolean {
+    const limit = radius * radius;
+    for (const remote of this.remotes.values()) {
+      if (remote.kind !== 'monster' || remote.dead) continue;
+      const dx = remote.x - this.local.x, dz = remote.z - this.local.z;
+      if (dx * dx + dz * dz < limit) return true;
+    }
+    return false;
+  }
+
+  /** 脱战空闲时自动走向当前有资格拾取的最近掉落物；服务端仍负责实际拾取与背包校验。 */
+  private updateAutoPickup(now: number): void {
+    if (this.autoPickupMove) {
+      const goal = this.autoPickupMove;
+      const drop = this.drops.get(goal.id);
+      if (!drop) { this.cancelAutoPickup(); return; }
+      // 玩家改点别处或开始读条/选敌时，自动拾取路线已经失效。
+      if (!this.moveGoal || Math.hypot(this.moveGoal.x - goal.x, this.moveGoal.z - goal.z) >= 0.05 ||
+          this.selfDead || this.mageCast || this.selectedId || this.movementActive || this.local.inCombatMotion) {
+        this.autoPickupMove = null;
+        return;
+      }
+      if (this.hasNearbyMonster(8)) {
+        this.cancelAutoPickup();
+      }
+      return;
+    }
+    if (!this.autoPickup || now < this.autoPickupRetryAt || this.selfDead || !this.selfView ||
+        document.visibilityState !== 'visible') return;
+    if (this.hud.panelOpen || this.hud.editingActions || this.hud.menuOpen ||
+        this.quest?.dialog.open || this.relics.panel.mode || !this.interactions.panel.hidden) return;
+    if (this.selectedId || this.targeting.targetId || this.autoAttack.active || this.mageCast ||
+        this.movementActive || this.local.hasMovement || this.local.inCombatMotion ||
+        this.local.display.preparing || this.jumpInput === 'pending' || this.local.display.yaw !== undefined ||
+        this.headingToShop !== null || this.headingToWarehouse !== null || this.selfRestAt !== null ||
+        this.relics.busy || this.interactions.busy || this.quest?.busy || this.duelSession.busy ||
+        isTextInput(document.activeElement)) return;
+    if (this.hasNearbyMonster(8)) return;
+    const drop = nearestAutoPickup(this.drops.values(), this.local.x, this.local.z, this.net.serverNow(), AUTO_PICKUP_RANGE);
+    if (!drop) return;
+    // 已经站在拾取半径内时直接等服务器结算，不再重复发移动。
+    if (Math.hypot(drop.x - this.local.x, drop.z - this.local.z) <= 1.2) return;
+    this.relics.interrupt();
+    this.interactions.close();
+    this.quest?.interrupt();
+    if (!this.requestMove(drop.x, drop.z)) {
+      this.autoPickupRetryAt = now + 1500;
+      return;
+    }
+    this.autoPickupMove = { id: drop.id, x: drop.x, z: drop.z };
+  }
+
   setSpaceAction(action: SpaceAction): void { this.spaceAction = action; }
 
   /** 切换战斗操作模式只丢弃正在按下的键和未完成的鼠标输入，不重置目标、冷却或战斗状态。 */
@@ -2911,6 +3052,7 @@ export class Game {
       this.local.update(dt, now, this.moveGoal, !!this.directionalInput);
       if (!this.local.display.preparing) this.releasePendingJumpMove();
       this.acquireAutoTarget(now);
+      this.updateAutoPickup(now);
     }
     const display = this.local.display;
     if (this.selfView) {
@@ -3024,6 +3166,7 @@ export class Game {
     this.hud.setAppearanceAvailability(appearance.available, appearance.note);
 
     this.mageEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId, this.quality.lowDetail, now);
+    this.updateRangePreview(now);
     const beforeRender = this.profile ? performance.now() : 0;
     try {
       renderWorld(this.renderer, this.labels, this.world.scene, this.rig.camera, this.world.reflections.surfaces.programs);

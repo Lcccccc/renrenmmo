@@ -1,6 +1,7 @@
 import type { ThreatMeter } from './threatMeter';
-import type { AttributeState, CharacterClass, CharacterInfo, MageCast } from '@mmo/shared';
-import { isMageSpell, isPistol, SPARK_MAX_STACKS } from '@mmo/shared';
+import type { AttributeState, CharacterClass, CharacterInfo, MageCast, TalentStateMessage } from '@mmo/shared';
+import { isMageSpell, isPistol, SPARK_MAX_STACKS, TALENT_MIN_LEVEL } from '@mmo/shared';
+import type { SkillEffectId } from '@mmo/shared';
 import { ActionBar } from './actionBar';
 import { TouchControls } from './touchControls';
 import { MouseSkillBar } from './mouseSkills';
@@ -112,6 +113,8 @@ class UnitFrame {
 /** 状态框、动作栏、小地图和窗口；输入仍由 Game 处理。 */
 export class Hud {
   private classId: CharacterClass = 'adventurer';
+  private talentMessage?: TalentStateMessage;
+  private learned: Set<SkillId> | null = null;
   private readonly rankLabel = uiText('own-rank', '');
   private rank: OwnRank = null;
   get militaryRank(): number | undefined { return this.rank ?? undefined; }
@@ -165,6 +168,7 @@ export class Hud {
   readonly interactionPrompt = document.createElement('section');
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
+  onPreviewSkill: ((skill: SkillId | null) => void) | null = null;
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
   onEquip: ((item: ItemId, index: number, requestId: number) => boolean) | null = null;
@@ -245,6 +249,10 @@ export class Hud {
   private currentWeapon: ItemId | null = null;
   private currentEnhances: EnhanceMap = {};
   private skillCooldowns: Partial<Record<SkillId, number>> = {};
+  private comboHint = document.createElement('div');
+  /** 当前生效的自身状态，用于动态联动提示（不再维护固定连招步骤）。 */
+  private effects: NonNullable<SkillState['effects']> = [];
+  private comboSignature = '';
   private hasIdleWeapon = false;
   private potionReadyAt = 0;
   private externalPanel = false;
@@ -304,13 +312,13 @@ export class Hud {
     const add = this.attributeButton;
     add.type = 'button';
     add.className = 'attribute-shortcut';
-    add.textContent = '+';
+    add.textContent = '';
     add.hidden = true;
     add.setAttribute('aria-controls', 'bag-panel');
     add.onclick = () => {
       if (this.menuOpen) return;
       if (!this.bag.open) this.toggleBag();
-      this.bag.showAttributes();
+      this.bag.showTalents();
     };
     this.player.portrait.parentElement!.append(add);
     frames.append(this.player.element, this.target.element);
@@ -325,6 +333,10 @@ export class Hud {
 
     const dock = document.createElement('div');
     dock.className = 'hud-dock';
+    this.comboHint.className = 'combo-tracker';
+    this.comboHint.hidden = true;
+    this.comboHint.setAttribute('role', 'status');
+    this.comboHint.setAttribute('aria-live', 'polite');
     new ResizeObserver(() => {
       // 交互窗避让整个动作栏，含五列换行、功能键换行、边框和触屏安全区。
       el.style.setProperty('--dock-height', `${dock.offsetHeight}px`);
@@ -353,6 +365,7 @@ export class Hud {
       if (binding.kind === 'skill') this.onSkill?.(binding.id);
       else this.onUsePotion?.(binding.id);
     };
+    this.actionBar.onPreviewSkill = skill => this.onPreviewSkill?.(skill);
     this.touch.onSkill = id => this.onSkill?.(id);
     this.mouseSkills.onActivate = (slot, action) => {
       if (action.kind === 'skill') this.onSkill?.(action.id);
@@ -405,7 +418,7 @@ export class Hud {
     });
     this.touch.extras.append(this.menuButton, this.soundButton, this.actionBar.edit);
     actions.append(this.bagButton, this.touch.more, this.touch.extras);
-    dock.append(weapon, this.actionBar.element, this.touch.page, this.mouseSkills.element, actions);
+    dock.append(this.comboHint, weapon, this.actionBar.element, this.touch.page, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;
     const ammunition = document.createElement('div');
@@ -436,6 +449,7 @@ export class Hud {
     }
 
     this.bag.onShortcut = item => this.actionBar.assignItem({ kind: 'item', id: item });
+    this.bag.onBindSkill = id => this.actionBar.assignSkill(id);
     this.bag.onUse = (item, index) => this.onUsePotion?.(item, index);
     this.bag.onEquip = (item, index, requestId) => this.onEquip?.(item, index, requestId) ?? false;
     this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
@@ -645,6 +659,7 @@ export class Hud {
   setSkillState(state: SkillState): void {
     this.skillCooldowns = { ...state.cooldowns };
     this.spellReadyAt = state.spellReadyAt ?? 0;
+    this.effects = state.effects ?? [];
     this.updateCooldown(performance.now());
   }
 
@@ -720,14 +735,31 @@ export class Hud {
 
   finishEquip(requestId: number, reason?: EquipErrorReason): void { this.bag.finishEquip(requestId, reason); }
 
-  get attributes() { return this.bag.attributes; }
+  get talents() { return this.bag.talents; }
+  hasLearnedSkill(id: SkillId): boolean {
+    return this.learned === null || this.learned.has(id);
+  }
+  /** 服务器确认天赋后更新主修提示、可用点数、已学技能与快捷栏可绑定项。 */
+  setTalents(state: TalentStateMessage): void {
+    this.talentMessage = state;
+    this.classId = state.classId;
+    this.learned = new Set(state.learned);
+    this.actionBar.setLearnedSkills(state.learned);
+    this.mouseSkills.setLearnedSkills(state.learned);
+    this.bag.setTalents(state);
+    this.attributeButton.hidden = state.level < TALENT_MIN_LEVEL || state.available <= 0;
+    this.attributeButton.textContent = '';
+    this.attributeButton.title = this.attributeButton.ariaLabel = `打开天赋页，可用天赋点 ${state.available} 点`;
+    this.updateCooldown(performance.now());
+  }
+  get talentState(): TalentStateMessage | undefined { return this.talentMessage; }
   setAttributes(state: AttributeState): void {
     this.bag.setAttributes(state);
-    this.attributeButton.hidden = state.remaining <= 0;
-    this.attributeButton.title = this.attributeButton.ariaLabel = `分配属性点，剩余 ${state.remaining} 点`;
   }
   resetBagRequests(): void {
     this.attributeButton.hidden = true;
+    this.talentMessage = undefined;
+    this.learned = null;
     this.bag.resetBagRequests();
   }
 
@@ -939,15 +971,52 @@ export class Hud {
     const reason = this.currentHp >= this.maxHp ? '生命已满' : now < this.potionReadyAt ? '补给仍在冷却' : '当前无法使用';
     this.bag.setUsability(alive, canHeal, reason, now >= this.potionReadyAt,
       this.classId === 'mage' && this.mana < this.maxMana);
+    const synergyNext = this.synergyHighlight(now);
     const state = {
       classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt,
       casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
-      cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt,
+      cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt, comboNext: synergyNext,
       firearm: this.currentWeapon && ITEMS[this.currentWeapon].weapon?.kind === 'pistol' ? this.firearm : undefined,
     };
+    this.renderSynergy(now);
     this.actionBar.update(state, now);
     this.touch.update(state, now);
     this.mouseSkills?.update(state, now);
+  }
+
+  /** 只根据当前真实生效的状态决定快捷栏高亮，不再按固定连招顺序推进。 */
+  private synergyHighlight(now: number): SkillId | undefined {
+    const active = (id: SkillId) => this.effects.some(effect => effect.id === id && effect.until > now);
+    if (this.classId === 'adventurer' && active('battleShout')) return 'shieldBash';
+    if (this.classId === 'archer' && active('haste')) return 'flurry';
+    return undefined;
+  }
+
+  private renderSynergy(now: number): void {
+    if (!this.comboHint) return;
+    const lines: string[] = [];
+    const active = (id: SkillEffectId) => this.effects.some(effect => effect.id === id && effect.until > now);
+    if (active('battleShout')) lines.push('战吼期间：盾击伤害 +20%');
+    if (active('blessing')) lines.push('圣光祝福：伤害 +15%，承伤 -10%');
+    if (active('haste')) lines.push('猎手急速：攻速 +25%，伤害 +15%');
+    if (active('bleed')) lines.push('割裂流血：盾击与旋风斩 +15%');
+    if (active('frostSlow')) lines.push('寒霜减速：游侠对其伤害 +20%');
+    if (active('stunned')) lines.push('目标眩晕：游侠技能 +20%，圣光冲击 +25%');
+    const activeLines = this.currentHp > 0 ? lines : [];
+    if (!activeLines.length) {
+      if (!this.comboHint.hidden) this.comboHint.hidden = true;
+      return;
+    }
+    const signature = activeLines.join('|');
+    if (signature !== this.comboSignature) {
+      this.comboSignature = signature;
+      this.comboHint.classList.add('complete');
+      this.comboHint.replaceChildren(
+        uiText('combo-tracker-title', '联动生效'),
+        uiText('combo-tracker-next', activeLines.join(' · ')),
+      );
+    }
+    if (this.comboHint.hidden) this.comboHint.hidden = false;
   }
 
   activateSlot(index: number): void { this.actionBar.activate(index); }

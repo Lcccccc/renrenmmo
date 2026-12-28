@@ -1,14 +1,14 @@
-import { CLASS_SKILLS, ITEMS, isItemId, isSkillId } from '@mmo/shared';
+import { ITEMS, isItemId, isSkillId } from '@mmo/shared';
 import type { ItemId, SkillId, CharacterClass } from '@mmo/shared';
 
 export type ActionBinding = { kind: 'skill'; id: SkillId } | { kind: 'item'; id: ItemId };
 export const ACTION_SLOT_COUNT = 10;
 export const ACTION_DRAG_TYPE = 'application/x-renrenmmo-action';
+/** 新角色不再预置职业主动技能；学会天赋技能后再由玩家拖动或点击绑定。 */
 export function defaultBindings(classId: CharacterClass = 'adventurer'): (ActionBinding | null)[] {
-  const active = CLASS_SKILLS[classId].map(id => ({ kind: 'skill' as const, id }));
   return [
-    ...active.slice(0, 3), { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' },
-    ...active.slice(3), { kind: 'skill', id: 'jump' }, { kind: 'item', id: classId === 'mage' ? 'mana_potion' : 'bandage' },
+    null, null, null, { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' },
+    null, null, null, { kind: 'skill', id: 'jump' }, { kind: 'item', id: classId === 'mage' ? 'mana_potion' : 'bandage' },
   ];
 }
 export function readBinding(value: unknown): ActionBinding | null {

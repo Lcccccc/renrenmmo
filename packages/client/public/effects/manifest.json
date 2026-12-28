@@ -2,6 +2,7 @@
   "source": "https://kenney.nl/assets/particle-pack",
   "mirror": "https://github.com/Calinou/kenney-particle-pack",
   "license": "CC0-1.0",
+  "generatedSource": "image generation artwork, processed into 256x256 luminance masks for in-game range previews and ranger arrow beams",
   "files": [
     {
       "name": "flame_01.png",
@@ -30,6 +31,26 @@
     {
       "name": "flame_05.png",
       "sourceSha256": "8252c743eec07c0f9d241bfe4eb0d703239f1102a31dcd08d3b9a5e071e4edc6"
+    },
+    {
+      "name": "ranger_shot.png",
+      "origin": "generated",
+      "sourceSha256": "67c9acf8fe4069430860168bb2a36660c7cfd753e9d2472edc828027cb3b47b2"
+    },
+    {
+      "name": "range_cone.png",
+      "origin": "generated",
+      "sourceSha256": "5e0ed75bce58fda22948e795b6a467276d3e8a7a23675286339a6fd151484d50"
+    },
+    {
+      "name": "range_line.png",
+      "origin": "generated",
+      "sourceSha256": "2515fcee856660ab59f5f8956899da6ad3edd5e3a027c05dbd37d6ad45f68420"
+    },
+    {
+      "name": "range_circle.png",
+      "origin": "generated",
+      "sourceSha256": "e22a805f2fd19aa9c74182f8e76d507857de5d1a0f2684aa73e7ad1da0effbae"
     }
   ]
 }

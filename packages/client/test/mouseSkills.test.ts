@@ -36,8 +36,8 @@ describe('鼠标技能槽绑定', () => {
 
   it('右键未解锁时整组回退，刚好达到解锁等级时保留原绑定', () => {
     const actions = [{ kind: 'skill', id: 'jump' }, { kind: 'skill', id: 'frostBolt' }] as const;
-    expect(readMouseActions(actions, 'mage', 4)).toEqual([{ kind: 'attack' }, { kind: 'attack' }]);
-    expect(readMouseActions(actions, 'mage', 5)).toEqual(actions);
+    expect(readMouseActions(actions, 'mage', 1)).toEqual([{ kind: 'attack' }, { kind: 'attack' }]);
+    expect(readMouseActions(actions, 'mage', 2)).toEqual(actions);
   });
 });
 
@@ -97,6 +97,13 @@ describe('鼠标技能设置窗口', () => {
     s.choice('powerShot')!.onclick!();
     s.panel.close();
     const bar = new ActionBar();
+    // 新版本快捷栏不再预置职业技能，这里用已学会的游侠技能填满旧测试关注的格子。
+    s.saved.set('renrenmmo:actionbar:v2:archer:测试a', JSON.stringify([
+      { kind: 'skill', id: 'powerShot' }, { kind: 'skill', id: 'mark' }, { kind: 'skill', id: 'backstep' },
+      { kind: 'item', id: 'potion' }, { kind: 'skill', id: 'dodge' }, { kind: 'skill', id: 'multiShot' },
+      { kind: 'skill', id: 'flurry' }, { kind: 'skill', id: 'arrowRain' }, { kind: 'skill', id: 'jump' },
+      { kind: 'item', id: 'bandage' },
+    ]));
     bar.setCharacter('测试A', 'archer');
     const buttons = (bar.element as unknown as Control).all('action-slot');
     const mouse = s.dock.all('mouse-slot')[0];
@@ -182,11 +189,11 @@ describe('鼠标技能设置窗口', () => {
   it('已打开的窗口收到更低等级时同步修正动作栏、已选键和绑定标记', () => {
     const s = editor('mage', 5);
     s.slot(1).onclick!();
-    s.choice('frostBolt')!.onclick!();
+    s.choice('manaFlow')!.onclick!();
     s.update(4);
     expect(s.slot(1).attributes['aria-pressed']).toBe('true');
     expect(s.slot(1).text).toContain('普通攻击');
-    expect(s.choice('frostBolt')!.text).not.toContain('右键');
+    expect(s.choice('manaFlow')!.text).not.toContain('右键');
     expect(s.choice('attack')!.text).toMatch(/左键.*右键/);
     expect(s.dock.all('mouse-slot')[1].text).toContain('普通攻击');
     expect(JSON.parse(s.saved.get(key)!)).toEqual([{ kind: 'attack' }, { kind: 'attack' }]);
@@ -245,7 +252,7 @@ describe('鼠标技能设置窗口', () => {
   });
 
   it('法力不足和公共冷却不拦截绑定，双键可同绑、换位、恢复和切换模式', () => {
-    const s = editor('mage');
+    const s = editor('mage', 2);
     s.choice('fireBolt')!.onclick!();
     s.slot(1).onclick!();
     s.choice('fireBolt')!.onclick!();
@@ -261,7 +268,7 @@ describe('鼠标技能设置窗口', () => {
     expect(s.panel.open).toBe(false);
     s.bar.setCharacter('另一个角色', 'mage', 1);
     expect(s.bar.actionAt(0)).toEqual({ kind: 'attack' });
-    s.bar.setCharacter('测试a', 'mage', 1);
+    s.bar.setCharacter('测试a', 'mage', 2);
     s.bar.setControlMode('wasd');
     s.open();
     expect(s.slot(0).text).toContain('跳跃');

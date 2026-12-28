@@ -114,7 +114,7 @@ const DODGE_RUN_FADE_SECONDS = 0.04;
 const JUMP_TAKEOFF = { clip: 'Jump_Start', start: 0, end: JUMP_AIRBORNE_FROM_MS };
 const JUMP_AIR = { clip: 'Jump_Loop', start: JUMP_AIRBORNE_FROM_MS, end: JUMP_AIRBORNE_UNTIL_MS };
 const JUMP_LANDING = { clip: 'Jump_Land', start: JUMP_AIRBORNE_UNTIL_MS, end: SKILLS.jump.durationMs };
-const COMBAT_CLIPS = { dodge: 'Roll', repel: 'Kick' } as const;
+const COMBAT_CLIPS = { dodge: 'Roll', repel: 'Kick', charge: 'Roll' } as const;
 type CombatPose = keyof typeof COMBAT_CLIPS | 'jump';
 const COMBAT_ANIMATIONS = [...Object.values(COMBAT_CLIPS), JUMP_TAKEOFF.clip, JUMP_AIR.clip, JUMP_LANDING.clip];
 
@@ -1641,7 +1641,7 @@ export class EntityView {
       z = p.z + Math.cos(this.root.rotation.y);
     }
     if (this.weaponKind === 'bow') this.turnTo(x,z);
-    else if (skill === 'whirlwind' || skill === 'holyShock') this.attack(x,z);
+    else if (skill === 'whirlwind' || skill === 'holyShock' || skill === 'rend') this.attack(x,z);
   }
 
   /** 朝目标攻击一次，返回是否播出了需要等到接触帧的持械挥击。 */
@@ -1846,7 +1846,7 @@ export class EntityView {
       return;
     }
     // 位移通知之后的状态广播可能仍带着上一招震退。跳跃和翻滚期间由位移动作控制身体。
-    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') && skill === 'repel') return;
+    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') && (skill === 'repel' || skill === 'charge')) return;
     if (current?.skill === skill && Math.abs(current.until - until) < 50) return;
     this.motionPrediction = null;
     this.combatPose = { skill, until, duration, landing };

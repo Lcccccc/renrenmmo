@@ -34,7 +34,7 @@ TextureCan 的[许可说明](https://www.texturecan.com/terms/)声明资源采�
 
 ## Kenney 特效贴图
 
-营火、锻造与手枪枪口火光使用 Kenney Particle Pack 1.1 的 `flame_01.png`、`spark_04.png`，授权为 CC0。原始页面为 https://kenney.nl/assets/particle-pack，本次从 https://github.com/Calinou/kenney-particle-pack 镜像获取，并核对随包许可证。来源清单、源文件摘要与许可证位于 `packages/client/public/effects/`；`tools/models/build-effects.mjs` 将原图缩小至 256 像素。
+营火、锻造与手枪枪口火光使用 Kenney Particle Pack 1.1 的 `flame_01.png`、`spark_04.png`，授权为 CC0。原始页面为 https://kenney.nl/assets/particle-pack，本次从 https://github.com/Calinou/kenney-particle-pack 镜像获取，并核对随包许可证。来源清单、源文件摘要与许可证位于 `packages/client/public/effects/`；`tools/models/build-effects.mjs` 将原图缩小至 256 像素。同目录的 `range_cone.png`、`range_line.png`、`range_circle.png` 为技能范围预显示专用的生成后校形贴图，`ranger_shot.png` 为游侠技能箭矢光束专用的生成后处理贴图，清单中标记为 `origin: generated`，不属于 Kenney 原始素材包。
 
 ## 七桥之声
 

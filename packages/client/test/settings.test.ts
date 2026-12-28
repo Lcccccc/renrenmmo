@@ -26,7 +26,7 @@ describe('本机游戏设置', () => {
     local.setItem('mmo25d.muted', '1');
     local.setItem('mmo25d.session', '登录状态');
     expect(loadSettings(local)).toEqual({ ...DEFAULT_SETTINGS, sfxEnabled: false, musicEnabled: false });
-    const settings = { ...DEFAULT_SETTINGS, combatFeedback: false, musicEnabled: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false, spaceAction: 'jump', controlMode: 'mouse' } as const;
+    const settings = { ...DEFAULT_SETTINGS, combatFeedback: false, musicEnabled: false, volume: 24, quality: 'low', hudScale: 115, showStats: false, autoAttack: false, autoPickup: false, spaceAction: 'jump', controlMode: 'mouse' } as const;
     saveSettings(settings, local);
     expect(loadSettings(local)).toEqual(settings);
     saveSettings(DEFAULT_SETTINGS, local);

@@ -879,7 +879,7 @@ export function attackDamage(weapon: ItemId | null, enhance = 0, classId: Charac
   const weaponDamage = Math.round(base * (1 + enhanceBonuses(enhance).damage));
   return Math.round((PLAYER_ATTACK_DAMAGE + weaponDamage) * CLASS_INFO[classId].attack);
 }
-export function combatStats(gear: Equipment, affixes: AffixMap = {}, enhance: EnhanceMap = {}, classId: CharacterClass = 'adventurer', level = 1) {
+export function combatStats(gear: Equipment, affixes: AffixMap = {}, enhance: EnhanceMap = {}, classId: CharacterClass = 'adventurer', level = 1, armorBonus = 0) {
   const weapon = gear.mainHand ?? null;
   let armor = 0;
   let campHealBonus = 0;
@@ -913,7 +913,7 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}, enhance: En
   if (hasSetEffect(effects, 'shadow', 4)) critDamage += .1;
   if (classId === 'archer' && level >= 20) critRate += .05;
   if (classId === 'mage' && level >= 25) mage.spellCritRate += .05;
-  armor = Math.round(armor * setStats.armorMultiplier * CLASS_INFO[classId].armor);
+  armor = Math.round(armor * setStats.armorMultiplier * CLASS_INFO[classId].armor * (1 + armorBonus));
   campHealBonus += setStats.regen;
   critRate += setStats.critRate;
   lifesteal += setStats.lifesteal;

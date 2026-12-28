@@ -9,7 +9,9 @@ const basicShot = { releaseMs: 150, cycleMs: 630, count: 1 };
 export const BOW_SHOTS = {
   attack: basicShot, multiShot: basicShot,
   powerShot: { releaseMs: 180, cycleMs: 850, count: 1 },
+  volleyShot: { releaseMs: 170, cycleMs: 900, count: 1 },
   flurry: { releaseMs: 120, cycleMs: 400, count: 3 },
+  piercingShot: { releaseMs: 220, cycleMs: 1000, count: 1 },
 } as const;
 export type BowShot = keyof typeof BOW_SHOTS;
 export const BOW_FLIGHT_MS = 160;
@@ -51,7 +53,7 @@ export class ProfessionPose {
     this.action=id;
     this.elapsed=id ? 0 : 1;
     this.length=isBowShot(id) ? BOW_SHOTS[id].cycleMs * BOW_SHOTS[id].count / 1000 :
-      id==='whirlwind'?1.5:id==='backstep'?.4:id==='shieldBash'?.52:
+      id==='whirlwind'?1.5:id==='backstep'?.4:id==='shieldBash'?.52:id==='battleShout'?.9:id==='block'?.55:id==='counter'?.5:
       id==='arrowRain'?.85:id==='bastion' || id==='pledge'?1.15:.63;
   }
   restore(): void {
@@ -122,11 +124,11 @@ export class ProfessionPose {
       this.spine.rotateY(Math.sin(t*6*Math.PI)*.52);
       this.spine.rotateX(.16*pulse(t,.3));
     } else {
-      const bash=kind==='shieldBash', strike=pulse(t,bash?.42:.56);
-      const raised=kind==='bastion'||kind==='pledge'||kind==='taunt';
+      const bash=kind==='shieldBash', block=kind==='block', strike=pulse(t,bash?.42:.56);
+      const raised=kind==='bastion'||kind==='pledge'||kind==='taunt'||kind==='warTaunt'||kind==='battleShout';
       this.spine.rotateX((bash?.21:-.1)*strike);
       this.spine.rotateY(-.21*strike);
-      this.reach(this.left,-.24,raised?.43:0,bash?.96:.61,1,-.6,strike);
+      this.reach(this.left,-.24,raised?.43:block?.34:0,bash?.96:block?.38:.61,1,-.6,strike);
       if (raised || kind==='holyShock') this.reach(this.right,-.18,.8,.33,-1,-.3,strike);
     }
   }

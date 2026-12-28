@@ -1,7 +1,8 @@
 import { readMilitaryCraft } from './militaryCraft';
-import { readAddAttributes } from './attributes';
-import type { AddAttributes, AttributeState } from './attributes';
 import type { MilitaryCraft, MilitaryCraftResult } from './militaryCraft';
+import { readAutoLearnTalents, readLearnTalent, readResetTalents } from './talents';
+import type { AutoLearnTalents, LearnTalent, ResetTalents, TalentError, TalentStateMessage } from './talents';
+import type { AttributeAllocation, AttributePoints } from './attributes';
 import type { MilitaryBadge, MilitaryMessage, MilitaryRequest } from './military';
 import { isCharacterClass } from './classes';
 import type { CharacterClass, MageCast, MageSpell } from './classes';
@@ -77,6 +78,22 @@ export interface SkillHitFx {
   armorBreak?: true;
   repel?: true;
   battleFury?: true;
+  battleShout?: true;
+  block?: true;
+  charge?: true;
+  counter?: true;
+  counterEmpowered?: true;
+  comboFinish?: true;
+  /** 旧版固定连招标记，保留协议兼容；当前联动系统不再产生。 */
+  comboStep?: true;
+  shoutBonus?: true;
+  bleed?: true;
+  bleedBonus?: true;
+  blessing?: true;
+  haste?: true;
+  controlledBonus?: true;
+  shouted?: true;
+  blocked?: true;
   guarded?: true;
   /** 暴击命中；反甲反弹的伤害也用它标记。 */
   crit?: true;
@@ -286,7 +303,9 @@ export function readChatText(value: unknown): string | null {
 
 export type ClientMsg =
   | SmithRequest
-  | AddAttributes
+  | LearnTalent
+  | AutoLearnTalents
+  | ResetTalents
   | DuelRequest
   | VillageMessage
   | MilitaryRequest
@@ -363,8 +382,12 @@ export interface ThreatOwn {
 export type EquipErrorReason = 'busy' | 'dead' | 'unavailable';
 
 export type ServerMsg =
-  | AttributeState
+  | { t: 'attributeState'; classId: CharacterClass; level: number; allocation: AttributeAllocation;
+      total: AttributePoints; equipment?: AttributePoints; remaining: number; maxHp: number; maxMana: number;
+      accuracy: number; weaponGem?: GemId; requestId?: number }
   | { t: 'attributeError'; requestId: number; text: string }
+  | TalentStateMessage
+  | TalentError
   | { t: 'maxHpChanged'; id: number; maxHp: number }
   | { t: 'duelState'; state: DuelState }
   | { t: 'duelError'; reason: DuelErrorReason }
@@ -498,7 +521,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.duelId) && (m.duelId as number) > 0
         ? { t: m.t, duelId: m.duelId as number } : null;
     case 'militaryCraft': return readMilitaryCraft(m);
-    case 'addAttributes': return readAddAttributes(m);
+    case 'learnTalent': return readLearnTalent(m);
+    case 'autoLearnTalents': return readAutoLearnTalents(m);
+    case 'resetTalents': return readResetTalents(m);
     case 'claimMilitary':
       return Object.keys(m).length === 2 && typeof m.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.week) &&
         Number.isFinite(Date.parse(m.week)) && new Date(m.week).toISOString().slice(0, 10) === m.week &&
@@ -629,7 +654,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
           ...(isGem(m.gem) && { gem: m.gem }) } : null;
     case 'skill': {
       if (!isSkillId(m.skill)) return null;
-      if (m.skill !== 'dodge' && m.skill !== 'jump' && m.skill !== 'backstep') return m.direction === undefined ? { t: 'skill', skill: m.skill } : null;
+      if (m.skill !== 'dodge' && m.skill !== 'jump' && m.skill !== 'backstep' &&
+        m.skill !== 'volleyShot' && m.skill !== 'piercingShot') return m.direction === undefined ? { t: 'skill', skill: m.skill } : null;
       const d = m.direction as Record<string, unknown> | undefined;
       if (!d || typeof d.x !== 'number' || typeof d.z !== 'number' || !Number.isFinite(d.x + d.z) ||
         Math.abs(d.x) > 1 || Math.abs(d.z) > 1 || Math.hypot(d.x, d.z) < .5) return null;

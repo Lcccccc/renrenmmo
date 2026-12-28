@@ -16,6 +16,7 @@ export interface GameSettings extends Record<VolumeKey, number> {
   hudScale: HudScale;
   showStats: boolean;
   autoAttack: boolean;
+  autoPickup: boolean;
   combatFeedback: boolean;
   spaceAction: SpaceAction;
   controlMode: ControlMode;
@@ -24,7 +25,7 @@ export interface GameSettings extends Record<VolumeKey, number> {
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   sfxEnabled: true, musicEnabled: true,
   volume: 100, musicVolume: 35, combatVolume: 80, ambientVolume: 40, uiVolume: 60,
-  quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, combatFeedback: true,
+  quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, autoPickup: true, combatFeedback: true,
   spaceAction: 'dodge', controlMode: 'wasd',
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
@@ -69,6 +70,7 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
       if (typeof legacy === 'boolean') settings.autoAttack = legacy;
       else if (typeof saved.autoRetaliate === 'boolean') settings.autoAttack = saved.autoRetaliate;
     }
+    if (typeof saved.autoPickup === 'boolean') settings.autoPickup = saved.autoPickup;
   } catch {
     // 浏览器禁用存储时，沿用已经读到的偏好。
   }

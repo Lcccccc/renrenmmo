@@ -100,7 +100,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 鼠标技能窗口列出普通攻击和本职业全部主动技能。未解锁项保留预览并禁用绑定，标明解锁等级。升级时原位刷新，保留所选槽位、焦点和滚动位置。两个键可同绑，标记要同时显示。冷却、法力和徽记只影响释放，不能阻止绑定。
 - WASD 模式的 **F** 按 4.2 米有效距离（角色到对象的距离减去各自交互半径）选择最近的可交互对象，候选必须覆盖掉落物、商人、仓库、任务点、宝箱和场景交互点；没有候选时提示「附近没有可交互目标」。鼠标键点到这些对象时复用同一套交互入口，不需要先按 F。
 - 切换模式只清空正在按下的键盘、鼠标按下和未完成的攻击，关闭鼠标技能编辑器；不能清目标、冷却、法力、弹药、读条或服务器已确认的位移。模式二按住鼠标键时用 `attack.pressed` 的按下／松开续报，和键盘攻击共用服务器冷却。
-- 鼠标走位模式的右键移动由 `PointerGestures` 驱动；WASD 模式的左右键必须绕过右键点地，但点中场景对象仍走 `handleScenePick`，点敌人释放槽位动作，点空地不移动；Alt+右键仍只旋转镜头。竖屏触摸沿用点地、按住移动和双指缩放。粗指针横屏下，轻点目标优先选中或交互，轻点空地仍能移动；手机左下固定摇杆与平板左半屏浮动摇杆共用 `VirtualJoystick`，右侧场景拖动只旋转跟随镜头，两个场景触点交给缩放手势。转屏须取消旧手势，不能把点按误判成拖动；触控笔沿用原点地移动。
+- 鼠标走位模式的右键移动由 `PointerGestures` 驱动；WASD 模式的左右键必须绕过右键点地，但点中场景对象仍走 `handleScenePick`，点敌人释放槽位动作，点空地不移动；Alt+右键仍只旋转镜头。竖屏触摸沿用点地、按住移动和双指缩放。粗指针横屏下，轻点目标优先选中或交互，轻点空地仍能移动；手机和平板横屏都在左半屏按下并拖动后出现浮动摇杆，圆心为按下位置、摇杆帽跟随手指，共用 `VirtualJoystick`；右侧场景拖动只旋转跟随镜头，两个场景触点交给缩放手势。`.touch-stick` 只保留快捷栏布局占位，不能拦截左半屏触摸。转屏须取消旧手势，不能把点按误判成拖动；触控笔沿用原点地移动。
 
 **追击由客户端驱动，服务端只判定伤害**
 
@@ -120,11 +120,29 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 普通走位的镜头逐帧跟随，技能位移保留平滑过渡。站定后可直达的微小偏差按服务器落点判定。已显示的停步位置与落点相距超过 2 厘米且不超过 20 厘米时可保留画面位置，再走时每米最多消除 25 厘米，贴墙须先核对直达。清除画面偏差时只用实际走位计算朝向和步频。较大的玩家位置校正按可走路线逐段跟随，不得将回拉位移解释为转身或调速意图。明确的战斗、跳跃、休息朝向仍优先。跑步倍率随体型、方向和实际位移变化，只调跑步循环，保留上下身攻击与施法时序。锁敌斜跑在混合器更新后按步向偏转下身，单手持斧斜跑需让开腿甲，每次推进混合器前先恢复原姿势。步频、横移轨道和斜跑姿势由素材库维护，随身体导入，勿单独手改游戏侧的 `runGaits.json` 和 `stridePose.ts`。
 - 同阵营单挑由 `Duels` 同步状态机授权，只有已接受的这一对玩家可在安全区外互相伤害。降至 1 点即结束，不调用普通死亡或战利品事务，也不更新 PvP 断线滞留计时。第三方命中前先取消并恢复切磋血量，再结算正常伤害；目标、距离、时限和断线均须由服务端校验。单挑开始和结束使用可靠状态通知，不能依赖 `hit`。`getPlayer` 保持真实战斗血量；周期 vitals、完整存档与物品事务必须使用 `getSaveState`／`getVitals` 的开局血量下限，避免临时切磋伤势落库。
 - 血量和死亡状态以快照为准。`hit` 消息只用来播放动作和伤害数字，发送缓冲积压时会和快照一样被丢掉，不要让任何状态依赖它。直连与网关共用 `isTransient` 判定，在序列化前按每条连接的积压决定是否丢弃，预编码消息在写出端复核。
-- `hit.skillFx` 记录本次攻击的重击、战意强化与目标的坚守减伤，只用于特效。重击会先清除状态再发命中，不能靠当前光环或伤害值猜测。持续战技由 `skillState`／`effects` 驱动，进入视野只恢复状态，同一技能与截止时间必须去重；客户端 `skillEffects.ts` 使用服务器时钟清理，并按画质限制增强人数与粒子。新增特效贴图通过 `build-effects.mjs` 导入 Kenney CC0 原图，不能在每次释放时创建材质、几何体或灯光。
+- `hit.skillFx` 记录本次攻击的重击、战意强化与目标的坚守减伤，只用于特效。重击会先清除状态再发命中，不能靠当前光环或伤害值猜测。持续战技由 `skillState`／`effects` 驱动，进入视野只恢复状态，同一技能与截止时间必须去重；客户端 `skillEffects.ts` 使用服务器时钟清理，并按画质限制增强人数与粒子。新增特效贴图通过 `build-effects.mjs` 导入 Kenney CC0 原图；技能范围预显示的三张 `range_*.png` 和游侠箭矢光束 `ranger_shot.png` 为生成后校形贴图，在 `manifest.json` 标记 `origin: generated`，并接入 `SkillParticles` 固定批次。不能在每次释放时创建材质、几何体或灯光。
 - 命中特效保留攻击者归属，选中状态只影响显示优先级；爆闪结束后剩余火星仍需保留到自然消散。近战接触回调的过期判定使用单调时钟，不能只累计被截断的动画 `dt`。收到 `leave` 时取消涉及该模型的待执行命中，包括攻击方和受击方；本人复活会复用模型，不能只依赖 `root.parent` 判断旧回调是否有效。
 - 空闲自动索敌由客户端 `autoAttack.ts` 在站定且没有手动选中目标时，每 200 毫秒扫描射程内最近、无遮挡且位于安全区外的怪物，通过普通 `target` 提交意图。射程使用 `attackProfile.range` 并计入怪物战斗半径；空闲索敌模式只原地攻击，目标超距、死亡或隔墙就取消；左键普攻明确锁定的目标允许暂时超距或隔墙，重新满足条件时自动出手。手动移动和选敌保留 1 秒保护期，目标序号仍按原规则递增；同一实体重连时服务端目标序号重新从 0 对齐。任务导航、剧情窗口、交互请求与读条、休息和打造优先；普通背包和聊天不阻止自动攻击，后台不启动新目标。开关只存本机，`autoAttack` 兼容旧 `autoRetaliate` 偏好；服务器保留 `retaliationHint` 供旧客户端使用，新客户端忽略它，不从 `hit` 或受击提示触发战斗。
+- 自动拾取由客户端 `autoPickup.ts` 选择附近 12 米内当前有资格拾取的最近掉落物，只在脱战、无目标、无输入、附近 8 米内没有存活怪物且面板/读条/交互空闲时，通过普通 `moveTo` 让角色走过去，拾取本身仍由服务端判定。`autoPickup` 开关单独保存在本机并默认开启；关闭或目标离开视野时只收回自己发起的自动路线。
 
 - PvP 庇护只属于本村本阵营：守方可以攻击同村入侵者并保持免伤，不能从本村攻击村外玩家；无庇护双方可以跨村界交战。选敌、普通攻击、手枪、法术、震退与最终伤害共用规则，反甲必须在挂破甲与扣盾前校验反向攻击权限。怪物、单挑和无目标空射继续使用几何村界。震退可推动已在敌村的入侵者，但不能把村外目标推进村庄。客户端权限失效时停止自动追击，不能截断 WASD，也不能通过自动清理取消已开始的爆破。
+
+**职业动态技能联动（不再使用固定连招）**
+
+- 战士保留 `battleShout`（战吼，4 级）、`warTaunt`（嘲讽，5 级）、`charge`（冲锋，6 级）、`block`（格挡，7 级）、`counter`（反击，9 级），并新增 `rend`（割裂，4 级，10 秒冷却、8 秒流血）；骑士继续使用自己的 `taunt`，两种嘲讽共用 `applyTaunt`。战士的 `shieldBash` 与骑士共用技能定义，但 `SKILL_IDS` 需要去重，图标映射必须保持每个技能唯一。
+- 联动倍率与窗口只在 `shared/src/progression.ts` 维护：`WARRIOR_SHIELD_BASH_SHOUT_MULTIPLIER = 1.2`（战吼期间盾击 +20%）、`WARRIOR_CHARGE_FOLLOW_MS = 6000` 与 `WARRIOR_CHARGE_SHOUT_BONUS_MS = 2000`（冲锋命中后 6 秒内战吼额外 +2 秒）、`REND_TICK_MS = 2000`、`REND_INITIAL_MULTIPLIER = .6`、`REND_TICK_MULTIPLIER = .25`、`REND_BLEED_SYNERGY_MULTIPLIER = 1.15`（流血期间盾击/旋风斩 +15%）。不再存在 `CLASS_COMBO_*`、`advance*Combo`、`ProfessionState.*Combo` 或 `classCombo`。
+- 战吼护甲乘 1.3、受到伤害乘 0.85；格挡只降低玩家受到的非自伤近战/远程伤害到 50%。这些减伤在 `dealDamage` 的护甲与护盾结算之前计算，并通过 `activeEffects` 的 `battleShout`、`block`、`counterReady`、`bleed`、`frozen`/`stunned` 下发；不要靠会被丢弃的 `hit` 恢复状态。
+- 冲锋只能对当前选中的有效目标施放，距离按目标半径折算后须在 4–12 米内且视线可达；位移必须走 `startCombatMotion(..., 'charge', now)` 与 `combatMotion`，由 `resolveCharge` 在位移结束时结算命中、80% 伤害和普通怪 0.8 秒眩晕，并为战士设置 `chargeFollowUntil`。割裂（`useRend`）只允许主手近战武器，造成 60% 初始伤害并挂 8 秒流血（每 2 秒 25% 基础伤害，由 `tickBleed` 结算）；死亡、断线、顶号、换主手和离开世界必须清理 `chargeTarget`、`chargeFollowUntil`、`bleed` 及施法者所有增益。
+- 骑士 `blessing`（圣光祝福，6 级，20 秒冷却、10 秒持续）优先祝福 8 米内生命比例最低队友，无队友时祝福自己：造成伤害 ×1.15、受到伤害 ×0.9；`KNIGHT_HOLY_SHOCK_STUN_MULTIPLIER = 1.25` 使圣光冲击对眩晕目标 +25%。游侠 `haste`（猎手急速，12 级，24 秒冷却、6 秒持续）使伤害 ×1.15、攻击间隔 ×0.75；`RANGER_CONTROLLED_MULTIPLIER = 1.2` 使游侠对眩晕或寒霜减速目标伤害 +20%。
+- 法师没有固定链：`fireBolt` 对 `frostHit` 目标保持 ×1.2 破冰增伤，`comboStep` 仅作为兼容表现字段；`SkillEffects` 用 `shoutBonus`、`bleed`/`bleedBonus`、`blessing`、`haste`、`controlledBonus` 等命中标志区分特效，不能恢复任何固定连招判定。
+- HUD 的联动条由 `classSynergies(classId)` 提供说明，`hud.ts` 只在 `battleShout`、`blessing`、`haste`、`bleed`、`frostSlow`、`stunned` 等状态实际生效时显示，`updateCooldown` 用动态 `synergyHighlight(now)` 高亮当前可吃增益的技能（战吼期间盾击、急速期间疾风连射）。客户端不能自行判定联动倍率；死亡、断线、顶号、换主手、离开世界和到期清理由服务端统一处理。字体缺字先运行 `pnpm fonts:check` 再补齐。
+
+**游侠方向范围技能**
+
+- `CLASS_SKILLS.archer` 新增 `volleyShot`（箭雨齐射，12 级，20 专注，12 秒冷却，前方扇形 8 米、半角 30°、最多 6 人、90% 伤害）和 `piercingShot`（破空射击，18 级，30 专注，16 秒冷却，前方直线 12 米、半宽 0.65 米、最多 6 人、150% 伤害）。范围、角度、宽度和目标上限只在 `shared/src/progression.ts` 的 `VOLLEY_RANGE`、`VOLLEY_HALF_ANGLE`、`VOLLEY_TARGETS`、`PIERCING_RANGE`、`PIERCING_HALF_WIDTH`、`PIERCING_TARGETS` 维护；两者都归 `isRangerShot`，持枪只扣 1 发弹药，不参与「猎杀节拍」连招，使用后也不推进或中断当前连招。
+- 两个技能由玩家瞄准：协议 `skill` 对这两个技能要求并校验 `direction`（x、z 有限且在 ±1 内、模长至少 0.5），客户端优先取当前选中目标相对本机角色的方向，没有目标时取角色面朝方向，归一化后发送；服务端收到合法方向才使用，缺少方向时回退到当前选中目标方向，仍没有目标则拒绝。不要允许无方向裸发其他非位移技能。
+- 服务端 `castTechnique` 在通用游侠目标分支前处理这两个技能：需要瞄准方向内至少有一个可攻击目标，否则返回 `target` 且不扣专注、冷却和弹药；把归一化方向存入 `Sequence.direction`，`tickTechnique` 用 `techniqueShapeTargets` 从 `nearbyTargets` 候选中按扇形半角或直线半宽筛选，逐个 `mageTarget` 和视线检查，扇形按距离、直线按沿方向距离排序后取最多 6 个；伤害继续走 `techniqueDamage` 和 `dealDamage`，不能用客户端上报命中。
+- 客户端表现：`BOW_SHOTS` 增加 `volleyShot`/`piercingShot` 的松弦时长；`MageEffects` 复用现有 `SkillParticles` 批次绘制扇形多箭和直线光束/地面指示，不能每次释放新建几何体、材质或灯光；持弓走 `performTechnique`、范围特效和 `bowString`，持枪仍走 `rangerShot` 再叠加范围特效；`onHit` 不为这两个技能额外补弓箭。改动后跑 `packages/server/test/rangerAoe.test.ts`、`packages/client/test/mageTarget.test.ts`、`pnpm typecheck`、`pnpm build`、`pnpm fonts:check` 和相关文档同步。
 
 **怪物和玩家是同一种实体**
 
@@ -224,7 +242,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 魔铳星火存 `Player.firearm.charge/chargeUntil`。普攻实际扣血加 1 层，上限 3 层，每次刷新 8 秒。游侠普攻专注和星火在实际扣血后、切磋恢复前结算，护盾全吸收时不奖励。满层时下一次成功施放的 `isRangerShot` 技能消耗全部层数，`Sequence.sparkBonus` 锁定整次伤害增幅，每个玩家目标只享受增幅的 60%。法术不读写星火。持枪射击技能在全部校验通过后只扣一发，猎人印记与后跃不扣弹。自协议 41 起，用 `technique.weapon/overcharge` 和 `hit.skillFx.pistolShot` 区分枪、弓和后续弹道，仅用于表现。
 - 法杖星穹共鸣只存在 `Player.staffStillSince`：站定 1.5 秒后按阶加法伤和射程，移动、寻路、翻滚、震退、换武器清零；不写入 `combatStats`、不落库、不发快照字段。法术射程加成为 Ⅰ–Ⅲ +1 米、Ⅳ–Ⅶ +2 米，不改 `MAGE.range = 10`。
 - 法师武器掉落在普通怪 `dropLoot` 末尾单独判定，且只在击杀贡献里有在线、存活法师时执行；不占用战士原有掉落随机序列。全部阶位只出法杖，普通池按职业给游侠分配弓与Ⅱ–Ⅶ阶枪械；普通怪 1.0%→0.08%，精锐 ×5。巨龙另有 2% 概率只出 `mage_staff_7`，结果在场次提交前冻结，并与场次及其他掉落原子落库。最高伤害法师保留 10 秒，不进入队伍随机归属。
-- 全部游侠魔铳沿用普通手枪的 8 发弹匣；切换主手、断线与重连清空星火，但换弹保留星火。`firearmState` 必须同步星火及到期时间。快捷栏、鼠标绑定和服务端用 `firearmProblem` 限制空匣、换弹期间的四个持枪射击技能，恢复以服务端同步为准，不阻止普通攻击键、猎人印记与后跃。
+- 全部游侠魔铳沿用普通手枪的 8 发弹匣；切换主手、断线与重连清空星火，但换弹保留星火。`firearmState` 必须同步星火及到期时间。快捷栏、鼠标绑定和服务端用 `firearmProblem` 限制空匣、换弹期间的所有持枪射击技能（`isRangerShot` 覆盖强力射击、多重射击、箭雨齐射、疾风连射、破空射击和箭雨／弹雨），恢复以服务端同步为准，不阻止普通攻击键、猎人印记与后跃。
 - 游侠直射弓箭从当前左手的 `BowRelease` 发出。动作、挂点和松弦时间由素材库的 `src/lib/professionPose.ts` 维护，用 `build-professions.mjs` 同步。按同一帧的单调时钟先采样身体和手臂，再锁定弹道起终点。多重射击共用一次松弦。命中声使用音频时钟，出手前中断不能清理已经离弓的箭。
 - 持弓疾风连射使用 `hit.skillFx.flurryIndex` 指定实际结算段（0、1、2）。只处理收到的段，不补射，不用到包时间四舍五入猜段号。旧服省略时取尚未过期且未占用的最早一段。枪械仍用 `pistolShot`。开始射箭时先收起药瓶并恢复可见的弓，保留治疗与消耗。弹道池满和画质限额下都优先显示本人和选中对象射出的箭，显示优先级不能改变伤害结算。
 - 自协议 37 起，服务端在法杖普攻的 `hit.shot`、`attackMiss.shot` 上携带 `staff: true`，主动法术沿用 `spellRelease.staff`。星辉弹使用法术音效，不触发枪声或枪口火光。杖头粒子发射前跟随挂点，离杖后固定起点。奥术爆破按 `castState` 恢复读条，仅收到 `spellRelease` 才播放收势，客户端动作不结算伤害。
@@ -342,7 +360,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 **手机和触摸**
 
-- 粗指针横屏且视口高度不超过 520px 时，固定摇杆、右侧动作键和两页五格快捷栏共用 HUD 安全区。更高的横屏平板保留左半屏浮动摇杆。固定摇杆、按钮与场景按触点分别捕获，不能将第二指的技能操作识别为缩放或补发地图点击。转屏、失焦、倒地和打开模态窗口时取消持续输入。
+- 粗指针横屏且视口高度不超过 520px 时，右侧动作键和两页五格快捷栏共用 HUD 安全区；摇杆不再固定在左下角，而是在左半屏按下并拖动后于按下位置浮动出现（高于 520px 的横屏平板相同）。`.touch-stick` 只作布局占位且 `pointer-events: none`，以免挡住画布触摸。按钮与场景按触点分别捕获，不能将第二指的技能操作识别为缩放或补发地图点击。转屏、失焦、倒地和打开模态窗口时取消持续输入。
 - 按 WebView 的可用视口和安全区适配横屏，控件尺寸与最小触摸范围见 [手机横屏操作](docs/COMBAT_CONTROLS.md#手机横屏操作)。触屏横屏的紧凑登录表单覆盖到 700px 高，双拇指布局仍以 520px 为界。修改登录、注册或底栏时用 `MMO_AUTH_TEST_CHROMIUM` 运行 `loginRelease.test.ts` 和 `hudLayout.test.ts`，覆盖 568×320、761×362、768×540、130% 文字、非对称安全区和三档 HUD。网页模拟与安卓真机验证分开记录。
 - 横屏普攻键接管为手动攻击，松手保留目标并停止续报。未选目标时复用 `AutoAttack.nearestMonster`，无目标不空射，不启动追击。固定翻滚、跳跃复用技能可用性与冷却，交互复用 F 键入口。翻页不重排十格绑定。用 `MMO_AUTH_TEST_CHROMIUM` 运行 `touchControls.test.ts` 和 `hudLayout.test.ts`，回归多指操作、触摸面积与遮挡。
 
@@ -442,14 +460,13 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - `packages/client/vite.config.ts` 的 `allowedHosts` 里放行了一个远程预览域名，换预览环境时要在这里加新的域名。
 
 
-## 永久属性（v1.8.0，协议 45）
+## 职业路线与天赋（协议 52）
 
-- 共享规则在 `attributes.ts`。战士、骑士、法师、游侠的力量 / 敏捷 / 智慧初值分别是 15/7/7、11/11/7、7/7/15、7/15/7。每级从 2 级起获得 1 点，可用点数为已发布等级减一再减已用点。生命、法力只对新增力量、智慧各加 2。只有法师可加智慧，敏捷总值上限 27。登录、升级、重生、读档与延迟发布上限均要传永久分配。
-- 装备固定属性在 `items.ts` 的 `gearAttributes` 按职业、部位及军装档位或普通装备穿戴等级生成。`equipmentAttributes` 汇总装备、主手宝石并限制有效敏捷。只把永久点写入属性列。读档、重塑、重生、升级、换装及加点都须按实际装备计算；战斗用已确认的 `activePoints`，存档按事务内装备截断生命、法力。提升上限不补充当前值。
+- 共享规则只在 `talents.ts`。2 级起每级 1 点天赋点，30 级共 29 点；角色属性改为 `autoAttributesForLevel` 自动成长，旧 `addAttributes` 协议与加点界面已移除，由 `learnTalent`、`autoLearnTalents`、`resetTalents` 替代。每个职业两条路线可以自由混合投入，不锁定路线；`spec` 只按投入最多的路线自动归纳主修用于展示。主动节点 1 点学习技能，被动节点可多级并叠加力量/智慧、护甲、法术伤害或控制时长；`controlPct` 延长冰霜减速等控制时长，`damagePct` 提高法师法术伤害。`learnedSkills` 是唯一已学技能来源，真实登录角色 `talentStrict=true` 时未学职业技能不能释放。
+- `attributeState` 与 `attributeError` 保留用于装备、宝石变化时的属性同步；天赋状态使用 `talentState` / `talentError`，请求带递增 `requestId` 与 `revision`，服务端在 `transferLoot` 确认后应用并下发带 `requestId` 的 `talentState` 与 `attributeState`。迁移 `037_talents.sql` 新增 `talent_spec`、`talent_investment`、`talent_revision`，存档与重塑使用自动属性加天赋计算生命与法力。
+- 客户端 `actionBindings.ts` 默认快捷栏不预置职业技能；`actionBar.ts` 与 `mouseSkills.ts` 只允许已学技能，天赋页 `talentPanel.ts` 展示路线、节点与可拖入快捷栏的已学技能。其他客户端入口不得绕过 `hasLearnedSkill`。
 - 本人进场、升级、`attributeState` 与 `maxHpChanged` 统一通过 `Game.setSelfMaxHp` 更新头像与头顶血条，先截断超过新上限的生命。后续快照低于截断值或倒地才中断导航与待执行的交互，不能把卸装本身当作受伤。
-- 协议 51 的 `addAttributes` 收本次增量、版本号、递增请求号和预览时的 `expectedGem`、`expectedEquipment`（省略分别表示空孔、三项零加成）。服务器用 `publishedGem` 与 `equipmentPoints` 核对预览，不能采信客户端提交的数值。本人 `attributeState.weaponGem` 或 `equipment` 改变须关闭旧确认框并保留草稿。服务端检查站定、脱战、切磋、读条、存档和点数。松开方向键会先清除移动标记，`keyboardSteps` 中仍有待结算的移动时不能加点。迁移 033 禁止减少任一项。加点复用有序事务，在同一条 SQL 里锁定预览版本，提交经验、永久增量及幂等凭据。普通存档不能覆盖属性列。数据库确认后再发本人 `attributeState` 和视野内 `maxHpChanged`，不回填当前生命和法力。失败发 `attributeError`。重塑不退点。
-- 已有安装首次跨到迁移 033 时，部署脚本检查存档积压、导出并验证 `before-033-*` 备份。旧程序会截断生命和法力，不能自动回退或手工启动旧程序。
-- 加减只修改草稿。两步确认按钮分居左右，返回修改默认聚焦，确认键前 500 毫秒禁用，按下时未启用则松手也不能提交。关闭、断线、死亡和预览版本变化须使旧确认失效。关闭面板不解除已发送请求的等待，断线不重发。用 `MMO_AUTH_TEST_CHROMIUM` 运行 `attributePanel.test.ts`，用 `MMO_TEST_DATABASE_URL` 运行独立库的 `attributePersistence.test.ts`。
+- 迁移 037 首次启用前按[职业与属性存档](docs/PROFESSIONS.md#升级与恢复)核对旧角色天赋为空时的回退规则；老档未选路线前不计算天赋效果。旧协议 51 客户端不能加入协议 52 服务器。
 - 玩家对怪物普攻在射程、视线和冷却通过后独立抽取命中，敏捷每点加 6 命中值，命中率 90%–100%。技能、PvP 与怪物出手不抽取。对怪普攻落空仍算有效出手，延长战斗姿势，消耗弹药和冷却，保持锁定，保留蓄力重击和破甲的原截止时间。发 `attackMiss.targetId` 供攻击者本人显示「未命中」飘字。旁观者即使选中同一目标，也只播放出手动作和弹道等表现。空挥省略目标编号，不可通过 `hit` 补发未命中。实服与预览使用 `World.withRandomDrops`，单测和数值测算单独注入命中随机源。
 
 ## 四职业存档与战斗（v1.1.0）

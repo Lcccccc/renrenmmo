@@ -6,13 +6,15 @@ it('特效贴图完整、限制解码尺寸并保留授权来源', () => {
   expect(manifest.license).toBe('CC0-1.0');
   expect(manifest.files.map((f: { name: string }) => f.name)).toEqual([
     'flame_01.png', 'spark_04.png', 'slash_02.png', 'magic_02.png', 'circle_03.png', 'light_01.png', 'flame_05.png',
+    'ranger_shot.png', 'range_cone.png', 'range_line.png', 'range_circle.png',
   ]);
-  for (const { name, sourceSha256 } of manifest.files) {
+  for (const { name, sourceSha256, origin } of manifest.files) {
     const data = fs.readFileSync(new URL(name, dir));
     expect(data.subarray(1,4).toString()).toBe('PNG');
     expect(data.readUInt32BE(16)).toBe(256);
     expect(data.readUInt32BE(20)).toBe(256);
     expect(sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+    if (origin === 'generated') expect(name).toMatch(/^(range_(cone|line|circle)|ranger_shot)\.png$/);
   }
   expect(fs.readFileSync(new URL('LICENSE.txt', dir), 'utf8')).toContain('Creative Commons Zero, CC0');
 });

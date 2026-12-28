@@ -387,6 +387,7 @@ export class DropView {
   readonly count: number;
   /** 物品顶端离地的高度，点选时用它确定范围。 */
   height: number;
+  get id(): number { return this.info.id; }
   private readonly body = new THREE.Group();
   private readonly label: WorldLabel;
   private readonly labelGap: number;

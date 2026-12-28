@@ -90,6 +90,45 @@ describe('游侠按出招时的武器播放动作和音效', () => {
     expect(playAt).toHaveBeenLastCalledWith('bowString', 10, 10, true);
     expect(actor.shoot).toHaveBeenCalledOnce();
   });
+it('持弓释放扇形或直线技能时按瞄准方向播放动作、特效和弓弦声', () => {
+    const game: Game = Object.create(Game.prototype);
+    const origin = { x: 10, z: 10 }, center = { x: 10, z: 22 };
+    const actor = { alive: true, root: { position: origin }, performTechnique: vi.fn(), shoot: vi.fn() };
+    const release = vi.fn(), playAt = vi.fn();
+    Object.assign(game, { selfId: 1, viewOf: () => actor, mageEffects: { release }, playAt, targeting: { targetId: 0 } });
+    game.handleMessage({ t: 'technique', id: 1, skill: 'piercingShot', center, at: 1200, weapon: 'bow' });
+    expect(actor.performTechnique).toHaveBeenCalledWith('piercingShot', 10, 22);
+    expect(release).toHaveBeenLastCalledWith(1, 'piercingShot', origin, center, 1200);
+    expect(playAt).toHaveBeenLastCalledWith('bowString', 10, 10, true);
+  });
+  it('持枪释放扇形或直线技能时仍走射击表现并叠放范围特效', () => {
+    const game: Game = Object.create(Game.prototype);
+    const origin = { x: 10, z: 10 }, center = { x: 10, z: 18 };
+    const actor = { alive: true, root: { position: origin }, shoot: vi.fn(), performTechnique: vi.fn() };
+    const release = vi.fn(), playAt = vi.fn();
+    Object.assign(game, { selfId: 1, viewOf: () => actor, mageEffects: { release }, playAt, targeting: { targetId: 0 } });
+    game.handleMessage({ t: 'technique', id: 1, skill: 'volleyShot', center, at: 1200, weapon: 'pistol' });
+    expect(actor.shoot).toHaveBeenCalledOnce();
+    expect(actor.performTechnique).not.toHaveBeenCalled();
+    expect(release).toHaveBeenLastCalledWith(1, 'volleyShot', origin, center, 1200);
+    expect(playAt).toHaveBeenLastCalledWith('gunshot', 10, 10, true);
+  });
+});
+
+it('游侠范围技能按当前目标或面朝方向发送归一化瞄准方向', () => {
+  const game: Game = Object.create(Game.prototype);
+  const send = vi.fn(() => true);
+  const selfView = { root: { position: { x: 10, y: 0, z: 10 }, rotation: { y: 0 } } };
+  Object.assign(game, {
+    selfId: 1, selfName: '游侠', selfDead: false, selfView, equipment: { mainHand: 'bow_1' },
+    local: { inCombatMotion: false }, targeting: { targetId: 0 }, viewOf: () => undefined, net: { send },
+  });
+  game['useSkill']('volleyShot');
+  expect(send).toHaveBeenLastCalledWith({ t: 'skill', skill: 'volleyShot', direction: { x: 0, z: 1 } });
+  const target = { alive: true, root: { position: { x: 13, y: 0, z: 14 } } };
+  Object.assign(game, { targeting: { targetId: 2 }, viewOf: (id: number) => id === 2 ? target : undefined });
+  game['useSkill']('piercingShot');
+  expect(send).toHaveBeenLastCalledWith({ t: 'skill', skill: 'piercingShot', direction: { x: .6, z: .8 } });
 });
 
 it('场景鼠标技能在空匣和装填时不提交射击请求，装填期间仍可上印记', () => {

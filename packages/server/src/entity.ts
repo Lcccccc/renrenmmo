@@ -30,6 +30,8 @@ interface EntityBase extends Mover {
   brokenArmorUntil?: number;
   frostUntil?: number;
   stunnedUntil?: number;
+  /** 割裂流血：按 nextAt 周期结算，until 到期后移除。 */
+  bleed?: { from: number; until: number; nextAt: number; damage: number };
   readonly id: number;
   readonly name: string;
   maxHp: number;
@@ -71,6 +73,11 @@ export interface RestRecovery {
 
 export interface Player extends EntityBase {
   attributes: AttributeAllocation;
+  /** 已确认的成长路线和天赋加点。真实角色始终启用学习校验；测试直接 join 时可走旧技能等级兼容。 */
+  talents: import('@mmo/shared').TalentState;
+  /** 是否按已学技能限制施放。登录角色始终为 true。 */
+  talentStrict: boolean;
+  learnedSkills: Set<import('@mmo/shared').SkillId>;
   /** 只在进场、装备或永久点确认时重算；未确认的换装不能参与战斗。 */
   equipmentPoints: AttributePoints;
   activePoints: AttributePoints;
@@ -144,6 +151,11 @@ export interface Player extends EntityBase {
   dodgeUntil?: number;
   guardUntil: number;
   battleFuryUntil: number;
+  /** 战士战吼、格挡与格挡后反击的权威时间窗口。 */
+  battleShoutUntil: number;
+  blockUntil: number;
+  counterReadyUntil: number;
+  counterEmpoweredUntil: number;
   /** 背包写入期间的任务通知合并到最后一笔确认，重连也走同一顺序。 */
   questUpdatePending: boolean;
   /** 跨天刷新若发生在背包写入期间，确认后还需补存任务状态。 */
@@ -316,6 +328,7 @@ export function activeEffects(p: Character, now: number): ActiveEffect[] {
   if ((p.brokenArmorUntil ?? 0) > now) effects.push({ id: 'armorBroken', until: p.brokenArmorUntil! });
   if ((p.motion?.skill === 'dodge' || p.motion?.skill === 'jump') && p.motion.until > now) effects.push({ id: p.motion.skill, until: p.motion.until });
   if ((p.stunnedUntil ?? 0) > now) effects.push({ id: 'stunned', until: p.stunnedUntil! });
+  if (p.bleed && p.bleed.until > now) effects.push({ id: 'bleed', until: p.bleed.until });
   if (p.kind !== 'player') return effects;
   const state = p.profession;
   if ((state.guard ?? 0) > now) effects.push({ id: 'holyGuard', until: state.guard! });
@@ -333,5 +346,10 @@ export function activeEffects(p: Character, now: number): ActiveEffect[] {
   if (p.chargedStrikeUntil > now) effects.push({ id: 'chargedStrike', until: p.chargedStrikeUntil });
   if (p.guardUntil > now) effects.push({ id: 'guard', until: p.guardUntil });
   if (p.battleFuryUntil > now) effects.push({ id: 'battleFury', until: p.battleFuryUntil });
+  if (p.battleShoutUntil > now) effects.push({ id: 'battleShout', until: p.battleShoutUntil });
+  if (p.blockUntil > now) effects.push({ id: 'block', until: p.blockUntil });
+  if (p.counterReadyUntil > now) effects.push({ id: 'counterReady', until: p.counterReadyUntil, amount: p.counterEmpoweredUntil > now ? 1 : 0 });
+  if (state.blessing && state.blessing.until > now) effects.push({ id: 'blessing', until: state.blessing.until });
+  if ((state.hasteUntil ?? 0) > now) effects.push({ id: 'haste', until: state.hasteUntil! });
   return effects;
 }

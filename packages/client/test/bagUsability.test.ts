@@ -30,7 +30,7 @@ describe('穿戴请求确认', () => {
       tooltip: { setEquipment: vi.fn(), setAllocation: vi.fn(), hide: vi.fn() }, notice: { textContent: '' },
       discardDialog: { pending: false, inventory: vi.fn(), close: vi.fn(), reset: vi.fn() },
       strength: {}, dexterity: {}, intelligence: {},
-      attributes: { clearDraft: vi.fn(), disconnect: vi.fn() }, preview: { hide: vi.fn() },
+      talents: { closeDialogs: vi.fn(), disconnect: vi.fn(), setAlive: vi.fn(), update: vi.fn(), onSubmit: undefined }, preview: { hide: vi.fn() },
     });
     const equip = () => bag['requestEquip']('mage_staff_1', 0);
     return { bag, slots, send, equip };
@@ -112,7 +112,7 @@ function setup() {
     choice: { item: 'mana_potion', index: 0 }, element: { hidden: false }, detail, dialogDetail: detail,
     notice: { textContent: '' }, actionDialog: { show: vi.fn(), close: vi.fn() },
     discardDialog: { pending: false, close: vi.fn() }, closeContextMenu: closeMenu,
-    attributes: { setAlive: vi.fn(), update: vi.fn() }, tooltip: { setAllocation: vi.fn() },
+    talents: { setAlive: vi.fn(), update: vi.fn(), disconnect: vi.fn(), closeDialogs: vi.fn(), onSubmit: undefined }, tooltip: { setAllocation: vi.fn() },
     strength: new Element(), dexterity: new Element(), intelligence: new Element(),
     render: () => bag['renderDetail'](equipmentPreview({}, {}, {})),
   });
@@ -259,3 +259,4 @@ describe('已打开的法力药水详情', () => {
     expect(s.button()).toMatchObject({ textContent: '使用', disabled: false });
   });
 });
+

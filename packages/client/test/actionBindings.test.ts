@@ -18,13 +18,16 @@ describe('快捷栏绑定与短距离战技预测', () => {
     oldDefaults[0] = { kind: 'item', id: 'bandage' };
     expect(readBindings(oldDefaults)[8]).toBeNull();
   });
-  it('前三格为职业技能，第4格为恢复药水，仅允许技能和恢复用品', () => {
+  it('新角色快捷栏不预置职业技能，只保留药水、闪避、跳跃和绷带', () => {
     const defaults = defaultBindings();
     expect(defaults).toHaveLength(10);
-    expect(defaults.slice(0, 4).map(b => b?.id)).toEqual(['chargedStrike', 'repel', 'guard', 'potion']);
+    expect(defaults.slice(0, 3)).toEqual([null, null, null]);
+    expect(defaults[3]).toEqual({ kind: 'item', id: 'potion' });
     expect(defaults[4]).toEqual({ kind: 'skill', id: 'dodge' });
-    expect(defaults[6]).toEqual({ kind: 'skill', id: 'battleFury' });
+    expect(defaults.slice(5, 8)).toEqual([null, null, null]);
     expect(defaults[8]).toEqual({ kind: 'skill', id: 'jump' });
+    expect(defaults[9]).toEqual({ kind: 'item', id: 'bandage' });
+    expect(defaultBindings('mage')[9]).toEqual({ kind: 'item', id: 'mana_potion' });
     for (const id of ['potion', 'greater_potion', 'bandage', 'carrot']) expect(readBinding({ kind: 'item', id })).not.toBeNull();
     for (const id of ['gold', 'sword', 'royal_vase', 'unknown']) expect(readBinding({ kind: 'item', id })).toBeNull();
     expect(readBinding({ kind: 'skill', id: 'unknown' })).toBeNull();
@@ -48,3 +51,4 @@ describe('快捷栏绑定与短距离战技预测', () => {
     p.update(.1, 550); expect(p.x).toBeGreaterThan(53);
   });
 });
+

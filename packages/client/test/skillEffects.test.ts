@@ -176,7 +176,7 @@ describe('战技状态与生命周期', () => {
     }
     expect(meshes.map(m => m.geometry)).toEqual(geometries);
     expect(meshes.map(m => m.material)).toEqual(materials);
-    expect(s.scene.children).toHaveLength(7);
+    expect(s.scene.children).toHaveLength(SKILL_TEXTURES.length + 1);
     s.fx.dispose();
   });
 });
@@ -483,5 +483,34 @@ describe('法杖弹道与反馈', () => {
     expect(target.flash).toHaveBeenCalledOnce();
     expect(playAt.mock.calls.map(([id]) => id)).toEqual(['spellCast', 'spellImpact']);
     sparks.dispose();
+  });
+
+  it('游侠标记、强力、多重和连射起手都会生成本身可见的贴图特效', () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const view = Object.assign(actor(scene), { bowPosition(out: THREE.Vector3) { out.set(0, 1, 0); return true; } });
+    const effects = new MageEffects(scene, loader());
+    effects.track(1, view, []);
+    const count = (name: 'slash_02' | 'magic_02' | 'circle_03' | 'ranger_shot') => effects['batch']['batches'].get(name)!.count;
+    for (const skill of ['mark', 'powerShot', 'multiShot', 'flurry'] as const) {
+      for (const release of effects['releases']) release.until = 0;
+      effects.release(1, skill, { x: 0, z: 0 }, { x: 6, z: 0 }, 1000);
+      effects.update(1150, camera, 1, 2, false);
+      expect(count('slash_02') + count('magic_02') + count('circle_03')).toBeGreaterThan(0);
+      if (skill !== 'mark') expect(count('ranger_shot')).toBeGreaterThan(0);
+    }
+    effects.dispose();
+  });
+
+  it('游侠技能命中触发普通爆闪，连招收招仍走 comboFinish 爆闪', () => {
+    const s = setup(), target = actor(s.scene, 2);
+    s.fx.impact(1, 2, s.view, target, { technique: 'multiShot', flurryIndex: 1 }, 0);
+    s.update(10);
+    expect(s.fx.stats.bursts).toBe(1);
+    s.fx.dispose();
+    const finish = setup(), another = actor(finish.scene, 2);
+    finish.fx.impact(1, 2, finish.view, another, { technique: 'flurry', comboFinish: true }, 0);
+    finish.update(10);
+    expect(finish.fx.stats.bursts).toBe(1);
+    finish.fx.dispose();
   });
 });

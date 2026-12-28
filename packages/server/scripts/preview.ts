@@ -277,7 +277,9 @@ wss.on('connection', (ws) => {
         if (id !== null) void world.chat.send(id, id, msg, now, async () => undefined);
         break;
       case 'militaryCraft': if (id !== null) world.militaryCraft(id, msg, now); break;
-      case 'addAttributes': if (id !== null) world.addAttributes(id, msg, now); break;
+      case 'learnTalent': if (id !== null) world.learnTalent(id, msg, now); break;
+      case 'autoLearnTalents': if (id !== null) world.autoLearnTalents(id, msg, now); break;
+      case 'resetTalents': if (id !== null) world.resetTalents(id, msg, now); break;
       case 'militaryBoard': case 'claimMilitary':
         if (id !== null) world.militaryAction(id, msg);
         break;

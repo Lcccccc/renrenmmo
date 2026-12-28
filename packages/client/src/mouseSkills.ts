@@ -23,15 +23,16 @@ export function readMouseAction(value: unknown): MouseAction | null {
 }
 
 // 恢复旧绑定和编辑新绑定共用规则，冷却、法力与徽记只影响释放。
-function canBind(action: MouseAction, classId: CharacterClass, level: number): boolean {
-  return action.kind === 'attack' || (skillForClass(classId, action.id) && level >= SKILLS[action.id].level);
+function canBind(action: MouseAction, classId: CharacterClass, level: number, learned: ReadonlySet<SkillId> | null = null): boolean {
+  return action.kind === 'attack' || (skillForClass(classId, action.id) && level >= SKILLS[action.id].level &&
+    (learned === null || learned.has(action.id)));
 }
 
-export function readMouseActions(value: unknown, classId: CharacterClass, level: number): [MouseAction, MouseAction] {
+export function readMouseActions(value: unknown, classId: CharacterClass, level: number, learned: ReadonlySet<SkillId> | null = null): [MouseAction, MouseAction] {
   if (!Array.isArray(value) || value.length !== 2) return [...DEFAULT_MOUSE_ACTIONS];
   const first = readMouseAction(value[0]);
   const second = readMouseAction(value[1]);
-  if (!first || !second || !canBind(first, classId, level) || !canBind(second, classId, level)) return [...DEFAULT_MOUSE_ACTIONS];
+  if (!first || !second || !canBind(first, classId, level, learned) || !canBind(second, classId, level, learned)) return [...DEFAULT_MOUSE_ACTIONS];
   return [first, second];
 }
 
@@ -76,6 +77,7 @@ export class MouseSkillBar {
   private classId: CharacterClass = 'adventurer';
   private mode: 'mouse' | 'wasd' = 'wasd';
   private state: ActionAvailability = { hp: 0, maxHp: 1, level: 1, items: {}, cooldowns: {}, potionReadyAt: 0 };
+  private learned: Set<SkillId> | null = null;
   private refreshUnlocks?: (bindingsChanged: boolean) => void;
 
   constructor() {
@@ -113,7 +115,7 @@ export class MouseSkillBar {
     let saved: string | null = null;
     try {
       saved = localStorage.getItem(this.storageKey);
-      this.actions = readMouseActions(JSON.parse(saved ?? 'null'), classId, level);
+      this.actions = readMouseActions(JSON.parse(saved ?? 'null'), classId, level, this.learned);
     } catch {
       this.actions = [...DEFAULT_MOUSE_ACTIONS];
     }
@@ -126,6 +128,22 @@ export class MouseSkillBar {
     this.storageKey = '';
     this.actions = [...DEFAULT_MOUSE_ACTIONS];
     this.render();
+  }
+
+  /** 天赋状态到达后，未学习的职业技能不能继续留在鼠标键上。 */
+  setLearnedSkills(learned: readonly SkillId[]): void {
+    this.learned = new Set(learned);
+    const invalid = this.actions.some(action => !canBind(action, this.classId, this.state.level, this.learned));
+    if (invalid) {
+      this.actions = [...DEFAULT_MOUSE_ACTIONS];
+      this.save();
+      this.render();
+    }
+    if (this.editor.open) this.refreshUnlocks?.(invalid);
+  }
+
+  hasLearned(id: SkillId): boolean {
+    return this.learned === null || this.learned.has(id);
   }
 
   setControlMode(mode: 'mouse' | 'wasd'): void {
@@ -142,7 +160,7 @@ export class MouseSkillBar {
     const levelChanged = state.level !== this.state.level;
     this.state = state;
     if (levelChanged) {
-      const reset = this.actions.some(action => !canBind(action, this.classId, state.level));
+      const reset = this.actions.some(action => !canBind(action, this.classId, state.level, this.learned));
       if (reset) {
         this.actions = [...DEFAULT_MOUSE_ACTIONS];
         this.save();
@@ -160,6 +178,7 @@ export class MouseSkillBar {
       const duration = action.kind === 'skill' ? SKILLS[action.id].cooldownMs : 0;
       button.classList.toggle('unavailable', !!reason);
       button.classList.toggle('cooling', left > 0);
+      button.classList.toggle('combo-next', action.kind === 'skill' && state.comboNext === action.id);
       button.style.setProperty('--cooldown', duration ? `${Math.min(100, left / duration * 100)}%` : '0%');
       const countdown = left ? String(Math.ceil(left / 1000)) : '';
       updateText(seconds, countdown);
@@ -226,7 +245,7 @@ export class MouseSkillBar {
     const choices = document.createElement('div'); choices.className = 'action-editor-choices';
     const options: MouseAction[] = [
       MOUSE_ACTION_ATTACK,
-      ...SKILL_IDS.filter(id => skillForClass(this.classId, id))
+      ...SKILL_IDS.filter(id => skillForClass(this.classId, id) && (this.learned === null || this.learned.has(id)))
         .sort((a, b) => SKILLS[a].level - SKILLS[b].level)
         .map(id => ({ kind: 'skill' as const, id })),
     ];
@@ -241,7 +260,7 @@ export class MouseSkillBar {
       button.onpointerenter = button.onfocus = () => describe(action);
       button.onpointerleave = button.onblur = () => describe(this.actions[selected]);
       button.onclick = () => {
-        if (!this.editor.open || !canBind(action, this.classId, this.state.level)) return;
+        if (!this.editor.open || !canBind(action, this.classId, this.state.level, this.learned)) return;
         this.actions[selected] = action;
         this.save(); this.render(); refreshBindings();
       };
@@ -265,9 +284,10 @@ export class MouseSkillBar {
     this.refreshUnlocks = bindingsChanged => {
       level.textContent = `${CLASS_NAMES[this.classId]} · ${this.state.level} 级`;
       for (const { action, button, status } of entries) {
-        button.disabled = !canBind(action, this.classId, this.state.level);
+        button.disabled = !canBind(action, this.classId, this.state.level, this.learned);
         if (button.disabled && action.kind === 'skill') {
-          status.replaceChildren(uiIcon('lock'), uiText('', `${SKILLS[action.id].level} 级解锁`));
+          const unlearned = this.learned !== null && !this.learned.has(action.id);
+          status.replaceChildren(uiIcon('lock'), uiText('', unlearned ? '未学习 · 请在天赋页学习' : `${SKILLS[action.id].level} 级解锁`));
         } else status.replaceChildren(uiText('', actionStats(action)));
       }
       if (bindingsChanged) refreshBindings();
@@ -278,3 +298,4 @@ export class MouseSkillBar {
     this.editor.showModal();
   }
 }
+

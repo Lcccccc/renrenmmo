@@ -448,7 +448,7 @@ async function main(): Promise<void> {
     // 背包和手里的武器不受死亡和位置的影响，存档里有就原样带进去。
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
       { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment,
-        respawning: saved.hp === 0, attributes: saved.attributes,
+        respawning: saved.hp === 0, talents: saved.talents,
         focus: saved.hp === 0 ? undefined : saved.focus,
         mana: saved.hp !== null && saved.hp <= 0 ? undefined : saved.mana, equipmentAffixes: saved.equipmentAffixes,
         equipmentEnhance: saved.equipmentEnhance, weaponGem: saved.weaponGem, pickaxe: saved.pickaxe, mines: saved.mines,
@@ -706,8 +706,14 @@ async function main(): Promise<void> {
         case 'discard':
           if (client.player) world.discard(client.player.playerId, msg, now);
           break;
-        case 'addAttributes':
-          if (client.player) world.addAttributes(client.player.playerId, msg, now);
+        case 'learnTalent':
+          if (client.player) world.learnTalent(client.player.playerId, msg, now);
+          break;
+        case 'autoLearnTalents':
+          if (client.player) world.autoLearnTalents(client.player.playerId, msg, now);
+          break;
+        case 'resetTalents':
+          if (client.player) world.resetTalents(client.player.playerId, msg, now);
           break;
         case 'militaryCraft':
           if (client.player) world.militaryCraft(client.player.playerId, msg, now);

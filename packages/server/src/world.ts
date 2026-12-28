@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
-import { ATTRIBUTE_KEYS, attributeAccuracy, attributeIncreaseProblem, attributeStats, EMPTY_ALLOCATION, monsterHitPercent, sumAttributes } from '@mmo/shared';
-import type { AddAttributes, AttributeAllocation } from '@mmo/shared';
+import { attributeAccuracy, attributeStats, autoAttributesForLevel, monsterHitPercent, sumAttributes, learnedSkills, talentEffects, talentAvailable, talentSpent, nodeRank, dominantTalentSpec, learnTalentProblem, autoLearnTalentState, EMPTY_TALENT_STATE } from '@mmo/shared';
+import type { TalentState, TalentStateMessage, AttributeAllocation } from '@mmo/shared';
 import { MilitaryService } from './militaryService';
 import type { Results } from './military';
 import { militarySupplyItems, type BagStack, type MilitaryRequest } from '@mmo/shared';
@@ -17,7 +17,15 @@ import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchan
 import type { VillageAssets, VillageMessage } from '@mmo/shared';
 import { RelicTransport } from './relicTransport';
 import type { RelicChange } from './relicStore';
-import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion, straightMotionDestination } from '@mmo/shared';
+import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion, straightMotionDestination,
+  BATTLE_SHOUT_ARMOR_MULTIPLIER, BATTLE_SHOUT_DAMAGE_MULTIPLIER,
+  CHARGE_MIN_RANGE, CHARGE_MAX_RANGE, CHARGE_STOP_DISTANCE, CHARGE_HIT_RANGE, CHARGE_DAMAGE_MULTIPLIER, CHARGE_STUN_MS,
+  BLOCK_DAMAGE_MULTIPLIER, BLOCK_COUNTER_WINDOW_MS, COUNTER_RANGE, COUNTER_DAMAGE_MULTIPLIER, COUNTER_EMPOWERED_MULTIPLIER,
+  COUNTER_STUN_MS, WARRIOR_CHARGE_FOLLOW_MS, WARRIOR_CHARGE_SHOUT_BONUS_MS,
+  REND_TICK_MS, REND_INITIAL_MULTIPLIER, REND_TICK_MULTIPLIER,
+  KNIGHT_BLESSING_DAMAGE_MULTIPLIER, KNIGHT_BLESSING_DAMAGE_TAKEN_MULTIPLIER,
+  RANGER_HASTE_INTERVAL_MULTIPLIER,
+  VOLLEY_RANGE, VOLLEY_HALF_ANGLE, VOLLEY_TARGETS, PIERCING_RANGE, PIERCING_HALF_WIDTH, PIERCING_TARGETS } from '@mmo/shared';
 import type { CombatMotion, SkillBusyReason, SkillErrorReason } from '@mmo/shared';
 import { GrowthStats } from './growthStats';
 import { WorldInteractions } from './worldInteractions';
@@ -265,6 +273,7 @@ interface PlayerProfile extends CharacterProfile {
   pickaxe?: Pickaxe;
   mines?: ChestState[];
   attributes?: AttributeAllocation;
+  talents?: TalentState;
   respawning?: boolean;
   mana?: number;
   focus?: number;
@@ -289,7 +298,7 @@ export interface WorldPersistence {
     characterId: number,
     state: CharacterState,
     change: LootTransfer,
-    confirm: (id: string, settledAt: number, conflict?: AttributeAllocation) => void,
+    confirm: (id: string, settledAt: number, conflict?: TalentState) => void,
   ): void;
 }
 
@@ -395,7 +404,7 @@ export class World {
   private readonly persistentDrops = new Set<Drop>();
   private readonly discardRequests = new WeakMap<Connection, { session: string; sequence: number }>();
   private readonly workshopRequests = new WeakMap<Connection, number>();
-  private readonly attributeRequests = new WeakMap<Connection, number>();
+  private readonly talentRequests = new WeakMap<Connection, number>();
   private readonly craftRequests = new WeakMap<Connection, number>();
   private readonly equipRequests = new WeakMap<Connection, { last: number; confirmed?: number }>();
   private readonly dropGrid: DropGrid;
@@ -707,8 +716,15 @@ export class World {
       : this.randomSpawn(profile?.faction);
     const xp = profile?.xp ?? 0;
     const level = levelForXp(xp);
-    const attributes = { ...(profile?.attributes ?? EMPTY_ALLOCATION) };
     const classId = profile?.classId ?? 'adventurer';
+    const talentStrict = profile?.talents !== undefined;
+    const talents: TalentState = talentStrict
+      ? { spec: profile.talents!.spec, investment: { ...profile.talents!.investment }, revision: profile.talents!.revision }
+      : { ...EMPTY_TALENT_STATE, investment: {} };
+    const armorBonus = talentEffects(classId, talents).armorPct;
+    const attributes = profile?.attributes
+      ? { ...profile.attributes }
+      : { ...sumAttributes(autoAttributesForLevel(classId, level), talentEffects(classId, talents).attributes), revision: talents.revision };
     const equipment = readEquipment(profile?.equipment, weapon);
     const gem = weaponGem(equipment.mainHand, profile?.weaponGem);
     const pickaxe = profile?.pickaxe ?? 'bronze';
@@ -758,6 +774,8 @@ export class World {
       publishedLevel: level,
       quests,
       classId, attributes, equipmentPoints, activePoints,
+      talents, talentStrict,
+      learnedSkills: new Set(learnedSkills(classId, talents)),
       profession: {
         pursuitReady: cooldowns?.pursuitReady,
         survivalReady: cooldowns?.survivalReady,
@@ -768,6 +786,10 @@ export class World {
       chargedStrikeUntil: 0,
       guardUntil: 0,
       battleFuryUntil: 0,
+      battleShoutUntil: 0,
+      blockUntil: 0,
+      counterReadyUntil: 0,
+      counterEmpoweredUntil: 0,
       questUpdatePending: false,
       questCheckpointPending: false,
       lootWrites: 0,
@@ -810,7 +832,7 @@ export class World {
         lastStandUntil: 0, lastStandReadyAt: 0, dragonBloodUntil: 0, dragonBloodReadyAt: 0,
         moonReviveReadyAt: 0, sundrakeUntil: 0, sundrakeReadyAt: 0,
       },
-      stats: combatStats(equipment, equipmentAffixes, equipmentEnhance, profile?.classId, level),
+      stats: combatStats(equipment, equipmentAffixes, equipmentEnhance, classId, level, armorBonus),
       // 药水也一样，刚上线先走一轮冷却，不能靠重新登录连着喝。
       nextPotionAt: now + POTION_COOLDOWN_MS,
     };
@@ -985,7 +1007,7 @@ export class World {
       delete p.publishedAffixes[slot];
     }
     if (!removed) return false;
-    p.stats = combatStats(p.publishedEquipment, p.publishedAffixes, p.publishedEnhance, p.classId, p.publishedLevel);
+    p.stats = combatStats(p.publishedEquipment, p.publishedAffixes, p.publishedEnhance, p.classId, p.publishedLevel, talentEffects(p.classId, p.talents).armorPct);
     this.refreshAttributes(p);
     this.syncSetRuntime(p, now);
     if (this.aoi.cellOf(p.id) !== undefined)
@@ -1008,6 +1030,7 @@ export class World {
     this.sendMana(p);
     this.sendProgression(p);
     this.sendAttributes(p);
+    this.sendTalents(p);
     this.sendQuests(p);
     this.sendSkillState(p, now);
     this.interactions.welcome(p);
@@ -1691,13 +1714,19 @@ export class World {
     const reject = (reason: SkillErrorReason) => { p?.conn.send({ t: 'skillError', skill, reason }); return false; };
     if (!p || p.dead || p.disconnectedUntil !== null) return reject('dead');
     if (!skillForClass(p.classId, skill)) return reject('class');
-    if (!definition || p.level < definition.level) return reject('locked');
+    if (p.talentStrict) {
+      if (!p.learnedSkills.has(skill)) return reject('unlearned');
+    } else if (!definition || p.level < definition.level) return reject('locked');
     if (p.lootWrites) return this.skillBusy(p, skill, now - (p.lootPendingSince ?? now) >= 5000 ? 'delayed' : 'saving');
     if (p.motion) return this.skillBusy(p, skill, 'motion');
     if (skill === 'dodge' || skill === 'jump') this.cancelCast(p.id, now);
     if (p.mageCast) return this.skillBusy(p, skill, 'casting');
     if ((p.skillCooldowns[skill] ?? 0) > now) return reject('cooldown');
-    if (skill !== 'dodge' && skill !== 'jump' && (p.classId === 'knight' || p.classId === 'archer' || skill === 'whirlwind'))
+    if (skill === 'rend') return this.useRend(p, now);
+    if (skill === 'blessing') return this.useBlessing(p, now);
+    if (skill === 'haste') return this.useHaste(p, now);
+    if (skill !== 'dodge' && skill !== 'jump' && (p.classId === 'knight' || p.classId === 'archer' || skill === 'whirlwind' || skill === 'shieldBash' ||
+      (p.classId === 'adventurer' && (skill === 'battleShout' || skill === 'warTaunt' || skill === 'charge' || skill === 'block' || skill === 'counter'))))
       return this.castTechnique(p, skill, now, direction);
     if (isMageSpell(skill)) return this.useMageSpell(p, skill, now);
     if ((skill === 'armorBreak' || skill === 'repel') && isPistol(p.publishedEquipment)) return reject('weapon');
@@ -1771,6 +1800,31 @@ export class World {
     return targets.sort((a,b) => Math.hypot(a.x - center.x, a.z - center.z) - Math.hypot(b.x - center.x, b.z - center.z) || a.id - b.id);
   }
 
+  /** 扇形与直线技能按出手方向筛选目标，不依赖当前选中目标；每个目标仍逐次校验视线与可攻击性。 */
+  private techniqueShapeTargets(p: Player, skill: 'volleyShot' | 'piercingShot', direction: Point, now: number): Character[] {
+    const candidates = this.nearbyTargets(p, p, Math.max(VOLLEY_RANGE, PIERCING_RANGE) + 1, now);
+    const found: { target: Character; distance: number; along: number }[] = [];
+    for (const t of candidates) {
+      const dx = t.x - p.x, dz = t.z - p.z, distance = Math.hypot(dx, dz);
+      if (distance < .001) continue;
+      const radius = t.kind === 'monster' ? t.combatRadius : .45;
+      if (skill === 'volleyShot') {
+        if (distance > VOLLEY_RANGE + radius) continue;
+        const dot = (dx * direction.x + dz * direction.z) / distance;
+        if (dot < Math.cos(VOLLEY_HALF_ANGLE + Math.atan2(radius, distance))) continue;
+        found.push({ target: t, distance, along: distance });
+      } else {
+        const along = dx * direction.x + dz * direction.z;
+        const side = Math.abs(dx * direction.z - dz * direction.x);
+        if (along < -radius || along > PIERCING_RANGE + radius || side > PIERCING_HALF_WIDTH + radius) continue;
+        found.push({ target: t, distance, along });
+      }
+    }
+    if (skill === 'volleyShot') found.sort((a, b) => a.distance - b.distance || a.target.id - b.target.id);
+    else found.sort((a, b) => a.along - b.along || a.target.id - b.target.id);
+    return found.slice(0, skill === 'volleyShot' ? VOLLEY_TARGETS : PIERCING_TARGETS).map(entry => entry.target);
+  }
+
   private allies(p: Player): Player[] {
     if (this.duels.opponentId(p.id)) return [];
     return this.parties.members(p.characterId).filter(t => t !== p && !t.dead && t.disconnectedUntil === null &&
@@ -1785,6 +1839,7 @@ export class World {
     if (issue) return reject(issue);
     if ((state.globalUntil ?? 0) > now) return reject('cooldown');
     if (state.sequence && skill !== 'backstep') return this.skillBusy(p, skill, 'motion');
+    if (skill === 'counter' && p.blockUntil <= now && p.counterReadyUntil <= now) return reject('combo');
     const hand = p.publishedEquipment.mainHand;
     const pistol = isPistol(p.publishedEquipment);
     const shoot = pistol && isRangerShot(skill);
@@ -1795,17 +1850,53 @@ export class World {
       if (problem) return reject(problem);
     }
     let center: Point = { x: p.x, z: p.z }, target: Character | undefined;
+    let aimDirection: Point | undefined;
     let enemies: Character[] = [];
     if (skill === 'backstep') {
       if (!direction || !Number.isFinite(direction.x + direction.z) || Math.hypot(direction.x, direction.z) < .5) return reject('blocked');
       center = this.skillDestination(p, { x: -direction.x, z: -direction.z }, 4 * (p.relicId ? RELIC.speed : 1), false);
       if (Math.hypot(center.x - p.x, center.z - p.z) < .3) return reject('blocked');
-    } else if (skill === 'taunt') {
+    } else if (skill === 'taunt' || skill === 'warTaunt') {
       enemies = this.nearbyTargets(p, p, TAUNT_RANGE, now).filter(t => t.kind === 'monster' &&
         t.monsterKind !== 'ancientDragon' && Math.hypot(t.x-p.x,t.z-p.z) <= TAUNT_RANGE).slice(0,5);
       if (!THREAT_ENABLED || !enemies.length) return reject('target');
+    } else if (skill === 'charge') {
+      target = this.mageTarget(p, p.targetId, now);
+      if (!target) return reject('target');
+      if (this.evadingMonster(target)) { this.rejectTarget(p, target.id, 'evading'); return false; }
+      const radius = target.kind === 'monster' ? target.combatRadius : .45;
+      const distance = Math.hypot(target.x - p.x, target.z - p.z);
+      if (distance > CHARGE_MAX_RANGE + radius) return reject('range');
+      if (distance - radius < CHARGE_MIN_RANGE) return reject('close');
+      if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('obstructed');
+      const dx = target.x - p.x, dz = target.z - p.z, length = Math.hypot(dx, dz) || 1;
+      const travel = Math.max(1, distance - radius - CHARGE_STOP_DISTANCE);
+      center = this.skillDestination(p, { x: dx / length, z: dz / length }, travel, false);
+      if (Math.hypot(center.x - p.x, center.z - p.z) < Math.max(1, travel - .5)) return reject('blocked');
+    } else if (skill === 'counter') {
+      target = this.mageTarget(p, p.targetId, now) ?? this.nearbyTargets(p, p, COUNTER_RANGE, now)[0];
+      if (!target) return reject('target');
+      if (this.evadingMonster(target)) { this.rejectTarget(p, target.id, 'evading'); return false; }
+      const radius = target.kind === 'monster' ? target.combatRadius : .45;
+      if (Math.hypot(target.x - p.x, target.z - p.z) > COUNTER_RANGE + radius) return reject('range');
+      if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('obstructed');
+      center = { x: target.x, z: target.z };
     } else if (skill === 'whirlwind' || skill === 'holyShock') {
       if (!this.nearbyTargets(p, p, TECHNIQUES[skill].radius, now).length) return reject('target');
+    } else if (skill === 'volleyShot' || skill === 'piercingShot') {
+      if (direction && Number.isFinite(direction.x + direction.z) && Math.hypot(direction.x, direction.z) >= .5) {
+        const length = Math.hypot(direction.x, direction.z);
+        aimDirection = { x: direction.x / length, z: direction.z / length };
+      } else {
+        const selected = this.mageTarget(p, p.targetId, now);
+        if (selected) {
+          const dx = selected.x - p.x, dz = selected.z - p.z, length = Math.hypot(dx, dz);
+          if (length >= .001) aimDirection = { x: dx / length, z: dz / length };
+        }
+      }
+      if (!aimDirection) return reject('target');
+      center = this.skillDestination(p, aimDirection, TECHNIQUES[skill].radius, false);
+      if (!this.techniqueShapeTargets(p, skill, aimDirection, now).length) return reject('target');
     } else if (skill === 'shieldBash' || p.classId === 'archer') {
       target = this.mageTarget(p, p.targetId, now);
       if (!target) return reject('target');
@@ -1833,7 +1924,7 @@ export class World {
       p.frostUntil = undefined;
       state.sequence = undefined;
       this.startCombatMotion(p, center, skill, now);
-    } else if (skill === 'taunt') {
+    } else if (skill === 'taunt' || skill === 'warTaunt') {
       for (const monster of enemies) {
         if (monster.kind !== 'monster') continue;
         applyTaunt(monster, p, now, validThreatIds(monster.threat, id => {
@@ -1844,6 +1935,32 @@ export class World {
         monster.rewards?.taunt(p.characterId);
         monster.nextThinkAt = 0;
       }
+      p.lastCombatAt = now;
+    } else if (skill === 'battleShout') {
+      const followUp = (state.chargeFollowUntil ?? 0) > now;
+      p.battleShoutUntil = now + def.durationMs + (followUp ? WARRIOR_CHARGE_SHOUT_BONUS_MS : 0);
+      state.chargeFollowUntil = undefined;
+    } else if (skill === 'block') {
+      p.blockUntil = now + def.durationMs;
+      p.counterReadyUntil = Math.max(p.counterReadyUntil, now + BLOCK_COUNTER_WINDOW_MS);
+      p.counterEmpoweredUntil = 0;
+    } else if (skill === 'charge') {
+      state.chargeTarget = target!.id;
+      this.startCombatMotion(p, center, 'charge', now);
+    } else if (skill === 'counter') {
+      const empowered = p.counterEmpoweredUntil > now;
+      const multiplier = empowered ? COUNTER_EMPOWERED_MULTIPLIER : COUNTER_DAMAGE_MULTIPLIER;
+      this.dealDamage(p, target!, Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * multiplier)), now, undefined,
+        { counter: true, ...(empowered ? { counterEmpowered: true } : {}) }, 'melee');
+      if (empowered && !target!.dead && target!.kind === 'monster' && !target!.elite && target !== this.boss && !target!.relicGuard) {
+        target!.stunnedUntil = now + COUNTER_STUN_MS;
+        target!.moving = false;
+        this.broadcastEffects(target!, now);
+      }
+      p.blockUntil = 0;
+      p.counterReadyUntil = 0;
+      p.counterEmpoweredUntil = 0;
+      p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
       p.lastCombatAt = now;
     } else if (skill === 'mark') {
       state.marked = { target: target!.id, until: now + def.durationMs + (this.setActive(p,'falcon',4) ? 2000 : 0) };
@@ -1862,7 +1979,9 @@ export class World {
     } else if (Object.hasOwn(TECHNIQUES, skill)) {
       const id = skill as Technique;
       state.sequence = { skill: id, center, target: target?.id ?? 0, next: now + (id === 'arrowRain' ? 750 : 0),
-        remaining: TECHNIQUES[id].count, sparkBonus, budget: Math.floor(p.maxHp * .04), weapon: p.publishedEquipment.mainHand };
+        remaining: TECHNIQUES[id].count, sparkBonus, synergyMultiplier: 1,
+        budget: Math.floor(p.maxHp * .04), weapon: p.publishedEquipment.mainHand,
+        ...(aimDirection ? { direction: aimDirection } : {}) };
       if (skill === 'whirlwind') state.spin = now + def.durationMs;
       p.nextAttackAt = Math.max(p.nextAttackAt, now + Math.max(p.stats.interval, skill === 'arrowRain' ? 0 : def.durationMs));
     }
@@ -1881,9 +2000,142 @@ export class World {
   private cancelTechnique(p: Player, now: number): void {
     const state = p.profession;
     state.sequence = undefined;
+    state.chargeTarget = undefined;
+    state.chargeFollowUntil = undefined;
     const spinning = (state.spin ?? 0) > now;
     state.spin = undefined;
     if (spinning) this.broadcastEffects(p, now);
+  }
+
+  /** 割裂：近战命中挂流血，流血期间战士的盾击与旋风斩获得联动增伤。 */
+  private useRend(p: Player, now: number): boolean {
+    const skill = 'rend' as const, def = SKILLS.rend, state = p.profession;
+    const reject = (reason: SkillErrorReason) => { p.conn.send({ t: 'skillError', skill, reason }); return false; };
+    const issue = checkGear(p, skill);
+    if (issue) return reject(issue);
+    if ((state.globalUntil ?? 0) > now) return reject('cooldown');
+    if (state.sequence) return this.skillBusy(p, skill, 'motion');
+    const target = this.mageTarget(p, p.targetId, now);
+    if (!target) return reject('target');
+    if (this.evadingMonster(target)) { this.rejectTarget(p, target.id, 'evading'); return false; }
+    const radius = target.kind === 'monster' ? target.combatRadius : .45;
+    if (Math.hypot(target.x - p.x, target.z - p.z) > attackDistance(p) + radius) return reject('range');
+    if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('obstructed');
+    this.interactions.cancel(p);
+    this.relics.cancel(p);
+    this.cancelReload(p);
+    p.skillCooldowns[skill] = now + def.cooldownMs;
+    state.globalUntil = now + 400;
+    const hitDamage = Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * REND_INITIAL_MULTIPLIER));
+    const tickDamage = Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * REND_TICK_MULTIPLIER));
+    const dealt = this.dealDamage(p, target, hitDamage, now, undefined, { technique: 'rend', bleed: true }, 'melee');
+    if (dealt !== false && !target.dead) {
+      target.bleed = { from: p.id, until: now + def.durationMs, nextAt: now + REND_TICK_MS, damage: tickDamage };
+      this.broadcastEffects(target, now);
+    }
+    p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
+    p.lastCombatAt = now;
+    this.messages.broadcastNear(p.id, { t: 'technique', id: p.id, skill, target: target.id,
+      center: { x: target.x, z: target.z }, at: now });
+    this.sendSkillState(p, now);
+    this.broadcastEffects(p, now);
+    if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+    return true;
+  }
+
+  /** 圣光祝福：优先祝福生命比例最低的队友，无队友时祝福自己。 */
+  private useBlessing(p: Player, now: number): boolean {
+    const skill = 'blessing' as const, def = SKILLS.blessing, state = p.profession;
+    const reject = (reason: SkillErrorReason) => { p.conn.send({ t: 'skillError', skill, reason }); return false; };
+    if ((state.globalUntil ?? 0) > now) return reject('cooldown');
+    if (state.sequence) return this.skillBusy(p, skill, 'motion');
+    this.interactions.cancel(p);
+    this.relics.cancel(p);
+    p.skillCooldowns[skill] = now + def.cooldownMs;
+    state.globalUntil = now + 400;
+    const mates = this.allies(p).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || a.id - b.id);
+    const recipient = mates[0] ?? p;
+    recipient.profession.blessing = {
+      from: p.id, until: now + def.durationMs,
+      damage: KNIGHT_BLESSING_DAMAGE_MULTIPLIER, reduction: KNIGHT_BLESSING_DAMAGE_TAKEN_MULTIPLIER,
+    };
+    p.lastCombatAt = now;
+    this.messages.broadcastNear(p.id, { t: 'technique', id: p.id, skill, target: recipient.id,
+      center: { x: p.x, z: p.z }, at: now });
+    this.broadcastEffects(recipient, now);
+    this.sendSkillState(p, now);
+    this.broadcastEffects(p, now);
+    if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+    return true;
+  }
+
+  /** 猎手急速：短时间缩短攻击间隔并提高游侠技能伤害。 */
+  private useHaste(p: Player, now: number): boolean {
+    const skill = 'haste' as const, def = SKILLS.haste, state = p.profession;
+    const reject = (reason: SkillErrorReason) => { p.conn.send({ t: 'skillError', skill, reason }); return false; };
+    const issue = checkGear(p, skill);
+    if (issue) return reject(issue);
+    if ((state.globalUntil ?? 0) > now) return reject('cooldown');
+    if (state.sequence) return this.skillBusy(p, skill, 'motion');
+    this.interactions.cancel(p);
+    this.relics.cancel(p);
+    this.cancelReload(p);
+    p.skillCooldowns[skill] = now + def.cooldownMs;
+    state.globalUntil = now + 400;
+    state.hasteUntil = now + def.durationMs;
+    p.lastCombatAt = now;
+    this.messages.broadcastNear(p.id, { t: 'technique', id: p.id, skill, center: { x: p.x, z: p.z }, at: now });
+    this.sendSkillState(p, now);
+    this.broadcastEffects(p, now);
+    if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+    return true;
+  }
+
+  /** 割裂流血按 2 秒一跳结算；到期、施法者离线或目标死亡时清理。 */
+  private tickBleed(target: Character, now: number): void {
+    const bleed = target.bleed;
+    if (!bleed) return;
+    if (target.dead || bleed.until <= now) {
+      target.bleed = undefined;
+      this.broadcastEffects(target, now);
+      return;
+    }
+    if (now < bleed.nextAt) return;
+    const attacker = this.players.get(bleed.from);
+    if (!attacker || attacker.dead || attacker.disconnectedUntil !== null) {
+      target.bleed = undefined;
+      this.broadcastEffects(target, now);
+      return;
+    }
+    bleed.nextAt += REND_TICK_MS;
+    this.dealDamage(attacker, target, bleed.damage, now, undefined, { bleed: true }, 'melee');
+    if (target.dead || bleed.nextAt >= bleed.until) {
+      target.bleed = undefined;
+      this.broadcastEffects(target, now);
+    }
+  }
+
+  private resolveCharge(p: Player, now: number): void {
+    const state = p.profession;
+    const targetId = state.chargeTarget;
+    state.chargeTarget = undefined;
+    if (!targetId || p.dead) return;
+    const target = this.attackTarget(p, targetId, now);
+    if (!target) return;
+    const radius = target.kind === 'monster' ? target.combatRadius : .45;
+    if (Math.hypot(target.x - p.x, target.z - p.z) > CHARGE_HIT_RANGE + radius ||
+      !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
+    this.dealDamage(p, target, Math.max(1, Math.round(levelDamage(p.stats.damage, p.level) * CHARGE_DAMAGE_MULTIPLIER)), now,
+      undefined, { charge: true }, 'melee');
+    if (!target.dead && target.kind === 'monster' && !target.elite && target !== this.boss && !target.relicGuard) {
+      target.stunnedUntil = now + CHARGE_STUN_MS;
+      target.moving = false;
+      this.broadcastEffects(target, now);
+    }
+    if (!target.dead && p.classId === 'adventurer') state.chargeFollowUntil = now + WARRIOR_CHARGE_FOLLOW_MS;
+    p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
+    p.lastCombatAt = now;
+    if (p.classId === 'adventurer') this.broadcastEffects(p, now);
   }
 
   private tickTechnique(p: Player, now: number): void {
@@ -1897,13 +2149,20 @@ export class World {
     }
     const def = TECHNIQUES[skill];
     const center = skill === 'arrowRain' ? seq.center : p;
-    const range = def.radius || attackDistance(p);
     const ranged = p.classId === 'archer';
-    let targets = this.nearbyTargets(p, center, range, now);
-    if (seq.target && skill !== 'arrowRain') {
-      const primary = targets.find(t => t.id === seq.target);
-      if (!primary) { state.sequence = undefined; return; }
-      targets = [primary, ...targets.filter(t => t !== primary)];
+    let targets: Character[];
+    if (skill === 'volleyShot' || skill === 'piercingShot') {
+      if (!seq.direction) { state.sequence = undefined; return; }
+      targets = this.techniqueShapeTargets(p, skill, seq.direction, now);
+      if (!targets.length) { state.sequence = undefined; return; }
+    } else {
+      const range = def.radius || attackDistance(p);
+      targets = this.nearbyTargets(p, center, range, now);
+      if (seq.target && skill !== 'arrowRain') {
+        const primary = targets.find(t => t.id === seq.target);
+        if (!primary) { state.sequence = undefined; return; }
+        targets = [primary, ...targets.filter(t => t !== primary)];
+      }
     }
     const limit = def.targets;
     const pistol = (skill === 'flurry' || skill === 'multiShot') && isPistol(p.publishedEquipment);
@@ -1912,12 +2171,20 @@ export class World {
       for (const t of targets.slice(0, limit)) {
         if (p.dead || !this.mageTarget(p, t.id, now)) continue;
         const crit = this.critRandom() < p.stats.critRate;
-        const damage = techniqueDamage(p, t, skill, now, this.effectsFor(p), seq.sparkBonus);
+        const damage = techniqueDamage(p, t, skill, now, this.effectsFor(p), seq.sparkBonus, seq.synergyMultiplier);
+        const shoutBonus = skill === 'shieldBash' && p.classId === 'adventurer' && p.battleShoutUntil > now;
+        const bleedBonus = (skill === 'shieldBash' || skill === 'whirlwind') && p.classId === 'adventurer' && (t.bleed?.until ?? 0) > now;
+        const controlledBonus = p.classId === 'archer' && ((t.stunnedUntil ?? 0) > now || (t.frostUntil ?? 0) > now);
+        const haste = p.classId === 'archer' && (p.profession.hasteUntil ?? 0) > now;
         const landed = this.dealDamage(p, t, Math.round(damage * (crit ? p.stats.critDamage : 1)), now, undefined,
           { technique: skill, ...(crit ? { crit: true } : {}),
             ...(pistol ? { pistolShot: seq.remaining === def.count && t.id === seq.target ? 'primary' : 'extra' } : {}),
             ...(skill === 'flurry' && !pistol ? { flurryIndex: def.count - seq.remaining } : {}),
-            ...(seq.sparkBonus ? { overcharge: true } : {}) }, skill === 'arrowRain' ? 'ground' : ranged ? 'ranged' : 'melee');
+            ...(seq.sparkBonus ? { overcharge: true } : {}),
+            ...(shoutBonus ? { shoutBonus: true } : {}),
+            ...(bleedBonus ? { bleedBonus: true } : {}),
+            ...(controlledBonus ? { controlledBonus: true } : {}),
+            ...(haste ? { haste: true } : {}) }, skill === 'arrowRain' ? 'ground' : ranged ? 'ranged' : 'melee');
         if (landed !== false && !t.dead && skill === 'shieldBash' && t.kind === 'monster' && !t.elite && t !== this.boss && !t.relicGuard) {
           t.stunnedUntil = now + 1000;
           t.moving = false;
@@ -2051,17 +2318,21 @@ export class World {
           if (!this.mageTarget(p, target.id, now)) continue;
           const duel = target.kind === 'player' ? this.duels.pair(p.id, target.id, now) : undefined;
           const pvp = target.kind === 'player';
+          const effects = talentEffects(p.classId, p.talents);
           const multiplier = skill === 'fireBolt' ? MAGE.fireDamage : skill === 'frostBolt' ? MAGE.frostDamage : skill === 'starfall' ? 2.5 : MAGE.burstDamage;
           let amount = levelDamage(p.stats.damage, p.level) * multiplier * (pvp ? skill === 'starfall' ? .75 : MAGE.pvpDamage : 1);
           const frost = p.profession.frostHit;
-          if (skill === 'fireBolt' && frost?.target === target.id && frost.until > now) amount *= 1.2;
+          const frostFire = skill === 'fireBolt' && frost?.target === target.id && frost.until > now;
+          if (frostFire) amount *= 1.2;
           if (skill !== 'arcaneBurst' && p.moving) amount *= MOVING_STAFF_DAMAGE_MULTIPLIER;
-          amount *= 1 + this.spellPower(p, skill, now, pvp, Boolean(duel));
+          amount *= (1 + this.spellPower(p, skill, now, pvp, Boolean(duel))) * (1 + effects.damagePct);
           const critical = this.critRandom() < this.spellCritChance(p, now, pvp, Boolean(duel));
           if (critical) amount *= this.spellCritDamage(p);
           const rounded = Math.max(1, Math.round(amount));
           const dealt = this.dealDamage(p, target, rounded, now, undefined,
-            { spell: skill, ...(critical ? { crit: true as const } : {}) }, SKILLS[skill].castMs ? 'ground' : 'ranged');
+            { spell: skill, ...(critical ? { crit: true as const } : {}),
+              ...(frostFire ? { comboStep: true as const } : {}) },
+            SKILLS[skill].castMs ? 'ground' : 'ranged');
           if (dealt === false) continue;
           if (skill === 'frostBolt' && p.level >= 20) p.profession.frostHit = { target: target.id, until: now + 4000 };
           if (critical && p.level >= 25 && !critRefund) { this.gainMana(p, 5); critRefund = true; }
@@ -2069,7 +2340,7 @@ export class World {
           landedHits.push({ target, amount: dealt, pvp });
           if (!target.dead && skill === 'frostBolt' && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
             (!duel || this.duels.pair(p.id, target.id, now))) {
-            target.frostUntil = now + (pvp ? MAGE.frostPlayerMs : MAGE.frostMonsterMs);
+            target.frostUntil = now + (pvp ? MAGE.frostPlayerMs : MAGE.frostMonsterMs) * (1 + effects.controlPct);
             this.broadcastEffects(target, now);
           }
         }
@@ -2162,6 +2433,7 @@ export class World {
       e.motion = undefined;
       // 位移期间不换目标，结束后立刻按最新仇恨重选，不等下一次决策。
       if (e.kind === 'monster') e.nextThinkAt = 0;
+      if (e.kind === 'player' && motion.skill === 'charge') this.resolveCharge(e, now);
     }
     this.view.afterMove(e);
     if (!e.moving && e.kind === 'player' && motion.skill === 'jump') {
@@ -2215,42 +2487,145 @@ export class World {
       ...(requestId !== undefined && { requestId }) });
   }
 
-  addAttributes(id: number, msg: AddAttributes, now = this.clock): void {
-    const p = this.players.get(id);
-    if (!p || p.disconnectedUntil !== null) return;
-    const { conn } = p, { requestId, revision, increase } = msg;
-    // 相同请求等待原回执，不能用重复包提前解除客户端的等待。
-    if (requestId <= (this.attributeRequests.get(conn) ?? 0)) return;
-    this.attributeRequests.set(conn, requestId);
-    const reject = (text: string) => {
-      if (p.conn === conn) conn.send({ t: 'attributeError', requestId, text });
+  private sendTalents(p: Player, requestId?: number): void {
+    const spent = Object.values(p.talents.investment).reduce((sum, rank) => sum + (rank || 0), 0);
+    const maxPoints = Math.max(0, p.publishedLevel - 1);
+    const message: TalentStateMessage = {
+      t: 'talentState', classId: p.classId, level: p.publishedLevel,
+      spec: p.talents.spec, investment: { ...p.talents.investment },
+      spent, available: Math.max(0, maxPoints - spent), revision: p.talents.revision,
+      learned: [...p.learnedSkills],
+      ...(requestId !== undefined && { requestId }),
     };
-    // 松手会立即清除移动标记，最后一段位移可能仍在等待结算。
+    p.conn.send(message);
+  }
+
+  /** 天赋变更只在数据库确认后生效；属性和护甲上限按新状态重算，不回填生命或法力。 */
+  private applyTalents(p: Player, next: TalentState): void {
+    p.talents = { spec: next.spec, investment: { ...next.investment }, revision: next.revision };
+    const effects = talentEffects(p.classId, p.talents);
+    p.attributes = { ...sumAttributes(autoAttributesForLevel(p.classId, p.level), effects.attributes), revision: next.revision };
+    p.learnedSkills = new Set(learnedSkills(p.classId, p.talents));
+    this.refreshAttributes(p);
+    p.stats = combatStats(p.publishedEquipment, p.publishedAffixes, p.publishedEnhance, p.classId, p.publishedLevel, effects.armorPct);
+  }
+
+  private talentBusy(p: Player, now: number, reject: (text: string) => void): boolean {
     if (p.dead || p.moving || p.motion || p.path || p.pendingTarget || p.queued || p.pathJobSeq !== null ||
       this.keyboardSteps.has(p) || now - p.lastCombatAt < REGEN_DELAY_MS ||
-      now - p.lastPvpAt < PVP_DISCONNECT_MS || this.duels.opponentId(id))
-      return reject('请在存活、脱战并站定后加点。');
-    if (p.mageCast || p.profession.sequence || this.interactions.busy(id) || this.relics.channeling(p) ||
-      p.firearm.reloadUntil !== null) return reject('请先完成当前动作。');
-    if (p.lootWrites || p.level !== p.publishedLevel || p.dragonClaims.size || this.military.ledger.busy(p.characterId))
-      return reject('正在保存角色，请稍后再试。');
-    const expected = msg.expectedEquipment ?? EMPTY_ALLOCATION;
-    if (revision !== p.attributes.revision || msg.expectedGem !== p.publishedGem ||
-        ATTRIBUTE_KEYS.some(key => expected[key] !== p.equipmentPoints[key])) {
-      this.sendAttributes(p);
-      return reject('属性已变化，请重新核对。');
+      now - p.lastPvpAt < PVP_DISCONNECT_MS || this.duels.opponentId(p.id)) {
+      reject('请在存活、脱战并站定后学习天赋。');
+      return true;
     }
-    const problem = attributeIncreaseProblem(p.classId, p.publishedLevel, p.attributes, increase);
+    if (p.mageCast || p.profession.sequence || this.interactions.busy(p.id) || this.relics.channeling(p) ||
+      p.firearm.reloadUntil !== null) {
+      reject('请先完成当前动作。');
+      return true;
+    }
+    if (p.lootWrites || p.level !== p.publishedLevel || p.dragonClaims.size || this.military.ledger.busy(p.characterId)) {
+      reject('正在保存角色，请稍后再试。');
+      return true;
+    }
+    return false;
+  }
+
+  resetTalents(id: number, msg: import('@mmo/shared').ResetTalents, now = this.clock): void {
+    const p = this.players.get(id);
+    if (!p || p.disconnectedUntil !== null) return;
+    const { conn } = p, { requestId } = msg;
+    if (requestId <= (this.talentRequests.get(conn) ?? 0)) return;
+    this.talentRequests.set(conn, requestId);
+    const reject = (text: string) => { if (p.conn === conn) conn.send({ t: 'talentError', requestId, text }); };
+    if (!p.talentStrict) return reject('当前角色使用旧技能规则，无法学习天赋。');
+    if (this.talentBusy(p, now, reject)) return;
+    if (msg.revision !== p.talents.revision) {
+      this.sendTalents(p);
+      return reject('天赋状态已变化，请重新学习。');
+    }
+    if (talentSpent(p.talents) <= 0) return reject('当前没有已投入的天赋点。');
+    const next: TalentState = { spec: null, investment: {}, revision: p.talents.revision + 1 };
+    this.transferLoot(p, { kind: 'talents', classId: p.classId, revision: p.talents.revision,
+      spec: null, investment: {} }, now, (_id, _at, conflict) => {
+      if (conflict) {
+        this.applyTalents(p, conflict);
+        this.sendTalents(p);
+        this.sendAttributes(p);
+        reject('天赋状态已变化，请重新学习。');
+        return;
+      }
+      this.applyTalents(p, next);
+      this.sendTalents(p, p.conn === conn ? requestId : undefined);
+      this.sendAttributes(p);
+    });
+  }
+
+  learnTalent(id: number, msg: import('@mmo/shared').LearnTalent, now = this.clock): void {
+    const p = this.players.get(id);
+    if (!p || p.disconnectedUntil !== null) return;
+    const { conn } = p, { requestId } = msg;
+    if (requestId <= (this.talentRequests.get(conn) ?? 0)) return;
+    this.talentRequests.set(conn, requestId);
+    const reject = (text: string) => { if (p.conn === conn) conn.send({ t: 'talentError', requestId, text }); };
+    if (!p.talentStrict) return reject('当前角色使用旧技能规则，无法学习天赋。');
+    if (this.talentBusy(p, now, reject)) return;
+    if (msg.revision !== p.talents.revision) {
+      this.sendTalents(p);
+      return reject('天赋状态已变化，请重新学习。');
+    }
+    const problem = learnTalentProblem(p.classId, p.publishedLevel, p.talents, msg.nodeId, msg.count);
     if (problem) return reject(problem);
-    const next = { ...sumAttributes(p.attributes, increase), revision: revision + 1 };
-    this.transferLoot(p, { kind: 'attributes', classId: p.classId, revision, increase: { ...increase } }, now,
-      (_id, _at, conflict) => {
-        // 只调整上限，不回填生命或法力。期间若换了连接，只发布状态，不回执旧请求。
-        p.attributes = conflict ?? next;
-        this.refreshAttributes(p);
-        this.sendAttributes(p, !conflict && p.conn === conn ? requestId : undefined);
-        if (conflict) reject('属性已变化，请重新核对。');
-      });
+    const current = nodeRank(p.talents, msg.nodeId);
+    const investment = { ...p.talents.investment, ...(current + msg.count > 0 && { [msg.nodeId]: current + msg.count }) };
+    const next: TalentState = {
+      spec: dominantTalentSpec(p.classId, investment), revision: p.talents.revision + 1, investment,
+    };
+    this.transferLoot(p, { kind: 'talents', classId: p.classId, revision: p.talents.revision,
+      spec: next.spec, investment: next.investment }, now, (_id, _at, conflict) => {
+      if (conflict) {
+        this.applyTalents(p, conflict);
+        this.sendTalents(p);
+        this.sendAttributes(p);
+        reject('天赋状态已变化，请重新学习。');
+        return;
+      }
+      this.applyTalents(p, next);
+      this.sendTalents(p, p.conn === conn ? requestId : undefined);
+      this.sendAttributes(p);
+    });
+  }
+
+  autoLearnTalents(id: number, msg: import('@mmo/shared').AutoLearnTalents, now = this.clock): void {
+    const p = this.players.get(id);
+    if (!p || p.disconnectedUntil !== null) return;
+    const { conn } = p, { requestId } = msg;
+    if (requestId <= (this.talentRequests.get(conn) ?? 0)) return;
+    this.talentRequests.set(conn, requestId);
+    const reject = (text: string) => { if (p.conn === conn) conn.send({ t: 'talentError', requestId, text }); };
+    if (!p.talentStrict) return reject('当前角色使用旧技能规则，无法学习天赋。');
+    if (this.talentBusy(p, now, reject)) return;
+    if (msg.revision !== p.talents.revision) {
+      this.sendTalents(p);
+      return reject('天赋状态已变化，请重新学习。');
+    }
+    if (talentAvailable(p.classId, p.publishedLevel, p.talents) <= 0) return reject('没有可用的天赋点。');
+    const learned = autoLearnTalentState(p.classId, p.publishedLevel, p.talents);
+    if (!learned) return reject('没有可学习的推荐天赋。');
+    const next: TalentState = {
+      spec: dominantTalentSpec(p.classId, learned.investment), investment: { ...learned.investment }, revision: p.talents.revision + 1,
+    };
+    this.transferLoot(p, { kind: 'talents', classId: p.classId, revision: p.talents.revision,
+      spec: next.spec, investment: next.investment }, now, (_id, _at, conflict) => {
+      if (conflict) {
+        this.applyTalents(p, conflict);
+        this.sendTalents(p);
+        this.sendAttributes(p);
+        reject('天赋状态已变化，请重新学习。');
+        return;
+      }
+      this.applyTalents(p, next);
+      this.sendTalents(p, p.conn === conn ? requestId : undefined);
+      this.sendAttributes(p);
+    });
   }
 
   private sendProgression(p: Player): void {
@@ -2882,6 +3257,7 @@ export class World {
     this.parties.tick(now);
     for (const m of this.monsters) {
       if (!m.dead) this.updateCombatMotion(m, now);
+      if (!m.dead) this.tickBleed(m, now);
       if (m.frostUntil && m.frostUntil <= now) { m.frostUntil = undefined; this.broadcastEffects(m, now); }
       if (m.brokenArmorUntil && m.brokenArmorUntil <= now) { m.brokenArmorUntil = undefined; this.broadcastEffects(m, now); }
     }
@@ -2903,6 +3279,7 @@ export class World {
       if (p.disconnectedUntil === null && this.tickCount % TICK_RATE === p.id % TICK_RATE)
         this.growth.sample(p, !p.dead && (!!p.path || !!p.motion || p.moving || now - p.lastCombatAt < 5000));
       this.expireEffects(p, now);
+      if (!p.dead) this.tickBleed(p, now);
       this.tickMage(p, now);
       this.tickProfession(p, now);
       if (p.dead) {
@@ -3011,6 +3388,13 @@ export class World {
     if (p.chargedStrikeUntil && p.chargedStrikeUntil <= now) { p.chargedStrikeUntil = 0; changed = true; }
     if (p.guardUntil && p.guardUntil <= now) { p.guardUntil = 0; changed = true; }
     if (p.battleFuryUntil && p.battleFuryUntil <= now) { p.battleFuryUntil = 0; changed = true; }
+    if (p.battleShoutUntil && p.battleShoutUntil <= now) { p.battleShoutUntil = 0; changed = true; }
+    if (p.blockUntil && p.blockUntil <= now) { p.blockUntil = 0; changed = true; }
+    if (p.counterReadyUntil && p.counterReadyUntil <= now) { p.counterReadyUntil = 0; changed = true; }
+    if (p.counterEmpoweredUntil && p.counterEmpoweredUntil <= now) { p.counterEmpoweredUntil = 0; changed = true; }
+    if (p.profession.chargeFollowUntil && p.profession.chargeFollowUntil <= now) { p.profession.chargeFollowUntil = undefined; changed = true; }
+    if (p.profession.blessing && p.profession.blessing.until <= now) { p.profession.blessing = undefined; changed = true; }
+    if (p.profession.hasteUntil && p.profession.hasteUntil <= now) { p.profession.hasteUntil = undefined; changed = true; }
     if (changed) {
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
@@ -3547,6 +3931,7 @@ export class World {
     const dragonBlood = this.dragonBloodActive(p, now);
     p.nextAttackAt = now + p.stats.interval *
       (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1) *
+      ((p.profession.hasteUntil ?? 0) > now ? RANGER_HASTE_INTERVAL_MULTIPLIER : 1) *
       (dragonBlood ? (pvpTarget ? 0.95 : SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER) : 1);
     if (target.kind === 'monster') {
       const accuracy = attributeAccuracy(p.classId, p.activePoints);
@@ -3630,6 +4015,7 @@ export class World {
     const bow = isBow(p.publishedEquipment);
     if ((staff || bow) && p.lootWrites) return;
     const interval = p.stats.interval * (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1) *
+      ((p.profession.hasteUntil ?? 0) > now ? RANGER_HASTE_INTERVAL_MULTIPLIER : 1) *
       (this.dragonBloodActive(p, now) ? SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER : 1);
     this.interactions.endVillageRest(p);
     p.nextAttackAt = now + interval;
@@ -3681,14 +4067,14 @@ export class World {
 
   /** 职业和装备倍率只调整仇恨，不影响奖励贡献。 */
   private addDamageThreat(m: Monster, p: Player, damage: number, now: number,
-    fx: { technique?: SkillId; repel?: true; spell?: MageSpell } = {}): void {
-    const multiplier = fx.technique === 'holyShock' ? 1.5 : fx.spell === 'arcaneBurst' ? THREAT_MULTIPLIER_BLAST : 1;
+    fx: { technique?: SkillId; repel?: true; spell?: MageSpell; counter?: true } = {}): void {
+    const multiplier = fx.technique === 'holyShock' ? 1.5 : fx.spell === 'arcaneBurst' ? THREAT_MULTIPLIER_BLAST : fx.counter ? 1.5 : 1;
     this.addThreat(m, p, damage * THREAT_PER_DAMAGE * multiplier * (this.setActive(p,'templar',4) ? 1.15 : 1), now);
   }
 
   /** 普攻、法术、反甲和套装追加命中共用一次实际扣血。经验与任务保留原有实体口径。 */
   private recordMonsterHit(m: Monster, p: Player, amount: number, now: number,
-    fx: { technique?: SkillId; repel?: true; spell?: MageSpell } = {}): void {
+    fx: { technique?: SkillId; repel?: true; spell?: MageSpell; counter?: true } = {}): void {
     if (amount <= 0) return;
     // 濒死反甲在倒地清理之后结算，保留真实贡献，但不能让怪物重新锁定已倒地的人。
     const canProvoke = !p.dead && p.disconnectedUntil === null;
@@ -3781,10 +4167,17 @@ export class World {
     // 失效的友方攻击不能在取消单挑后继续结算。
     if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return false;
     if (attacker.kind === 'player') this.setCombatStance(attacker, now + REGEN_DELAY_MS);
+    if (attacker.kind === 'player' && attacker.profession.blessing && attacker.profession.blessing.until > now) {
+      amount = Math.max(1, Math.round(amount * attacker.profession.blessing.damage));
+      skillFx.blessing = true;
+    }
     /** 减伤前的伤害，反甲按它结算。 */
     const raw = amount;
     /** 坚守状态要在击杀重置之前读出来，否则濒死一击的反甲会丢掉翻倍。 */
     const guarded = target.kind === 'player' && target.guardUntil > now;
+    const shouted = target.kind === 'player' && target.battleShoutUntil > now;
+    const blocking = target.kind === 'player' && target.blockUntil > now && attacker !== target &&
+      (damageKind === 'melee' || damageKind === 'ranged');
     if (this.jumpAvoids(target, now, damageKind)) {
       if (!duel && attacker.kind === 'player' && target.kind === 'player') attacker.lastPvpAt = target.lastPvpAt = now;
       return false;
@@ -3819,10 +4212,25 @@ export class World {
         skillFx.guarded = true;
       }
       if ((s.survival ?? 0) > now) amount = Math.max(1, Math.round(amount * .5));
+      if (s.blessing && s.blessing.until > now) {
+        amount = Math.max(1, Math.round(amount * s.blessing.reduction));
+        skillFx.blessing = true;
+      }
+      if (shouted) {
+        amount = Math.max(1, Math.round(amount * BATTLE_SHOUT_DAMAGE_MULTIPLIER));
+        skillFx.shouted = true;
+      }
+      if (blocking) {
+        amount = Math.max(1, Math.round(amount * BLOCK_DAMAGE_MULTIPLIER));
+        skillFx.blocked = true;
+        target.counterReadyUntil = Math.max(target.counterReadyUntil, now + BLOCK_COUNTER_WINDOW_MS);
+        target.counterEmpoweredUntil = Math.max(target.counterEmpoweredUntil, now + BLOCK_COUNTER_WINDOW_MS);
+        this.broadcastEffects(target, now);
+      }
       if (attacker === this.boss && this.setActive(target,'dragonvow',2)) amount = Math.round(amount * .92);
       const aura = (target.classId === 'knight' && target.level >= 20) ||
         this.allies(target).some(m => m.classId === 'knight' && m.level >= 20);
-      amount = armoredDamage(amount, target.stats.armor * (aura ? 1.08 : 1) * ((target.brokenArmorUntil ?? 0) > now ? ARMOR_BREAK_MULTIPLIER : 1));
+      amount = armoredDamage(amount, target.stats.armor * (shouted ? BATTLE_SHOUT_ARMOR_MULTIPLIER : 1) * (aura ? 1.08 : 1) * ((target.brokenArmorUntil ?? 0) > now ? ARMOR_BREAK_MULTIPLIER : 1));
       amount = this.protect(target, this.absorbSetShield(target, amount, now), attacker.kind === 'player', now);
     }
     if (target.kind === 'player' && target.shieldUntil > now && target.shieldAmount > 0) {
@@ -4059,6 +4467,7 @@ export class World {
     e.path = null;
     e.moving = false;
     e.frostUntil = e.stunnedUntil = undefined;
+    e.bleed = undefined;
     if (e.kind === 'player') {
       this.cancelCast(e.id, now);
       // 清除持续效果与未完成的攻击，倒地不能重置被动技能的冷却。
@@ -4080,6 +4489,7 @@ export class World {
       this.stopPlayer(e);
       e.respawnAt = now + PLAYER_RESPAWN_MS;
       e.chargedStrikeUntil = e.guardUntil = e.battleFuryUntil = 0;
+      e.battleShoutUntil = e.blockUntil = e.counterReadyUntil = e.counterEmpoweredUntil = 0;
       e.setRuntime = {
         breakerSpreadReadyAt: 0, oathShield: 0, oathShieldUntil: 0, nextOathShieldAt: now + SET_OATH_SHIELD_INTERVAL_MS,
         lastStandUntil: 0, lastStandReadyAt: 0, dragonBloodUntil: 0, dragonBloodReadyAt: 0,
@@ -4364,7 +4774,7 @@ export class World {
     if (p.level !== oldLevel) {
       const oldMax = p.maxHp;
       p.maxHp = playerMaxHp(p.level, p.classId, p.activePoints);
-      p.stats = combatStats(p.publishedEquipment, p.publishedAffixes, p.publishedEnhance, p.classId, p.level);
+      p.stats = combatStats(p.publishedEquipment, p.publishedAffixes, p.publishedEnhance, p.classId, p.level, talentEffects(p.classId, p.talents).armorPct);
       if (!p.dead) p.hp = Math.min(p.maxHp, p.hp + p.maxHp - oldMax);
       const activeSlots = new Set(p.quests.active.map((entry) => entry.slot));
       const refreshed: number[] = [];
@@ -4388,6 +4798,7 @@ export class World {
     p.publishedLevel = p.level;
     this.messages.broadcastNear(p.id, { t: 'level', id: p.id, level: p.level, maxHp: p.maxHp });
     this.sendAttributes(p);
+    this.sendTalents(p);
   }
 
   private awardXp(p: Player, amount: number, source?: 'story' | 'contract'): void {
@@ -4600,14 +5011,14 @@ export class World {
     p: Player,
     change: LootTransfer,
     now: number,
-    onCommit: (id: string, settledAt: number, conflict?: AttributeAllocation) => void,
+    onCommit: (id: string, settledAt: number, conflict?: TalentState) => void,
   ): void {
     // 补给进度只由服务器背包推导。先刷新再截取事务快照，确保物品与任务进度同一次落库；
     // 多笔事务并行确认时把通知合并到最后一笔，客户端不会先看到过时的完成状态。
     if (this.refreshSupplyProgress(p)) p.questUpdatePending = true;
     if (!p.lootWrites) p.lootPendingSince = now;
     p.lootWrites++;
-    const confirm = (id: string, settledAt: number, conflict?: AttributeAllocation): void => {
+    const confirm = (id: string, settledAt: number, conflict?: TalentState): void => {
       onCommit(id, settledAt, conflict);
       if (change.military) this.military.confirm(change.military);
       p.lootWrites--;
@@ -4635,7 +5046,7 @@ export class World {
         || (p.equipmentEnhance[slot] ?? 0) !== (p.publishedEnhance[slot] ?? 0))) {
         p.publishedAffixes = { ...p.equipmentAffixes };
         p.publishedEnhance = { ...p.equipmentEnhance };
-        p.stats = combatStats(p.equipment, p.equipmentAffixes, p.equipmentEnhance, p.classId, p.level);
+        p.stats = combatStats(p.equipment, p.equipmentAffixes, p.equipmentEnhance, p.classId, p.level, talentEffects(p.classId, p.talents).armorPct);
         this.syncSetRuntime(p, this.clock);
         this.messages.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment },
           ...(Object.keys(p.equipmentEnhance).length ? { equipmentEnhance: { ...p.equipmentEnhance } } : {}) });
@@ -4898,3 +5309,4 @@ function onDragonChapter(p: Player): boolean {
   const story = STORY_CHAPTERS[p.quests.storyChapter];
   return story?.target === 'ancientDragon' && p.quests.storyCount < story.count;
 }
+

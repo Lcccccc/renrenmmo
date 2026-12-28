@@ -844,6 +844,40 @@ input, select { font-weight: 400; }
 .hud-dock::before { left: -22px; transform: translateY(-50%); }
 .hud-dock::after { right: -22px; transform: translateY(-50%) scaleX(-1); }
 
+/* 战士连招提示浮在动作栏上方，只提示下一步，不拦截点击。 */
+.combo-tracker {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 5px 12px;
+  border: 1px solid #c79a4d;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #2c2418, #15130f);
+  box-shadow: 0 4px 12px #000a, inset 0 0 0 1px #6e552c;
+  color: #f4dfae;
+  font: 500 12px var(--font-hud);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.combo-tracker-title { color: #ffd77a; letter-spacing: .5px; }
+.combo-tracker-next { color: #fff3d6; }
+.combo-tracker.complete { border-color: #ffd166; box-shadow: 0 0 16px #d9a44188, inset 0 0 0 1px #8f6b32; }
+.combo-tracker.complete .combo-tracker-next { color: #ffe08a; }
+.action-slot.combo-next {
+  border-color: #ffd166;
+  box-shadow: 0 0 0 1px #ffd166, 0 0 12px #e7a838aa, var(--inset);
+  animation: combo-pulse 1.2s ease-in-out infinite;
+}
+@keyframes combo-pulse {
+  50% { box-shadow: 0 0 0 1px #fff1b8, 0 0 18px #ffbf47dd, var(--inset); }
+}
+
 .hud-weapon, .hud-button, .bag-cell, .weapon-slot, .shop-row {
   border: 1px solid #6a634c;
   background: linear-gradient(145deg, #262c22, #111612);
@@ -5045,15 +5079,15 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 .item-icon.uniform-art > * { filter: var(--uniform-filter) drop-shadow(0 0 1px var(--uniform-trim)); }
 
-/* 永久属性与角色装备共用人物栏。头像右下留给军衔，左上角显示未用点数入口。 */
+/* 永久属性与角色装备共用人物栏。头像右下留给军衔，左上角红点表示有可用天赋点。 */
 .unit-identity { position: relative; }
 .attribute-shortcut {
-  position: absolute; top: -5px; left: -5px; width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
-  border: 1px solid #e6c078; border-radius: 50%; color: #ffeab6; cursor: pointer; pointer-events: auto;
-  background: radial-gradient(circle at 45% 22%, #57744e, #243e2e 73%); font: bold 20px/1 var(--font-number);
-  box-shadow: 0 0 0 2px #18231e, inset 0 0 0 2px #304832, 1px 3px 5px #0008;
+  position: absolute; top: -1px; left: 2px; z-index: 2; width: 11px; height: 11px; padding: 0;
+  border: 2px solid #ffe7b8; border-radius: 50%; cursor: pointer; pointer-events: auto;
+  background: radial-gradient(circle at 38% 30%, #ff8a73, #d92d24 68%);
+  box-shadow: 0 0 0 2px #17231e, 0 0 7px #ff4b3dcc;
 }
-.attribute-shortcut:hover { filter: brightness(1.3); }
+.attribute-shortcut:hover { filter: brightness(1.25); }
 .damage-text.missed { color: #e2e5e5; font-size: 16px; }
 .profession-attributes { display: block; margin-block: 3px; color: #fce1a4; font-weight: bold; }
 .armory .attribute-open { color: #f6d593; white-space: nowrap; }
@@ -5346,6 +5380,8 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .touch-stick {
     display: block; position: absolute; left: var(--stick-inset); bottom: clamp(4px, var(--stick-room) - var(--stick), 28px);
     width: var(--stick); height: var(--stick);
+    /* 只保留快捷栏布局占位；摇杆在左半屏按下位置浮动出现，不拦截画布触摸。 */
+    pointer-events: none;
   }
   .touch-stick .virtual-joystick {
     inset: 0; width: 100%; height: 100%; transform: none; pointer-events: auto;
@@ -5505,4 +5541,92 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
     right: calc(var(--hud-right) + var(--right-lane));
   }
   .world-interaction button { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+}
+
+/* 职业成长路线与天赋树 */
+.armory .attribute-open.has-points { color: #ffe08a; box-shadow: 0 0 0 1px #e8bd5d88, inset 0 0 8px #e8bd5d33; }
+.armory[data-tab="talents"] :is(.armory-pack,.armory-detail,.bag-notice) { display: none; }
+.talent-panel {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px;
+  color: var(--cream); background: linear-gradient(128deg,#263c32,#172920 64%,#17231d);
+  border: 1px solid var(--edge); box-shadow: inset 0 0 18px #09191280;
+  font-variant-numeric: tabular-nums;
+}
+.talent-heading, .talent-node-head, .talent-node-foot, .talent-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.talent-heading { padding: 1px 3px 8px; border-bottom: 1px solid #a187566e; color: #ecd7ac; }
+.talent-title { font: 600 16px var(--font-display); color: #ffe1a1; }
+.talent-free { font-size: 14px; color: #ffdf85; font-weight: 700; }
+.talent-help, .talent-empty, .talent-notice, .talent-learned-help { display: block; font-size: 12px; line-height: 1.5; color: #c8c1ad; }
+.talent-notice { color: #aaecab; }
+.talent-notice:empty { display: none; }
+.talent-specs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.talent-spec-card {
+  --spec-color: #c89b55; display: flex; flex-direction: column; gap: 7px; padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--spec-color) 55%, #867453);
+  border-top: 3px solid var(--spec-color);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--spec-color) 14%, #15231f), #112019c4);
+}
+.talent-spec-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.talent-spec-invested { font-size: 12px; color: #ffdf85; white-space: nowrap; }
+.talent-spec-name { font: 700 18px var(--font-display); color: var(--spec-color); }
+.talent-spec-summary { font-size: 13px; line-height: 1.5; color: #e2d8bd; }
+.talent-spec-card .talent-nodes { gap: 4px; }
+.talent-reset { min-height: 34px; padding-inline: 12px; color: #ffd6c4; background: linear-gradient(#5e3d32,#3a2620); border-color: #b9876a; touch-action: manipulation; }
+.talent-spec-list { display: grid; gap: 3px; padding: 6px 8px; background: #08120e5c; border-block: 1px solid #98815161; }
+.talent-spec-item { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #d4ccae; }
+.talent-spec-item-kind { color: #a9c49c; white-space: nowrap; }
+.talent-spec-choose { min-height: 36px; font-weight: 700; color: #fff0c4; background: linear-gradient(#4b694c,#254633); border-color: #c3a56c; touch-action: manipulation; }
+.talent-toolbar { padding: 7px 9px; background: #08120e5c; border-block: 1px solid #98815161; }
+.talent-toolbar .talent-spec-summary { flex: 1; min-width: 160px; }
+.talent-auto { min-height: 34px; padding-inline: 12px; font-weight: 700; color: #fff0c4; background: linear-gradient(#4b694c,#254633); border-color: #c3a56c; touch-action: manipulation; }
+.talent-panel .armory-action:disabled { opacity: .46; cursor: default; }
+.talent-nodes { display: grid; gap: 6px; }
+.talent-node {
+  display: grid; gap: 5px; padding: 7px 9px; border: 1px solid #86745370; border-left: 3px solid #6d7b6a;
+  background: linear-gradient(105deg,#1b2b24,#112019a1);
+}
+.talent-node.learned { border-left-color: #8fc98a; background: linear-gradient(105deg,#21382b,#112019c9); }
+.talent-node.available { border-left-color: #e8bd5d; box-shadow: inset 0 0 12px #e8bd5d1f; }
+.talent-node.maxed { border-left-color: #62a7d8; }
+.talent-node-name { font-size: 15px; font-weight: 700; color: #ffe4b0; }
+.talent-node-level { font-size: 12px; color: #b9c9b4; white-space: nowrap; }
+.talent-node-desc { font-size: 12px; line-height: 1.5; color: #d4ccae; }
+.talent-node-foot { font-size: 12px; color: #c8c1ad; }
+.talent-node-status { color: #e8c786; }
+.talent-node-rank { color: #9bc795; }
+.talent-learn { min-height: 32px; padding-inline: 12px; color: #ffe6af; touch-action: manipulation; }
+.talent-learned { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 9px; background: #08120e5c; border: 1px solid #98815161; }
+.talent-learned-title { flex-basis: 100%; font: 600 14px var(--font-display); color: #ecd7ac; }
+.talent-learned-help { flex-basis: 100%; }
+.talent-skill-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 10px; cursor: grab;
+  color: #fff0c4; font: 600 13px var(--font-ui); background: linear-gradient(#3d5d46,#213b2d);
+  border: 1px solid #c3a56c; border-radius: 4px; touch-action: manipulation;
+}
+.talent-skill-chip svg { width: 20px; height: 20px; }
+.talent-bind { min-height: 34px; padding-inline: 10px; color: #ffe6af; touch-action: manipulation; }
+.game-panel.talent-confirm {
+  position: fixed; inset: 0; margin: auto; width: min(400px,calc(100vw - 24px)); padding: 16px;
+  color: var(--cream); max-height: calc(100dvh - 24px); pointer-events: auto; background: var(--metal);
+}
+.talent-confirm[open] { display: grid; gap: 12px; overflow-y: auto; }
+.talent-confirm::backdrop { background: #050a07b8; backdrop-filter: blur(3px); }
+.talent-confirm-title { font: bold 20px var(--font-display); color: #ffe1a1; }
+.talent-confirm-text { font-size: 14px; line-height: 1.55; color: #e2d8bd; }
+.talent-confirm-actions { display: flex; gap: 12px; }
+.talent-confirm-actions button { flex: 1; min-height: 38px; touch-action: manipulation; }
+@media (pointer: coarse) {
+  .talent-spec-choose, .talent-auto, .talent-reset, .talent-learn, .talent-bind, .talent-skill-chip { min-height: 44px; }
+}
+@media (max-width: 639px) and (orientation: portrait) {
+  .armory[data-tab="talents"] .armory-character { display: none; }
+  .talent-panel { padding: 8px; }
+  .talent-title { font-size: 15px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .armory[data-tab="talents"] .armory-character { display: none; }
+  .armory[data-tab="talents"] .armory-body { display: block; overflow-y: auto; }
+  .talent-panel { padding: 6px 10px; gap: 6px; }
+  .talent-specs { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .talent-node { padding: 4px 8px; }
 }

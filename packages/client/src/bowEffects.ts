@@ -160,7 +160,7 @@ export class BowEffects {
       for (let i = 0; i < samples; i++) {
         const t = Math.max(0, progress - i * spacing);
         this.point.lerpVectors(a.start, a.end, t);
-        const size = (draw.skill === 'powerShot' ? .46 : .25) * (1 - i * .1);
+        const size = (draw.skill === 'powerShot' ? .78 : .42) * (1 - i * .1);
         batch.quad('light_01', this.point, size, size, i ? 0x4de194 : 0xfff5ae, .95 - .5 * progress * progress);
         if (!t) break;
       }

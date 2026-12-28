@@ -4,7 +4,7 @@ const RADIUS = 42;
 const DEAD_ZONE = 0.12;
 const START_SLOP_PX = 6;
 
-/** 手机横屏固定在 HUD 左下角，平板仍从画布左侧起拖。两种入口共用方向和停步逻辑。 */
+/** 手机和平板横屏共用左半屏浮动摇杆：按下位置为圆心，拖动后出现并跟随手指，停步逻辑共用。 */
 export class VirtualJoystick {
   readonly element: HTMLDivElement;
   private readonly knob: HTMLDivElement;

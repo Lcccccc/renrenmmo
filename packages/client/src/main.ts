@@ -101,6 +101,7 @@ function applySettings(next: GameSettings): void {
   ui?.hud.setSettings(settings);
   game?.setQuality(settings.quality);
   game?.setAutoAttack(settings.autoAttack);
+  game?.setAutoPickup(settings.autoPickup);
   game?.setCombatFeedback(settings.combatFeedback);
   game?.setSpaceAction(settings.spaceAction);
   game?.setControlMode(settings.controlMode);
@@ -337,6 +338,7 @@ async function enterWorld(automatic = false): Promise<void> {
           msg.selfId, msg.seed, settings.quality, stage.renderer, prepared.map, prepared.atlases, prepared.terrainData, profile, models,
           msg.monsterSpawns ?? []);
         game.setAutoAttack(settings.autoAttack);
+        game.setAutoPickup(settings.autoPickup);
         game.setCombatFeedback(settings.combatFeedback);
         game.setSpaceAction(settings.spaceAction);
         game.setControlMode(settings.controlMode);

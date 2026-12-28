@@ -1,6 +1,6 @@
 import { type OwnRank, rankEmblem, rankRequirement, setOwnRank } from './militaryBadge';
 import { canEquip, canEquipClass, meetsRank, setProgress, activeSetBonuses, CLASS_NAMES } from '@mmo/shared';
-import type { AttributeState, CharacterClass } from '@mmo/shared';
+import type { AttributeState, CharacterClass, SkillId, TalentStateMessage } from '@mmo/shared';
 import { ACTION_DRAG_TYPE } from './actionBindings';
 import {
   BAG_SIZE,
@@ -34,7 +34,7 @@ import type { Affix, AffixMap, Appearance, Bag, BagStack, CharacterProfile, Enha
 import { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
 import { EquipCompareDialog } from './equipCompareDialog';
-import { AttributePanel } from './attributePanel';
+import { TalentPanel } from './talentPanel';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { equipmentContextActions, itemContextActions } from './bagActions';
@@ -64,9 +64,11 @@ function button(className: string, label: string, click: () => void): HTMLButton
 
 export class BagPanel {
   readonly element = block('bag game-panel armory');
-  readonly attributes = new AttributePanel();
-  private readonly attributeButton = button('armory-action attribute-open', '基础属性', () =>
-    this.tab(this.element.dataset.tab === 'attributes' ? 'character' : 'attributes'));
+  readonly talents = new TalentPanel();
+  private readonly attributeButton = button('armory-action attribute-open', '天赋', () =>
+    this.tab(this.element.dataset.tab === 'talents' ? 'character' : 'talents'));
+  private talentAvailable = 0;
+  onBindSkill?: (id: SkillId) => void;
   onMilitary?: () => void;
   onShortcut?: (item: ItemId) => void;
   onUse?: (item: ItemId, index: number) => void;
@@ -156,7 +158,7 @@ export class BagPanel {
     header.append(title, this.attributeButton, military, coins, close);
     for (const [id, text] of [
       ['character', '人物'],
-      ['attributes', '属性'],
+      ['talents', '天赋'],
       ['pack', '背包'],
     ]) {
       const tab = button('armory-tab', text, () => this.tab(id));
@@ -215,7 +217,9 @@ export class BagPanel {
     }
     this.grid.ariaLabel = '背包格子';
     pack.append(packHeader, this.filters, this.grid);
-    body.append(character, pack, this.attributes.element);
+    body.append(character, pack, this.talents.element);
+    this.talents.element.hidden = true;
+    this.talents.onBindSkill = id => this.onBindSkill?.(id);
     this.detail.setAttribute('aria-live', 'polite');
     this.forgeReturn.hidden = true;
     this.notice.setAttribute('role', 'status');
@@ -277,7 +281,7 @@ export class BagPanel {
   }
 
   resetBagRequests(): void {
-    this.attributes.disconnect();
+    this.talents.disconnect();
     this.tooltip.setAllocation(undefined);
     this.strength.textContent = this.dexterity.textContent = this.intelligence.textContent = '—';
     this.pendingEquip = undefined;
@@ -290,8 +294,18 @@ export class BagPanel {
 
   private readonly honor = uiText('armory-honor', '');
   setHonor(text: string): void { this.honor.textContent = text; this.honor.hidden = !text; }
+  setTalents(state: TalentStateMessage): void {
+    this.classId = state.classId;
+    this.talentAvailable = state.available;
+    this.talents.update(state);
+    this.updateTalentButton();
+  }
+  private updateTalentButton(): void {
+    this.attributeButton.textContent = this.element.dataset.tab === 'talents' ? '返回行囊'
+      : this.talentAvailable > 0 ? `天赋 · ${this.talentAvailable} 点` : '天赋';
+    this.attributeButton.classList.toggle('has-points', this.talentAvailable > 0);
+  }
   setAttributes(state: AttributeState): void {
-    this.attributes.update(state);
     this.classId = state.classId;
     this.tooltip.setAllocation(state.allocation);
     // 人物页只显示服务器已确认的总值，不带加点草稿或试穿中的装备、宝石。
@@ -324,7 +338,8 @@ export class BagPanel {
     for (const pane of this.element.querySelectorAll<HTMLElement>('.armory-body, .armory-character')) pane.scrollTop = 0;
     this.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-  showAttributes(): void { this.tab('attributes'); }
+  showTalents(): void { this.tab('talents'); }
+  showAttributes(): void { this.tab('talents'); }
   showForgeEquipment(item: ItemId): void {
     this.show();
     this.slot = ITEMS[item].slot;
@@ -338,7 +353,7 @@ export class BagPanel {
     this.forgeReturn.hidden = !callback;
   }
   hide(): void {
-    this.attributes.clearDraft();
+    this.talents.closeDialogs();
     this.tooltip.hide();
     this.discardDialog.close();
     this.actionDialog?.close();
@@ -395,7 +410,7 @@ export class BagPanel {
     if (alive === this.alive && canHeal === this.canHeal && reason === this.canHealReason &&
       canUseOther === this.canUseOther && canRestoreMana === this.canRestoreMana) return;
     this.alive = alive;
-    this.attributes.setAlive(alive);
+    this.talents.setAlive(alive);
     this.canHeal = canHeal;
     this.canUseOther = canUseOther;
     this.canRestoreMana = canRestoreMana;
@@ -417,16 +432,15 @@ export class BagPanel {
   }
 
   private tab(id: string): void {
-    if (this.element.dataset.tab === 'attributes' && id !== 'attributes') this.attributes.clearDraft();
-    if (id === 'attributes') {
+    if (id === 'talents') {
       this.closeContextMenu();
       this.tooltip.hide();
       this.discardDialog.close();
     }
     this.element.dataset.tab = id;
-    this.attributes.element.hidden = id !== 'attributes';
-    this.attributeButton.textContent = id === 'attributes' ? '返回行囊' : '基础属性';
-    this.attributeButton.ariaPressed = String(id === 'attributes');
+    this.talents.element.hidden = id !== 'talents';
+    this.updateTalentButton();
+    this.attributeButton.ariaPressed = String(id === 'talents');
     for (const el of this.mobileTabs.querySelectorAll('button')) el.ariaPressed = String(el.dataset.tab === id);
   }
   private selectSlot(slot: EquipSlot): void {

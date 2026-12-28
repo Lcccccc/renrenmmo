@@ -12,7 +12,10 @@ export interface SkillActor {
   skillAnchor(out: THREE.Vector3): void;
 }
 
-type VisualEffectId = 'chargedStrike' | 'guard' | 'battleFury' | 'armorBreak' | 'armorBroken' | 'repel';
+type VisualEffectId = 'chargedStrike' | 'guard' | 'battleFury' | 'armorBreak' | 'armorBroken' | 'repel'
+  | 'battleShout' | 'block' | 'charge' | 'counter';
+type BurstEffectId = VisualEffectId | 'rangerFinish' | 'rangerHit' | 'bleedHit'
+  | 'mageFireHit' | 'mageFrostHit' | 'mageArcaneHit' | 'mageFinish' | 'knightHit' | 'knightFinish';
 
 interface ActorState {
   id: number;
@@ -22,7 +25,7 @@ interface ActorState {
 interface Burst {
   owner: number;
   actor: SkillActor;
-  skill: VisualEffectId;
+  skill: BurstEffectId;
   hit: boolean;
   at: number;
   duration: number;
@@ -43,13 +46,36 @@ interface Particle {
   color: number;
 }
 
-const COLORS: Record<VisualEffectId, number> = { chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, repel: 0xe9d7ab };
+const COLORS: Record<VisualEffectId, number> = {
+  chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, repel: 0xe9d7ab,
+  battleShout: 0xffd166, block: 0x7fd4ff, charge: 0xffb347, counter: 0xff6b6b,
+};
+const RANGER_FINISH_COLOR = 0x7dffb2;
+const MAGE_FINISH_COLOR = 0xffd86b;
+const BLEED_COLOR = 0xd94b4b;
+const KNIGHT_FINISH_COLOR = 0xffcf5c;
+const BURST_COLORS: Partial<Record<BurstEffectId, number>> = {
+  rangerFinish: RANGER_FINISH_COLOR, rangerHit: RANGER_FINISH_COLOR, bleedHit: BLEED_COLOR,
+  mageFireHit: 0xff8a3d, mageFrostHit: 0x8fe8ff, mageArcaneHit: 0xc08bff,
+  mageFinish: MAGE_FINISH_COLOR, knightHit: 0xffe08a, knightFinish: KNIGHT_FINISH_COLOR,
+};
+function burstColor(skill: BurstEffectId): number {
+  return BURST_COLORS[skill] ?? COLORS[skill as VisualEffectId];
+}
 const MAX_BURSTS = 32;
 const MAX_PARTICLES = 256;
 const UP = new THREE.Vector3(0, 1, 0);
 
 function hasVisualEffect(id: SkillEffectId): id is VisualEffectId {
   return Object.hasOwn(COLORS, id);
+}
+
+function isRangerTechnique(id: SkillHitFx['technique']): boolean {
+  return id === 'powerShot' || id === 'multiShot' || id === 'flurry' ||
+    id === 'volleyShot' || id === 'piercingShot' || id === 'arrowRain';
+}
+function isKnightTechnique(id: SkillHitFx['technique']): boolean {
+  return id === 'shieldBash' || id === 'holyShock';
 }
 
 /** 状态光效使用服务器时钟；短促命中只消费 hit 中的标记，不反推任何战斗状态。 */
@@ -129,6 +155,17 @@ export class SkillEffects {
     if (fx.armorBreak) this.burst(owner, target, 'armorBreak', true, now, this.direction);
     if (fx.repel) this.burst(owner, target, 'repel', true, now, this.direction);
     if (fx.battleFury) this.burst(owner, target, 'battleFury', true, now, this.direction);
+    if (fx.shouted) this.burst(to, target, 'battleShout', true, now, this.direction);
+    if (fx.blocked) this.burst(to, target, 'block', true, now, this.direction);
+    if (fx.charge) this.burst(owner, target, 'charge', true, now, this.direction,
+      attacker?.weaponKind === 'blade' || attacker?.weaponKind === 'axe');
+    if (fx.counter) this.burst(owner, target, 'counter', true, now, this.direction, true);
+    if (fx.bleed || fx.technique === 'rend') this.burst(owner, target, 'bleedHit', true, now, this.direction);
+    if (fx.blessing) this.burst(to, target, 'knightHit', true, now, this.direction);
+    if (fx.spell === 'fireBolt' && fx.comboStep) this.burst(owner, target, 'mageFireHit', true, now, this.direction);
+    else if (fx.spell === 'frostBolt') this.burst(owner, target, 'mageFrostHit', true, now, this.direction);
+    else if (isRangerTechnique(fx.technique)) this.burst(owner, target, 'rangerHit', true, now, this.direction);
+    else if (isKnightTechnique(fx.technique)) this.burst(owner, target, 'knightHit', true, now, this.direction);
     if (fx.guarded) this.burst(to, target, 'guard', true, now, this.direction);
   }
 
@@ -146,7 +183,7 @@ export class SkillEffects {
     return this.priority(b) - this.priority(a) || this.distance(a) - this.distance(b) || a - b;
   }
 
-  private burst(owner: number, actor: SkillActor, skill: VisualEffectId, hit: boolean, now: number, direction = UP, slash = false): void {
+  private burst(owner: number, actor: SkillActor, skill: BurstEffectId, hit: boolean, now: number, direction = UP, slash = false): void {
     const limit = this.low ? 12 : MAX_BURSTS;
     if (this.bursts.length >= limit) {
       let worst = 0;
@@ -157,7 +194,8 @@ export class SkillEffects {
     }
     const burst = this.freeBursts.pop() ?? { direction: new THREE.Vector3() } as Burst;
     Object.assign(burst, { owner, actor, skill, hit, at: now, emitted: false, slash,
-      duration: hit ? (skill === 'guard' ? 240 : 420) : 480 });
+      duration: hit ? (skill === 'guard' || skill === 'block' || skill === 'battleShout' ? 240
+        : skill === 'rangerHit' || skill === 'knightHit' || skill === 'mageFireHit' || skill === 'mageFrostHit' || skill === 'mageArcaneHit' ? 300 : 420) : 480 });
     burst.direction.copy(direction);
     this.bursts.push(burst);
   }
@@ -263,12 +301,13 @@ export class SkillEffects {
     const fade = Math.min(1, (until - now) / 250, Math.max(0, (now - until + (skill === 'armorBroken' ? ARMOR_BREAK_MS : SKILLS[skill].durationMs)) / 150));
     const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' ? 7 : 4));
     const color = COLORS[skill];
+    const shieldSkill = skill === 'guard' || skill === 'block' || skill === 'battleShout';
     const layer = (skill === 'armorBroken' ? SKILL_IDS.length : SKILL_IDS.indexOf(skill));
     // 地面法阵标出水平位置，武器与身体上的光效跟随腾空的模型。
     this.point.copy(actor.root.position).setY(.055 + layer * .018);
-    const size = (skill === 'guard' ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
-    this.batch.quad(skill === 'guard' && full ? 'magic_02' : 'circle_03', this.point, size, size, color,
-      fade * (full ? .55 : .28), time * (skill === 'guard' ? -.35 : .4), true);
+    const size = (shieldSkill ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
+    this.batch.quad(shieldSkill && full ? 'magic_02' : 'circle_03', this.point, size, size, color,
+      fade * (full ? .55 : .28), time * (shieldSkill ? -.35 : .4), true);
     if (!full) return;
     if (skill === 'chargedStrike' || skill === 'armorBreak') {
       actor.skillAnchor(this.anchor);
@@ -279,7 +318,7 @@ export class SkillEffects {
         this.point.x += Math.sin(angle) * .23; this.point.y += Math.cos(angle * 1.3) * .15; this.point.z += Math.cos(angle) * .23;
         this.particle('spark_04', this.point, .12, .2, 0xffe8a6, fade * .85, angle);
       }
-    } else if (skill === 'guard') {
+    } else if (shieldSkill) {
       this.point.copy(actor.root.position); this.point.y += actor.height * .55;
       this.batch.quad('circle_03', this.point, actor.height * 1.05, actor.height * 1.35, color,
         fade * pulse * (this.low ? .25 : .38));
@@ -316,21 +355,29 @@ export class SkillEffects {
 
   private drawBurst(burst: Burst, t: number): void {
     const { actor, skill, hit, direction } = burst;
-    const color = COLORS[skill];
+    const color = burstColor(skill);
     const fade = 1 - t * t;
     const expand = 1 - (1 - t) ** 3;
     this.point.copy(actor.root.position);
     if (hit) {
       this.point.y += actor.height * .58;
       this.point.addScaledVector(direction, .25);
-      if (skill === 'armorBreak' || skill === 'repel') {
-        const size = skill === 'repel' ? 3.2 : 2.5;
-        for (let i = 0; i < (this.low ? 1 : 2); i++) this.batch.quad('slash_02', this.point,
-          size * (.5 + expand), size * (.5 + expand), color, fade * .9, (i ? .65 : -.65), false, direction);
+      const elementHit = skill === 'mageFireHit' || skill === 'mageFrostHit' || skill === 'mageArcaneHit';
+      if (skill === 'armorBreak' || skill === 'repel' || skill === 'charge' || skill === 'counter' ||
+        skill === 'rangerFinish' || skill === 'rangerHit' || elementHit || skill === 'mageFinish' ||
+        skill === 'knightHit' || skill === 'knightFinish') {
+        const size = skill === 'knightFinish' ? 3.6 : skill === 'mageFinish' ? 3.2
+          : skill === 'rangerFinish' ? 2.8 : skill === 'repel' || skill === 'charge' ? 3.2
+          : elementHit || skill === 'knightHit' || skill === 'rangerHit' ? 2.1 : 2.5;
+        const slashes = skill === 'mageFinish' || skill === 'knightFinish' ? 3 : 2;
+        for (let i = 0; i < (this.low ? 1 : slashes); i++) this.batch.quad('slash_02', this.point,
+          size * (.5 + expand), size * (.5 + expand), color, fade * .9, i === 0 ? -.65 : i === 1 ? .65 : 0, false, direction);
         this.batch.quad('light_01', this.point, 1.2 + expand, 1.2 + expand, 0xffedc5, fade * .7);
+        if (skill === 'mageFinish' || skill === 'knightFinish')
+          this.batch.quad('magic_02', this.point, size * (.55 + expand * .55), size * (.55 + expand * .55), color, fade * .78, t * 2.2);
         this.point.y = .15;
         this.batch.quad('circle_03', this.point, 1 + expand * 3.5, 1 + expand * 3.5, color, fade * .8, 0, true);
-      } else if (skill === 'guard') {
+      } else if (skill === 'guard' || skill === 'block' || skill === 'battleShout') {
         this.batch.quad('magic_02', this.point, .65 + expand * .7, .65 + expand * .7, color, fade * .9, t);
         this.batch.quad('circle_03', this.point, .4 + expand, .4 + expand, color, fade * .7);
       } else {
@@ -340,10 +387,13 @@ export class SkillEffects {
       }
     } else {
       this.point.y = .07;
-      const size = .7 + expand * 1.9;
+      const size = skill === 'knightFinish' ? 1.9 + expand * 2.7 : .7 + expand * 1.9;
       this.batch.quad('circle_03', this.point, size, size, color, fade * .85, 0, true);
-      if (skill === 'guard') this.batch.quad('magic_02', this.point, size * .85, size * .85, color, fade * .8, t, true);
-      this.point.y += actor.root.position.y + actor.height * (skill === 'battleFury' ? .4 + t * .35 : .45);
+      if (skill === 'guard' || skill === 'block' || skill === 'battleShout')
+        this.batch.quad('magic_02', this.point, size * .85, size * .85, color, fade * .8, t, true);
+      if (skill === 'knightFinish')
+        this.batch.quad('magic_02', this.point, size * 1.12, size * 1.12, color, fade * .78, -t * 1.4, true);
+      this.point.y += actor.root.position.y + actor.height * (skill === 'battleFury' ? .4 + t * .35 : skill === 'knightFinish' ? .55 : .45);
       this.batch.quad(skill === 'battleFury' ? 'flame_05' : 'light_01', this.point,
         .7 + expand * .8, skill === 'battleFury' ? actor.height * (1 + t) : 1 + expand * .6, color, fade * .8);
     }
@@ -364,7 +414,8 @@ export class SkillEffects {
       const angle = i * 2.4 + burst.at * .001;
       const speed = .65 + (i % 4) * .35;
       Object.assign(particle, { owner: burst.owner, actor: burst.actor, hit: burst.hit, at: burst.at,
-        life: .28 + (i % 5) * .065, size: .08 + (i % 3) * .025, rotation: angle, color: COLORS[burst.skill] });
+        life: .28 + (i % 5) * .065, size: .08 + (i % 3) * .025, rotation: angle,
+        color: burstColor(burst.skill) });
       particle.origin.copy(burst.actor.root.position);
       particle.origin.y += burst.actor.height * (burst.hit ? .58 : .35);
       if (burst.hit) particle.origin.addScaledVector(burst.direction, .3);

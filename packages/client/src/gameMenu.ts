@@ -29,6 +29,7 @@ export class GameMenu {
   private readonly showStats: HTMLInputElement;
   private readonly combatFeedback: HTMLInputElement;
   private readonly autoAttack: HTMLInputElement;
+  private readonly autoPickup: HTMLInputElement;
   private readonly quality: NodeListOf<HTMLInputElement>;
   private readonly scales: NodeListOf<HTMLInputElement>;
   private readonly spaceActions: NodeListOf<HTMLInputElement>;
@@ -119,6 +120,7 @@ export class GameMenu {
     this.combatFeedback = element.querySelector('input[name="combatFeedback"]')!;
     this.combatFeedback.onchange = () => this.onChange?.({ combatFeedback: this.combatFeedback.checked });
     this.autoAttack = element.querySelector('input[name="autoAttack"]')!;
+    this.autoPickup = element.querySelector('input[name="autoPickup"]')!;
     this.quality = element.querySelectorAll('input[name="quality"]');
     this.scales = element.querySelectorAll('input[name="hudScale"]');
     this.spaceActions = element.querySelectorAll('input[name="spaceAction"]');
@@ -126,6 +128,7 @@ export class GameMenu {
     this.controlHint = element.querySelector('#control-mode-hint')!;
     this.showStats.onchange = () => this.onChange?.({ showStats: this.showStats.checked });
     this.autoAttack.onchange = () => this.onChange?.({ autoAttack: this.autoAttack.checked });
+    this.autoPickup.onchange = () => this.onChange?.({ autoPickup: this.autoPickup.checked });
     for (const radio of this.quality) radio.onchange = () => this.onChange?.({ quality: radio.value as QualityMode });
     for (const radio of this.scales) radio.onchange = () => this.onChange?.({ hudScale: Number(radio.value) as HudScale });
     for (const radio of this.spaceActions) radio.onchange = () => this.onChange?.({ spaceAction: radio.value as SpaceAction });
@@ -201,6 +204,7 @@ export class GameMenu {
     this.showStats.checked = settings.showStats;
     this.combatFeedback.checked = settings.combatFeedback;
     this.autoAttack.checked = settings.autoAttack;
+    this.autoPickup.checked = settings.autoPickup;
     for (const radio of this.quality) radio.checked = radio.value === settings.quality;
     for (const radio of this.scales) radio.checked = Number(radio.value) === settings.hudScale;
     for (const radio of this.spaceActions) radio.checked = radio.value === settings.spaceAction;

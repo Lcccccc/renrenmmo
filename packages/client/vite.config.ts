@@ -33,6 +33,8 @@ export default defineConfig({
     },
   }],
   server: {
+    // 允许同一局域网内的手机等设备访问开发服务器。
+    host: '0.0.0.0',
     port: 5173,
     // 通过远程预览域名访问开发服务器时需要放行；前导点表示匹配所有子域名。
     allowedHosts: ['.preview.renrencodex.com'],

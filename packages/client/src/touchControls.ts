@@ -136,6 +136,7 @@ export class TouchControls {
       if (button.disabled !== !!reason) button.disabled = !!reason;
       if (button.title !== reason) button.title = reason;
       button.classList.toggle('cooling', left > 0);
+      button.classList.toggle('combo-next', state.comboNext === id);
       if (left) button.style.setProperty('--cooldown', Math.min(100, left / SKILLS[id].cooldownMs * 100) + '%');
     }
   }

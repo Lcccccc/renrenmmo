@@ -1,7 +1,7 @@
 import {
   ARMOR_SERIES, CLASS_SERIES, CLASS_SETS, EQUIPMENT_SETS, canEquip, EQUIP_SLOTS, ITEMS, ITEM_IDS, addRune, runeId, parseRuneId, bagTotals, canEquipClass,
   cloneSlots, levelForXp, maxMana, putInBag, readAffixes, readBag, readEquipment, playerMaxHp, isItemId, sanitizeEnhance,
-  EMPTY_ALLOCATION, equipmentAttributes, sumAttributes, readMana,
+  autoAttributesForLevel, talentEffects, EMPTY_TALENT_STATE, equipmentAttributes, sumAttributes, readMana,
 } from '@mmo/shared';
 import type { Affix, BagStack, CharacterClass, Equipment, EnhanceMap, ItemId, ReshapeLine, ArmorSlot } from '@mmo/shared';
 import type { Queryable, SavedCharacter } from './characters';
@@ -103,9 +103,11 @@ export function planReshape(saved: SavedCharacter, role: CharacterClass, rank?: 
   const weaponGem = gem && equipment.mainHand && (!gem.startsWith('gem_blue') || role === 'mage') ? gem : undefined;
   if (gem && !weaponGem) parcel.push({ item: gem, count: 1 });
   const previous = saved.profile?.classId ?? 'adventurer';
-  const points = saved.attributes ?? EMPTY_ALLOCATION;
+  const talents = saved.talents ?? EMPTY_TALENT_STATE;
+  const points = sumAttributes(autoAttributesForLevel(previous, xpLevel), talentEffects(previous, talents).attributes);
+  const nextPoints = sumAttributes(autoAttributesForLevel(role, xpLevel), talentEffects(role, EMPTY_TALENT_STATE).attributes);
   const before = sumAttributes(points, equipmentAttributes(previous, points, old, gem));
-  const after = sumAttributes(points, equipmentAttributes(role, points, equipment, weaponGem));
+  const after = sumAttributes(nextPoints, equipmentAttributes(role, nextPoints, equipment, weaponGem));
   const oldMax = playerMaxHp(xpLevel, previous, before), nextMax = playerMaxHp(xpLevel, role, after);
   // 改职业沿用原血量比例；保留职业时退装只截断上限。死亡与首次进场的标记不变。
   const hp = saved.hp && Math.max(1, Math.min(nextMax, role === previous ? saved.hp : Math.round(saved.hp * nextMax / oldMax)));

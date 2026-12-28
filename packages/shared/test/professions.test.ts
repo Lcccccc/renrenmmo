@@ -5,11 +5,13 @@ import {
 } from '../src';
 
 describe('职业目录一致性', () => {
-  it('每个职业有六个独有主动技能、两个被动和完整的七件军装成长路线', () => {
-    expect(new Set(Object.values(CLASS_SKILLS).flat()).size).toBe(24);
+  it('每个职业有完整独有主动技能、两个被动和完整的七件军装成长路线', () => {
+    expect(new Set(Object.values(CLASS_SKILLS).flat()).size).toBe(31);
     expect(new Set(Object.values(CLASS_SETS).flat()).size).toBe(28);
     for (const role of CHARACTER_CLASSES) {
-      expect(CLASS_SKILLS[role].map(id => SKILLS[id].level)).toEqual([1, 5, 8, 10, 15, 30]);
+      expect(CLASS_SKILLS[role].map(id => SKILLS[id].level)).toEqual(
+        role === 'adventurer' ? [2, 2, 8, 5, 6, 7, 10, 9, 10, 5, 15]
+          : role === 'archer' ? [2, 5, 5, 8, 8, 12, 15, 12] : role === 'knight' ? [2, 5, 8, 5, 12, 18] : [2, 2, 8, 5, 10, 18]);
       expect(PASSIVES[role].map(p => p.level)).toEqual([20, 25]);
       expect(skillForClass(role, 'jump') && skillForClass(role, 'dodge')).toBe(true);
       for (const id of CLASS_SKILLS[role]) expect(CHARACTER_CLASSES.filter(c => skillForClass(c, id))).toEqual([role]);
@@ -35,8 +37,13 @@ describe('职业目录一致性', () => {
     const msg = { t: 'confirmProfession', classId: 'archer' };
     expect(decodeClientMsg(JSON.stringify(msg))).toEqual(msg);
     for (const bad of [{ ...msg, gold: 1 }, { ...msg, classId: 'ranger' }, { t: 'skill', skill: 'backstep' },
-      { t: 'skill', skill: 'backstep', direction: { x: 0, z: 0 } }]) {
+      { t: 'skill', skill: 'backstep', direction: { x: 0, z: 0 } },
+      { t: 'skill', skill: 'volleyShot' }, { t: 'skill', skill: 'piercingShot', direction: { x: 0, z: 0 } }]) {
       expect(decodeClientMsg(JSON.stringify(bad))).toBeNull();
+    }
+    for (const skill of ['volleyShot', 'piercingShot']) {
+      expect(decodeClientMsg(JSON.stringify({ t: 'skill', skill, direction: { x: 0, z: 1 } })))
+        .toEqual({ t: 'skill', skill, direction: { x: 0, z: 1 } });
     }
     expect([0, -1, 1.9, 200, NaN].map(readFocus)).toEqual([0, 0, 2, 100, 100]);
   });

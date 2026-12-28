@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 
-export const SKILL_TEXTURES = ['magic_02', 'circle_03', 'slash_02', 'light_01', 'flame_05', 'spark_04'] as const;
-export type SkillTexture = typeof SKILL_TEXTURES[number];
+export const SKILL_TEXTURES = ['magic_02', 'circle_03', 'slash_02', 'light_01', 'flame_05', 'spark_04', 'ranger_shot'] as const;
+export const RANGE_TEXTURES = ['range_cone', 'range_line', 'range_circle'] as const;
+export type SkillTexture = typeof SKILL_TEXTURES[number] | typeof RANGE_TEXTURES[number];
 export type EffectTextureLoader = Pick<THREE.TextureLoader, 'load'>;
 const CAPACITY = 768;
 
@@ -22,8 +23,9 @@ export class SkillParticles {
   private readonly b = new THREE.Vector3();
   private readonly color = new THREE.Color();
 
-  constructor(scene: THREE.Scene, loader: EffectTextureLoader = new THREE.TextureLoader()) {
-    for (const name of SKILL_TEXTURES) {
+  constructor(scene: THREE.Scene, loader: EffectTextureLoader = new THREE.TextureLoader(),
+    textures: readonly SkillTexture[] = SKILL_TEXTURES) {
+    for (const name of new Set(textures)) {
       const geometry = new THREE.BufferGeometry();
       const positions = new THREE.BufferAttribute(new Float32Array(CAPACITY * 12), 3).setUsage(THREE.DynamicDrawUsage);
       const colors = new THREE.BufferAttribute(new Float32Array(CAPACITY * 16), 4).setUsage(THREE.DynamicDrawUsage);

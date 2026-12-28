@@ -32,6 +32,21 @@ export interface AddAttributes {
   increase: AttributePoints;
 }
 
+/** 升级点不再自由分配属性，各职业按等级自动成长，成长点改作天赋点。 */
+export function autoAttributesForLevel(classId: CharacterClass, level: number): AttributePoints {
+  const points = Math.max(0, Math.min(MAX_LEVEL, Math.floor(level)) - 1);
+  if (classId === 'mage') return { strength: 0, dexterity: 0, intelligence: points };
+  if (classId === 'archer') {
+    const dexterity = Math.min(12, points);
+    return { strength: points - dexterity, dexterity, intelligence: 0 };
+  }
+  if (classId === 'knight') {
+    const dexterity = Math.min(8, Math.floor(points / 3));
+    return { strength: points - dexterity, dexterity, intelligence: 0 };
+  }
+  return { strength: points, dexterity: 0, intelligence: 0 };
+}
+
 export function attributeCount(points: AttributePoints): number {
   return points.strength + points.dexterity + points.intelligence;
 }
