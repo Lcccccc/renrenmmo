@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "recipeSha256": "64e5882e0d331632e0c0d6e4083cd415f997fa9f338b3a2462fe02eca8a0b1e1",
+  "recipeSha256": "8fe9f9a5c9ffdb38c647a2c306913ce0100e94b8a2595b93c892e0ab4eada795",
   "motionSha256": "d7efb9043ad8f972ba3464ae1d2a03ee762b96e662ec048473e89bd9be237cd8",
   "focusSha256": "bf760de6eeabe5ccff6d52e59f707bf0e31878147316dd24843722f6df514d6b",
   "catalogSha256": "e63dde736c97e54161467d51b40963bf335b0ed4b6eed9751dc28ca3db786554",
@@ -8,18 +8,18 @@
     {
       "output": "armor-v1/human_female_regular_fit.glb",
       "source": "human_female_regular_fit.glb",
-      "sourceSha256": "48441ce6e3d33a6b7b2c1d2fbd6f6f40b93c66fa8f6627eee70f9fd5ba8fc522",
-      "sha256": "48441ce6e3d33a6b7b2c1d2fbd6f6f40b93c66fa8f6627eee70f9fd5ba8fc522",
+      "sourceSha256": "bcc42082679dad3feaaabc54624fdd37b37d47b4fd707aa42279dc2922f71e78",
+      "sha256": "bcc42082679dad3feaaabc54624fdd37b37d47b4fd707aa42279dc2922f71e78",
       "clips": 40,
-      "bytes": 1865532
+      "bytes": 2078888
     },
     {
       "output": "armor-v1/human_female_fit.glb",
       "source": "human_female_fit.glb",
-      "sourceSha256": "e1a6a547fec968ac3adc6450aafb6294d8bc6081a797d8059f2d220f655e6c38",
-      "sha256": "e1a6a547fec968ac3adc6450aafb6294d8bc6081a797d8059f2d220f655e6c38",
+      "sourceSha256": "3a5f6c76a7a8b2b5ae56648338457c446af5a4d6589cc57a4fc10e8d9ea26850",
+      "sha256": "3a5f6c76a7a8b2b5ae56648338457c446af5a4d6589cc57a4fc10e8d9ea26850",
       "clips": 40,
-      "bytes": 1866612
+      "bytes": 2084508
     },
     {
       "output": "armor-v1/male_CW1.glb",

@@ -865,6 +865,10 @@ node tools/models/build-portraits.mjs --chromium /path/to/chromium
 
 四个职业各有六套职业装和七套军装。大师版包含 24 套职业装、28 套军装，分成年男款和女款，共 104 款、728 个可独立装卸的部件。素材库的 `scripts/armor/` 维护 104 份版型的制作规则，含两款成年女性基础体型。游戏按现有 364 个物品 ID 选择性别版、七个节点和图标。常规和健壮体型复用同性别的版型，按各自的骨架驱动，少年沿用原版分件。拾荒者、银狼卫、普通防具、传奇防具和村民仍用原有映射。女靴设计跟高为游侠 3、战士 4、骑士 5、法师 6 厘米。人物动画、武器和技能按原体型名加载。
 
+成年女性玩家在选角、换装和场景中共用重建后的身体。标准女性用 `armor-v1/human_female_regular_fit.glb`，健壮女性用 `armor-v1/human_female_fit.glb`。标准版按「女性角色-模特比例-腿长修正版.png」的正面轮廓制作，健壮版保留较宽的肩背和腿围。肩部修订版（`runway-v2`）调整颈肩斜度、锁骨轮廓、上臂内侧和腋下蒙皮，腰胯与腿长沿用上版。两款保留 65 根骨骼、40 段动作、头发与武器挂点及七个身体材质分区。发型仍按角色选择单独装入。男性、少年体型和非玩家角色的模型选择规则不变。
+
+身体从 `characters-v2/` 中的两款基础女体生成。修改时先在图鉴里更新 `scripts/armor/figure-sculpt.mjs` 的截面和 `fit-body.mjs` 的骨架与接地修正。已具备大师版工作库时，可在图鉴运行 `npm run generate:armor -- --game "$GAME" --bodies-only` 独立重建核对，首次建库仍需整套原画。按下文同步后运行 `pnpm exec vitest run packages/client/test/femaleBody.test.ts packages/client/test/armorMotion.test.ts packages/client/test/armorCatalog.test.ts`。在选角中切换两种成年女性，检查待机和跑步，再在背包中混搭、卸下七个防具部位。
+
 先在图鉴按「男女职业装和军装」重建并核对独立工作库。默认使用相邻的 `renrenmmo-3dview`。若目录不同，另设 `MATERIAL_VIEWER` 指向图鉴根目录，`MATERIAL_ROOT` 仍指向只读基础库。以下命令从游戏根目录执行。
 
 ```bash
