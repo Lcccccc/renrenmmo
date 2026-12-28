@@ -3695,7 +3695,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .mouse-slot { width: 58px; }
   .mouse-edit { width: 40px; }
   .hud-actions.action-utilities { grid-template-columns: repeat(2, 49px); }
-  .action-utilities .hud-button .ui-icon { width: 10px; }
+  .action-utilities .action-edit .ui-icon { width: 10px; }
 }
 @container hud-bottom (width < 752px) {
   .action-slots { grid-template-columns: repeat(5, minmax(0, 1fr)); width: 232px; }

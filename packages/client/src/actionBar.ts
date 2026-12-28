@@ -96,7 +96,7 @@ export class ActionBar {
     this.element.className = 'action-slots';
     this.element.setAttribute('aria-label', '技能与物品快捷栏');
     this.edit.type = 'button'; this.edit.className = 'hud-button action-edit';
-    this.edit.append(uiIcon('settings'), uiText('hud-action-label', '快捷栏'));
+    this.edit.append(uiIcon('hotbar'), uiText('hud-action-label', '快捷栏'));
     this.edit.title = '设置快捷栏：拖动换位，右键设置，数字键使用';
     this.edit.onclick = () => this.openEditor();
     this.editor.className = 'action-editor game-panel';

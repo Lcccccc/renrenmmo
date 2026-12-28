@@ -9,7 +9,7 @@ type UiIcon = ItemId | import('@mmo/shared').SkillId
   | 'fire-bolt' | 'frost-spell' | 'arcane-shield' | 'arcane-burst'
   | 'charged-strike' | 'guard' | 'battle-fury' | 'dodge' | 'armor-break' | 'repel' | 'target' | 'jump'
   | import('@mmo/shared').EquipSlot
-  | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'lock' | 'rotate-left' | 'rotate-right';
+  | 'crest' | 'bag' | 'hotbar' | 'mouse' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'lock' | 'rotate-left' | 'rotate-right';
 
 export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };
 
