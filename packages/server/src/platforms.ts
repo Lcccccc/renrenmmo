@@ -1,20 +1,30 @@
 import {
-  ALLIANCE_CAP_LEVEL1, ALLIANCE_CREATE_COST, ALLIANCE_CREATE_LEVEL, ALLIANCE_PENDING_LIMIT,
-  ALLIANCE_WAR_COST, ALLIANCE_WAR_MS,
+  ALLIANCE_APPLY_NOTE_MAX, ALLIANCE_BOSS_BASE_HP, ALLIANCE_BOSS_CLEAR_REP, ALLIANCE_BOSS_CLEAR_XP, ALLIANCE_BOSS_HP_PER_MEMBER,
+  ALLIANCE_BOSS_LEVEL, ALLIANCE_BOSS_RANK_REP, ALLIANCE_BOSS_REPORT_LIMIT, ALLIANCE_CAP_LEVEL1, ALLIANCE_CREATE_COST,
+  ALLIANCE_CREATE_LEVEL, ALLIANCE_DIVIDEND_LEVEL, ALLIANCE_DIVIDEND_MEMBER_CAP, ALLIANCE_DIVIDEND_MEMBER_DAYS,
+  ALLIANCE_DONATE_DAILY_XP_CAP, ALLIANCE_JOIN_EFFECTIVE_MS, ALLIANCE_LEAGUE_DRAW_POINTS, ALLIANCE_LEAGUE_LEVEL,
+  ALLIANCE_LEAGUE_LOSS_REP, ALLIANCE_LEAGUE_MIN_MEMBERS, ALLIANCE_LEAGUE_SEASON_WEEKS, ALLIANCE_LEAGUE_WIN_POINTS,
+  ALLIANCE_LEAGUE_WIN_REP, ALLIANCE_PENDING_LIMIT, ALLIANCE_PVP_DAILY_CAP,
+  ALLIANCE_PVP_LEVEL_GAP, ALLIANCE_PVP_PAIR_COOLDOWN_MS, ALLIANCE_PVP_XP, ALLIANCE_REPUTATION_WEEKLY_CAP,
+  ALLIANCE_REST_LEVEL, ALLIANCE_SHOP_LEVEL, ALLIANCE_SHOP_LIMIT, ALLIANCE_TASK_CLEAR_XP, ALLIANCE_TASK_COUNT, ALLIANCE_TASK_DEFS,
+  ALLIANCE_TASK_LEVEL, ALLIANCE_TASK_REPUTATION, ALLIANCE_WAR_COST, ALLIANCE_WAR_KILL_DAILY_CAP, ALLIANCE_WAR_KILL_XP,
+  ALLIANCE_WAR_MS, ALLIANCE_WAR_REPORT_LIMIT,
   BOUNTY_DURATION_MS, BOUNTY_KILL_COOLDOWN_MS, ITEMS, MAIL_DAILY_LIMIT, MAIL_DURATION_MS,
   MAIL_GOLD_FEE_PERCENT, MAIL_ITEM_FEE,
   MARKET_DURATION_MS, MARKET_FEE_PERCENT, MARKET_TAX_PERCENT,
+  allianceBossToday, allianceBossWindow, allianceDayKey, allianceDonateXp, allianceLeagueWindow, allianceLevelForXp,
+  allianceMemberCap, allianceSeasonIndex, allianceShopPrice, allianceWelfare, allianceWeekIndex, beijingDayStart,
   bagTotals, buyProblem, clonePlatformStack, cloneSlots, mailGoldFee, mailGoldNet,
   marketSellerIncome, marketTotalCost, platformSystemGoods, putInBag, readPlatformStack,
-  validAllianceName, validAllianceTag, validPlatformPrice,
+  rollAllianceShop, rollAllianceTasks, validAllianceName, validAllianceTag, validPlatformPrice,
 } from '@mmo/shared';
 import type {
-  AllianceChatView, AllianceJoinMode, AllianceMemberView, AlliancePendingView, AllianceRole, AllianceState,
-  AllianceSummary, AllianceWarView, BagSlots, BagStack, BountyState, BountyView, MailState, MailView,
-  MarketListingView, MarketOfferView, MarketState, MarketThreadView, MyMarketListingView, PlatformClientMsg,
-  PlatformErrorReason, PlatformFeature,
+  AllianceBossView, AllianceChatView, AllianceJoinMode, AllianceLeaderboardView, AllianceLeagueMatchView,
+  AllianceMemberView, AlliancePendingView, AllianceReportView, AllianceRole, AllianceShopGoodView, AllianceState,
+  AllianceSummary, AllianceTaskKind, AllianceTaskView, AllianceWarView, AllianceWelfare, BagSlots, BagStack,
+  BountyState, BountyView, ItemId, MailState, MailView, MarketListingView, MarketOfferView, MarketState,
+  MarketThreadView, MyMarketListingView, PlatformClientMsg, PlatformErrorReason, PlatformFeature,
 } from '@mmo/shared';
-import type { ItemId } from '@mmo/shared';
 import type { Player } from './entity';
 
 /** 平台变化后持久化用的可序列化快照。数据库只保存这一份 JSON。 */
@@ -30,6 +40,10 @@ export interface PlatformSnapshot {
   /** 旧版 v1 快照里的平台钱包，只在恢复时迁移为系统邮件。 */
   wallets?: [number, StoredWallet][];
   killCooldowns: [string, number][];
+  leagueMatches?: StoredLeagueMatch[];
+  seasonIndex?: number;
+  dividendWeek?: number;
+  leaguePlannedDay?: string;
 }
 
 interface PlatformIds {
@@ -40,6 +54,8 @@ interface PlatformIds {
   war: number;
   chat: number;
   mail: number;
+  report: number;
+  match: number;
 }
 
 interface StoredMember {
@@ -49,13 +65,67 @@ interface StoredMember {
   role: AllianceRole;
   joinedAt: number;
   contributed: number;
+  reputation: number;
+  weekKey: string;
+  weekReputation: number;
+  weekContributed: number;
+  dayKey: string;
+  dayProgress: Record<string, number>;
+  dayClaimed: string[];
+  dayDonateXp: number;
+  dayPvpXp: number;
+  dayWarXp: number;
+  shopBought: Record<string, number>;
+  pairCooldown: Record<string, number>;
+  bossDay: string;
+  bossDamage: number;
+  lastDividendWeek: number;
 }
 
 interface StoredApplication {
   characterId: number;
   name: string;
   level: number;
+  note: string;
   createdAt: number;
+}
+
+interface StoredAllianceBoss {
+  dayKey: string;
+  maxHp: number;
+  hp: number;
+  damage: { characterId: number; name: string; damage: number }[];
+  startedAt: number;
+  endsAt: number;
+  settled: boolean;
+  cleared: boolean;
+}
+
+interface StoredAllianceReport {
+  id: number;
+  kind: 'league' | 'war' | 'boss' | 'dividend';
+  title: string;
+  summary: string;
+  at: number;
+  lines: string[];
+}
+
+interface StoredLeagueMatch {
+  id: number;
+  season: number;
+  week: number;
+  round: number;
+  dayKey: string;
+  aId: number;
+  bId: number;
+  aScore: number;
+  bScore: number;
+  startsAt: number;
+  endsAt: number;
+  status: 'scheduled' | 'live' | 'ended';
+  result?: 'a' | 'b' | 'draw' | 'bye';
+  aKills: Record<string, number>;
+  bKills: Record<string, number>;
 }
 
 interface StoredAlliance {
@@ -65,12 +135,20 @@ interface StoredAlliance {
   motto: string;
   leaderCharId: number;
   level: number;
+  xp: number;
   funds: number;
   createdAt: number;
   joinMode: AllianceJoinMode;
   members: StoredMember[];
   applications: StoredApplication[];
   chat: AllianceChatView[];
+  points: number;
+  seasonPoints: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  boss: StoredAllianceBoss | null;
+  reports: StoredAllianceReport[];
 }
 
 interface StoredListing {
@@ -168,11 +246,14 @@ export interface PlatformHost {
   sameParty(a: number, b: number): boolean;
   inSafeZone(x: number, z: number): boolean;
   persist(snapshot: PlatformSnapshot): void;
+  /** 在固定野外点刷出联盟 Boss，未提供时 Boss 仅按规则结算。 */
+  spawnAllianceBoss?(allianceId: number, maxHp: number): void;
+  despawnAllianceBoss?(allianceId: number): void;
 }
 
 class PlatformsImpl {
   private readonly subscribers = new Set<number>();
-  private nextIds: PlatformIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1, mail: 1 };
+  private nextIds: PlatformIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1, mail: 1, report: 1, match: 1 };
   private readonly alliances = new Map<number, StoredAlliance>();
   private readonly wars = new Map<number, StoredWar>();
   private readonly memberships = new Map<number, number>();
@@ -181,6 +262,11 @@ class PlatformsImpl {
   private readonly bounties = new Map<number, StoredBounty>();
   private readonly mails = new Map<number, StoredMail>();
   private readonly killCooldowns = new Map<string, number>();
+  private readonly leagueMatches = new Map<number, StoredLeagueMatch>();
+  private seasonIndex = -1;
+  private dividendWeek = -1;
+  private leaguePlannedDay = '';
+  private dirty = false;
 
   constructor(private readonly host: PlatformHost) {}
 
@@ -188,41 +274,76 @@ class PlatformsImpl {
     this.subscribers.clear();
     this.alliances.clear(); this.wars.clear(); this.memberships.clear();
     this.listings.clear(); this.offers.clear(); this.bounties.clear();
-    this.mails.clear(); this.killCooldowns.clear();
-    this.nextIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1, mail: 1 };
+    this.mails.clear(); this.killCooldowns.clear(); this.leagueMatches.clear();
+    this.nextIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1, mail: 1, report: 1, match: 1 };
+    this.seasonIndex = -1; this.dividendWeek = -1; this.leaguePlannedDay = '';
     if (!snapshot || (snapshot.version !== 1 && snapshot.version !== 2)) return;
     this.nextIds = {
       listing: snapshot.nextIds?.listing ?? 1, offer: snapshot.nextIds?.offer ?? 1,
       bounty: snapshot.nextIds?.bounty ?? 1, alliance: snapshot.nextIds?.alliance ?? 1,
       war: snapshot.nextIds?.war ?? 1, chat: snapshot.nextIds?.chat ?? 1,
       mail: snapshot.nextIds?.mail ?? 1,
+      report: snapshot.nextIds?.report ?? 1, match: snapshot.nextIds?.match ?? 1,
     };
+    this.seasonIndex = Number.isSafeInteger(snapshot.seasonIndex) ? snapshot.seasonIndex as number : -1;
+    this.dividendWeek = Number.isSafeInteger(snapshot.dividendWeek) ? snapshot.dividendWeek as number : -1;
+    this.leaguePlannedDay = typeof snapshot.leaguePlannedDay === 'string' ? snapshot.leaguePlannedDay : '';
     for (const raw of snapshot.alliances ?? []) {
       if (!raw || typeof raw.id !== 'number' || !validAllianceName(raw.name) || !validAllianceTag(raw.tag)) continue;
       const members: StoredMember[] = [];
       for (const m of raw.members ?? []) {
         if (m && Number.isSafeInteger(m.characterId) && typeof m.name === 'string') {
-          members.push({ ...m, role: m.role === 'leader' || m.role === 'officer' ? m.role : 'member' });
+          members.push(this.readMember(m, m.role === 'leader' || m.role === 'officer' ? m.role : 'member'));
         }
       }
       if (!members.some(m => m.role === 'leader' && m.characterId === raw.leaderCharId)) continue;
       const applications: StoredApplication[] = [];
       for (const app of raw.applications ?? []) {
         if (app && Number.isSafeInteger(app.characterId) && typeof app.name === 'string')
-          applications.push({ characterId: app.characterId, name: app.name, level: app.level ?? 1, createdAt: app.createdAt ?? 0 });
+          applications.push({ characterId: app.characterId, name: app.name, level: app.level ?? 1,
+            note: typeof app.note === 'string' ? app.note.slice(0, ALLIANCE_APPLY_NOTE_MAX) : '', createdAt: app.createdAt ?? 0 });
       }
+      const xp = Math.max(0, Math.floor(raw.xp ?? 0));
       const alliance: StoredAlliance = {
         id: raw.id, name: raw.name, tag: raw.tag, motto: typeof raw.motto === 'string' ? raw.motto : '',
-        leaderCharId: raw.leaderCharId, level: 1, funds: Math.max(0, Math.floor(raw.funds ?? 0)),
+        leaderCharId: raw.leaderCharId, level: allianceLevelForXp(xp).level, xp, funds: Math.max(0, Math.floor(raw.funds ?? 0)),
         createdAt: raw.createdAt ?? 0,
         joinMode: raw.joinMode === 'approval' ? 'approval' : 'open',
         members, applications,
         chat: Array.isArray(raw.chat) ? raw.chat.slice(-80).filter(c => c && typeof c.text === 'string') : [],
+        points: Math.max(0, Math.floor(raw.points ?? 0)),
+        seasonPoints: Math.max(0, Math.floor(raw.seasonPoints ?? 0)),
+        wins: Math.max(0, Math.floor(raw.wins ?? 0)),
+        draws: Math.max(0, Math.floor(raw.draws ?? 0)),
+        losses: Math.max(0, Math.floor(raw.losses ?? 0)),
+        boss: raw.boss && typeof raw.boss === 'object' && typeof raw.boss.dayKey === 'string' ? {
+          dayKey: raw.boss.dayKey, maxHp: Math.max(1, Math.floor(raw.boss.maxHp ?? 1)), hp: Math.max(0, Math.floor(raw.boss.hp ?? 0)),
+          damage: Array.isArray(raw.boss.damage) ? raw.boss.damage.filter(d => d && typeof d.name === 'string')
+            .map(d => ({ characterId: d.characterId, name: d.name, damage: Math.max(0, Math.floor(d.damage ?? 0)) })) : [],
+          startedAt: raw.boss.startedAt ?? 0, endsAt: raw.boss.endsAt ?? 0,
+          settled: raw.boss.settled === true, cleared: raw.boss.cleared === true,
+        } : null,
+        reports: Array.isArray(raw.reports) ? raw.reports.filter(r => r && typeof r.title === 'string').slice(-40) : [],
       };
       this.alliances.set(alliance.id, alliance);
       for (const m of alliance.members) this.memberships.set(m.characterId, alliance.id);
       this.nextIds.alliance = Math.max(this.nextIds.alliance, alliance.id + 1);
       for (const c of alliance.chat) this.nextIds.chat = Math.max(this.nextIds.chat, (c.id ?? 0) + 1);
+      for (const r of alliance.reports) this.nextIds.report = Math.max(this.nextIds.report, (r.id ?? 0) + 1);
+    }
+    for (const raw of snapshot.leagueMatches ?? []) {
+      if (!raw || !Number.isSafeInteger(raw.id)) continue;
+      const match: StoredLeagueMatch = {
+        id: raw.id, season: raw.season ?? 0, week: raw.week ?? 0, round: raw.round ?? 1, dayKey: raw.dayKey ?? '',
+        aId: raw.aId, bId: raw.bId ?? 0, aScore: raw.aScore ?? 0, bScore: raw.bScore ?? 0,
+        startsAt: raw.startsAt ?? 0, endsAt: raw.endsAt ?? 0,
+        status: raw.status === 'live' || raw.status === 'ended' ? raw.status : 'scheduled',
+        ...(raw.result ? { result: raw.result } : {}),
+        aKills: raw.aKills && typeof raw.aKills === 'object' ? { ...raw.aKills } : {},
+        bKills: raw.bKills && typeof raw.bKills === 'object' ? { ...raw.bKills } : {},
+      };
+      this.leagueMatches.set(match.id, match);
+      this.nextIds.match = Math.max(this.nextIds.match, match.id + 1);
     }
     for (const raw of snapshot.wars ?? []) {
       if (!raw || !this.alliances.has(raw.attackerId) || !this.alliances.has(raw.defenderId)) continue;
@@ -318,7 +439,37 @@ class PlatformsImpl {
         items: m.items.map(clonePlatformStack),
       })),
       killCooldowns: [...this.killCooldowns.entries()],
+      leagueMatches: [...this.leagueMatches.values()].map(m => ({ ...m, aKills: { ...m.aKills }, bKills: { ...m.bKills } })),
+      seasonIndex: this.seasonIndex,
+      dividendWeek: this.dividendWeek,
+      leaguePlannedDay: this.leaguePlannedDay,
     };
+  }
+
+  private readMember(raw: Partial<StoredMember>, role: AllianceRole): StoredMember {
+    return {
+      characterId: raw.characterId!, name: raw.name ?? '', level: raw.level ?? 1, role,
+      joinedAt: raw.joinedAt ?? 0, contributed: Math.max(0, Math.floor(raw.contributed ?? 0)),
+      reputation: Math.max(0, Math.floor(raw.reputation ?? 0)),
+      weekKey: typeof raw.weekKey === 'string' ? raw.weekKey : '',
+      weekReputation: Math.max(0, Math.floor(raw.weekReputation ?? 0)),
+      weekContributed: Math.max(0, Math.floor(raw.weekContributed ?? 0)),
+      dayKey: typeof raw.dayKey === 'string' ? raw.dayKey : '',
+      dayProgress: raw.dayProgress && typeof raw.dayProgress === 'object' ? { ...raw.dayProgress } : {},
+      dayClaimed: Array.isArray(raw.dayClaimed) ? raw.dayClaimed.filter(k => typeof k === 'string') : [],
+      dayDonateXp: Math.max(0, Math.floor(raw.dayDonateXp ?? 0)),
+      dayPvpXp: Math.max(0, Math.floor(raw.dayPvpXp ?? 0)),
+      dayWarXp: Math.max(0, Math.floor(raw.dayWarXp ?? 0)),
+      shopBought: raw.shopBought && typeof raw.shopBought === 'object' ? { ...raw.shopBought } : {},
+      pairCooldown: raw.pairCooldown && typeof raw.pairCooldown === 'object' ? { ...raw.pairCooldown } : {},
+      bossDay: typeof raw.bossDay === 'string' ? raw.bossDay : '',
+      bossDamage: Math.max(0, Math.floor(raw.bossDamage ?? 0)),
+      lastDividendWeek: Number.isSafeInteger(raw.lastDividendWeek) ? raw.lastDividendWeek as number : -1,
+    };
+  }
+
+  private newMember(characterId: number, name: string, level: number, role: AllianceRole, now: number): StoredMember {
+    return this.readMember({ characterId, name, level, role, joinedAt: now, contributed: 0 }, role);
   }
 
   private save(): void {
@@ -1217,10 +1368,51 @@ class PlatformsImpl {
     const killerAlliance = this.memberships.get(killer.characterId);
     const victimAlliance = this.memberships.get(victim.characterId);
     if (killerAlliance !== undefined && victimAlliance !== undefined && killerAlliance !== victimAlliance) {
+      let warKill = false;
       for (const war of this.wars.values()) {
         if (war.ended || now < war.startedAt || now >= war.endsAt) continue;
-        if (war.attackerId === killerAlliance && war.defenderId === victimAlliance) { war.attackerScore++; changed = true; }
-        else if (war.defenderId === killerAlliance && war.attackerId === victimAlliance) { war.defenderScore++; changed = true; }
+        if (war.attackerId === killerAlliance && war.defenderId === victimAlliance) { war.attackerScore++; changed = true; warKill = true; }
+        else if (war.defenderId === killerAlliance && war.attackerId === victimAlliance) { war.defenderScore++; changed = true; warKill = true; }
+      }
+      let leagueKill = false;
+      for (const match of this.leagueMatches.values()) {
+        if (match.status !== 'live' || now < match.startsAt || now >= match.endsAt) continue;
+        const key = String(killer.characterId);
+        if (match.aId === killerAlliance && match.bId === victimAlliance) {
+          match.aScore++; match.aKills[key] = (match.aKills[key] ?? 0) + 1; changed = true; leagueKill = true;
+        } else if (match.bId === killerAlliance && match.aId === victimAlliance) {
+          match.bScore++; match.bKills[key] = (match.bKills[key] ?? 0) + 1; changed = true; leagueKill = true;
+        }
+      }
+      const alliance = this.alliances.get(killerAlliance);
+      const member = alliance?.members.find(m => m.characterId === killer.characterId);
+      const kp = this.host.playerByCharacter(killer.characterId);
+      const vp = this.host.playerByCharacter(victim.characterId);
+      if (alliance && member && kp && vp && this.isEffective(member, now)) {
+        this.resetMemberDay(member, allianceDayKey(now));
+        const pairKey = String(victim.characterId);
+        const valid = vp.level >= kp.level - ALLIANCE_PVP_LEVEL_GAP && (member.pairCooldown[pairKey] ?? 0) <= now;
+        if (valid) {
+          member.pairCooldown[pairKey] = now + ALLIANCE_PVP_PAIR_COOLDOWN_MS;
+          this.progressTask(alliance, member, 'pvp', 1, now);
+          const xp = Math.min(ALLIANCE_PVP_XP, Math.max(0, ALLIANCE_PVP_DAILY_CAP - member.dayPvpXp));
+          if (xp > 0) { member.dayPvpXp += xp; this.addAllianceXp(alliance, xp, now); }
+          const rep = this.addReputation(alliance, member, 5, now);
+          if (xp > 0 || rep > 0) {
+            this.notify(kp, `野战击杀有效：联盟 +${xp} 经验，你获得 ${rep} 声望。`);
+            this.dirty = true;
+          }
+        }
+      }
+      if (warKill || leagueKill) {
+        this.progressTask(alliance!, member!, 'war', 1, now);
+        if (member) {
+          const xp = Math.min(ALLIANCE_WAR_KILL_XP, Math.max(0, ALLIANCE_WAR_KILL_DAILY_CAP - member.dayWarXp));
+          if (xp > 0) { member.dayWarXp += xp; this.addAllianceXp(alliance!, xp, now); }
+          const rep = this.addReputation(alliance!, member, 10, now);
+          if (kp && (xp > 0 || rep > 0)) this.notify(kp, `战功击杀：联盟 +${xp} 经验，你获得 ${rep} 声望。`);
+        }
+        this.dirty = true;
       }
     }
     for (const b of this.bounties.values()) {
@@ -1244,7 +1436,7 @@ class PlatformsImpl {
   private handleAlliance(p: Player, msg: Extract<PlatformClientMsg, { t: 'alliance' }>): boolean {
     switch (msg.op) {
       case 'create': return this.allianceCreate(p, msg.name, msg.tag, msg.motto ?? '', msg.joinMode ?? 'open');
-      case 'join': return this.allianceJoin(p, msg.id);
+      case 'join': return this.allianceJoin(p, msg.id, msg.note ?? '');
       case 'cancelJoin': return this.allianceCancelJoin(p, msg.id);
       case 'setJoinMode': return this.allianceSetJoinMode(p, msg.joinMode);
       case 'review': return this.allianceReview(p, msg.characterId, msg.accept);
@@ -1255,7 +1447,13 @@ class PlatformsImpl {
       case 'donate': return this.allianceDonate(p, msg.amount);
       case 'chat': return this.allianceChat(p, msg.text);
       case 'war': return this.allianceWar(p, msg.targetId);
+      case 'buyShop': return this.allianceBuyShop(p, msg.item);
     }
+  }
+
+  /** 查询角色当前所属联盟编号，供世界过滤联盟 Boss 的索敌与伤害。 */
+  allianceIdOf(characterId: number): number | undefined {
+    return this.memberships.get(characterId);
   }
 
   private myAlliance(charId: number): StoredAlliance | undefined {
@@ -1289,11 +1487,12 @@ class PlatformsImpl {
     const now = this.now;
     this.removeApplicationsForChar(p.characterId);
     const alliance: StoredAlliance = {
-      id: this.nextIds.alliance++, name, tag, motto, leaderCharId: p.characterId, level: 1, funds: 0,
+      id: this.nextIds.alliance++, name, tag, motto, leaderCharId: p.characterId, level: 1, xp: 0, funds: 0,
       createdAt: now, joinMode: joinMode === 'approval' ? 'approval' : 'open',
-      members: [{ characterId: p.characterId, name: p.name, level: p.level, role: 'leader', joinedAt: now, contributed: 0 }],
+      members: [this.newMember(p.characterId, p.name, p.level, 'leader', now)],
       applications: [],
       chat: [],
+      points: 0, seasonPoints: 0, wins: 0, draws: 0, losses: 0, boss: null, reports: [],
     };
     this.alliances.set(alliance.id, alliance);
     this.memberships.set(p.characterId, alliance.id);
@@ -1303,23 +1502,24 @@ class PlatformsImpl {
     return true;
   }
 
-  private allianceJoin(p: Player, id: number): boolean {
+  private allianceJoin(p: Player, id: number, note: string): boolean {
     if (this.memberships.has(p.characterId)) return this.refuse(p, 'alliance', 'owned');
     const alliance = this.alliances.get(id);
     if (!alliance) return this.refuse(p, 'alliance', 'notFound');
-    if (alliance.members.length >= ALLIANCE_CAP_LEVEL1) return this.refuse(p, 'alliance', 'cap');
+    if (alliance.members.length >= allianceMemberCap(alliance.level)) return this.refuse(p, 'alliance', 'cap');
     const now = this.now;
     if (alliance.joinMode === 'approval') {
       if (alliance.applications.some(app => app.characterId === p.characterId) || this.hasPendingApplication(p.characterId))
         return this.refuse(p, 'alliance', 'pending');
       if (alliance.applications.length >= ALLIANCE_PENDING_LIMIT) return this.refuse(p, 'alliance', 'limit');
-      alliance.applications.push({ characterId: p.characterId, name: p.name, level: p.level, createdAt: now });
+      alliance.applications.push({ characterId: p.characterId, name: p.name, level: p.level,
+        note: note.trim().slice(0, ALLIANCE_APPLY_NOTE_MAX), createdAt: now });
       this.notify(p, `已向联盟「${alliance.name}」提交入盟申请，等待盟主或副盟主审核。`);
       this.broadcast();
       return true;
     }
     this.removeApplicationsForChar(p.characterId);
-    alliance.members.push({ characterId: p.characterId, name: p.name, level: p.level, role: 'member', joinedAt: now, contributed: 0 });
+    alliance.members.push(this.newMember(p.characterId, p.name, p.level, 'member', now));
     this.memberships.set(p.characterId, alliance.id);
     this.pushAllianceSystem(alliance, `${p.name} 加入了联盟。`, now);
     this.notify(p, `已加入联盟「${alliance.name}」。`);
@@ -1364,10 +1564,10 @@ class PlatformsImpl {
         this.broadcast();
         return true;
       }
-      if (alliance.members.length >= ALLIANCE_CAP_LEVEL1) return this.refuse(p, 'alliance', 'cap');
+      if (alliance.members.length >= allianceMemberCap(alliance.level)) return this.refuse(p, 'alliance', 'cap');
       alliance.applications = alliance.applications.filter(item => item.characterId !== characterId);
       this.removeApplicationsForChar(characterId);
-      alliance.members.push({ characterId, name: app.name, level: app.level, role: 'member', joinedAt: now, contributed: 0 });
+      alliance.members.push(this.newMember(characterId, app.name, app.level, 'member', now));
       this.memberships.set(characterId, alliance.id);
       this.pushAllianceSystem(alliance, `${app.name} 通过了入盟申请。`, now);
       const applicant = this.host.playerByCharacter(characterId);
@@ -1447,11 +1647,23 @@ class PlatformsImpl {
     if (p.bag.gold < amount) return this.refuse(p, 'alliance', 'gold');
     const member = alliance.members.find(m => m.characterId === p.characterId);
     if (!member) return this.refuse(p, 'alliance', 'noAlliance');
+    const now = this.now;
     p.bag.gold -= amount;
     alliance.funds += amount;
     member.contributed += amount;
+    this.resetMemberDay(member, allianceDayKey(now));
+    member.weekContributed += amount;
+    let xp = 0;
+    if (this.isEffective(member, now)) {
+      xp = Math.min(allianceDonateXp(amount), Math.max(0, ALLIANCE_DONATE_DAILY_XP_CAP - member.dayDonateXp));
+      if (xp > 0) {
+        member.dayDonateXp += xp;
+        this.addAllianceXp(alliance, xp, now);
+      }
+    }
+    this.progressTask(alliance, member, 'donate', amount, now);
     this.host.commitInventory(p);
-    this.notify(p, `已向联盟捐赠 ${amount} 金币。`);
+    this.notify(p, `已向联盟捐赠 ${amount} 金币${xp > 0 ? `，联盟获得 ${xp} 经验` : ''}。`);
     this.broadcast();
     return true;
   }
@@ -1498,6 +1710,425 @@ class PlatformsImpl {
     this.pushAllianceSystem(target, `联盟「${alliance.name}」向本盟宣战，野外击杀敌方成员可累积战功。`, now);
     this.broadcast();
     return true;
+  }
+
+  // ---- 联盟成长 ----
+
+  private resetMemberDay(member: StoredMember, day: string): void {
+    if (member.dayKey === day) return;
+    member.dayKey = day;
+    member.dayProgress = {};
+    member.dayClaimed = [];
+    member.dayDonateXp = 0;
+    member.dayPvpXp = 0;
+    member.dayWarXp = 0;
+    member.shopBought = {};
+    member.bossDamage = 0;
+  }
+
+  private resetMemberWeek(member: StoredMember, week: number): void {
+    const key = String(week);
+    if (member.weekKey === key) return;
+    member.weekKey = key;
+    member.weekReputation = 0;
+    member.weekContributed = 0;
+  }
+
+  private isEffective(member: StoredMember, now: number): boolean {
+    return now - member.joinedAt >= ALLIANCE_JOIN_EFFECTIVE_MS;
+  }
+
+  private addAllianceXp(alliance: StoredAlliance, xp: number, now: number): void {
+    if (xp <= 0) return;
+    const before = alliance.level;
+    alliance.xp += Math.floor(xp);
+    alliance.level = allianceLevelForXp(alliance.xp).level;
+    if (alliance.level > before) {
+      this.pushAllianceSystem(alliance, `联盟升至 ${alliance.level} 级，成员上限提升至 ${allianceMemberCap(alliance.level)} 人。`, now);
+    }
+  }
+
+  private addReputation(alliance: StoredAlliance, member: StoredMember, amount: number, now: number): number {
+    if (amount <= 0) return 0;
+    this.resetMemberWeek(member, allianceWeekIndex(now));
+    const bonus = allianceWelfare(alliance.level).reputationPercent / 100;
+    const total = Math.floor(amount * (1 + bonus));
+    const room = Math.max(0, ALLIANCE_REPUTATION_WEEKLY_CAP - member.weekReputation);
+    const gained = Math.min(total, room);
+    member.reputation += gained;
+    member.weekReputation += gained;
+    return gained;
+  }
+
+  private progressTask(alliance: StoredAlliance, member: StoredMember, kind: AllianceTaskKind, amount: number, now: number): void {
+    if (alliance.level < ALLIANCE_TASK_LEVEL) return;
+    const day = allianceDayKey(now);
+    this.resetMemberDay(member, day);
+    this.resetMemberWeek(member, allianceWeekIndex(now));
+    const tasks = rollAllianceTasks(member.characterId, day);
+    if (!tasks.includes(kind) || member.dayClaimed.includes(kind)) return;
+    const target = ALLIANCE_TASK_DEFS[kind].target;
+    const before = member.dayProgress[kind] ?? 0;
+    const next = Math.min(target, before + amount);
+    if (next === before) return;
+    member.dayProgress[kind] = next;
+    this.dirty = true;
+    if (next < target) return;
+    member.dayClaimed.push(kind);
+    const gained = this.addReputation(alliance, member, ALLIANCE_TASK_REPUTATION, now);
+    const cleared = tasks.every(k => member.dayClaimed.includes(k));
+    let xp = 0;
+    if (cleared && this.isEffective(member, now)) {
+      xp = ALLIANCE_TASK_CLEAR_XP;
+      this.addAllianceXp(alliance, xp, now);
+    }
+    const player = this.host.playerByCharacter(member.characterId);
+    if (player) {
+      this.notify(player, `联盟任务「${ALLIANCE_TASK_DEFS[kind].name}」完成，获得 ${gained} 声望${cleared ? `；今日 ${ALLIANCE_TASK_COUNT} 项全部完成，联盟获得 ${xp} 经验` : ''}。`);
+    }
+  }
+
+  onMonsterKill(p: Player, now: number): void {
+    const alliance = this.myAlliance(p.characterId);
+    const member = alliance?.members.find(m => m.characterId === p.characterId);
+    if (!alliance || !member) return;
+    this.progressTask(alliance, member, 'hunt', 1, now);
+  }
+
+  onGather(p: Player, count: number, now: number): void {
+    if (count <= 0) return;
+    const alliance = this.myAlliance(p.characterId);
+    const member = alliance?.members.find(m => m.characterId === p.characterId);
+    if (!alliance || !member) return;
+    this.progressTask(alliance, member, 'gather', count, now);
+  }
+
+  onBountyDelivered(p: Player, now: number): void {
+    const alliance = this.myAlliance(p.characterId);
+    const member = alliance?.members.find(m => m.characterId === p.characterId);
+    if (!alliance || !member) return;
+    this.progressTask(alliance, member, 'bounty', 1, now);
+  }
+
+  /** 成员对联盟 Boss 造成伤害时调用，只计入入盟满 24 小时的有效成员。 */
+  onAllianceBossDamage(characterId: number, damage: number, now: number): void {
+    const alliance = this.myAlliance(characterId);
+    const boss = alliance?.boss;
+    if (!alliance || !boss || boss.settled || boss.dayKey !== allianceDayKey(now)) return;
+    const member = alliance.members.find(m => m.characterId === characterId);
+    if (!member || !this.isEffective(member, now)) return;
+    const amount = Math.max(0, Math.floor(damage));
+    if (amount <= 0) return;
+    boss.hp = Math.max(0, boss.hp - amount);
+    const entry = boss.damage.find(d => d.characterId === characterId);
+    if (entry) entry.damage += amount;
+    else boss.damage.push({ characterId, name: member.name, damage: amount });
+    member.bossDamage += amount;
+    this.progressTask(alliance, member, 'boss', 1, now);
+    this.dirty = true;
+    if (boss.hp <= 0) this.settleBoss(alliance, true, now);
+  }
+
+  /** 供 World 应用经验、金币与休息回复加成。 */
+  memberWelfare(characterId: number): AllianceWelfare | null {
+    const alliance = this.myAlliance(characterId);
+    return alliance ? allianceWelfare(alliance.level) : null;
+  }
+
+  allianceXpBonus(characterId: number): number {
+    return (this.memberWelfare(characterId)?.xpPercent ?? 0) / 100;
+  }
+
+  allianceGoldBonus(characterId: number): number {
+    return (this.memberWelfare(characterId)?.goldPercent ?? 0) / 100;
+  }
+
+  /** L12 起本村与营火休息回复加成，L12 为 10%，之后每级 +2%，封顶 30%。 */
+  allianceRestBonus(characterId: number): number {
+    const alliance = this.myAlliance(characterId);
+    if (!alliance || alliance.level < ALLIANCE_REST_LEVEL) return 0;
+    return Math.min(0.3, 0.1 + (alliance.level - ALLIANCE_REST_LEVEL) * 0.02);
+  }
+
+  /** 由 World 定期调用，处理联赛、联盟 Boss、分红和赛季结算。 */
+  tick(now: number): void {
+    let changed = this.expireAll(now);
+    changed = this.leagueTick(now) || changed;
+    changed = this.bossTick(now) || changed;
+    changed = this.dividendTick(now) || changed;
+    if (changed || this.dirty) {
+      this.dirty = false;
+      this.broadcast();
+    }
+  }
+
+  private leagueTick(now: number): boolean {
+    let changed = false;
+    const season = allianceSeasonIndex(now);
+    if (this.seasonIndex !== season) {
+      if (this.seasonIndex >= 0) changed = this.settleSeason(this.seasonIndex, now) || changed;
+      this.seasonIndex = season;
+      for (const alliance of this.alliances.values()) {
+        alliance.points = 0;
+        alliance.seasonPoints = 0;
+        alliance.wins = 0;
+        alliance.draws = 0;
+        alliance.losses = 0;
+      }
+      for (const [id, match] of this.leagueMatches) if (match.season !== season) this.leagueMatches.delete(id);
+      changed = true;
+    }
+    const win = allianceLeagueWindow(now);
+    if (win) {
+      const day = allianceDayKey(now);
+      if (this.leaguePlannedDay !== day) {
+        this.planLeagueDay(day, win);
+        this.leaguePlannedDay = day;
+        changed = true;
+      }
+      for (const match of this.leagueMatches.values()) {
+        if (match.status === 'scheduled' && now >= match.startsAt && now < match.endsAt) {
+          match.status = 'live';
+          changed = true;
+        }
+      }
+    }
+    for (const match of this.leagueMatches.values()) {
+      if (match.status !== 'ended' && now >= match.endsAt) {
+        this.settleLeagueMatch(match, now);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private planLeagueDay(day: string, win: { round: number; startsAt: number; endsAt: number }): void {
+    const dayNumber = Math.floor((beijingDayStart(day) + 8 * 60 * 60 * 1000) / 86_400_000);
+    const week = allianceWeekIndex(beijingDayStart(day) + 12 * 60 * 60 * 1000);
+    const season = Math.floor(week / ALLIANCE_LEAGUE_SEASON_WEEKS);
+    const eligible = [...this.alliances.values()]
+      .filter(alliance => alliance.level >= ALLIANCE_LEAGUE_LEVEL && alliance.members.length >= ALLIANCE_LEAGUE_MIN_MEMBERS)
+      .sort((a, b) => a.level - b.level || a.id - b.id);
+    const rest = [...eligible];
+    while (rest.length) {
+      const a = rest.shift()!;
+      const index = rest.findIndex(b => b.level - a.level <= 5);
+      const b = index >= 0 ? rest.splice(index, 1)[0]! : null;
+      const match: StoredLeagueMatch = {
+        id: this.nextIds.match++, season, week, round: win.round, dayKey: day,
+        aId: a.id, bId: b?.id ?? 0, aScore: 0, bScore: 0, startsAt: win.startsAt, endsAt: win.endsAt,
+        status: 'scheduled', aKills: {}, bKills: {},
+      };
+      this.leagueMatches.set(match.id, match);
+      void dayNumber;
+    }
+  }
+
+  private settleLeagueMatch(match: StoredLeagueMatch, now: number): void {
+    match.status = 'ended';
+    const a = this.alliances.get(match.aId);
+    const b = match.bId ? this.alliances.get(match.bId) : undefined;
+    const roundLabel = `联赛第 ${match.week * 2 + match.round} 轮`;
+    if (!b) {
+      match.result = 'bye';
+      if (a) {
+        a.points += 1;
+        a.seasonPoints += 1;
+        this.pushReport(a, 'league', `${roundLabel} · 轮空`, '本轮没有匹配到对手，获得 1 积分。', now, []);
+      }
+      return;
+    }
+    match.result = match.aScore > match.bScore ? 'a' : match.bScore > match.aScore ? 'b' : 'draw';
+    const side = (alliance: StoredAlliance | undefined, mine: 'a' | 'b') => {
+      if (!alliance) return;
+      const win = match.result === mine;
+      const draw = match.result === 'draw';
+      const points = win ? ALLIANCE_LEAGUE_WIN_POINTS : draw ? ALLIANCE_LEAGUE_DRAW_POINTS : 0;
+      alliance.points += points;
+      alliance.seasonPoints += points;
+      if (win) alliance.wins++;
+      else if (draw) alliance.draws++;
+      else alliance.losses++;
+      const kills = mine === 'a' ? match.aKills : match.bKills;
+      const rep = win ? ALLIANCE_LEAGUE_WIN_REP : ALLIANCE_LEAGUE_LOSS_REP;
+      for (const key of Object.keys(kills)) {
+        const member = alliance.members.find(m => String(m.characterId) === key);
+        if (member && this.isEffective(member, now)) this.addReputation(alliance, member, rep, now);
+      }
+      const top = Object.entries(kills)
+        .map(([key, value]) => `${alliance.members.find(m => String(m.characterId) === key)?.name ?? '成员'} ${value} 杀`)
+        .slice(0, 5);
+      const opponent = mine === 'a' ? b : a;
+      const score = mine === 'a' ? `${match.aScore} : ${match.bScore}` : `${match.bScore} : ${match.aScore}`;
+      this.pushReport(alliance, 'league', `${roundLabel} · ${win ? '胜' : draw ? '平' : '负'} ${opponent?.name ?? '未知联盟'}`,
+        `比分 ${score}，积分 +${points}。`, now, top);
+    };
+    side(a, 'a');
+    side(b, 'b');
+  }
+
+  private settleSeason(season: number, now: number): boolean {
+    const ranked = [...this.alliances.values()].filter(a => a.seasonPoints > 0)
+      .sort((a, b) => b.seasonPoints - a.seasonPoints || a.id - b.id);
+    if (!ranked.length) return false;
+    ranked.forEach((alliance, index) => {
+      const gold = index === 0 ? 3000 : index < 3 ? 1500 : 500;
+      const rep = index === 0 ? 200 : index < 3 ? 100 : 50;
+      alliance.funds += gold;
+      for (const member of alliance.members) {
+        if (!this.isEffective(member, now)) continue;
+        this.addReputation(alliance, member, rep, now);
+        this.createSystemMail(member.characterId, member.name,
+          `联盟「${alliance.name}」在第 ${season + 1} 赛季联赛排名第 ${index + 1}，奖励 ${gold} 金币已入盟库，并获得 ${rep} 声望。`, 0, []);
+      }
+      this.pushReport(alliance, 'league', `第 ${season + 1} 赛季结算 · 第 ${index + 1} 名`,
+        `联盟获得 ${gold} 金币（已入盟库），有效成员获得 ${rep} 声望。`, now, []);
+    });
+    return true;
+  }
+
+  private bossTick(now: number): boolean {
+    let changed = false;
+    const win = allianceBossWindow(now);
+    const day = allianceDayKey(now);
+    for (const alliance of this.alliances.values()) {
+      if (alliance.boss && !alliance.boss.settled && now >= alliance.boss.endsAt) {
+        this.settleBoss(alliance, false, now);
+        changed = true;
+      }
+      if (alliance.level < ALLIANCE_BOSS_LEVEL) continue;
+      if (!win || now < win.startsAt || now >= win.endsAt) continue;
+      if (alliance.boss && alliance.boss.dayKey === day) continue;
+      const effective = alliance.members.filter(m => this.isEffective(m, now)).length;
+      const maxHp = ALLIANCE_BOSS_BASE_HP + ALLIANCE_BOSS_HP_PER_MEMBER * effective;
+      alliance.boss = {
+        dayKey: day, maxHp, hp: maxHp, damage: [], startedAt: win.startsAt, endsAt: win.endsAt,
+        settled: false, cleared: false,
+      };
+      this.host.spawnAllianceBoss?.(alliance.id, maxHp);
+      this.pushAllianceSystem(alliance, '联盟 Boss 讨伐已开启，入盟满 24 小时的成员可在今晚 22:00 前参战。', now);
+      changed = true;
+    }
+    return changed;
+  }
+
+  private settleBoss(alliance: StoredAlliance, cleared: boolean, now: number): void {
+    const boss = alliance.boss;
+    if (!boss || boss.settled) return;
+    boss.settled = true;
+    boss.cleared = cleared;
+    const ranked = boss.damage.slice().sort((a, b) => b.damage - a.damage);
+    ranked.forEach((entry, index) => {
+      const member = alliance.members.find(m => m.characterId === entry.characterId);
+      if (!member || !this.isEffective(member, now)) return;
+      const base = index === 0 ? ALLIANCE_BOSS_RANK_REP[0] : index < 3 ? ALLIANCE_BOSS_RANK_REP[1]
+        : index < 10 ? ALLIANCE_BOSS_RANK_REP[2] : ALLIANCE_BOSS_RANK_REP[3];
+      let rep = this.addReputation(alliance, member, cleared ? base : Math.ceil(base / 2), now);
+      if (cleared) rep += this.addReputation(alliance, member, ALLIANCE_BOSS_CLEAR_REP, now);
+      const player = this.host.playerByCharacter(member.characterId);
+      if (player) this.notify(player, `联盟 Boss 讨伐${cleared ? '成功' : '结束'}，你获得 ${rep} 声望。`);
+    });
+    if (cleared) this.addAllianceXp(alliance, ALLIANCE_BOSS_CLEAR_XP, now);
+    const lines = ranked.slice(0, 5).map((entry, index) => `${index + 1}. ${entry.name} · ${entry.damage}`);
+    this.pushReport(alliance, 'boss', `联盟 Boss · ${cleared ? '讨伐成功' : '未讨伐成功'}`,
+      cleared ? '全盟获得额外声望与联盟经验。' : '按剩余血量结算，排名声望减半。', now, lines);
+    this.host.despawnAllianceBoss?.(alliance.id);
+  }
+
+  private dividendTick(now: number): boolean {
+    const week = allianceWeekIndex(now);
+    if (this.dividendWeek === -1) {
+      this.dividendWeek = week;
+      return true;
+    }
+    if (week <= this.dividendWeek) return false;
+    this.dividendWeek = week;
+    for (const alliance of this.alliances.values()) {
+      if (alliance.level < ALLIANCE_DIVIDEND_LEVEL) continue;
+      const percent = allianceWelfare(alliance.level).dividendPercent;
+      const pool = Math.floor((alliance.funds * percent) / 100);
+      if (pool <= 0) continue;
+      const eligible = alliance.members.filter(m => this.isEffective(m, now) &&
+        now - m.joinedAt >= ALLIANCE_DIVIDEND_MEMBER_DAYS * 86_400_000 &&
+        m.weekContributed > 0 && m.lastDividendWeek !== week);
+      const total = eligible.reduce((sum, m) => sum + m.weekContributed, 0);
+      if (!total) continue;
+      let paid = 0;
+      for (const member of eligible) {
+        const share = Math.min(ALLIANCE_DIVIDEND_MEMBER_CAP, Math.floor((pool * member.weekContributed) / total));
+        if (share <= 0) continue;
+        member.lastDividendWeek = week;
+        paid += share;
+        this.createSystemMail(member.characterId, member.name, `联盟「${alliance.name}」本周分红，已按贡献占比发放。`, share, []);
+      }
+      if (paid > 0) {
+        alliance.funds -= paid;
+        this.pushReport(alliance, 'dividend', '每周盟库分红',
+          `按本周贡献占比发放 ${paid} 金币，盟库保留 ${alliance.funds} 金币。`, now, []);
+      }
+    }
+    return true;
+  }
+
+  private pushReport(alliance: StoredAlliance, kind: 'league' | 'war' | 'boss' | 'dividend',
+    title: string, summary: string, at: number, lines: string[]): void {
+    alliance.reports.push({ id: this.nextIds.report++, kind, title, summary, at, lines });
+    const limit = kind === 'boss' ? ALLIANCE_BOSS_REPORT_LIMIT : ALLIANCE_WAR_REPORT_LIMIT;
+    const same = alliance.reports.filter(report => report.kind === kind);
+    if (same.length > limit) {
+      const drop = new Set(same.slice(0, same.length - limit).map(report => report.id));
+      alliance.reports = alliance.reports.filter(report => !drop.has(report.id));
+    }
+  }
+
+  private allianceBuyShop(p: Player, item: ItemId): boolean {
+    const alliance = this.myAlliance(p.characterId);
+    if (!alliance) return this.refuse(p, 'alliance', 'noAlliance');
+    if (alliance.level < ALLIANCE_SHOP_LEVEL) return this.refuse(p, 'alliance', 'level');
+    const now = this.now;
+    const member = alliance.members.find(m => m.characterId === p.characterId);
+    if (!member) return this.refuse(p, 'alliance', 'noAlliance');
+    const day = allianceDayKey(now);
+    this.resetMemberDay(member, day);
+    const good = rollAllianceShop(day).find(entry => entry.item === item);
+    if (!good) return this.refuse(p, 'alliance', 'notFound');
+    if ((member.shopBought[item] ?? 0) >= ALLIANCE_SHOP_LIMIT) return this.refuse(p, 'alliance', 'limit');
+    const price = allianceShopPrice(good.price, alliance.level);
+    if (member.reputation < price) return this.refuse(p, 'alliance', 'funds');
+    if (!this.fitsInBag(p, { item, count: good.count })) return this.refuse(p, 'alliance', 'full');
+    member.reputation -= price;
+    member.shopBought[item] = (member.shopBought[item] ?? 0) + 1;
+    putInBag(p.bag, item, good.count);
+    this.host.commitInventory(p);
+    this.notify(p, `兑换了 ${ITEMS[item].name} ×${good.count}，消耗 ${price} 声望。`);
+    this.broadcast();
+    return true;
+  }
+
+  private leagueMatchView(alliance: StoredAlliance, match: StoredLeagueMatch, now: number): AllianceLeagueMatchView {
+    const mine = match.aId === alliance.id;
+    const opponentId = mine ? match.bId : match.aId;
+    const opponent = this.alliances.get(opponentId);
+    const status: 'scheduled' | 'live' | 'ended' = match.status === 'ended' ? 'ended'
+      : now >= match.startsAt && now < match.endsAt ? 'live' : 'scheduled';
+    let result: 'win' | 'draw' | 'loss' | 'bye' | undefined;
+    if (match.result === 'bye') result = 'bye';
+    else if (match.result === 'draw') result = 'draw';
+    else if (match.result === 'a' || match.result === 'b') result = (match.result === 'a') === mine ? 'win' : 'loss';
+    return {
+      id: match.id, round: match.week * 2 + match.round,
+      opponentId, opponentName: opponent?.name ?? '未知联盟', opponentTag: opponent?.tag ?? '—',
+      myScore: mine ? match.aScore : match.bScore, oppScore: mine ? match.bScore : match.aScore,
+      startsAt: match.startsAt, endsAt: match.endsAt, status, ...(result ? { result } : {}),
+    };
+  }
+
+  private leaderboardRow(alliance: StoredAlliance, rank: number, charId: number): AllianceLeaderboardView {
+    return {
+      id: alliance.id, name: alliance.name, tag: alliance.tag, level: alliance.level,
+      memberCount: alliance.members.length, xp: alliance.xp, points: alliance.seasonPoints,
+      rank, mine: alliance.members.some(m => m.characterId === charId),
+    };
   }
 
   private settleWars(now: number): boolean {
@@ -1551,34 +2182,90 @@ class PlatformsImpl {
     const mine = this.memberships.get(p.characterId);
     const myAlliance = mine === undefined ? undefined : this.alliances.get(mine);
     const allWars = [...this.wars.values()].sort((a, b) => Number(a.ended) - Number(b.ended) || b.startedAt - a.startedAt);
+    const season = allianceSeasonIndex(now);
     const summary = (a: StoredAlliance): AllianceSummary => ({
       id: a.id, name: a.name, tag: a.tag, level: a.level, motto: a.motto,
       leaderName: a.members.find(m => m.characterId === a.leaderCharId)?.name ?? '',
-      memberCount: a.members.length, cap: ALLIANCE_CAP_LEVEL1, funds: a.funds, createdAt: a.createdAt,
+      memberCount: a.members.length, cap: allianceMemberCap(a.level), funds: a.funds, createdAt: a.createdAt,
       atWar: allWars.some(w => !w.ended && (w.attackerId === a.id || w.defenderId === a.id)),
-      joinMode: a.joinMode,
+      joinMode: a.joinMode, xp: a.xp, points: a.seasonPoints,
     });
     let my: AllianceState['my'] = null;
     if (myAlliance) {
       const me = myAlliance.members.find(m => m.characterId === p.characterId);
       if (me) {
+        const day = allianceDayKey(now);
+        this.resetMemberDay(me, day);
+        this.resetMemberWeek(me, allianceWeekIndex(now));
+        const levelInfo = allianceLevelForXp(myAlliance.xp);
+        const welfare = allianceWelfare(levelInfo.level);
         const members: AllianceMemberView[] = myAlliance.members.map(m => {
           const online = this.host.playerByCharacter(m.characterId);
           return {
             characterId: m.characterId, name: m.name, level: online?.level ?? m.level, role: m.role,
             online: online !== undefined && online.disconnectedUntil === null,
-            contributed: m.contributed, joinedAt: m.joinedAt,
+            contributed: m.contributed, joinedAt: m.joinedAt, reputation: m.reputation,
           };
         }).sort((a, b) => (a.role === b.role ? b.contributed - a.contributed : a.role === 'leader' ? -1 : b.role === 'leader' ? 1 : a.role === 'officer' ? -1 : 1));
         const pending: AlliancePendingView[] = me.role === 'member' ? [] : myAlliance.applications
           .slice().sort((a, b) => a.createdAt - b.createdAt)
-          .map(app => ({ characterId: app.characterId, name: app.name, level: app.level, createdAt: app.createdAt }));
+          .map(app => ({ characterId: app.characterId, name: app.name, level: app.level, note: app.note, createdAt: app.createdAt }));
+        const tasks: AllianceTaskView[] = rollAllianceTasks(me.characterId, day).map(kind => {
+          const def = ALLIANCE_TASK_DEFS[kind];
+          const progress = Math.min(def.target, me.dayProgress[kind] ?? 0);
+          return { kind, name: def.name, text: def.text, target: def.target, progress, done: me.dayClaimed.includes(kind) };
+        });
+        const goods: AllianceShopGoodView[] = levelInfo.level >= ALLIANCE_SHOP_LEVEL
+          ? rollAllianceShop(day).map(good => ({
+            item: good.item, count: good.count, basePrice: good.price,
+            price: allianceShopPrice(good.price, levelInfo.level),
+            bought: me.shopBought[good.item] ?? 0, limit: ALLIANCE_SHOP_LIMIT,
+          }))
+          : [];
+        const myMatches = [...this.leagueMatches.values()]
+          .filter(m => m.season === season && (m.aId === myAlliance.id || m.bId === myAlliance.id))
+          .sort((a, b) => a.startsAt - b.startsAt)
+          .map(m => this.leagueMatchView(myAlliance, m, now));
+        const ranked = [...this.alliances.values()].filter(a => a.seasonPoints > 0)
+          .sort((a, b) => b.seasonPoints - a.seasonPoints || a.id - b.id);
+        const rank = ranked.findIndex(a => a.id === myAlliance.id) + 1;
+        const seasonEndsAt = (season + 1) * ALLIANCE_LEAGUE_SEASON_WEEKS * 7 * 86_400_000 - 8 * 60 * 60 * 1000;
+        const bossWin = allianceBossWindow(now);
+        const boss = myAlliance.boss && myAlliance.boss.dayKey === day ? myAlliance.boss : null;
+        const bossView: AllianceBossView = {
+          unlocked: levelInfo.level >= ALLIANCE_BOSS_LEVEL,
+          today: allianceBossToday(now),
+          active: boss !== null && !boss.settled && now >= boss.startedAt && now < boss.endsAt,
+          cleared: boss?.cleared ?? false,
+          startsAt: boss?.startedAt ?? bossWin?.startsAt ?? 0,
+          endsAt: boss?.endsAt ?? bossWin?.endsAt ?? 0,
+          hp: boss?.hp ?? 0,
+          maxHp: boss?.maxHp ?? 0,
+          damage: (boss?.damage ?? []).slice().sort((a, b) => b.damage - a.damage).slice(0, 10)
+            .map(entry => ({ name: entry.name, damage: entry.damage })),
+        };
+        const reports: AllianceReportView[] = myAlliance.reports.slice().sort((a, b) => b.at - a.at)
+          .map(report => ({ id: report.id, kind: report.kind, title: report.title, summary: report.summary, at: report.at, lines: report.lines.slice() }));
         my = {
-          id: myAlliance.id, name: myAlliance.name, tag: myAlliance.tag, level: myAlliance.level, motto: myAlliance.motto,
+          id: myAlliance.id, name: myAlliance.name, tag: myAlliance.tag, level: levelInfo.level, xp: myAlliance.xp,
+          into: levelInfo.into, need: levelInfo.need, motto: myAlliance.motto,
           leaderName: myAlliance.members.find(m => m.characterId === myAlliance.leaderCharId)?.name ?? '',
-          funds: myAlliance.funds, cap: ALLIANCE_CAP_LEVEL1, role: me.role, joinMode: myAlliance.joinMode, pending, members,
+          funds: myAlliance.funds, cap: allianceMemberCap(levelInfo.level), role: me.role, joinMode: myAlliance.joinMode,
+          pending, members,
           chat: myAlliance.chat.slice(-80).map(c => ({ ...c })),
           wars: allWars.filter(w => w.attackerId === myAlliance.id || w.defenderId === myAlliance.id).slice(0, 20).map(w => this.warView(w)),
+          welfare, reputation: me.reputation, weekReputation: me.weekReputation,
+          tasks: { dayKey: day, tasks },
+          shop: { dayKey: day, goods },
+          league: {
+            unlocked: levelInfo.level >= ALLIANCE_LEAGUE_LEVEL, minMembers: ALLIANCE_LEAGUE_MIN_MEMBERS,
+            season, week: allianceWeekIndex(now) - season * ALLIANCE_LEAGUE_SEASON_WEEKS,
+            points: myAlliance.points, seasonPoints: myAlliance.seasonPoints, rank: rank > 0 ? rank : 0,
+            seasonEndsAt, matches: myMatches,
+          },
+          boss: bossView,
+          reports,
+          season: { index: season, points: myAlliance.seasonPoints, wins: myAlliance.wins, draws: myAlliance.draws, losses: myAlliance.losses },
         };
       }
     }
@@ -1586,12 +2273,23 @@ class PlatformsImpl {
     for (const a of this.alliances.values()) {
       if (a.applications.some(app => app.characterId === p.characterId)) pendingAllianceIds.push(a.id);
     }
+    const levelBoard: AllianceLeaderboardView[] = [...this.alliances.values()]
+      .sort((a, b) => b.xp - a.xp || a.id - b.id).slice(0, 20)
+      .map((a, index) => this.leaderboardRow(a, index + 1, p.characterId));
+    const leagueBoard: AllianceLeaderboardView[] = [...this.alliances.values()]
+      .filter(a => a.seasonPoints > 0).sort((a, b) => b.seasonPoints - a.seasonPoints || a.id - b.id).slice(0, 20)
+      .map((a, index) => this.leaderboardRow(a, index + 1, p.characterId));
     return {
       my,
-      list: [...this.alliances.values()].map(summary).sort((a, b) => Number(b.atWar) - Number(a.atWar) || b.memberCount - a.memberCount || a.id - b.id),
+      list: [...this.alliances.values()].map(summary).sort((a, b) => Number(b.atWar) - Number(a.atWar) || b.level - a.level || b.memberCount - a.memberCount || a.id - b.id),
       wars: allWars.slice(0, 30).map(w => this.warView(w)),
       pendingAllianceIds,
-      costs: { create: ALLIANCE_CREATE_COST, war: ALLIANCE_WAR_COST, minLevel: ALLIANCE_CREATE_LEVEL, cap: ALLIANCE_CAP_LEVEL1 },
+      costs: {
+        create: ALLIANCE_CREATE_COST, war: ALLIANCE_WAR_COST, minLevel: ALLIANCE_CREATE_LEVEL, cap: ALLIANCE_CAP_LEVEL1,
+        leagueLevel: ALLIANCE_LEAGUE_LEVEL, leagueMinMembers: ALLIANCE_LEAGUE_MIN_MEMBERS,
+        bossLevel: ALLIANCE_BOSS_LEVEL, shopLevel: ALLIANCE_SHOP_LEVEL, taskLevel: ALLIANCE_TASK_LEVEL,
+      },
+      leaderboards: { level: levelBoard, league: leagueBoard },
       serverNow: now,
     };
   }

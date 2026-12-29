@@ -434,7 +434,7 @@ describe('玩家邮箱', () => {
 
     world.platforms.restore({
       version: 1,
-      nextIds: { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 21, mail: 1 },
+      nextIds: { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 21, mail: 1, report: 1, match: 1 },
       alliances: [], listings: [], offers: [], bounties: [], wars: [], killCooldowns: [],
       wallets: [[601, { gold: 250, items: [{ item: 'iron_ore', count: 3 }] }]],
     });

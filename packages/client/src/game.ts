@@ -450,9 +450,9 @@ export class Game {
     this.festival.onPhase = phase => hud.setFestivalPhase(phase);
     this.festival.syncNow();
     hud.onFestival = () => this.festival.show();
-    this.daily = new DailyPanel(hud.menu.dailyRoot, msg => net.send(msg), () => this.questState);
+    this.daily = new DailyPanel(hud, msg => net.send(msg), () => this.questState);
     this.daily.onBadge = ready => hud.setDailyNotice(ready);
-    hud.menu.onShowDaily = () => this.daily.refresh();
+    hud.onDaily = () => this.daily.show();
     this.platform = new PlatformPanel(hud, msg => net.send(msg), () => this.lastBag);
     hud.onPlatform = page => this.platform.show(page);
     hud.onSelectFrame = on => net.send({ t: 'festival', op: 'selectFrame', a: on ? 1 : 0 });
@@ -724,7 +724,7 @@ export class Game {
       case 'festivalError': {
         const text = FESTIVAL_ERRORS[msg.reason] ?? '操作没有成功。';
         if (this.festival?.open) this.festival.error(msg.reason);
-        else if (this.daily?.visible) this.daily.error(msg.reason);
+        else if (this.daily?.open) this.daily.error(msg.reason);
         else if (this.hud.menuOpen) this.hud.setMenuStyleNote(text);
         else this.interactions.notify(text);
         break;
@@ -1211,13 +1211,13 @@ export class Game {
     this.hud.onEditAppearance = null;
     this.hud.onMilitary = undefined;
     this.hud.onFestival = null;
+    this.hud.onDaily = null;
     this.hud.onPlatform = null;
     this.hud.onSelectFrame = null;
     this.hud.onSelectTitle = null;
     this.hud.onMount = null;
     this.military.dispose();
     this.festival?.dispose();
-    if (this.hud.menu) this.hud.menu.onShowDaily = undefined;
     this.daily?.dispose();
     this.hud.setDailyNotice(false);
     this.platform?.dispose();

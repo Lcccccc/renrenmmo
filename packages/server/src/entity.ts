@@ -257,6 +257,8 @@ export interface MemeBurst {
 
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
+  /** 联盟 Boss 所属联盟；只有该联盟成员可以索敌和造成伤害。 */
+  allianceBoss?: number;
   /** 试炼场怪物所属的独立会话；开放世界怪物省略。 */
   trialId?: number;
   readonly elite?: true;

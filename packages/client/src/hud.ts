@@ -198,6 +198,7 @@ export class Hud {
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
   onFestival: (() => void) | null = null;
+  onDaily: (() => void) | null = null;
   onPlatform: ((page: 'bounty' | 'market' | 'alliance' | 'mail') => void) | null = null;
   onSelectFrame: ((on: boolean) => void) | null = null;
   onSelectTitle: ((title: TitleId | null) => void) | null = null;
@@ -261,6 +262,7 @@ export class Hud {
   private readonly mouseSkills = new MouseSkillBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
+  private readonly dailyButton = document.createElement('button');
   private readonly festivalButton = document.createElement('button');
   private festivalReady = false;
   private festivalPhase: NewyearPhase = 'before';
@@ -414,19 +416,35 @@ export class Hud {
     this.bagButton.append(uiIcon('bag'), keyHint('B'), uiText('hud-action-label', '背包'));
     this.bagButton.addEventListener('click', () => this.toggleBag());
 
-    this.festivalButton.type = 'button';
-    this.festivalButton.className = 'hud-button hud-festival';
-    this.festivalButton.setAttribute('aria-controls', 'festival-panel');
-    const festivalRod = document.createElement('span');
-    festivalRod.className = 'hud-festival-rod';
-    festivalRod.setAttribute('aria-hidden', 'true');
-    const festivalPlaque = document.createElement('span');
-    festivalPlaque.className = 'hud-festival-plaque';
-    festivalPlaque.append(uiText('hud-festival-label', '岁启新元'));
-    const festivalTassel = document.createElement('span');
-    festivalTassel.className = 'hud-festival-tassel';
-    festivalTassel.setAttribute('aria-hidden', 'true');
-    this.festivalButton.append(festivalRod, festivalPlaque, festivalTassel);
+    // 岁启新元入口沿用竖式挂牌造型，挂在 HUD 根节点而不是动作栏里。
+    const hangingPlaque = (el: HTMLButtonElement, cls: string, label: string, controls: string, title: string): void => {
+      el.type = 'button';
+      el.className = `hud-button hud-hanging ${cls}`;
+      el.title = title;
+      el.setAttribute('aria-controls', controls);
+      const rod = document.createElement('span');
+      rod.className = 'hud-hanging-rod';
+      rod.setAttribute('aria-hidden', 'true');
+      const plaque = document.createElement('span');
+      plaque.className = 'hud-hanging-plaque';
+      plaque.append(uiText('hud-hanging-label', label));
+      const tassel = document.createElement('span');
+      tassel.className = 'hud-hanging-tassel';
+      tassel.setAttribute('aria-hidden', 'true');
+      el.append(rod, plaque, tassel);
+    };
+    // 每日任务入口：日历徽章按钮，悬在小地图左侧。
+    this.dailyButton.type = 'button';
+    this.dailyButton.className = 'hud-button hud-daily';
+    this.dailyButton.title = '打开每日任务（每日任务、长期成就与每周悬赏）';
+    this.dailyButton.setAttribute('aria-controls', 'daily-panel');
+    const dailyBadge = document.createElement('span');
+    dailyBadge.className = 'hud-daily-badge';
+    dailyBadge.setAttribute('aria-hidden', 'true');
+    dailyBadge.append(uiIcon('daily'));
+    this.dailyButton.append(dailyBadge, uiText('hud-daily-label', '每日任务'));
+    this.dailyButton.addEventListener('click', () => this.onDaily?.());
+    hangingPlaque(this.festivalButton, 'hud-festival', '岁启新元', 'festival-panel', '查看岁启新元活动');
     this.festivalButton.addEventListener('click', () => this.onFestival?.());
     this.setFestivalPhase('before');
 
@@ -561,7 +579,7 @@ export class Hud {
     this.interactionPrompt.className = 'world-interaction';
     this.interactionPrompt.hidden = true;
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element,
-      this.festivalButton, this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
+      this.dailyButton, this.festivalButton, this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest, this.interactionPrompt);
     this.setPlayer('冒险者', 'male');
@@ -647,10 +665,12 @@ export class Hud {
     this.festivalReady = ready;
     this.festivalButton.classList.toggle('notice', ready && this.festivalPhase === 'active');
   }
-  /** 每日任务有可领取奖励时，在底部菜单按钮上显示红点。 */
+  /** 每日任务有可领取奖励时，在 HUD 的「每日任务」挂牌上显示红点。 */
   setDailyNotice(ready: boolean): void {
-    this.menuButton.classList.toggle('notice', ready);
-    this.menuButton.title = ready ? '打开游戏菜单（每日任务有可领取奖励）' : '打开游戏菜单';
+    const title = ready ? '打开每日任务（有可领取奖励）' : '打开每日任务（每日任务、长期成就与每周悬赏）';
+    this.dailyButton.classList.toggle('notice', ready);
+    this.dailyButton.title = title;
+    this.dailyButton.setAttribute('aria-label', title);
   }
   /** 活动阶段：开始前常驻倒计时入口，进行中为活动入口，结束后隐藏。 */
   setFestivalPhase(phase: NewyearPhase): void {

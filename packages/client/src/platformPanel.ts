@@ -1,5 +1,6 @@
 import {
-  ALLIANCE_MOTTO_MAX, ALLIANCE_NAME_MAX, ALLIANCE_TAG_MAX, BOUNTY_DESC_MAX, BOUNTY_TITLE_MAX, ITEM_IDS, ITEMS,
+  ALLIANCE_APPLY_NOTE_MAX, ALLIANCE_CHAT_MAX, ALLIANCE_DIVIDEND_LEVEL, ALLIANCE_MOTTO_MAX, ALLIANCE_NAME_MAX, ALLIANCE_REST_LEVEL, ALLIANCE_TAG_MAX,
+  BOUNTY_DESC_MAX, BOUNTY_TITLE_MAX, ITEM_IDS, ITEMS,
   MAIL_ITEM_FEE, MAIL_TEXT_MAX, MARKET_MAX_PRICE, PLATFORM_ERRORS,
   enhanceName, isValidUsername, mailGoldFee, mailGoldNet, marketSellerIncome, marketTotalCost, normalizeUsername,
 } from '@mmo/shared';
@@ -9,7 +10,7 @@ import type {
   PlatformErrorReason,
 } from '@mmo/shared';
 import type { Hud } from './hud';
-import { itemIcon, uiIcon } from './ui';
+import { itemIcon, uiIcon, type UiIcon } from './ui';
 
 type PanelHud = Pick<Hud, 'onBeforePanelOpen' | 'hideItemTooltip' | 'closePanels' | 'setExternalPanel'>;
 export type PlatformPage = 'bounty' | 'market' | 'alliance' | 'mail';
@@ -19,6 +20,8 @@ type MarketTab = 'browse' | 'mine';
 type MarketBrowse = 'players' | 'system';
 type MarketFilter = 'todo' | 'listings' | 'bids' | 'ended';
 type AllianceTab = 'hall' | 'mine';
+type AllianceMineTab = 'overview' | 'members' | 'activity' | 'reports' | 'shop';
+type AllianceHallFilter = 'all' | 'open' | 'approval' | 'war' | 'mine';
 type MailTab = 'inbox' | 'sent';
 type SheetKind = 'bounty-post' | 'market-sell' | 'mail-compose' | 'alliance-create' | 'alliance-chat';
 
@@ -26,10 +29,13 @@ const PAGE_TITLES: Record<PlatformPage, string> = { bounty: '悬赏平台', mark
 const BOUNTY_TABS: Record<BountyTab, string> = { hall: '悬赏大厅', mine: '我的悬赏' };
 const MARKET_TABS: Record<MarketTab, string> = { browse: '交易行', mine: '我的交易' };
 const ALLIANCE_TABS: Record<AllianceTab, string> = { hall: '联盟大厅', mine: '我的联盟' };
+const ALLIANCE_MINE_TABS: Record<AllianceMineTab, string> = { overview: '概览', members: '成员', activity: '活动', reports: '战报', shop: '商店' };
+const ALLIANCE_HALL_FILTERS: Record<AllianceHallFilter, string> = { all: '全部', open: '开放加入', approval: '需要审核', war: '宣战中', mine: '我的联盟' };
 const MAIL_TABS: Record<MailTab, string> = { inbox: '收件箱', sent: '已寄出' };
 const BOUNTY_FILTERS: Record<BountyFilter, string> = { all: '全部', posted: '我发布的', accepted: '我接取的', history: '历史' };
 const MARKET_FILTERS: Record<MarketFilter, string> = { todo: '待处理', listings: '我上架的', bids: '我的出价', ended: '已结束' };
 const ROLE_NAMES: Record<AllianceRole, string> = { leader: '盟主', officer: '副盟主', member: '成员' };
+const REPORT_KIND_NAMES: Record<string, string> = { league: '联赛', war: '宣战', boss: 'Boss', dividend: '分红' };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ''): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -134,7 +140,11 @@ export class PlatformPanel {
   private marketBrowse: MarketBrowse = 'players';
   private marketFilter: MarketFilter = 'todo';
   private allianceTab: AllianceTab = 'hall';
+  private allianceMineTab: AllianceMineTab = 'overview';
+  private allianceHallFilter: AllianceHallFilter = 'all';
+  private allianceSearch = '';
   private allianceTabTouched = false;
+  private hallList: HTMLElement | null = null;
   private mailTab: MailTab = 'inbox';
 
   private market: MarketState | null = null;
@@ -149,7 +159,7 @@ export class PlatformPanel {
   private offerDrafts = new Map<string, string>();
   private allianceDraft = {
     name: '', tag: '', motto: '', joinMode: 'open' as AllianceJoinMode,
-    donate: '', chat: '', target: '',
+    donate: '', chat: '', target: '', applyNote: '',
   };
   private mailDraft = { toName: '', text: '', gold: '', itemIndexes: [] as number[] };
 
@@ -517,9 +527,9 @@ export class PlatformPanel {
     } else if (this.page === 'mail') {
       this.headerActions.append(button('写信', () => this.openMailComposeSheet(), 'platform-btn primary small'));
     } else if (this.page === 'alliance') {
-      if (this.allianceTab === 'hall') {
-        if (!this.alliance?.my) this.headerActions.append(button('创建联盟', () => this.openAllianceCreateSheet(), 'platform-btn primary small'));
-      } else if (this.alliance?.my) {
+      if (!this.alliance?.my) {
+        this.headerActions.append(button('创建联盟', () => this.openAllianceCreateSheet(), 'platform-btn primary small'));
+      } else {
         const channel = button('联盟频道', () => this.openAllianceChat(), 'platform-btn small platform-channel-btn');
         if (this.allianceUnread > 0) {
           channel.append(node('span', 'platform-tab-badge', this.allianceUnread > 99 ? '99+' : String(this.allianceUnread)));
@@ -1093,89 +1103,287 @@ export class PlatformPanel {
 
   private renderAlliance(): void {
     const page = node('div', 'platform-page');
-    page.append(this.tabs(ALLIANCE_TABS, this.allianceTab, tab => {
-      this.allianceTab = tab;
-      this.allianceTabTouched = true;
-      this.content.scrollTop = 0;
-      this.render();
-    }));
-    const body = node('div', 'platform-body');
-    if (!this.alliance) body.append(this.empty('正在载入联盟…'));
-    else if (this.allianceTab === 'hall') this.renderAllianceHall(body, this.alliance);
-    else this.renderAllianceMine(body, this.alliance);
-    page.append(body);
+    const state = this.alliance;
+    const layout = node('div', 'platform-alliance-layout');
+    const body = node('div', 'platform-body platform-alliance-body');
+    if (!state) body.append(this.empty('正在载入联盟…'));
+    else if (!state.my) {
+      // 未入盟时只展示联盟大厅的加入入口，不渲染联盟内部的功能排版。
+      this.renderAllianceHall(body, state);
+    } else {
+      page.append(this.tabs(ALLIANCE_TABS, this.allianceTab === 'mine' ? 'mine' : 'hall', tab => {
+        this.allianceTab = tab;
+        this.allianceTabTouched = true;
+        this.content.scrollTop = 0;
+        this.render();
+      }));
+      if (this.allianceTab === 'hall') this.renderAllianceHall(body, state);
+      else this.renderAllianceMine(body, state);
+      layout.append(this.allianceChatColumn(state));
+    }
+    layout.prepend(body);
+    page.append(layout);
     this.content.append(page);
   }
 
+  private allianceChatColumn(state: AllianceState): HTMLElement {
+    const my = state.my!;
+    const aside = node('aside', 'platform-alliance-chat');
+    const head = node('div', 'alliance-chat-head');
+    const icon = node('span', 'alliance-chat-icon');
+    icon.append(uiIcon('chat'));
+    head.append(icon, node('span', 'alliance-chat-title', '联盟频道'), node('span', 'alliance-chat-count', String(my.chat.length)));
+    aside.append(head);
+    const log = node('div', 'platform-chat-log');
+    for (const line of my.chat) {
+      const row = node('div', `platform-chat-line${line.characterId === 0 ? ' system' : ''}`);
+      row.append(node('span', 'platform-chat-who', line.characterId === 0 ? '系统' : line.name),
+        node('span', 'platform-chat-text', line.text));
+      log.append(row);
+    }
+    if (!my.chat.length) log.append(node('p', 'platform-muted', '还没有消息，打个招呼吧。'));
+    log.scrollTop = log.scrollHeight;
+    const form = node('div', 'platform-inline');
+    const input = this.draftInput('alliance-chat', this.allianceDraft.chat, v => this.allianceDraft.chat = v, `不超过 ${ALLIANCE_CHAT_MAX} 字`);
+    input.maxLength = ALLIANCE_CHAT_MAX;
+    form.append(input, button('发送', () => {
+      const text = this.allianceDraft.chat.trim();
+      if (!text) return this.showMessage('请输入聊天内容。', true);
+      if (this.request({ t: 'alliance', op: 'chat', text })) {
+        this.allianceDraft.chat = '';
+        input.value = '';
+      }
+    }, 'platform-btn small primary'));
+    aside.append(log, form);
+    return aside;
+  }
+
   private renderAllianceHall(body: HTMLElement, state: AllianceState): void {
-    body.append(node('p', 'platform-note', `创建联盟需要 ${state.costs.minLevel} 级和 ${state.costs.create} 金币；1 级联盟最多 ${state.costs.cap} 人。加入方式由盟主设置，可开放加入或需要审核。成员之间不能互相攻击。`));
+    const costs = state.costs;
+    body.append(node('p', 'platform-note',
+      `创建联盟需要 ${costs.minLevel} 级和 ${costs.create} 金币；1 级联盟最多 ${costs.cap} 人，随联盟等级提升至 60 人。加入方式由盟主设置，成员之间不能互相攻击。`));
+    const tools = node('div', 'platform-hall-tools');
+    const filters: AllianceHallFilter[] = state.my ? ['all', 'open', 'approval', 'war', 'mine'] : ['all', 'open', 'approval', 'war'];
+    if (!filters.includes(this.allianceHallFilter)) this.allianceHallFilter = 'all';
+    tools.append(this.segmented(filters.map(value => ({ value, label: ALLIANCE_HALL_FILTERS[value] })), this.allianceHallFilter, filter => {
+      this.allianceHallFilter = filter;
+      this.applyAllianceHallFilter();
+    }));
+    const search = this.draftInput('alliance-search', this.allianceSearch, v => this.allianceSearch = v, '搜索联盟名称');
+    search.oninput = () => {
+      this.allianceSearch = search.value;
+      this.applyAllianceHallFilter();
+    };
+    const note = this.draftInput('alliance-apply-note', this.allianceDraft.applyNote, v => this.allianceDraft.applyNote = v,
+      `申请留言（可选，${ALLIANCE_APPLY_NOTE_MAX} 字）`);
+    note.maxLength = ALLIANCE_APPLY_NOTE_MAX;
+    tools.append(search, note);
+    body.append(tools);
     if (!state.list.length) {
       body.append(this.empty('还没有联盟，点右上角「创建联盟」建立第一个。'));
-      return;
-    }
-    const list = node('div', 'platform-list');
-    for (const alliance of state.list) {
-      const card = node('article', `platform-card${alliance.id === state.my?.id ? ' mine' : ''}`);
-      const top = node('div', 'platform-card-top');
-      const badge = node('span', 'platform-alliance-badge', alliance.tag);
-      const main = node('div', 'platform-card-main');
-      const title = node('div', 'platform-card-title');
-      title.append(document.createTextNode(alliance.name));
-      title.append(tag(alliance.joinMode === 'approval' ? '需要审核' : '开放加入', alliance.joinMode === 'approval' ? 'primary' : 'good'));
-      if (alliance.atWar) title.append(tag('宣战中', 'danger'));
-      if (alliance.id === state.my?.id) title.append(tag('我的联盟', 'mine'));
-      main.append(title);
-      if (alliance.motto) main.append(node('p', 'platform-note', alliance.motto));
-      main.append(node('div', 'platform-card-meta', `盟主 ${alliance.leaderName || '—'} · 成员 ${alliance.memberCount}/${alliance.cap} · 盟库 ${alliance.funds} 金币`));
-      top.append(badge, main);
-      const actions = node('div', 'platform-card-actions');
-      if (alliance.id === state.my?.id) {
-        actions.append(node('span', 'platform-muted', '你已在这个联盟。'));
-      } else if (state.pendingAllianceIds.includes(alliance.id)) {
-        actions.append(tag('待审核', 'primary'), button('取消申请', () => this.request({ t: 'alliance', op: 'cancelJoin', id: alliance.id }), 'platform-btn small'));
-      } else {
-        actions.append(button(alliance.joinMode === 'approval' ? '申请加入' : '加入联盟', () => this.request({ t: 'alliance', op: 'join', id: alliance.id }), 'platform-btn primary small'));
+    } else {
+      const list = node('div', 'platform-list');
+      for (const alliance of state.list) {
+        const card = node('article', `platform-card${alliance.id === state.my?.id ? ' mine' : ''}`);
+        card.dataset.id = String(alliance.id);
+        card.dataset.name = alliance.name.toLowerCase();
+        card.dataset.join = alliance.joinMode;
+        card.dataset.war = String(alliance.atWar);
+        const top = node('div', 'platform-card-top');
+        const badge = node('span', 'platform-alliance-badge', alliance.tag);
+        const main = node('div', 'platform-card-main');
+        const title = node('div', 'platform-card-title');
+        title.append(document.createTextNode(alliance.name));
+        title.append(tag(`Lv.${alliance.level}`), tag(alliance.joinMode === 'approval' ? '需要审核' : '开放加入', alliance.joinMode === 'approval' ? 'primary' : 'good'));
+        if (alliance.atWar) title.append(tag('宣战中', 'danger'));
+        if (alliance.id === state.my?.id) title.append(tag('我的联盟', 'mine'));
+        main.append(title);
+        if (alliance.motto) main.append(node('p', 'platform-note', alliance.motto));
+        main.append(node('div', 'platform-card-meta',
+          `盟主 ${alliance.leaderName || '—'} · 成员 ${alliance.memberCount}/${alliance.cap} · 盟库 ${alliance.funds} 金币 · 联赛 ${alliance.points} 分`));
+        top.append(badge, main);
+        const actions = node('div', 'platform-card-actions');
+        if (alliance.id === state.my?.id) {
+          actions.append(node('span', 'platform-muted', '你已在这个联盟。'));
+        } else if (state.pendingAllianceIds.includes(alliance.id)) {
+          actions.append(tag('待审核', 'primary'), button('取消申请', () => this.request({ t: 'alliance', op: 'cancelJoin', id: alliance.id }), 'platform-btn small'));
+        } else {
+          const applyNote = alliance.joinMode === 'approval' ? this.allianceDraft.applyNote.trim() : '';
+          const joinBase = { t: 'alliance' as const, op: 'join' as const, id: alliance.id };
+          const joinMsg: PlatformClientMsg = applyNote ? { ...joinBase, note: applyNote } : joinBase;
+          actions.append(button(alliance.joinMode === 'approval' ? '申请加入' : '加入联盟', () => {
+            if (this.request(joinMsg)) this.allianceDraft.applyNote = '';
+          }, 'platform-btn primary small'));
+        }
+        card.append(top, actions);
+        list.append(card);
       }
-      card.append(top, actions);
-      list.append(card);
+      this.hallList = list;
+      body.append(list);
+      this.applyAllianceHallFilter();
     }
-    body.append(list);
+    if (!state.my) return;
+    body.append(node('h3', 'platform-heading', '联盟排行榜'));
+    const boards = node('div', 'platform-board');
+    boards.append(
+      this.allianceBoard('等级榜', state.leaderboards.level, a => `Lv.${a.level} · ${a.memberCount} 人`),
+      this.allianceBoard('联赛积分榜', state.leaderboards.league, a => `${a.points} 分`),
+    );
+    body.append(boards);
+  }
+
+  private applyAllianceHallFilter(): void {
+    const list = this.hallList;
+    if (!list) return;
+    const filter = this.allianceHallFilter;
+    const keyword = this.allianceSearch.trim().toLowerCase();
+    for (const card of Array.from(list.children)) {
+      const data = (card as HTMLElement).dataset;
+      const matchFilter = filter === 'all' ? true
+        : filter === 'open' ? data.join === 'open'
+        : filter === 'approval' ? data.join === 'approval'
+        : filter === 'war' ? data.war === 'true'
+        : data.id === String(this.alliance?.my?.id ?? '');
+      const matchName = !keyword || (data.name ?? '').includes(keyword);
+      (card as HTMLElement).hidden = !(matchFilter && matchName);
+    }
+  }
+
+  private allianceBoard(title: string, rows: AllianceState['leaderboards']['level'], value: (row: AllianceState['leaderboards']['level'][number]) => string): HTMLElement {
+    const box = node('article', 'platform-card compact');
+    box.append(node('div', 'platform-card-title', title));
+    if (!rows.length) {
+      box.append(node('p', 'platform-muted', '暂无上榜联盟。'));
+      return box;
+    }
+    for (const row of rows) {
+      const line = node('div', `platform-board-row${row.mine ? ' mine' : ''}`);
+      line.append(node('span', '', `${row.rank}. ${row.name} [${row.tag}]`), node('span', '', value(row)));
+      box.append(line);
+    }
+    return box;
   }
 
   private renderAllianceMine(body: HTMLElement, state: AllianceState): void {
     const my = state.my;
-    if (!my) {
-      body.append(this.empty('你还没有加入联盟。去联盟大厅创建或加入一个，成员之间不能互相攻击。'));
-      const actions = node('div', 'platform-card-actions');
-      actions.append(button('前往联盟大厅', () => {
-        this.allianceTab = 'hall';
-        this.allianceTabTouched = true;
+    if (!my) return;
+    body.append(this.allianceBar(my), this.allianceVillage());
+    if (this.allianceMineTab === 'overview') this.renderAllianceOverview(body, state, my);
+    else if (this.allianceMineTab === 'members') this.renderAllianceMembers(body, state, my);
+    else if (this.allianceMineTab === 'activity') this.renderAllianceActivity(body, state, my);
+    else if (this.allianceMineTab === 'reports') this.renderAllianceReports(body, my);
+    else this.renderAllianceShop(body, state, my);
+  }
+
+  /** 联盟顶栏：名称、等级、经验与四项统计，样式参考宗门主界面顶部信息条。 */
+  private allianceBar(my: NonNullable<AllianceState['my']>): HTMLElement {
+    const percent = my.need > 0 ? Math.min(100, Math.round(my.into / my.need * 100)) : 100;
+    const bar = node('div', 'alliance-bar');
+    const info = node('div', 'alliance-bar-info');
+    const title = node('div', 'alliance-bar-title');
+    title.append(node('span', 'alliance-bar-name', my.name),
+      tag(`Lv.${my.level}`),
+      tag(ROLE_NAMES[my.role], my.role === 'leader' ? 'primary' : 'mine'),
+      tag(my.joinMode === 'approval' ? '需要审核' : '开放加入', my.joinMode === 'approval' ? 'primary' : 'good'));
+    info.append(title);
+    if (my.motto) info.append(node('p', 'alliance-bar-motto', `「${my.motto}」`));
+    info.append(node('div', 'alliance-bar-meta', `盟主 ${my.leaderName || '—'}`));
+    const xp = node('div', 'alliance-bar-xp');
+    xp.append(node('span', 'alliance-bar-xp-text', my.need > 0 ? `联盟经验 ${my.into} / ${my.need}（${percent}%）` : '联盟经验 已满级'));
+    const track = node('div', 'platform-progress');
+    const fill = node('span', '');
+    fill.style.width = `${percent}%`;
+    track.append(fill);
+    xp.append(track);
+    info.append(xp);
+    const stats = node('div', 'alliance-stats');
+    const stat = (value: string, label: string): HTMLElement => {
+      const item = node('div', 'alliance-stat');
+      item.append(node('b', 'alliance-stat-value', value), node('span', 'alliance-stat-label', label));
+      return item;
+    };
+    stats.append(
+      stat(`${my.members.length}/${my.cap}`, '成员'),
+      stat(String(my.funds), '盟库金币'),
+      stat(String(my.league.points), '联赛积分'),
+      stat(String(my.reputation), '我的声望'),
+    );
+    bar.append(node('span', 'alliance-bar-crest', my.tag), info, stats);
+    return bar;
+  }
+
+  /** 联盟主城：以城景油画为底，五面竖幡挂在画中各处，点哪面就打开哪项功能。 */
+  private allianceVillage(): HTMLElement {
+    const houses: Record<AllianceMineTab, { glyph: string; accent: string; hint: string; sub: string }> = {
+      overview: { glyph: '盟', accent: '#e0b45e', hint: '等级、福利与捐赠', sub: '等级' },
+      members: { glyph: '人', accent: '#98d88f', hint: '成员与入盟审核', sub: '审核' },
+      activity: { glyph: '战', accent: '#e58a5a', hint: '任务、联赛、Boss 与宣战', sub: '任务' },
+      reports: { glyph: '报', accent: '#8fb4e6', hint: '联赛、宣战与结算战报', sub: '结算' },
+      shop: { glyph: '商', accent: '#e6c15e', hint: '用声望兑换每日商品', sub: '兑换' },
+    };
+    const village = node('div', 'alliance-village');
+    const row = node('div', 'alliance-village-row');
+    row.setAttribute('role', 'tablist');
+    row.setAttribute('aria-label', '联盟功能');
+    for (const tab of Object.keys(ALLIANCE_MINE_TABS) as AllianceMineTab[]) {
+      const house = houses[tab];
+      const el = node('button', 'alliance-house');
+      el.type = 'button';
+      el.dataset.house = tab;
+      el.setAttribute('role', 'tab');
+      el.setAttribute('aria-selected', String(this.allianceMineTab === tab));
+      el.title = `${ALLIANCE_MINE_TABS[tab]}：${house.hint}`;
+      el.setAttribute('aria-label', `${ALLIANCE_MINE_TABS[tab]}：${house.hint}`);
+      el.style.setProperty('--house-accent', house.accent);
+      const plate = node('span', 'alliance-house-plate');
+      plate.append(
+        node('span', 'alliance-house-glyph', house.glyph),
+        node('span', 'alliance-house-name', ALLIANCE_MINE_TABS[tab]),
+        node('span', 'alliance-house-sub', house.sub),
+      );
+      el.append(plate);
+      el.onclick = () => {
+        this.allianceMineTab = tab;
+        this.content.scrollTop = 0;
         this.render();
-      }, 'platform-btn primary'));
-      body.append(actions);
-      return;
+      };
+      row.append(el);
     }
-    const canManage = my.role === 'leader' || my.role === 'officer';
-    const overview = node('article', 'platform-card mine');
-    const head = node('div', 'platform-card-top');
-    const badge = node('span', 'platform-alliance-badge', my.tag);
-    const main = node('div', 'platform-card-main');
-    const title = node('div', 'platform-card-title');
-    title.append(document.createTextNode(my.name), tag(ROLE_NAMES[my.role], my.role === 'leader' ? 'primary' : 'mine'), tag(my.joinMode === 'approval' ? '需要审核' : '开放加入', my.joinMode === 'approval' ? 'primary' : 'good'));
-    main.append(title);
-    if (my.motto) main.append(node('p', 'platform-note', my.motto));
-    main.append(node('div', 'platform-card-meta', `盟主 ${my.leaderName || '—'} · 成员 ${my.members.length}/${my.cap} · 盟库 ${my.funds} 金币`));
-    head.append(badge, main);
-    overview.append(head);
-    if (my.role === 'leader') {
-      const modeRow = node('div', 'platform-inline');
-      modeRow.append(node('span', 'platform-muted', '加入方式'));
-      modeRow.append(this.segmented([
-        { value: 'open' as AllianceJoinMode, label: '开放加入' },
-        { value: 'approval' as AllianceJoinMode, label: '需要审核' },
-      ], my.joinMode, joinMode => this.request({ t: 'alliance', op: 'setJoinMode', joinMode })));
-      overview.append(modeRow);
+    const hint = node('div', 'alliance-village-hint');
+    hint.append(node('b', '', ALLIANCE_MINE_TABS[this.allianceMineTab]), node('span', 'alliance-village-hint-text', houses[this.allianceMineTab].hint));
+    village.append(row, hint);
+    return village;
+  }
+
+  private renderAllianceOverview(body: HTMLElement, state: AllianceState, my: NonNullable<AllianceState['my']>): void {
+    const w = my.welfare;
+
+    const benefits: { icon: UiIcon; title: string; value: string; on: boolean; need: number }[] = [
+      { icon: 'battle-fury', title: '经验获取', value: `+${w.xpPercent}%`, on: true, need: 0 },
+      { icon: 'gold', title: '金币获取', value: `+${w.goldPercent}%`, on: true, need: 0 },
+      { icon: 'crest', title: '声望获取', value: `+${w.reputationPercent}%`, on: true, need: 0 },
+      { icon: 'daily', title: '每日联盟任务', value: '每日 5 项', on: w.tasks, need: state.costs.taskLevel },
+      { icon: 'shop', title: '联盟商店', value: `折扣 ${w.shopDiscount}%`, on: w.shop, need: state.costs.shopLevel },
+      { icon: 'gold', title: '盟库分红', value: `${w.dividendPercent}%`, on: w.dividend, need: ALLIANCE_DIVIDEND_LEVEL },
+      { icon: 'skull', title: '联盟 Boss', value: '每周 4 场', on: w.boss, need: state.costs.bossLevel },
+      { icon: 'potion', title: '休息回复加成', value: '营地回血提升', on: w.rest, need: ALLIANCE_REST_LEVEL },
+    ];
+    const grid = node('div', 'alliance-welfare');
+    for (const benefit of benefits) {
+      const card = node('div', `alliance-welfare-card${benefit.on ? ' on' : ''}`);
+      const icon = node('span', 'alliance-welfare-icon');
+      icon.append(uiIcon(benefit.on ? benefit.icon : 'lock'));
+      const text = node('span', 'alliance-welfare-body');
+      text.append(node('b', 'alliance-welfare-title', benefit.title),
+        node('span', 'alliance-welfare-value', benefit.on ? benefit.value : `Lv.${benefit.need} 解锁`));
+      card.append(icon, text);
+      grid.append(card);
     }
+    body.append(node('h3', 'platform-heading', '全员福利'), grid);
+
+    const donate = node('section', 'alliance-panel');
+    donate.append(node('h3', 'platform-heading', '捐赠与声望'));
+    donate.append(node('p', 'platform-note', `每 20 金币捐赠为联盟增加 1 点经验，同时为你累积声望。你的声望 ${my.reputation}，本周已获得 ${my.weekReputation}。`));
     const donateRow = node('div', 'platform-inline');
     const donateInput = this.draftInput('alliance-donate', this.allianceDraft.donate, v => this.allianceDraft.donate = v, '捐赠金币', 'number');
     donateRow.append(donateInput, button('捐赠盟库', () => {
@@ -1186,8 +1394,19 @@ export class PlatformPanel {
         donateInput.value = '';
       }
     }, 'platform-btn small'));
-    overview.append(donateRow);
-    overview.append(node('p', 'platform-note', `宣战需从盟库支付 ${state.costs.war} 金币；24 小时内野外击杀敌方成员计分，胜者获得奖池。`));
+    donate.append(donateRow);
+    donate.append(node('p', 'platform-note', `自由宣战需从盟库支付 ${state.costs.war} 金币，24 小时内野外击杀敌方成员计分，胜者获得奖池；联赛每周自动匹配两场，免费。`));
+    if (my.role === 'leader') {
+      const modeRow = node('div', 'platform-inline');
+      modeRow.append(node('span', 'platform-muted', '加入方式'));
+      modeRow.append(this.segmented([
+        { value: 'open' as AllianceJoinMode, label: '开放加入' },
+        { value: 'approval' as AllianceJoinMode, label: '需要审核' },
+      ], my.joinMode, joinMode => this.request({ t: 'alliance', op: 'setJoinMode', joinMode })));
+      donate.append(modeRow);
+    }
+    body.append(donate);
+
     const leaveRow = node('div', 'platform-card-actions');
     if (my.role === 'leader') {
       leaveRow.append(button('解散联盟', () => {
@@ -1198,9 +1417,11 @@ export class PlatformPanel {
         if (window.confirm(`确定离开联盟「${my.name}」吗？`)) this.request({ t: 'alliance', op: 'leave' });
       }, 'platform-btn small'));
     }
-    overview.append(leaveRow);
-    body.append(overview);
+    body.append(leaveRow);
+  }
 
+  private renderAllianceMembers(body: HTMLElement, state: AllianceState, my: NonNullable<AllianceState['my']>): void {
+    const canManage = my.role === 'leader' || my.role === 'officer';
     if (canManage) {
       body.append(node('h3', 'platform-heading', `成员审核（${my.pending.length}）`));
       if (!my.pending.length) {
@@ -1209,7 +1430,7 @@ export class PlatformPanel {
         const list = node('div', 'platform-list');
         for (const app of my.pending) {
           const row = node('div', 'platform-member-row');
-          row.append(node('span', 'platform-member-name', `${app.name} · Lv.${app.level}`));
+          row.append(node('span', 'platform-member-name', `${app.name} · Lv.${app.level}${app.note ? ` · 留言：${app.note}` : ''}`));
           const ops = node('div', 'platform-inline');
           ops.append(
             button('通过', () => this.request({ t: 'alliance', op: 'review', characterId: app.characterId, accept: true }), 'platform-btn primary small'),
@@ -1221,15 +1442,14 @@ export class PlatformPanel {
         body.append(list);
       }
     }
-
-    body.append(node('h3', 'platform-heading', `联盟成员（${my.members.length}）`));
+    body.append(node('h3', 'platform-heading', `联盟成员（${my.members.length}/${my.cap}）`));
     const memberList = node('div', 'platform-member-list');
     for (const member of my.members) {
       const row = node('div', 'platform-member-row');
       const name = node('span', 'platform-member-name');
       const dot = node('span', `platform-online${member.online ? ' on' : ''}`);
       name.append(dot, document.createTextNode(`${member.name} · Lv.${member.level}`), tag(ROLE_NAMES[member.role], member.role === 'leader' ? 'primary' : member.role === 'officer' ? 'mine' : 'muted'));
-      row.append(name, node('span', 'platform-muted', `贡献 ${member.contributed}`));
+      row.append(name, node('span', 'platform-muted', `声望 ${member.reputation} · 贡献 ${member.contributed}`));
       if (my.role === 'leader' && member.role !== 'leader') {
         const ops = node('div', 'platform-inline');
         if (member.role === 'member') ops.append(button('设为副盟主', () => this.request({ t: 'alliance', op: 'appoint', characterId: member.characterId, role: 'officer' }), 'platform-btn small'));
@@ -1242,6 +1462,68 @@ export class PlatformPanel {
       memberList.append(row);
     }
     body.append(memberList);
+    if (state.my && my.members.length < my.cap) {
+      body.append(node('p', 'platform-note', `联盟还可以再邀请 ${my.cap - my.members.length} 名成员。`));
+    }
+  }
+
+  private renderAllianceActivity(body: HTMLElement, state: AllianceState, my: NonNullable<AllianceState['my']>): void {
+    const canManage = my.role === 'leader' || my.role === 'officer';
+    body.append(node('h3', 'platform-heading', '每日联盟任务'));
+    if (!my.welfare.tasks) {
+      body.append(node('p', 'platform-muted', `联盟达到 ${state.costs.taskLevel} 级后解锁。`));
+    } else if (!my.tasks.tasks.length) {
+      body.append(node('p', 'platform-muted', '今天还没有联盟任务。'));
+    } else {
+      for (const task of my.tasks.tasks) {
+        const row = node('div', `platform-task-row${task.done ? ' done' : ''}`);
+        row.append(node('span', '', `${task.name}：${task.text}（${Math.min(task.progress, task.target)}/${task.target}）`));
+        row.append(tag(task.done ? '已完成' : '进行中', task.done ? 'good' : 'muted'));
+        body.append(row);
+      }
+    }
+
+    const league = my.league;
+    body.append(node('h3', 'platform-heading', '联盟联赛'));
+    if (!league.unlocked) {
+      body.append(node('p', 'platform-muted', `联盟达到 ${state.costs.leagueLevel} 级且成员不少于 ${league.minMembers} 人后解锁，每周自动匹配两场。`));
+    } else {
+      body.append(node('p', 'platform-note', `第 ${league.season} 赛季第 ${league.week} 周 · 本周积分 ${league.points} · 赛季积分 ${league.seasonPoints} · 排名 ${league.rank > 0 ? `第 ${league.rank} 名` : '未上榜'} · 赛季 ${timeLeft(league.seasonEndsAt, state.serverNow)}后结束`));
+      if (!league.matches.length) body.append(node('p', 'platform-muted', '本赛季还没有对局安排。'));
+      for (const match of league.matches) {
+        const row = node('div', 'platform-task-row');
+        row.append(node('span', '', `第 ${match.round} 轮 · ${dateTime(match.startsAt)} 对 ${match.opponentName} [${match.opponentTag}]`));
+        const label = match.status === 'ended'
+          ? (match.result === 'win' ? `胜 ${match.myScore}:${match.oppScore}` : match.result === 'draw' ? `平 ${match.myScore}:${match.oppScore}` : match.result === 'bye' ? '轮空' : `负 ${match.myScore}:${match.oppScore}`)
+          : match.status === 'live' ? `进行中 ${match.myScore}:${match.oppScore}` : '未开始';
+        row.append(tag(label, match.result === 'win' ? 'good' : match.result === 'loss' ? 'danger' : match.status === 'live' ? 'primary' : 'muted'));
+        body.append(row);
+      }
+    }
+
+    const boss = my.boss;
+    body.append(node('h3', 'platform-heading', '联盟 Boss'));
+    if (!boss.unlocked) {
+      body.append(node('p', 'platform-muted', `联盟达到 ${state.costs.bossLevel} 级后解锁，每周一、三、五、日 20:00 - 22:00 开放。`));
+    } else if (boss.active) {
+      const percent = boss.maxHp > 0 ? Math.max(0, Math.min(100, Math.round(boss.hp / boss.maxHp * 100))) : 0;
+      body.append(node('p', 'platform-note', `讨伐中，剩余 ${timeLeft(boss.endsAt, state.serverNow)}，全盟共享血条 ${boss.hp}/${boss.maxHp}（${percent}%）。`));
+      const bar = node('div', 'platform-progress');
+      const fill = node('span', '');
+      fill.style.width = `${percent}%`;
+      bar.append(fill);
+      body.append(bar);
+      if (!boss.damage.length) body.append(node('p', 'platform-muted', '还没有人造成伤害。'));
+      boss.damage.forEach((entry, index) => {
+        body.append(node('div', 'platform-board-row', `${index + 1}. ${entry.name} · ${entry.damage}`));
+      });
+    } else if (boss.cleared) {
+      body.append(node('p', 'platform-note', '本轮 Boss 已被击败。'));
+    } else if (boss.today) {
+      body.append(node('p', 'platform-note', `${clockTime(boss.startsAt)} - ${clockTime(boss.endsAt)} 开放，入盟满 24 小时的成员伤害才计入。`));
+    } else {
+      body.append(node('p', 'platform-muted', '今天没有联盟 Boss。'));
+    }
 
     body.append(node('h3', 'platform-heading', '联盟宣战'));
     if (my.wars.length) {
@@ -1272,6 +1554,53 @@ export class PlatformPanel {
         body.append(node('p', 'platform-muted', '目前没有其他可以宣战的联盟。'));
       }
     }
+  }
+
+  private renderAllianceReports(body: HTMLElement, my: NonNullable<AllianceState['my']>): void {
+    if (!my.reports.length) {
+      body.append(this.empty('还没有战报。联赛、宣战、联盟 Boss 和分红结算后都会记在这里。'));
+      return;
+    }
+    for (const report of my.reports) {
+      const card = node('article', 'platform-report');
+      const title = node('div', 'platform-card-title');
+      title.append(document.createTextNode(report.title), tag(REPORT_KIND_NAMES[report.kind] ?? report.kind, 'muted'));
+      card.append(title, node('div', 'platform-card-meta', `${dateTime(report.at)} · ${report.summary}`));
+      for (const line of report.lines) card.append(node('div', 'platform-muted', line));
+      body.append(card);
+    }
+  }
+
+  private renderAllianceShop(body: HTMLElement, state: AllianceState, my: NonNullable<AllianceState['my']>): void {
+    if (!my.welfare.shop) {
+      body.append(this.empty(`联盟达到 ${state.costs.shopLevel} 级后解锁联盟商店。`));
+      return;
+    }
+    body.append(node('p', 'platform-note', `每日刷新 6 件商品，用声望兑换。你的声望 ${my.reputation}，每人每日限购 2 件，联盟等级越高价格越低。`));
+    if (!my.shop.goods.length) {
+      body.append(this.empty('今天的商品已经全部换完了。'));
+      return;
+    }
+    const list = node('div', 'platform-list');
+    for (const good of my.shop.goods) {
+      const card = node('article', 'platform-card compact');
+      const top = node('div', 'platform-card-top');
+      const icon = node('span', 'platform-shop-icon');
+      icon.append(itemIcon(good.item));
+      const main = node('div', 'platform-card-main');
+      const title = node('div', 'platform-card-title');
+      title.append(document.createTextNode(`${ITEMS[good.item].name} ×${good.count}`), tag(`声望 ${good.price}`, 'primary'));
+      main.append(title, node('div', 'platform-card-meta', `原价 ${good.basePrice} 声望 · 今日已购 ${good.bought}/${good.limit}`));
+      top.append(icon, main);
+      const actions = node('div', 'platform-card-actions');
+      const soldOut = good.bought >= good.limit;
+      const buy = button(soldOut ? '今日已售罄' : '兑换', () => this.request({ t: 'alliance', op: 'buyShop', item: good.item }), 'platform-btn primary small');
+      buy.disabled = soldOut || my.reputation < good.price;
+      actions.append(buy);
+      card.append(top, actions);
+      list.append(card);
+    }
+    body.append(list);
   }
 
   private warCard(w: AllianceWarView, now: number): HTMLElement {
@@ -1325,7 +1654,7 @@ export class PlatformPanel {
         const name = this.allianceDraft.name.trim(), tagText = this.allianceDraft.tag.trim();
         if (name.length < 2 || tagText.length < 1) return this.showMessage('请填写联盟名称和简称。', true);
         if (!this.request({ t: 'alliance', op: 'create', name, tag: tagText, motto: this.allianceDraft.motto.trim(), joinMode: this.allianceDraft.joinMode })) return;
-        this.allianceDraft = { name: '', tag: '', motto: '', joinMode: 'open', donate: '', chat: '', target: '' };
+        this.allianceDraft = { name: '', tag: '', motto: '', joinMode: 'open', donate: '', chat: '', target: '', applyNote: '' };
         this.allianceTab = 'mine';
         this.allianceTabTouched = true;
         this.closeSheet();

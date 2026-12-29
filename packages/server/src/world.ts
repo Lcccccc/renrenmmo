@@ -526,6 +526,8 @@ export class World {
       sameParty: (a, b) => this.parties.sameParty(a, b),
       inSafeZone: (x, z) => this.inSafeZone(x, z),
       persist: snapshot => this.persistence?.platform?.(snapshot),
+      spawnAllianceBoss: (allianceId, bossHp) => this.spawnAllianceBoss(allianceId, bossHp),
+      despawnAllianceBoss: allianceId => this.despawnAllianceBoss(allianceId),
     });
     this.chat = new WorldChat(this.players, this.aoi, characterId => {
       const party = this.parties.partyOf(characterId);
@@ -677,6 +679,7 @@ export class World {
           this.growth.produced(p, 'chest', stack.item, stack.count);
         this.transferLoot(p, change, now, done);
       },
+      gather: (p, at) => this.platforms.onGather(p, 1, at),
       drops: (stacks, id, at) => { stacks.forEach((stack, index) => this.restoreLoot({ ...stack, key: lootKey(id, stack.item, index),
         settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! })); },
       chestOpened: (p) => this.chestOpened(p),
@@ -1746,6 +1749,7 @@ export class World {
     this.growth.produced(p, 'weekly', 'battle_sigil', reward.sigils);
     this.growth.produced(p, 'weekly', 'dragon_ember', ember);
     this.addXp(p, reward.xp, 'weekly');
+    this.platforms.onBountyDelivered(p, at);
     p.questUpdatePending = true;
     // 功勋、经验、任务和背包随同一笔事务确认；确认前不能显示可花费的奖励。
     const military = clear ? this.military.ledger.reserve(p, 'weekly', at) : [];
@@ -3105,7 +3109,7 @@ export class World {
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
   spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
     habitat?: MonsterHabitat | null, elite = false, relicGuard = false,
-    special?: { rare?: boolean; rareId?: string; memeSlot?: MonsterQuadrantId; surge?: boolean; hunter?: boolean; clone?: boolean; cloneOf?: string }): number {
+    special?: { rare?: boolean; rareId?: string; memeSlot?: MonsterQuadrantId; surge?: boolean; hunter?: boolean; clone?: boolean; cloneOf?: string; allianceBoss?: number; bossHp?: number }): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
     const rare = special?.rare === true, surge = special?.surge === true, hunter = special?.hunter === true;
@@ -3131,7 +3135,7 @@ export class World {
     // 复读机分身按原怪的同级数值打折，重生、公告和独特机制都不继承。
     const cloneHp = clone ? MEME_MONSTER_TUNING.split.hpRatio : 1;
     const cloneDamage = clone ? MEME_MONSTER_TUNING.split.damageRatio : 1;
-    const hp = Math.round(maxHp * hpScale * cloneHp);
+    const hp = special?.bossHp ? Math.max(1, Math.floor(special.bossHp)) : Math.round(maxHp * hpScale * cloneHp);
     const damage = Math.round(monsterDamage(monsterKind, safeLevel) * damageScale * cloneDamage);
     const monster: Monster = {
       kind: 'monster',
@@ -3141,6 +3145,7 @@ export class World {
       ...(surge && { surge: true as const }),
       ...(hunter && { hunter: true as const }),
       ...(clone && { clone: true as const }),
+      ...(special?.allianceBoss !== undefined && { allianceBoss: special.allianceBoss }),
       ...(rareSpawn?.meme ? { meme: rareSpawn.meme, memeTaunt: rareSpawn.taunt } : {}),
       ...(special?.memeSlot && rareSpawn ? { memeSlot: special.memeSlot, memeId: rareSpawn.id } : {}),
       ...(meme === 'ambush' ? { ambushReady: true } : {}),
@@ -3719,6 +3724,7 @@ export class World {
     if (this.tickCount % 20 === 1) this.military.roll(now);
     this.duels.tick(now);
     this.parties.tick(now);
+    if (this.tickCount % 100 === 1) this.platforms.tick(now);
     for (const m of this.monsters) {
       if (!m.dead) this.updateCombatMotion(m, now);
       if (m.frostUntil && m.frostUntil <= now) { m.frostUntil = undefined; this.broadcastEffects(m, now); }
@@ -4626,6 +4632,8 @@ export class World {
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
     damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): number | false {
     if (target.dead) return false;
+    if (target.kind === 'monster' && target.allianceBoss !== undefined && attacker.kind === 'player' &&
+      this.platforms.allianceIdOf(attacker.characterId) !== target.allianceBoss) return false;
     // 在扣盾、挂负面状态和打断交互之前复查，范围伤害也不能绕过本村庇护。
     if (attacker.kind === 'player' && target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return false;
     const duel = this.duels.beforeDamage(attacker, target, now);
@@ -4770,6 +4778,7 @@ export class World {
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
       this.recordMonsterHit(target, attacker, amount, now, skillFx);
+      if (target.allianceBoss !== undefined && amount > 0) this.platforms.onAllianceBossDamage(attacker.characterId, amount, now);
       // 杠精：近战反伤，走独立的 hit，不再递归触发反甲。
       if (target.meme === 'thorns' && amount > 0 && damageKind === 'melee' && target.hp > 0)
         this.reflectMemeThorns(target, attacker, raw, now);
@@ -4983,7 +4992,10 @@ export class World {
       if (e.bossCast) this.messages.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
       if (this.relics.guardDied(e.id)) { e.contributions.clear(); return; }
-      if (e.monsterKind === 'ancientDragon') {
+      if (e.allianceBoss !== undefined) {
+        e.rewards?.clear();
+        e.contributions.clear();
+      } else if (e.monsterKind === 'ancientDragon') {
         this.settleDragon(e, now);
       } else {
         this.memeDeath(e, now);
@@ -5030,6 +5042,7 @@ export class World {
       if (now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS) continue;
       const p = this.players.get(id);
       if (!p) continue;
+      this.platforms.onMonsterKill(p, now);
       if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killer = p; }
       const base = monsterXpMilli(monster.level, !!monster.elite, p.level,
         contribution.damage / xpBasis, this.partyXpBonus(p));
@@ -5242,6 +5255,8 @@ export class World {
 
   private addXp(p: Player, amount: number, source?: 'weekly' | 'dragon' | 'story' | 'contract'): boolean {
     if (amount <= 0 || p.xp >= MAX_TOTAL_XP) return false;
+    const allianceBonus = this.platforms.allianceXpBonus(p.characterId);
+    if (allianceBonus > 0) amount = Math.round(amount * (1 + allianceBonus));
     if (source) this.growth.xp(p, source, Math.min(amount * XP_SCALE, (MAX_TOTAL_XP - p.xp) * XP_SCALE - p.quests.xpRemainder));
     const oldLevel = p.level;
     p.xp = Math.min(MAX_TOTAL_XP, p.xp + amount);
@@ -5727,7 +5742,43 @@ export class World {
   }
 
   private playersNear(m: Monster): readonly Player[] {
-    return this.view.playersNear(m);
+    const near = this.view.playersNear(m);
+    const allianceId = m.allianceBoss;
+    if (allianceId === undefined) return near;
+    return near.filter(p => this.platforms.allianceIdOf(p.characterId) === allianceId);
+  }
+
+  private spawnAllianceBoss(allianceId: number, bossHp: number): void {
+    this.despawnAllianceBoss(allianceId);
+    const point = this.allianceBossPoint();
+    if (!point) return;
+    this.spawnMonster(point.x, point.z, 'demon', 30, null, true, false, { allianceBoss: allianceId, bossHp });
+  }
+
+  private despawnAllianceBoss(allianceId: number): void {
+    const monster = this.monsters.find(m => m.allianceBoss === allianceId);
+    if (!monster) return;
+    if (monster.inWorld) this.removeFromView(monster, false);
+    this.monsterHomes.remove(monster.id);
+    this.entities.delete(monster.id);
+    this.monstersById.delete(monster.id);
+    const index = this.monsters.indexOf(monster);
+    if (index >= 0) this.monsters.splice(index, 1);
+    this.forgetThreat(monster.id);
+  }
+
+  private allianceBossPoint(): Point | null {
+    const size = this.map.size;
+    const cx = size / 2, cz = size / 2;
+    for (let radius = 80; radius <= 320; radius += 8) {
+      for (let step = 0; step < 16; step++) {
+        const angle = (step / 16) * Math.PI * 2;
+        const x = Math.round((cx + Math.cos(angle) * radius) * 100) / 100;
+        const z = Math.round((cz + Math.sin(angle) * radius) * 100) / 100;
+        if (isWalkable(this.map, x, z) && !this.inSafeZone(x, z)) return { x, z };
+      }
+    }
+    return null;
   }
 
   private removeFromView(e: Entity, notifySelf: boolean): void {

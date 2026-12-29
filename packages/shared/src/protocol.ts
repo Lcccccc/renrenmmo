@@ -53,7 +53,7 @@ import type { SetFxKind, SetId } from './sets';
 import { FESTIVAL_OPS } from './festival';
 import type { FestivalErrorReason, FestivalOp, FrameId, MountId, TitleId } from './festival';
 import {
-  ALLIANCE_CHAT_MAX, ALLIANCE_JOIN_MODES, ALLIANCE_MOTTO_MAX,
+  ALLIANCE_APPLY_NOTE_MAX, ALLIANCE_CHAT_MAX, ALLIANCE_JOIN_MODES, ALLIANCE_MOTTO_MAX,
   BOUNTY_DESC_MAX, BOUNTY_KINDS, BOUNTY_MAX_GOLD, BOUNTY_TITLE_MAX,
   MAIL_MAX_GOLD, MAIL_MAX_ITEM_STACKS, MAIL_TEXT_MAX,
   cleanPlatformText, validAllianceName, validAllianceTag, validPlatformPrice,
@@ -796,9 +796,18 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
           t: 'alliance', op: 'create', name: m.name.trim(), tag: m.tag.trim(), motto, joinMode,
         };
       }
-      if ((m.op === 'join' || m.op === 'cancelJoin') && keys.length === 3 &&
-          Number.isSafeInteger(m.id) && (m.id as number) > 0)
-        return { t: 'alliance', op: m.op, id: m.id as number };
+      if (m.op === 'join' && keys.length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0)
+        return { t: 'alliance', op: 'join', id: m.id as number };
+      if (m.op === 'join' && keys.length === 4 && keys.includes('note') &&
+          Number.isSafeInteger(m.id) && (m.id as number) > 0) {
+        const note = m.note === undefined || m.note === '' ? '' : cleanPlatformText(m.note, ALLIANCE_APPLY_NOTE_MAX);
+        if (note === null) return null;
+        return { t: 'alliance', op: 'join', id: m.id as number, ...(note ? { note } : {}) };
+      }
+      if (m.op === 'cancelJoin' && keys.length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0)
+        return { t: 'alliance', op: 'cancelJoin', id: m.id as number };
+      if (m.op === 'buyShop' && keys.length === 3 && isItemId(m.item))
+        return { t: 'alliance', op: 'buyShop', item: m.item as ItemId };
       if (m.op === 'setJoinMode' && keys.length === 3 && ALLIANCE_JOIN_MODES.includes(m.joinMode as AllianceJoinMode))
         return { t: 'alliance', op: 'setJoinMode', joinMode: m.joinMode as AllianceJoinMode };
       if (m.op === 'review' && keys.length === 4 && typeof m.accept === 'boolean' &&

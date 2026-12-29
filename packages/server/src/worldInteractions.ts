@@ -43,6 +43,7 @@ export interface InteractionHost {
   drops(stacks: LootStack[], id: string, at: number): void;
   rest(p: Player, facing: Point | null): void;
   chestOpened?(p: Player): void;
+  gather?(p: Player, now: number): void;
 }
 interface Action extends RestRecovery {
   p: Player;
@@ -152,6 +153,7 @@ export class WorldInteractions {
     }
     p.bag = miningReward(p.bag, kind, config.chance > 0 && this.miningRandom() < config.chance)!;
     this.host.work?.(p, null);
+    this.host.gather?.(p, now);
     state.phase = node.phase = 'settling';
     state.until = node.until = 0;
     this.publishMine(p, node);

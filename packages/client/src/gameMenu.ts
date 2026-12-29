@@ -9,7 +9,7 @@ import { PasswordForm } from './passwordForm';
 
 const CAMERA_STEP = 5;
 const ZOOM_STEP_METRES = 2;
-type MenuPage = 'account' | 'daily' | 'system' | 'guide' | 'about' | 'confirm' | 'password';
+type MenuPage = 'account' | 'system' | 'guide' | 'about' | 'confirm' | 'password';
 
 export interface MenuStyleSummary {
   frame: FrameId | null;
@@ -31,7 +31,6 @@ export class GameMenu {
   onLogout?: () => void;
   onEditAppearance?: () => void;
   onEditActions?: () => void;
-  onShowDaily?: () => void;
   onSelectFrame?: (on: boolean) => void;
   onSelectTitle?: (title: TitleId | null) => void;
   onMount?: (on: boolean) => void;
@@ -204,10 +203,6 @@ export class GameMenu {
     this.far.disabled = value >= max - 1e-6;
   }
 
-  get dailyRoot(): HTMLElement {
-    return this.element.querySelector<HTMLElement>('#menu-daily')!;
-  }
-
   setCharacter(name: string, { faction, appearance }: CharacterProfile): void {
     const { model, body, hair } = appearance;
     this.element.querySelector('#menu-name')!.textContent = name;
@@ -375,7 +370,6 @@ export class GameMenu {
       tab.tabIndex = selected ? 0 : -1;
     }
     this.element.querySelector('.menu-pages')!.scrollTop = 0;
-    if (page === 'daily') this.onShowDaily?.();
   }
 
   private button(selector: string): HTMLButtonElement {

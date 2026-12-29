@@ -5,7 +5,8 @@ import {
 } from '@mmo/shared';
 import type { FestivalErrorReason, FestivalOp, FestivalReward, QuestSnapshot, TitleId } from '@mmo/shared';
 import type { FestivalRequest } from './festivalPanel';
-import { itemIcon } from './ui';
+import type { Hud } from './hud';
+import { itemIcon, uiIcon } from './ui';
 
 type Page = 'daily' | 'imprint' | 'weekly';
 
@@ -56,7 +57,7 @@ function titleName(id: TitleId): string {
   return TITLE_NAMES[id];
 }
 
-/** 判断每日任务里是否有可领取奖励，用于游戏菜单入口红点。 */
+/** 判断每日任务里是否有可领取奖励，用于 HUD 每日任务挂牌红点。 */
 export function dailyRewardReady(state: QuestSnapshot | null): boolean {
   if (!state) return false;
   const { meta, weekly } = state;
@@ -70,8 +71,11 @@ export function dailyRewardReady(state: QuestSnapshot | null): boolean {
   return false;
 }
 
-/** 每日任务页：嵌在游戏菜单的「每日任务」页签里，包含每日任务、长期成就与每周悬赏。 */
+type PanelHud = Pick<Hud, 'onBeforePanelOpen' | 'hideItemTooltip' | 'closePanels' | 'setExternalPanel'>;
+
+/** 每日任务面板：HUD「每日任务」挂牌打开的独立窗口，含每日任务、长期成就与每周悬赏。 */
 export class DailyPanel {
+  private readonly dialog = node('dialog', 'game-panel story-dialog festival-panel daily-panel');
   private readonly nav = node('nav', 'festival-tabs hope-tabs');
   private readonly content = node('div', 'festival-content hope-content');
   private readonly message = node('div', 'festival-message');
@@ -81,11 +85,19 @@ export class DailyPanel {
   onBadge?: (ready: boolean) => void;
 
   constructor(
-    private readonly root: HTMLElement,
+    private readonly hud: PanelHud,
     private readonly send: (msg: FestivalRequest) => boolean,
     private readonly getState: () => QuestSnapshot | null,
   ) {
-    this.root.classList.add('daily-panel');
+    this.dialog.id = 'daily-panel';
+    const header = node('header', 'panel-header');
+    const title = node('h2', 'panel-title', '每日任务');
+    title.id = 'daily-title';
+    this.dialog.setAttribute('aria-labelledby', title.id);
+    const close = button('', () => this.close(), 'panel-close');
+    close.ariaLabel = '关闭每日任务';
+    close.append(uiIcon('close'));
+    header.append(title, close);
     this.nav.setAttribute('aria-label', '每日任务页面');
     for (const key of Object.keys(TABS) as Page[]) {
       const tab = button(TABS[key], () => this.select(key), 'festival-tab');
@@ -93,24 +105,40 @@ export class DailyPanel {
       this.nav.append(tab);
     }
     this.message.setAttribute('role', 'status');
-    this.root.replaceChildren(this.nav, this.content, this.message);
+    this.dialog.append(header, this.nav, this.content, this.message);
+    this.dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
+    this.dialog.addEventListener('keydown', event => event.stopPropagation());
+    document.body.append(this.dialog);
   }
 
-  get visible(): boolean {
-    return !this.root.hidden && this.root.closest('dialog')?.hasAttribute('open') === true;
+  get open(): boolean {
+    return this.dialog.open;
   }
 
-  /** 切到「每日任务」页签时调用：重新取最新快照并渲染。 */
-  refresh(): void {
+  show(): void {
+    this.hud.onBeforePanelOpen?.();
+    this.hud.hideItemTooltip();
+    this.hud.closePanels();
     this.state = this.getState();
+    this.message.textContent = '';
+    this.content.scrollTop = 0;
+    this.dialog.showModal();
+    this.hud.setExternalPanel(true);
     this.onBadge?.(dailyRewardReady(this.state));
     this.render();
+  }
+
+  close(): void {
+    if (!this.open) return;
+    this.dialog.close();
+    this.hud.setExternalPanel(false);
+    this.onBadge?.(dailyRewardReady(this.getState()));
   }
 
   setState(state: QuestSnapshot): void {
     this.state = state;
     this.onBadge?.(dailyRewardReady(state));
-    if (this.visible) this.render();
+    if (this.open) this.render();
   }
 
   error(reason: FestivalErrorReason): void {
@@ -120,7 +148,8 @@ export class DailyPanel {
   dispose(): void {
     if (this.messageTimer !== undefined) window.clearTimeout(this.messageTimer);
     this.messageTimer = undefined;
-    this.root.replaceChildren();
+    this.close();
+    this.dialog.remove();
   }
 
   private showMessage(text: string): void {
@@ -132,8 +161,7 @@ export class DailyPanel {
   private select(tab: Page): void {
     this.tab = tab;
     this.message.textContent = '';
-    const scroller = this.root.closest<HTMLElement>('.menu-pages');
-    if (scroller) scroller.scrollTop = 0;
+    this.content.scrollTop = 0;
     this.render();
   }
 
@@ -143,7 +171,7 @@ export class DailyPanel {
   }
 
   private render(): void {
-    this.root.dataset.section = this.tab;
+    this.dialog.dataset.section = this.tab;
     for (const tab of this.nav.querySelectorAll<HTMLButtonElement>('button')) {
       tab.setAttribute('aria-pressed', String(tab.dataset.page === this.tab));
     }

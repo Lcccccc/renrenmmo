@@ -82,31 +82,32 @@ describe.skipIf(!chromiumPath)('岁启新元入口与开启倒计时', () => {
     } finally { await page.close(); }
   }, 15_000);
 
-  it('每日任务移到游戏菜单，包含每日任务、长期成就、每周悬赏且不再出现在活动入口', async () => {
+  it('每日任务从 HUD 挂牌打开，包含每日任务、长期成就、每周悬赏，游戏菜单不再有该页签', async () => {
     const { page, handle } = await fixture.open(1280, 800, false);
     try {
       await handle.evaluate((hud: Hud) => {
         const state = HudUI.questSnapshot(HudUI.readQuestState(undefined, 15, Date.now()), 1, 15);
         const sent: unknown[] = [];
-        const daily = new HudUI.DailyPanel(hud.menu.dailyRoot, msg => { sent.push(msg); return true; }, () => state);
+        const daily = new HudUI.DailyPanel(hud, msg => { sent.push(msg); return true; }, () => state);
         daily.onBadge = ready => hud.setDailyNotice(ready);
-        hud.menu.onShowDaily = () => daily.refresh();
+        hud.onDaily = () => daily.show();
         (window as unknown as { __dailyTest: unknown }).__dailyTest = { daily, sent, state };
       });
 
-      await page.locator('.hud-menu').click();
-      await page.locator('#game-menu[open]').waitFor({ state: 'visible' });
-      expect(await page.locator('#menu-daily-tab').textContent()).toBe('每日任务');
-      await page.locator('#menu-daily-tab').click();
-      await page.locator('#menu-daily').waitFor({ state: 'visible' });
-      expect(await page.locator('#menu-daily .festival-tab').allTextContents()).toEqual(['每日任务', '长期成就', '每周悬赏']);
-      expect(await page.locator('#menu-daily').textContent()).toContain('每日任务');
-      expect(await page.locator('#menu-daily').textContent()).not.toContain('岁启新元');
+      const entry = page.locator('#hud .hud-daily');
+      expect(await entry.isVisible()).toBe(true);
+      expect(await entry.textContent()).toContain('每日任务');
 
-      await page.locator('#menu-daily .festival-tab').filter({ hasText: '每周悬赏' }).click();
-      expect(await page.locator('#menu-daily .festival-heading').textContent()).toBe('每周悬赏');
-      await page.locator('#menu-daily .festival-tab').filter({ hasText: '长期成就' }).click();
-      expect(await page.locator('#menu-daily .festival-heading').textContent()).toBe('长期成就');
+      await entry.click();
+      await page.locator('#daily-panel[open]').waitFor({ state: 'visible' });
+      expect(await page.locator('#daily-panel .festival-tab').allTextContents()).toEqual(['每日任务', '长期成就', '每周悬赏']);
+      expect(await page.locator('#daily-panel').textContent()).toContain('每日任务');
+      expect(await page.locator('#daily-panel').textContent()).not.toContain('岁启新元');
+
+      await page.locator('#daily-panel .festival-tab').filter({ hasText: '每周悬赏' }).click();
+      expect(await page.locator('#daily-panel .festival-heading').textContent()).toBe('每周悬赏');
+      await page.locator('#daily-panel .festival-tab').filter({ hasText: '长期成就' }).click();
+      expect(await page.locator('#daily-panel .festival-heading').textContent()).toBe('长期成就');
 
       const notice = await handle.evaluate((_hud: Hud) => {
         const test = (window as unknown as { __dailyTest: { daily: import('../src/dailyPanel').DailyPanel; state: import('@mmo/shared').QuestSnapshot } }).__dailyTest;
@@ -114,15 +115,24 @@ describe.skipIf(!chromiumPath)('岁启新元入口与开启倒计时', () => {
         test.daily.setState(ready);
         return {
           ready: HudUI.dailyRewardReady(ready),
-          buttonNotice: document.querySelector('.hud-menu')!.classList.contains('notice'),
+          dailyNotice: document.querySelector('.hud-daily')!.classList.contains('notice'),
+          menuNotice: document.querySelector('.hud-menu')!.classList.contains('notice'),
           festivalNotice: document.querySelector('.hud-festival')!.classList.contains('notice'),
-          visibleText: document.querySelector('#game-menu')!.textContent,
         };
       });
       expect(notice.ready).toBe(true);
-      expect(notice.buttonNotice).toBe(true);
+      expect(notice.dailyNotice).toBe(true);
+      expect(notice.menuNotice).toBe(false);
       expect(notice.festivalNotice).toBe(false);
-      expect(notice.visibleText).not.toContain('盼头');
+
+      await page.locator('#daily-panel .panel-close').click();
+      expect(await page.locator('#daily-panel[open]').count()).toBe(0);
+
+      await page.locator('.hud-menu').click();
+      await page.locator('#game-menu[open]').waitFor({ state: 'visible' });
+      expect(await page.locator('#menu-daily-tab').count()).toBe(0);
+      expect(await page.locator('#game-menu').textContent()).not.toContain('盼头');
+      await page.locator('#game-menu .panel-close').click();
 
       await handle.evaluate(() => {
         const test = (window as unknown as { __dailyTest: { daily: import('../src/dailyPanel').DailyPanel } }).__dailyTest;
@@ -137,25 +147,45 @@ describe.skipIf(!chromiumPath)('岁启新元入口与开启倒计时', () => {
       try {
         const info = await handle.evaluate((hud: Hud) => {
           hud.setFestivalPhase('before');
+          hud.setDailyNotice(false);
           const entry = document.querySelector<HTMLElement>('#hud .hud-festival')!;
+          const daily = document.querySelector<HTMLElement>('#hud .hud-daily')!;
           const map = document.querySelector<HTMLElement>('.minimap')!;
-          const e = entry.getBoundingClientRect(), m = map.getBoundingClientRect();
-          const overlapsMap = !(e.right <= m.left || e.left >= m.right || e.bottom <= m.top || e.top >= m.bottom);
+          const e = entry.getBoundingClientRect(), d = daily.getBoundingClientRect(), m = map.getBoundingClientRect();
+          const overlaps = (a: DOMRect, b: DOMRect) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+          const inViewport = (r: DOMRect) => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
           return {
             visible: !entry.hidden && e.width > 0 && e.height > 0,
-            overlapsMap,
-            inViewport: e.left >= 0 && e.top >= 0 && e.right <= innerWidth && e.bottom <= innerHeight,
-            entryTop: Math.round(e.top), mapTop: Math.round(m.top),
+            dailyVisible: !daily.hidden && d.width > 0 && d.height > 0,
+            overlapsMap: overlaps(e, m),
+            dailyOverlapsMap: overlaps(d, m),
+            dailyOverlapsEntry: overlaps(d, e),
+            inViewport: inViewport(e),
+            dailyInViewport: inViewport(d),
+            entryTop: Math.round(e.top), dailyTop: Math.round(d.top), mapTop: Math.round(m.top),
             borderRadius: getComputedStyle(entry).borderRadius,
+            dailyBorderRadius: getComputedStyle(daily).borderRadius,
             children: [...entry.children].map(el => el.className),
+            dailyChildren: [...daily.children].map(el => el.className),
+            dailyText: daily.textContent,
           };
         });
         expect(info.visible).toBe(true);
+        expect(info.dailyVisible).toBe(true);
+        expect(info.dailyText).toContain('每日任务');
         expect(info.overlapsMap).toBe(false);
+        expect(info.dailyOverlapsMap).toBe(false);
+        expect(info.dailyOverlapsEntry).toBe(false);
         expect(info.inViewport).toBe(true);
+        expect(info.dailyInViewport).toBe(true);
         expect(info.borderRadius).toBe('0px');
-        expect(info.children).toEqual(['hud-festival-rod', 'hud-festival-plaque', 'hud-festival-tassel']);
-        if (width > height && height <= 520) expect(Math.abs(info.entryTop - info.mapTop)).toBeLessThanOrEqual(1);
+        expect(info.dailyBorderRadius).toBe('0px');
+        expect(info.children).toEqual(['hud-hanging-rod', 'hud-hanging-plaque', 'hud-hanging-tassel']);
+        expect(info.dailyChildren).toEqual(['hud-hanging-rod', 'hud-hanging-plaque', 'hud-hanging-tassel']);
+        if (width > height && height <= 520) {
+          expect(Math.abs(info.entryTop - info.mapTop)).toBeLessThanOrEqual(1);
+          expect(Math.abs(info.dailyTop - info.mapTop - 42)).toBeLessThanOrEqual(1);
+        }
       } finally { await page.close(); }
     }, 20_000);
 });
