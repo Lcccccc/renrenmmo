@@ -129,12 +129,60 @@ describe('成年女体 · 模特比例与腿长修正', () => {
   for (const body of ['regular', 'superhero'] as const) {
     const fitted = fittedBodyFile('female', body)!;
     const regular = body === 'regular';
+
+    it(body + ' 双手左右等长，弯指关节随掌收小，腕骨和武器挂点保持原尺寸', async () => {
+      const { scene, animations } = await open(fitted);
+      scene.updateMatrixWorld(true);
+      const { scene: base } = await open('characters-v2/human_female' + (regular ? '_regular' : '') + '.glb');
+      base.updateMatrixWorld(true);
+      const hands = sections(scene).get('Hands')!;
+      const { position } = hands.geometry.attributes;
+      const ids = [...new Set(hands.geometry.index!.array)];
+      const rest = (node: Object3D) => node.getWorldPosition(new Vector3());
+      const scales = hands.skeleton.bones.filter(b => b.userData.gloveFit);
+      expect(scales).toHaveLength(32);
+      expect(scales.every(b => b.scale.equals(new Vector3(1, 1, 1)) && b.userData.gloveFit[0] === .895)).toBe(true);
+      for (const side of ['l', 'r']) {
+        const wrist = rest(scene.getObjectByName('hand_' + side)!);
+        const orig = rest(base.getObjectByName('hand_' + side)!);
+        expect(wrist.distanceTo(orig.add(new Vector3(0, .030, 0)))).toBeLessThan(1e-6);
+        const sign = side === 'l' ? 1 : -1;
+        const length = Math.max(...ids.map(i => sign * (position.getX(i) - wrist.x)));
+        expect(length).toBeCloseTo(regular ? .176 : .178, 3);
+        for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+          for (const segment of ['02', '03']) {
+            const name = finger + '_' + segment + '_' + side;
+            const ratio = scene.getObjectByName(name)!.position.length() / base.getObjectByName(name)!.position.length();
+            expect(ratio).toBeCloseTo(.895, 6);
+          }
+        }
+      }
+      for (const name of ['Weapon_R', 'Pistol_R', 'Shield_L']) {
+        const after = scene.getObjectByName(name)!, before = base.getObjectByName(name)!;
+        expect(after.matrix.toArray()).toEqual(before.matrix.toArray());
+      }
+      const points = new Vector3(), vertex = new Vector3();
+      let bindError = 0;
+      for (const id of ids) {
+        hands.getVertexPosition(id, points).applyMatrix4(hands.matrixWorld);
+        bindError = Math.max(bindError, points.distanceTo(vertex.fromBufferAttribute(position, id)));
+      }
+      expect(bindError).toBeLessThan(.00001);
+      expect(animations).toHaveLength(40);
+      const names = new Set(scales.map(b => b.name));
+      for (const clip of animations) {
+        const tracks = clip.tracks.filter(t => names.has(t.name.split('.')[0]));
+        expect(tracks).toHaveLength(32);
+        expect(tracks.every(t => t.name.endsWith('.quaternion'))).toBe(true);
+      }
+    });
+
     it(body + ' 的分区共享顶点流，腰胯轮廓和膝踝高度保持稳定', async () => {
       const { scene, parser } = await open(fitted);
       scene.updateMatrixWorld(true);
       const parts = sections(scene), skin = parts.get('Skin')!;
       const attrs = skin.geometry.attributes;
-      expect(parser.json.asset.extras.figure).toBe('runway-v2');
+      expect(parser.json.asset.extras.figure).toBe('runway-v3');
       expect(skin.skeleton.bones).toHaveLength(65);
       expect(attrs.position.count).toBeLessThan(65536);
       expect(scene.getObjectByName('calf_l')!.matrixWorld.elements[13]).toBeCloseTo(.5697, 3);
@@ -156,6 +204,47 @@ describe('成年女体 · 模特比例与腿长修正', () => {
         weightError = Math.max(weightError, Math.abs(1 - sum));
       }
       expect(weightError).toBeLessThan(1e-6);
+    });
+    it(body + ' 的脸部、手足有近景网格，眉睫与眼球跟随头骨且各分区纹理可用', async () => {
+      const { scene } = await open(fitted);
+      const parts = sections(scene);
+      const { position } = parts.get('Skin')!.geometry.attributes;
+      let face = 0, hands = 0, feet = 0;
+      for (let i = 0; i < position.count; i++) {
+        const y = position.getY(i);
+        if (y > 1.565 && y < 1.72 && position.getZ(i) > .04) face++;
+        if (Math.abs(position.getX(i)) > .65) hands++;
+        if (y < .08) feet++;
+      }
+      expect(face).toBeGreaterThan(2000);
+      expect(hands).toBeGreaterThan(5000);
+      expect(feet).toBeGreaterThan(2200);
+
+      const detail = ['Eyes', 'Eyebrows'].map(name => scene.getObjectByName(name) as SkinnedMesh);
+      for (const mesh of detail) {
+        const { skinWeight, skinIndex } = mesh.geometry.attributes;
+        const head = mesh.skeleton.bones.findIndex(bone => bone.name === 'Head');
+        expect(head).toBeGreaterThanOrEqual(0);
+        expect(mesh.geometry.index!.count / 3).toBeGreaterThan(mesh.name === 'Eyes' ? 1200 : 2900);
+        let loose = 0;
+        for (let i = 0; i < skinWeight.count; i++)
+          if (skinWeight.getX(i) !== 1 || skinIndex.getX(i) !== head) loose++;
+        expect(loose).toBe(0);
+      }
+      let triangles = 0, invalidUV = 0;
+      for (const mesh of [...parts.values(), ...detail]) {
+        const idx = mesh.geometry.index!;
+        const { uv } = mesh.geometry.attributes;
+        triangles += idx.count / 3;
+        for (let i = 0; i < idx.count; i += 3) {
+          const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
+          const area = (uv.getX(b) - uv.getX(a)) * (uv.getY(c) - uv.getY(a))
+            - (uv.getX(c) - uv.getX(a)) * (uv.getY(b) - uv.getY(a));
+          if (!Number.isFinite(area) || Math.abs(area) < 1e-11) invalidUV++;
+        }
+      }
+      expect(invalidUV).toBe(0);
+      expect(triangles).toBeLessThan(55000);
     });
     it(body + ' 垂臂后肩线左右对称，攻击、换弹和翻滚时肩部不翻面', async () => {
       const { scene, animations } = await open(fitted);

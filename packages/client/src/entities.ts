@@ -26,7 +26,7 @@ import type { BodyLayer } from './equipmentModels';
 import { bestSetGlow, SetGlow } from './setVisuals';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { batchOutfit, outfitPart, type OutfitPart } from './outfitBatch';
-import { fitArmorMotion } from './armorMotion';
+import { bagIdleClips, CLIP_IDLE, CLIP_IDLE_VARIANTS, fitArmorMotion, freeHandIdle, splitMotionClips } from './armorMotion';
 import { onArmorEviction, retainArmor } from './armorCache';
 import { loadModelSource } from './modelSources';
 import { SceneModelLoader } from './sceneModelLoader';
@@ -71,6 +71,8 @@ interface Outfit {
   anchor: string;
 }
 
+interface IdleHands { breathing: THREE.AnimationAction; gestures: THREE.AnimationAction[] }
+
 interface WornSource {
   model: CharacterModel;
   parts: readonly string[];
@@ -81,6 +83,8 @@ interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[]; bat
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
+  /** 只有背包试穿保持站姿，场景、头像和技能演示沿用完整动作。 */
+  bagPreview?: boolean;
   classId?: import('@mmo/shared').CharacterClass;
   id: number;
   /** npc 是不会动、不能打的角色（商人、导师）。它不是服务器下发的实体，只在客户端有。 */
@@ -128,7 +132,6 @@ const FLASH_SECONDS = 0.18;
 const FLASH_COLOR = new THREE.Color(0xff3020);
 
 /** 模型里的动作名字（来自 Quaternius 的 Universal Animation Library）。 */
-const CLIP_IDLE = 'Idle_Loop';
 const CLIP_RUN = 'Jog_Fwd_Loop';
 const CLIP_RUN_TURN_LEFT = 'Jog_Fwd_LeanL_Loop';
 const CLIP_RUN_TURN_RIGHT = 'Jog_Fwd_LeanR_Loop';
@@ -141,7 +144,6 @@ const CLIP_SWING = 'Sword_Attack';
 const CLIP_GUARD = 'Sword_Idle';
 const CLIP_DEATHS = ['Death01', 'Death02'];
 const CLIP_HITS = ['Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach'];
-const CLIP_IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_Tired_Loop'];
 const CLIP_TALK = 'Idle_Talking_Loop';
 const CLIP_DRINK = 'Drink';
 /** 模型里右手上挂武器的节点，见 tools/models/build.mjs。 */
@@ -156,27 +158,6 @@ const SWING_START = 0.12;
 /** 拿着武器打完一下之后，保持戒备姿势这么久，没有再打就放松下来。 */
 const GUARD_SECONDS = 2.5;
 const TALK_SECONDS = 4.5;
-
-interface MotionClips { upper: Map<string, THREE.AnimationClip>; lower: Map<string, THREE.AnimationClip> }
-const motionClips = new WeakMap<CharacterModel, MotionClips>();
-
-/** 蒙皮动作按脊椎分层，腿继续跑，上身同时完成真实的攻击与换弹动作。 */
-function splitMotionClips(source: CharacterModel): MotionClips {
-  const cached = motionClips.get(source);
-  if (cached) return cached;
-  const upperBones = new Set<string>();
-  source.scene.getObjectByName('spine_01')?.traverse(node => upperBones.add(node.name));
-  const upper = new Map<string, THREE.AnimationClip>(), lower = new Map<string, THREE.AnimationClip>();
-  for (const clip of source.animations) {
-    for (const [group, keepUpper] of [[upper, true], [lower, false]] as const) {
-      const tracks = clip.tracks.filter(track => upperBones.has(track.name.split('.')[0]) === keepUpper);
-      if (tracks.length) group.set(clip.name, new THREE.AnimationClip(`${clip.name}_${keepUpper ? 'upper' : 'lower'}`, clip.duration, tracks));
-    }
-  }
-  const result = { upper, lower };
-  motionClips.set(source, result);
-  return result;
-}
 
 /** 模型里可以换色的材质的名字，见 tools/models/build.mjs。 */
 type TintSlot = 'Skin' | 'Shirt' | 'Pants' | 'Boots' | 'Hair';
@@ -513,6 +494,9 @@ export class EntityView {
   private mixer: THREE.AnimationMixer | null = null;
   private idle: THREE.AnimationAction | null = null;
   private idleVariants: THREE.AnimationAction[] = [];
+  private idleHands?: { held: IdleHands; free: IdleHands };
+  private readonly bagPreview: boolean;
+  private bagIdle?: { stance: THREE.AnimationAction; breathing: THREE.AnimationAction };
   private run: THREE.AnimationAction | null = null;
   private freeRun: THREE.AnimationAction | null = null;
   private runTurnLeft: THREE.AnimationAction | null = null;
@@ -636,6 +620,7 @@ export class EntityView {
     const look = isMonster ? MONSTER_LOOK : isNpc ? MERCHANT_LOOK : playerLook(info.name, info.appearance);
     this.look = look;
     this.animationSeed = info.id;
+    this.bagPreview = !!info.bagPreview;
     this.animationClock = new CrowdAnimation(info.id);
     this.portrait = look.model;
     this.maxHp = info.maxHp;
@@ -1011,7 +996,23 @@ export class EntityView {
         return found ? mixer.clipAction(found) : null;
       };
       this.idle = clip(CLIP_IDLE);
-      this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
+      const layers = this.bagPreview && fittedBodyFile(this.appearance.model, this.appearance.body) && bagIdleClips(source);
+      if (layers) {
+        this.bagIdle = { stance: mixer.clipAction(layers.stance), breathing: mixer.clipAction(layers.breathing) };
+        this.idleVariants = Array.from(layers.gestures.values(), gesture => mixer.clipAction(gesture));
+      } else {
+        this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
+      }
+      const breathing = this.bagIdle?.breathing ?? this.idle;
+      const loose = this.player && breathing && freeHandIdle(breathing.getClip(), source.scene);
+      if (breathing && loose && loose !== breathing.getClip()) {
+        const free = (action: THREE.AnimationAction) => mixer.clipAction(freeHandIdle(action.getClip(), source.scene));
+        this.idleHands = {
+          held: { breathing, gestures: this.idleVariants },
+          free: { breathing: mixer.clipAction(loose), gestures: this.idleVariants.map(free) },
+        };
+        this.selectIdleHands();
+      }
       this.run = clip(CLIP_RUN);
       this.freeRun = clip('Jog_Free_Loop');
       this.runTurnLeft = clip(CLIP_RUN_TURN_LEFT);
@@ -1100,7 +1101,8 @@ export class EntityView {
       this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
       for (const once of [
         ...this.punches, ...this.punchesUpper, ...this.swings, ...this.swingsUpper,
-        ...this.pistolShots, ...this.pistolShotsUpper, ...this.hitActions, ...this.idleVariants, this.drinkAction, this.death,
+        ...this.pistolShots, ...this.pistolShotsUpper, ...this.hitActions, this.drinkAction, this.death,
+        ...(this.idleHands ? [...this.idleHands.held.gestures, ...this.idleHands.free.gestures] : this.idleVariants),
       ]) {
         if (!once) continue;
         once.setLoop(THREE.LoopOnce, 1);
@@ -1285,14 +1287,28 @@ export class EntityView {
     if (dead && instant && this.death) this.death.time = this.death.getClip().duration;
   }
 
+  // 只在加载人物和换手持物时选择动作。空手、持械两套轨道共用原站姿，换手不重启背包腿部循环。
+  private selectIdleHands(): void {
+    if (!this.idleHands) return;
+    const hands = this.equipment.mainHand || this.equipment.offHand ? this.idleHands.held : this.idleHands.free;
+    const gesture = this.transient ? this.idleVariants.indexOf(this.transient) : -1;
+    if (gesture >= 0) this.transient = hands.gestures[gesture] ?? null;
+    if (this.bagIdle) this.bagIdle.breathing = hands.breathing;
+    else this.idle = hands.breathing;
+    this.idleVariants = hands.gestures;
+  }
+
   /** 比较服务器确认的装备或面板试穿的副本，只重挂发生变化的部位。 */
   setEquipment(gear: Equipment): void {
     const before = this.equipment;
     this.equipment = { ...gear };
+    const switchHands = this.idleHands && !!(before.mainHand || before.offHand) !== !!(gear.mainHand || gear.offHand);
+    if (switchHands) this.selectIdleHands();
     const change = before.mainHand !== gear.mainHand || motionStyle(before) !== motionStyle(gear);
     if (change) this.interruptBow();
     for (const slot of EQUIP_SLOTS) if (before[slot] !== gear[slot] || (slot === 'mainHand' && change)) this.attachItem(slot);
     this.refreshSetGlow();
+    if (switchHands && !change) this.refreshAction();
     if (change) {
       this.loadHeldMotions();
       this.magePose = null;
@@ -1379,7 +1395,10 @@ export class EntityView {
     if (!style || !body || !mixer || !appearance || this.motionSets.has(style)) return;
     void this.assets.loadWeaponMotions(appearance, style).then(addon => {
       if (!addon || this.disposed || this.model !== body || this.mixer !== mixer || request !== this.motionRequest) return;
-      const motions = new WeaponMotions(style, body, mixer, addon.scene, this.fitExternalClips(addon), splitMotionClips(addon).upper);
+      const clips = this.fitExternalClips(addon);
+      // 侧移和施法使用上身分层，也要沿用适配后的持杖指节。
+      const layers = style === 'staff' && clips !== addon.animations ? { scene: addon.scene, animations: clips } : addon;
+      const motions = new WeaponMotions(style, body, mixer, addon.scene, clips, splitMotionClips(layers).upper);
       this.motionSets.set(style, motions);
       if (this.weaponObject && this.weaponKind) motions.mount(this.weaponObject, this.weaponKind);
       this.refreshAction();
@@ -2152,6 +2171,8 @@ export class EntityView {
     this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
     this.animationClock.reset();
     this.idleVariants = [];
+    this.bagIdle = undefined;
+    this.idleHands = undefined;
     this.hitActions = [];
     this.punches = [];
     this.punchesUpper = [];
@@ -2177,6 +2198,10 @@ export class EntityView {
   private refreshAction(now = performance.now()): void {
     const pistol = this.weaponKind === 'pistol';
     const motions = this.heldMotions;
+    // 试穿手枪或专用持械动作加载完成时，立即交还整副骨架。
+    if (this.bagIdle && (motions || pistol) && this.transient && this.idleVariants.includes(this.transient)) {
+      this.transient = null;
+    }
     // 剑、锤只在跑动时单手携行。待机和营火休息仍沿用各自原有的动作。
     const melee = this.player && !this.mage && motions?.style === 'two-hand' ? motions : undefined;
     const axe = this.weaponKind === 'axe' ? melee : undefined;
@@ -2223,11 +2248,16 @@ export class EntityView {
       this.transient = axe?.carry(this.restExit) ?? this.restExit;
     const upper = mageAction ? staff?.upper ?? this.mageUpper.get(mageClip) ?? null :
       reloading ? this.pistolReloadUpper : this.punching ? this.punchUpper : staffRun || carryRun ? null : motions?.idle.upper ?? null;
-    const nextOverlay = !this.dead && !pose && this.moving && run && this.lowerRuns.has(run) ? upper : null;
-    const next = this.dead ? this.death : pose ? pose : nextOverlay ? this.lowerRuns.get(run!)! :
+    let nextOverlay = !this.dead && !pose && this.moving && run && this.lowerRuns.has(run) ? upper : null;
+    let next = this.dead ? this.death : pose ? pose : nextOverlay ? this.lowerRuns.get(run!)! :
       mageAction ? mageAction : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : carryRun ?? staffRun ?? run) :
       this.resting && rest ? rest : this.talkLeft > 0 && this.talk ? this.talk : standing;
+    // 进出待机小动作只交叉淡化上半身。双腿始终沿用同一条站姿时间轴。
+    if (this.bagIdle && next && (next === this.idle || this.idleVariants.includes(next))) {
+      nextOverlay = next === this.idle ? this.bagIdle.breathing : next;
+      next = this.bagIdle.stance;
+    }
     if (next === this.current && nextOverlay === this.overlay) {
       this.updateHeldItems();
       return;
@@ -2266,6 +2296,15 @@ export class EntityView {
       const overlayFade = startOrStop ? fade : FADE_SECONDS;
       previousOverlay?.fadeOut(overlayFade);
       nextOverlay?.reset().fadeIn(previousOverlay || previous ? overlayFade : 0).play();
+    }
+    // 同一待机动作只切换指节时，延续呼吸或环顾的进度。专用持械动作仍由原逻辑接管。
+    if (this.idleHands) {
+      const old = this.bagIdle ? previousOverlay : previous;
+      const active = this.bagIdle ? nextOverlay : next;
+      if (old && active && old !== active && old.getClip().name === active.getClip().name &&
+          (active === this.idle || active === this.bagIdle?.breathing || this.idleVariants.includes(active))) {
+        active.time = old.time;
+      }
     }
     // 跑动开始或停止时，挥击和装填仍从同一帧接着播放。
     if (this.punching && this.punch && this.punchUpper) {

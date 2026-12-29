@@ -65,6 +65,8 @@ describe('成人防具与少年原版分件', () => {
     expect(assets.size).toBe(106);
     const focus = readFileSync(new URL('../src/armorFocus.ts', import.meta.url),'utf8').replaceAll('\r\n','\n');
     expect(sha(Buffer.from(focus))).toBe(manifest.focusSha256);
+    const motion = readFileSync(new URL('../src/armorMotion.ts', import.meta.url),'utf8').replaceAll('\r\n','\n');
+    expect(sha(Buffer.from(motion))).toBe(manifest.motionSha256);
     expect(Object.keys(manifest.icons)).toHaveLength(364);
     for (const set of catalog.sets) {
       for (const sex of AVATAR_MODELS) {

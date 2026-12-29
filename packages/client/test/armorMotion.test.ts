@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { AnimationClip, AnimationMixer, Object3D, Texture } from 'three';
+import { AnimationClip, AnimationMixer, Object3D, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import { readCombatPack } from '../combatPack';
-import { fitArmorMotion } from '../src/armorMotion';
+import { fitArmorMotion, splitMotionClips } from '../src/armorMotion';
 import { fittedBodyFile } from '../src/equipmentModels';
 
 const loader = new GLTFLoader().register(parser => {
@@ -41,6 +41,8 @@ describe('女款成年体型适配外部动作', () => {
         const path = kind + '/' + name;
         const { scene: source, animations } = await parse(kind === 'mage' ? fromFile(path) : pack.get(path)!);
         const { scene: target } = await parse(fromFile(fittedBodyFile('female', body)!));
+        const socket = kind === 'staff' ? source.getObjectByName('StaffSocket')!.clone(false) : undefined;
+        if (socket) target.getObjectByName('hand_r')!.add(socket);
         let count = 0;
         for (const clip of animations) {
           const hip = clip.tracks.find(t => t.name === 'pelvis.position');
@@ -49,13 +51,42 @@ describe('女款成年体型适配外部动作', () => {
             continue;
           }
           const original = hip.values.slice();
+          const fingers = clip.tracks.filter(t => kind === 'staff' &&
+            /^(index|middle|ring|pinky|thumb)_0[1-3]_r\.quaternion$/.test(t.name));
+          const beforeGrip = fingers.map(t => t.values.slice());
           const fitted = fitArmorMotion(clip, source, target);
           expect(fitted !== clip).toBe(true);
           expect(fitArmorMotion(clip, source, target) === fitted).toBe(true);
           expect(fitted.name).toBe(clip.name);
           expect(fitted.duration).toBe(clip.duration);
           expect(hip.values).toEqual(original);
-          expect(fitted.tracks.every((t, i) => t.name === 'pelvis.position' || t === clip.tracks[i])).toBe(true);
+          expect(fitted.tracks.filter((t, i) => t.name !== 'pelvis.position' && t !== clip.tracks[i])
+            .map(t => t.name)).toEqual(fingers.map(t => t.name));
+          if (socket) {
+            expect(fingers).toHaveLength(15);
+            expect(fingers.map(t => t.values)).toEqual(beforeGrip);
+            const split = splitMotionClips({ scene: source, animations: [fitted] });
+            const upper = split.upper.get(clip.name)!;
+            const grip = upper.tracks.filter(t => fingers.some(f => f.name === t.name));
+            expect(grip).toHaveLength(15);
+            expect(grip.every(t => fitted.tracks.includes(t))).toBe(true);
+            const mixer = new AnimationMixer(target);
+            const action = mixer.clipAction(new AnimationClip(clip.name, clip.duration, grip)).play();
+            for (let i = 0; i < 10; i++) {
+              mixer.setTime(clip.duration * i / 10);
+              target.updateMatrixWorld(true);
+              for (const f of ['thumb','index','middle','ring','pinky']) {
+                const joint = target.getObjectByName(f + '_03_r')!;
+                const point = socket.worldToLocal(joint.getWorldPosition(new Vector3()));
+                // 木杖半径约 32 mm，指尖一节的骨心应贴在杖柄外。
+                const radius = Math.hypot(point.x, point.z);
+                expect(radius, clip.name + ' ' + f).toBeGreaterThan(.036);
+                expect(radius, clip.name + ' ' + f).toBeLessThan(.050);
+              }
+            }
+            action.stop();
+            mixer.uncacheRoot(target);
+          }
           const before = floorHeight(source, clip);
           const after = floorHeight(target, fitted);
           expect(before.length).toBeGreaterThan(0);

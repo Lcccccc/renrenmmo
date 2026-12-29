@@ -79,7 +79,7 @@ export class BagPanel {
   /** 镶嵌与拆卸都免费、随时可换；结果随已确认的背包一起到来。 */
   onSocket?: (target: RuneTarget, rune: Affix) => void;
   onUnsocket?: (target: RuneTarget, rune: Affix) => void;
-  private readonly preview = new CharacterPreview({ inspectHead: true });
+  private readonly preview = new CharacterPreview({ inspectHead: true, bagPreview: true });
   private readonly name = uiText('armory-name', '');
   private readonly rankLabel = uiText('own-rank', '');
   private readonly home = uiText('armory-home', '');

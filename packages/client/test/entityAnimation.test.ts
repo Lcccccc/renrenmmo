@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { defaultAppearance, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, MONSTERS, MONSTER_AMBIENT, SKILLS } from '@mmo/shared';
 import { creatureLook } from '../src/creatureLooks';
+import { fittedBodyFile } from '../src/equipmentModels';
 import { CharacterAssets, EntityView } from '../src/entities';
 import { BowEffects } from '../src/bowEffects';
 import { KeyboardMovement } from '../src/keyboardMovement';
@@ -658,6 +659,91 @@ describe('角色单次动作衔接', () => {
     expect(seen.has('Idle_LookAround_Loop')).toBe(true);
     expect(seen.has('Idle_Tired_Loop')).toBe(true);
     expect(f.bone.rotation.z).toBeCloseTo(1);
+  });
+
+  it.each([['regular', 60], ['superhero', 20]] as const)('背包 %s 女性只切换上身待机，双腿始终与原站姿同相', async (body, fps) => {
+    const appearance = defaultAppearance('female', body);
+    const file = fittedBodyFile('female', body)!;
+    const bytes = readFileSync(new URL('../public/models/' + file, import.meta.url));
+    const { scene, animations } = await new GLTFLoader().register(parser => {
+      parser.loadTextureImage = async () => new THREE.Texture();
+      return { name: 'test-texture' };
+    }).parseAsync(Uint8Array.from(bytes).buffer, '');
+    const assets = new CharacterAssets();
+    vi.spyOn(assets, 'cached').mockReturnValue({ model: { scene, animations, height: 1.8 }, hair: null, anchor: 'female' });
+    const player = { id: 0, kind: 'player', name: '试穿', hp: 1, maxHp: 1, appearance } as const;
+    const pistol = { source: new THREE.Group(), object: new THREE.Group(), height: 1 };
+    const bag = new EntityView({ ...player, bagPreview: true }, true, assets, { pistol_1: pistol });
+    const world = new EntityView(player, true, assets, {});
+    views.push(bag, world);
+    // 独立混合器只播原站姿，逐帧比对骨盆到脚尖。真实场景复用同一份模型，仍应播放全身张望。
+    const reference = scene.clone();
+    const mixer = new THREE.AnimationMixer(reference);
+    mixer.clipAction(THREE.AnimationClip.findByName(animations, 'Idle_Loop')!).play();
+    const pairs = ['root', 'pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r']
+      .map(name => [bag.root.getObjectByName(name)!, reference.getObjectByName(name)!]);
+    const head = bag.root.getObjectByName('Head')!, restHead = reference.getObjectByName('Head')!;
+    const worldLeg = world.root.getObjectByName('thigh_r')!, restLeg = reference.getObjectByName('thigh_r')!;
+    const seen = new Set<string>();
+    let lowerError = 0, turn = 0, worldTurn = 0;
+    for (let i = 0; i < 27 * fps; i++) {
+      bag.update(1 / fps); world.update(1 / fps); mixer.update(1 / fps);
+      const gesture = bag['transient'];
+      if (gesture) seen.add(gesture.getClip().name);
+      for (const [node, rest] of pairs) {
+        lowerError = Math.max(lowerError, node.position.distanceTo(rest.position),
+          1 - Math.abs(node.quaternion.dot(rest.quaternion)));
+      }
+      turn = Math.max(turn, head.quaternion.angleTo(restHead.quaternion));
+      worldTurn = Math.max(worldTurn, worldLeg.quaternion.angleTo(restLeg.quaternion));
+    }
+    expect([...seen]).toEqual(['Idle_LookAround_Loop_upper', 'Idle_Tired_Loop_upper']);
+    expect(turn).toBeGreaterThan(.1);
+    expect(worldTurn).toBeGreaterThan(.4);
+    expect(lowerError).toBeLessThan(1e-6);
+    expect(bag['transient']).toBeNull();
+
+    // 再次环顾时试穿手枪，专用待机必须立即接管，卸下后恢复分层。
+    for (let i = 0; i < 10 * fps && !bag['transient']; i++) bag.update(1 / fps);
+    expect(bag['transient']?.getClip().name).toBe('Idle_LookAround_Loop_upper');
+    // 试穿弓和卸下时只切手指，当前环顾不会结束或重播。
+    for (let i = 0; i < fps / 3; i++) bag.update(1 / fps);
+    const moment = bag['transient']!.time;
+    expect(moment).toBeGreaterThan(.25);
+    bag.setEquipment({ mainHand: 'bow_1' });
+    expect(bag['overlay']?.getClip().name).toBe('Idle_LookAround_Loop_upper');
+    expect(bag['transient']?.time).toBeCloseTo(moment, 6);
+    bag.update(1 / fps);
+    bag.setEquipment({});
+    expect(bag['overlay']?.getClip().name).toBe('Idle_LookAround_Loop_upper');
+    expect(bag['transient']?.time).toBeGreaterThan(moment);
+    bag.setEquipment({ mainHand: 'pistol_1' });
+    expect(bag['current']?.getClip().name).toBe('Pistol_Idle_Loop');
+    expect(bag['overlay']).toBeNull();
+    expect(bag['transient']).toBeNull();
+    bag.setEquipment({});
+    expect(bag['current']?.getClip().name).toBe('Idle_Loop_lower');
+    expect(bag['overlay']?.getClip().name).toBe('Idle_Loop_upper');
+
+    // 空手时只松开指节。单独装备盾牌须恢复握姿，卸下后继续同一条骨盆时间轴。
+    const finger = (view: EntityView) => view.root.getObjectByName('index_02_r')!;
+    const rest = scene.getObjectByName('index_02_r')!;
+    const bend = (view: EntityView) => finger(view).quaternion.angleTo(rest.quaternion) * 180 / Math.PI;
+    for (const view of [bag, world]) {
+      for (let i = 0; i < fps / 2; i++) view.update(1 / fps);
+      expect(bend(view)).toBeCloseTo(26, 2);
+    }
+    const stance = bag['current'];
+    bag.setEquipment({ offHand: 'shield_1' });
+    for (let i = 0; i < fps / 2; i++) bag.update(1 / fps);
+    expect(bend(bag)).toBeGreaterThan(70);
+    expect(bend(world)).toBeCloseTo(26, 2);
+    bag.setEquipment({});
+    for (let i = 0; i < fps / 2; i++) bag.update(1 / fps);
+    expect(bend(bag)).toBeCloseTo(26, 2);
+    expect(bag['current']).toBe(stance);
+    mixer.stopAllAction();
+    mixer.uncacheRoot(reference);
   });
 
   const actions: Array<[string, (view: EntityView) => void]> = [

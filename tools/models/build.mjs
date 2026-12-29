@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP, KHRMeshQuantization } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, resample } from '@gltf-transform/functions';
@@ -356,7 +357,14 @@ async function buildHair(spec, baseline, originals) {
       }
     }
   }
+  // 披肩发的方向纹理与网格在图鉴维护，仍从同一份校验过的静态原件生成。
+  if (spec.id === 'long') {
+    const source = path.resolve(process.env.MATERIAL_VIEWER || path.join(import.meta.dirname, '../../../renrenmmo-3dview'), 'scripts/long-hair.mjs');
+    const { finishLongHair } = await import(pathToFileURL(source).href);
+    await finishLongHair(hair.getMesh().listPrimitives()[0], map, sharp);
+  }
   await doc.transform(prune(), quantize({ pattern: /^(NORMAL|TEXCOORD_\d+)$/ }));
+  if (spec.id === 'long') doc.createExtension(KHRMeshQuantization).setRequired(true);
   const bytes = await io.writeBinary(doc);
   return baseline === null ? bytes : matchModel(baseline, `hair/${spec.id}.glb`, bytes);
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { outfitInverse } from './armorMotion';
 import { outfitTargetBoneName } from './equipmentModels';
 
 export interface EquipmentBinding { original: THREE.SkinnedMesh; bones: THREE.Bone[] }
@@ -51,14 +52,14 @@ export function equipmentSkin({ original, bones }: EquipmentBinding) {
     palette = compactPalette(source, bones.length);
     palettes.set(source, palette);
   }
-  const inverses = original.skeleton.boneInverses;
+  const inverse = (i: number) => outfitInverse(bones[i], original.skeleton.boneInverses[i]);
   if (palette && palette.joints.every(i => i < bones.length)) {
     return {
       geometry: palette.geometry,
-      skeleton: new THREE.Skeleton(palette.joints.map(i => bones[i]), palette.joints.map(i => inverses[i].clone())),
+      skeleton: new THREE.Skeleton(palette.joints.map(i => bones[i]), palette.joints.map(inverse)),
     };
   }
-  return { geometry: source, skeleton: new THREE.Skeleton(bones, inverses.map(m => m.clone())) };
+  return { geometry: source, skeleton: new THREE.Skeleton(bones, bones.map((_, i) => inverse(i))) };
 }
 
 function bodyNodes(target: THREE.Object3D): Map<string, THREE.Bone | null> {

@@ -1,10 +1,118 @@
-import { AnimationClip, AnimationMixer, LoopOnce, Matrix3, Object3D, Vector3, VectorKeyframeTrack } from 'three';
+import { AnimationClip, AnimationMixer, Euler, type KeyframeTrack, LoopOnce, Matrix3, Matrix4, Object3D, Quaternion, Vector3, VectorKeyframeTrack } from 'three';
+
+export const CLIP_IDLE = 'Idle_Loop';
+export const CLIP_IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_Tired_Loop'] as const;
+
+/** 手套按人物的静止手型贴合。只在穿戴时修正服装的逆绑定副本，
+ * 保持人物骨骼为单位缩放，避免让武器、盾牌和施法挂点跟随手型变小。 */
+export function outfitInverse(bone: Object3D, source: Matrix4): Matrix4 {
+  const fit: unknown = bone.userData.gloveFit;
+  if (!Array.isArray(fit) || fit.length !== 4 || !fit.every(Number.isFinite) || fit[0] <= 0) return source.clone();
+  const [scale, x, y, z] = fit;
+  return new Matrix4().makeScale(scale, scale, scale).setPosition(x, y, z).multiply(source);
+}
+
+interface MotionSource { scene: Object3D; animations: readonly AnimationClip[] }
+interface MotionClips { upper: Map<string, AnimationClip>; lower: Map<string, AnimationClip> }
+const motionClips = new WeakMap<MotionSource, MotionClips>();
+
+/** 游戏和图鉴共用脊椎分层。只读轨道可以跨角色复用，播放进度由各自的混合器管理。 */
+export function splitMotionClips(source: MotionSource): MotionClips {
+  const cached = motionClips.get(source);
+  if (cached) return cached;
+  const upperBones = new Set<string>();
+  source.scene.getObjectByName('spine_01')?.traverse(node => upperBones.add(node.name));
+  const upper = new Map<string, AnimationClip>(), lower = new Map<string, AnimationClip>();
+  for (const clip of source.animations) {
+    for (const [group, keepUpper] of [[upper, true], [lower, false]] as const) {
+      const tracks = clip.tracks.filter(track => upperBones.has(track.name.split('.')[0]) === keepUpper);
+      if (tracks.length) group.set(clip.name, new AnimationClip(`${clip.name}_${keepUpper ? 'upper' : 'lower'}`, clip.duration, tracks));
+    }
+  }
+  const result = { upper, lower };
+  motionClips.set(source, result);
+  return result;
+}
+
+// 空手时从食指到小指渐次弯曲，三个数对应每根手指从近到远的最大夹角（度）。
+const idleBend: Record<string, number[]> = {
+  index: [18, 26, 12], middle: [21, 30, 14], ring: [24, 36, 18], pinky: [28, 39, 20], thumb: [6, 13, 16],
+};
+const idleHands = new WeakMap<AnimationClip, AnimationClip>();
+
+/** 只放松成年女性空手待机的手指。环顾时原本已张开的手指保留原动作。 */
+export function freeHandIdle(clip: AnimationClip, source: Object3D): AnimationClip {
+  if (!/^Idle_(?:LookAround_|Tired_)?Loop(?:_upper)?$/.test(clip.name) ||
+      source.getObjectByName('hand_r')?.userData.gloveFit?.[0] !== .895) return clip;
+  const cached = idleHands.get(clip);
+  if (cached) return cached;
+  const tracks = clip.tracks.map(track => {
+    const joint = /^(index|middle|ring|pinky|thumb)_0([123])_[lr]\.quaternion$/.exec(track.name);
+    if (!joint) return track;
+    const rest = source.getObjectByName(track.name.split('.')[0]!)?.quaternion;
+    if (!rest) return track;
+    const limit = idleBend[joint[1]!]![Number(joint[2]) - 1]! * Math.PI / 180;
+    const copy = track.clone(), q = new Quaternion();
+    for (let i = 0; i < copy.values.length; i += 4) {
+      q.fromArray(copy.values, i).normalize();
+      const angle = q.angleTo(rest);
+      if (angle > limit) q.slerp(rest, 1 - limit / angle).toArray(copy.values, i);
+    }
+    return copy;
+  });
+  const result = new AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
+  idleHands.set(clip, result);
+  return result;
+}
+
+/** 背包试穿时让骨盆和双腿连续播放站姿，只在脊椎以上切换呼吸、环顾和低头。 */
+export function bagIdleClips(source: MotionSource) {
+  const { upper, lower } = splitMotionClips(source);
+  const stance = lower.get(CLIP_IDLE), breathing = upper.get(CLIP_IDLE);
+  if (!stance || !breathing) return;
+  const gestures = new Map<string, AnimationClip>();
+  for (const name of CLIP_IDLE_VARIANTS) {
+    const clip = upper.get(name);
+    if (clip) gestures.set(name, clip);
+  }
+  return { stance, breathing, gestures };
+}
 
 // 游戏和图鉴共用。装备不改骨骼名称，成年女体的胯高和腿长有变化。
 // 身体自带的动作已在制作时校正。这里只适配外部动作包中带有绝对骨盆轨道的片段。
 const cache = new WeakMap<AnimationClip, WeakMap<Object3D, AnimationClip>>();
 const chain = ['pelvis', 'spine_01', 'spine_02', 'thigh_l', 'calf_l', 'foot_l', 'ball_l',
   'thigh_r', 'calf_r', 'foot_r', 'ball_r'];
+
+/** 成年女性缩掌后的握杖姿势。每节依次给出原动作的静握角、贴合直径约 65 mm 杖柄的角度。
+ * 只处理持杖右手的副本。左手施法、手腕和武器挂点始终沿用原轨道。 */
+const staffFingers: Record<string, ([number, number] | null)[]> = {
+  index:  [[66, 31], [71, 48], [42, 24]],
+  middle: [[68, 47], [74, 42], [45, 30]],
+  ring:   [[67, 49], [75, 38], [46, 30]],
+  pinky:  [[62, 33], [78, 44], [48, 39]],
+  thumb:  [null,     [32, 16], [32, 41]],
+};
+
+function fitStaffFinger(track: KeyframeTrack, source: Object3D) {
+  const match = /^(index|middle|ring|pinky|thumb)_0([123])_r\.quaternion$/.exec(track.name);
+  if (!match) return track;
+  const bone = source.getObjectByName(track.name.split('.')[0]!);
+  if (!bone) return track;
+  const angles = staffFingers[match[1]!]![Number(match[2]) - 1];
+  const rad = Math.PI / 180, x = new Vector3(1, 0, 0);
+  // 拇指根部对掌，其他指节绕局部 X 轴弯曲。保留施法时两成收紧幅度，避免指尖穿进杖心。
+  const delta = angles ? new Quaternion().setFromAxisAngle(x, (angles[1] - angles[0]) * rad)
+    : new Quaternion().setFromEuler(new Euler(-9 * rad, -18 * rad, -18 * rad, 'ZYX'));
+  const relaxed = angles && bone.quaternion.clone().multiply(new Quaternion().setFromAxisAngle(x, angles[1] * rad));
+  const copy = track.clone(), turn = new Quaternion();
+  for (let i = 0; i < copy.values.length; i += 4) {
+    turn.fromArray(copy.values, i).multiply(delta).normalize();
+    if (relaxed) turn.slerp(relaxed, .8);
+    turn.toArray(copy.values, i);
+  }
+  return copy;
+}
 
 export function fitArmorMotion(clip: AnimationClip, source: Object3D, target: Object3D): AnimationClip {
   const hip = clip.tracks.find(t => t.name === 'pelvis.position');
@@ -93,10 +201,12 @@ export function fitArmorMotion(clip: AnimationClip, source: Object3D, target: Ob
   }
   mixer.stopAllAction();
   mixer.uncacheRoot(root);
+  const staff = clip.name.startsWith('Staff_') && source.getObjectByName('StaffSocket') &&
+    target.getObjectByName('hand_r')?.userData.gloveFit?.[0] === .895;
   const fit = new AnimationClip(clip.name, clip.duration, clip.tracks.map(t => {
     if (t === hip) return new VectorKeyframeTrack(t.name,samples,adjusted);
     if (prop && t.name === 'AxeSocket.position') return new VectorKeyframeTrack(t.name,samples,points);
-    return t;
+    return staff ? fitStaffFinger(t, source) : t;
   }),clip.blendMode);
   fits.set(target,fit);
   return fit;

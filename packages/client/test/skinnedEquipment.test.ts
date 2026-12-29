@@ -196,3 +196,27 @@ describe('蒙皮装备完整性', () => {
     expect(materialDispose).not.toHaveBeenCalled();
   });
 });
+
+describe('手套贴合', () => {
+  it('普通和精简骨骼表都只缩放服装副本，多人共用同一源文件时互不影响', () => {
+    for (const compact of [true, false]) {
+      const { chest: original, bones } = fixture();
+      const i = bones.length - 1;
+      const source = original.skeleton.boneInverses[i].makeTranslation(-.7, -.1, .02);
+      const unchanged = source.clone();
+      original.geometry.setAttribute('skinIndex', new THREE.Uint8BufferAttribute([i, 0, 0, 0], 4, !compact));
+      bones[i].userData.gloveFit = [.895, .003, -.002, .001];
+      const fitted = equipmentSkin({ original, bones });
+      const joint = fitted.skeleton.bones.indexOf(bones[i]);
+      expect(joint).toBe(compact ? 0 : i);
+      const inverse = fitted.skeleton.boneInverses[joint];
+      const pos = new THREE.Vector3(.81, .08, .04);
+      const expected = pos.clone().applyMatrix4(unchanged).multiplyScalar(.895).add(new THREE.Vector3(.003, -.002, .001));
+      expect(pos.applyMatrix4(inverse).distanceTo(expected)).toBeLessThan(1e-9);
+      expect(source.equals(unchanged)).toBe(true);
+      const other = equipmentSkin({ original, bones: fixture().bones });
+      expect(other.skeleton.boneInverses[joint].equals(unchanged)).toBe(true);
+      expect(other.skeleton.boneInverses[joint]).not.toBe(source);
+    }
+  });
+});
