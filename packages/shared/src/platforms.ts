@@ -1,7 +1,7 @@
 import { readBag } from './bag';
 import type { BagStack } from './bag';
 import { ITEM_IDS, ITEMS, isItemId } from './items';
-import type { ItemId } from './items';
+import type { GemId, ItemId } from './items';
 
 export const ALLIANCE_CREATE_LEVEL = 10;
 export const ALLIANCE_CREATE_COST = 500;
@@ -350,7 +350,7 @@ export type PlatformErrorReason =
   | 'dead' | 'busy' | 'invalid' | 'gold' | 'full' | 'missing' | 'notFound' | 'self' | 'owned'
   | 'price' | 'expired' | 'sold' | 'exists' | 'sameAlliance' | 'sameParty' | 'noAlliance'
   | 'permission' | 'level' | 'cap' | 'funds' | 'war' | 'cooldown' | 'limit'
-  | 'pending' | 'dailyLimit';
+  | 'pending' | 'dailyLimit' | 'changed' | 'goldCap';
 
 export const PLATFORM_ERRORS: Record<PlatformErrorReason, string> = {
   dead: '需要存活才能使用平台。',
@@ -378,6 +378,8 @@ export const PLATFORM_ERRORS: Record<PlatformErrorReason, string> = {
   limit: '同时进行的数量已达上限。',
   pending: '已有待审核的入盟申请。',
   dailyLimit: '今日寄信次数已达上限。',
+  changed: '原格物品已变化，请重新选择。',
+  goldCap: '金币已达上限，无法继续出售。',
 };
 
 export interface MarketListingView {
@@ -623,6 +625,8 @@ export type PlatformClientMsg =
   | { t: 'market'; op: 'cancel'; id: number }
   | { t: 'market'; op: 'buy'; id: number }
   | { t: 'market'; op: 'buySystem'; item: ItemId; count: number }
+  | { t: 'market'; op: 'sellSystem'; index: number; item: ItemId; count: number;
+      expectedCount: number; expectedEnhance?: number; expectedGem?: GemId }
   | { t: 'market'; op: 'offer'; id: number; price: number }
   | { t: 'market'; op: 'offerAccept'; id: number }
   | { t: 'market'; op: 'offerDecline'; id: number }
@@ -711,4 +715,13 @@ export function validAllianceTag(value: unknown): value is string {
 export function platformSystemGoods(): { id: ItemId; price: number }[] {
   return ITEM_IDS.filter((id) => ITEMS[id].buyPrice !== undefined)
     .map((id) => ({ id, price: ITEMS[id].buyPrice as number }));
+}
+
+/**
+ * 系统商人回收一件物品的价格。故意沿用很低的基础回收价：
+ * 强化、宝石、符文和词条都不增值，避免玩家把交易行当成高价变现渠道。
+ */
+export function systemBuybackPrice(item: ItemId): number | undefined {
+  const price = ITEMS[item].sellPrice;
+  return price === undefined ? undefined : Math.max(1, Math.floor(price));
 }

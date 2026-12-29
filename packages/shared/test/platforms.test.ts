@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   ALLIANCE_NAME_MAX, ALLIANCE_TAG_MAX, BOUNTY_DESC_MAX, BOUNTY_TITLE_MAX, MAIL_MAX_GOLD, MAIL_TEXT_MAX,
   cleanPlatformText, mailGoldFee, mailGoldNet, marketSellerIncome, marketTotalCost, readPlatformStack,
-  validAllianceName, validAllianceTag, validPlatformPrice,
+  systemBuybackPrice, validAllianceName, validAllianceTag, validPlatformPrice,
 } from '../src/platforms';
+import { ITEM_IDS, ITEMS } from '../src/items';
 import { decodeClientMsg } from '../src/protocol';
 
 describe('平台共享规则', () => {
@@ -13,6 +14,46 @@ describe('平台共享规则', () => {
     expect(marketTotalCost(1)).toBe(2);
     expect(marketSellerIncome(1)).toBe(0);
     expect(marketSellerIncome(99)).toBe(94);
+  });
+
+
+  it('系统回收沿用偏低的基础回收价，金币和未定价材料不回收', () => {
+    expect(systemBuybackPrice('potion')).toBe(5);
+    expect(systemBuybackPrice('sword')).toBe(25);
+    expect(systemBuybackPrice('dragon_blade')).toBe(185);
+    expect(systemBuybackPrice('gold')).toBeUndefined();
+    expect(systemBuybackPrice('iron_ore')).toBeUndefined();
+    expect(systemBuybackPrice('wood_log')).toBeUndefined();
+    expect(systemBuybackPrice('rune_critRate_1')).toBeUndefined();
+    for (const id of ITEM_IDS) {
+      expect(systemBuybackPrice(id), id).toBe(ITEMS[id].sellPrice === undefined ? undefined : ITEMS[id].sellPrice);
+      if (ITEMS[id].buyPrice !== undefined && ITEMS[id].sellPrice !== undefined)
+        expect(systemBuybackPrice(id)!, id).toBeLessThan(ITEMS[id].buyPrice!);
+    }
+  });
+
+  it('系统回收消息严格校验格子、数量、装备强化与宝石', () => {
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 2, expectedCount: 5,
+    }))).toEqual({ t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 2, expectedCount: 5 });
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'market', op: 'sellSystem', index: 3, item: 'sword', count: 1, expectedCount: 1,
+      expectedEnhance: 5, expectedGem: 'gem_red_2',
+    }))).toEqual({ t: 'market', op: 'sellSystem', index: 3, item: 'sword', count: 1, expectedCount: 1,
+      expectedEnhance: 5, expectedGem: 'gem_red_2' });
+    const invalid = [
+      { t: 'market', op: 'sellSystem', index: 40, item: 'potion', count: 1, expectedCount: 1 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'gold', count: 1, expectedCount: 1 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'iron_ore', count: 1, expectedCount: 1 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 3, expectedCount: 2 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 1, expectedCount: 21 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'sword', count: 2, expectedCount: 2 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'sword', count: 1, expectedCount: 1, expectedEnhance: 11 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'sword', count: 1, expectedCount: 1, expectedGem: 'gem_blue_2' },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 1, expectedCount: 1, extra: 1 },
+      { t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 1 },
+    ];
+    for (const msg of invalid) expect(decodeClientMsg(JSON.stringify(msg)), JSON.stringify(msg)).toBeNull();
   });
 
   it('邮箱手续费向上取整且净额不为负', () => {

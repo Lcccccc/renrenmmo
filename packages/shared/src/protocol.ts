@@ -56,7 +56,7 @@ import {
   ALLIANCE_APPLY_NOTE_MAX, ALLIANCE_CHAT_MAX, ALLIANCE_JOIN_MODES, ALLIANCE_MOTTO_MAX,
   BOUNTY_DESC_MAX, BOUNTY_KINDS, BOUNTY_MAX_GOLD, BOUNTY_TITLE_MAX,
   MAIL_MAX_GOLD, MAIL_MAX_ITEM_STACKS, MAIL_TEXT_MAX,
-  cleanPlatformText, validAllianceName, validAllianceTag, validPlatformPrice,
+  cleanPlatformText, systemBuybackPrice, validAllianceName, validAllianceTag, validPlatformPrice,
 } from './platforms';
 import type {
   AllianceJoinMode, AllianceState, BountyKind, BountyState, MailState, MarketState, PlatformClientMsg,
@@ -744,6 +744,21 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       if (m.op === 'buySystem' && keys.length === 4 && isItemId(m.item) && ITEMS[m.item].buyPrice !== undefined &&
           Number.isSafeInteger(m.count) && (m.count as number) >= 1 && (m.count as number) <= MAX_TRADE_COUNT)
         return { t: 'market', op: 'buySystem', item: m.item, count: m.count as number };
+      if (m.op === 'sellSystem') {
+        const optional = (m.expectedEnhance === undefined ? 0 : 1) + (m.expectedGem === undefined ? 0 : 1);
+        if (keys.length !== 6 + optional || !keys.every(key => ['t', 'op', 'index', 'item', 'count', 'expectedCount', 'expectedEnhance', 'expectedGem'].includes(key)) ||
+            !isBagIndex(m.index) || !isItemId(m.item) || systemBuybackPrice(m.item) === undefined ||
+            !Number.isSafeInteger(m.count) || !Number.isSafeInteger(m.expectedCount)) return null;
+        const count = m.count as number, expectedCount = m.expectedCount as number, def = ITEMS[m.item];
+        if (count < 1 || expectedCount < 1 || expectedCount > def.stackSize || count > expectedCount) return null;
+        if (def.slot && (count !== 1 || expectedCount !== 1)) return null;
+        if (m.expectedEnhance !== undefined && (!def.slot || !Number.isSafeInteger(m.expectedEnhance) ||
+            (m.expectedEnhance as number) < 0 || (m.expectedEnhance as number) > ENHANCE_MAX)) return null;
+        if (m.expectedGem !== undefined && !weaponGem(m.item, m.expectedGem)) return null;
+        return { t: 'market', op: 'sellSystem', index: m.index as number, item: m.item, count, expectedCount,
+          ...(m.expectedEnhance === undefined ? {} : { expectedEnhance: m.expectedEnhance as number }),
+          ...(m.expectedGem === undefined ? {} : { expectedGem: m.expectedGem as GemId }) };
+      }
       if ((m.op === 'offer' || m.op === 'offerCounter') && keys.length === 4 && positiveId && validPlatformPrice(m.price))
         return { t: 'market', op: m.op, id: m.id as number, price: m.price as number };
       return null;

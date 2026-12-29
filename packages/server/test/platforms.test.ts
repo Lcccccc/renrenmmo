@@ -161,6 +161,77 @@ describe('玩家市场', () => {
   });
 });
 
+describe('系统回收', () => {
+  it('按基础回收价收购叠放道具，金币立刻入账且背包同步确认', () => {
+    const { world, spawn } = setup(10, 10);
+    const seller = spawn('回收者', 131);
+    putInBag(seller.p.bag, 'potion', 5);
+    seller.conn.take();
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 2, expectedCount: 5,
+    })).toBe(true);
+    const unit = ITEMS.potion.sellPrice as number;
+    expect(seller.p.bag.gold).toBe(10 + unit * 2);
+    expect(seller.p.bag.slots[0]).toEqual({ item: 'potion', count: 3 });
+    expect(latestOf(seller.conn, 'inv')).toMatchObject({ gold: 10 + unit * 2, slots: [{ item: 'potion', count: 3 }] });
+    // 剩下的 3 件可以整堆回收。
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 3, expectedCount: 3,
+    })).toBe(true);
+    expect(seller.p.bag.gold).toBe(10 + unit * 5);
+    expect(seller.p.bag.slots[0]).toBeNull();
+  });
+
+  it('强化、宝石和符文不增值，宝石退回行囊，原格变化时拒绝', () => {
+    const { world, spawn } = setup(15, 50);
+    const seller = spawn('装备回收', 132);
+    putInBag(seller.p.bag, 'sword', 1, [{ kind: 'critRate', tier: 1 }], 5, 'gem_red_2');
+    seller.conn.take();
+    const stack = seller.p.bag.slots[0]!;
+    expect(stack).toMatchObject({ item: 'sword', count: 1, enhance: 5, gem: 'gem_red_2' });
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'sword', count: 1, expectedCount: 1, expectedEnhance: 0,
+    })).toBe(false);
+    expect(errorOf(seller.conn)?.reason).toBe('changed');
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'sword', count: 1, expectedCount: 1,
+      expectedEnhance: 5, expectedGem: 'gem_green_2',
+    })).toBe(false);
+    expect(errorOf(seller.conn)?.reason).toBe('changed');
+    seller.conn.take();
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'sword', count: 1, expectedCount: 1,
+      expectedEnhance: 5, expectedGem: 'gem_red_2',
+    })).toBe(true);
+    expect(seller.p.bag.gold).toBe(50 + (ITEMS.sword.sellPrice as number));
+    expect(seller.p.bag.slots.some(s => s?.item === 'sword')).toBe(false);
+    expect(seller.p.bag.slots.find(s => s?.item === 'gem_red_2' && s.count === 1)).toBeTruthy();
+  });
+
+  it('拒绝未定价材料、空位、金币溢出，失败不改动背包', () => {
+    const { world, spawn } = setup(10, 10);
+    const seller = spawn('拒绝回收', 133);
+    putInBag(seller.p.bag, 'iron_ore', 5);
+    seller.conn.take();
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'iron_ore', count: 1, expectedCount: 5,
+    })).toBe(false);
+    expect(errorOf(seller.conn)?.reason).toBe('invalid');
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 1, item: 'potion', count: 1, expectedCount: 1,
+    })).toBe(false);
+    expect(errorOf(seller.conn)?.reason).toBe('missing');
+    seller.p.bag.slots = [{ item: 'potion', count: 2 }, null];
+    seller.p.bag.gold = ITEMS.gold.maxCount - 4;
+    expect(world.platformAction(seller.id, {
+      t: 'market', op: 'sellSystem', index: 0, item: 'potion', count: 1, expectedCount: 2,
+    })).toBe(false);
+    expect(errorOf(seller.conn)?.reason).toBe('goldCap');
+    expect(seller.p.bag.gold).toBe(ITEMS.gold.maxCount - 4);
+    expect(seller.p.bag.slots[0]).toEqual({ item: 'potion', count: 2 });
+  });
+});
+
 describe('悬赏平台', () => {
   it('材料委托冻结奖励，完成后奖励走邮箱', () => {
     const { world, spawn } = setup(15, 1000);

@@ -15,7 +15,7 @@ import {
   allianceBossToday, allianceBossWindow, allianceDayKey, allianceDonateXp, allianceLeagueWindow, allianceLevelForXp,
   allianceMemberCap, allianceSeasonIndex, allianceShopPrice, allianceWelfare, allianceWeekIndex, beijingDayStart,
   bagTotals, buyProblem, clonePlatformStack, cloneSlots, mailGoldFee, mailGoldNet,
-  marketSellerIncome, marketTotalCost, platformSystemGoods, putInBag, readPlatformStack,
+  marketSellerIncome, marketTotalCost, platformSystemGoods, putInBag, readPlatformStack, systemBuybackPrice, takeFromBag,
   rollAllianceShop, rollAllianceTasks, validAllianceName, validAllianceTag, validPlatformPrice,
 } from '@mmo/shared';
 import type {
@@ -834,6 +834,7 @@ class PlatformsImpl {
       case 'cancel': return this.marketCancel(p, msg.id);
       case 'buy': return this.marketBuy(p, msg.id);
       case 'buySystem': return this.marketBuySystem(p, msg.item, msg.count);
+      case 'sellSystem': return this.marketSellSystem(p, msg);
       case 'offer': return this.marketOffer(p, msg.id, msg.price);
       case 'offerAccept': return this.offerAccept(p, msg.id);
       case 'offerDecline': return this.offerDecline(p, msg.id);
@@ -956,6 +957,30 @@ class PlatformsImpl {
     putInBag(p.bag, item, count);
     this.host.commitInventory(p);
     this.broadcast();
+    return true;
+  }
+
+  /** 系统商人按固定回收价收购行囊里的单格物品；宝石退回，强化与符文不折价。 */
+  private marketSellSystem(p: Player, msg: Extract<PlatformClientMsg, { t: 'market'; op: 'sellSystem' }>): boolean {
+    const price = systemBuybackPrice(msg.item);
+    if (price === undefined) return this.refuse(p, 'market', 'invalid');
+    const stack = p.bag.slots[msg.index];
+    if (!stack) return this.refuse(p, 'market', 'missing');
+    if (stack.item !== msg.item) return this.refuse(p, 'market', 'changed');
+    if (stack.count !== msg.expectedCount || msg.count < 1 || msg.count > stack.count)
+      return this.refuse(p, 'market', 'changed');
+    if ((stack.enhance ?? 0) !== (msg.expectedEnhance ?? 0) || stack.gem !== msg.expectedGem)
+      return this.refuse(p, 'market', 'changed');
+    if (ITEMS[msg.item].slot && msg.count !== 1) return this.refuse(p, 'market', 'invalid');
+    const total = price * msg.count;
+    if (!Number.isSafeInteger(total) || p.bag.gold + total > ITEMS.gold.maxCount)
+      return this.refuse(p, 'market', 'goldCap');
+    const next = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots), ...(p.bag.capacity ? { capacity: p.bag.capacity } : {}) };
+    if (!takeFromBag(next, msg.item, msg.count, msg.index)) return this.refuse(p, 'market', 'changed');
+    if (stack.gem && putInBag(next, stack.gem, 1) !== 1) return this.refuse(p, 'market', 'full');
+    next.gold += total;
+    p.bag = next;
+    this.host.commitInventory(p);
     return true;
   }
 

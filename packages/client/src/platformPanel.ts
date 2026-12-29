@@ -2,11 +2,11 @@ import {
   ALLIANCE_APPLY_NOTE_MAX, ALLIANCE_CHAT_MAX, ALLIANCE_DIVIDEND_LEVEL, ALLIANCE_MOTTO_MAX, ALLIANCE_NAME_MAX, ALLIANCE_REST_LEVEL, ALLIANCE_TAG_MAX,
   BOUNTY_DESC_MAX, BOUNTY_TITLE_MAX, ITEM_IDS, ITEMS,
   MAIL_ITEM_FEE, MAIL_TEXT_MAX, MARKET_MAX_PRICE, PLATFORM_ERRORS,
-  enhanceName, isValidUsername, mailGoldFee, mailGoldNet, marketSellerIncome, marketTotalCost, normalizeUsername,
+  enhanceName, isValidUsername, mailGoldFee, mailGoldNet, marketSellerIncome, marketTotalCost, normalizeUsername, systemBuybackPrice,
 } from '@mmo/shared';
 import type {
   AllianceJoinMode, AllianceRole, AllianceState, AllianceWarView, Bag, BagStack, BountyKind, BountyState,
-  BountyView, ItemId, MailState, MailView, MarketState, MarketThreadView, MyMarketListingView, PlatformClientMsg,
+  BountyView, GemId, ItemId, MailState, MailView, MarketState, MarketThreadView, MyMarketListingView, PlatformClientMsg,
   PlatformErrorReason,
 } from '@mmo/shared';
 import type { Hud } from './hud';
@@ -17,13 +17,13 @@ export type PlatformPage = 'bounty' | 'market' | 'alliance' | 'mail';
 type BountyTab = 'hall' | 'mine';
 type BountyFilter = 'all' | 'posted' | 'accepted' | 'history';
 type MarketTab = 'browse' | 'mine';
-type MarketBrowse = 'players' | 'system';
+type MarketBrowse = 'players' | 'system' | 'recycle';
 type MarketFilter = 'todo' | 'listings' | 'bids' | 'ended';
 type AllianceTab = 'hall' | 'mine';
 type AllianceMineTab = 'overview' | 'members' | 'activity' | 'reports' | 'shop';
 type AllianceHallFilter = 'all' | 'open' | 'approval' | 'war' | 'mine';
 type MailTab = 'inbox' | 'sent';
-type SheetKind = 'bounty-post' | 'market-sell' | 'mail-compose' | 'alliance-create' | 'alliance-chat';
+type SheetKind = 'bounty-post' | 'market-sell' | 'market-recycle' | 'mail-compose' | 'alliance-create' | 'alliance-chat';
 
 const PAGE_TITLES: Record<PlatformPage, string> = { bounty: '悬赏平台', market: '玩家市场', alliance: '联盟', mail: '邮箱' };
 const BOUNTY_TABS: Record<BountyTab, string> = { hall: '悬赏大厅', mine: '我的悬赏' };
@@ -65,6 +65,15 @@ function nonNegativeInt(text: string): number | null {
 
 function stackName(stack: BagStack): string {
   return enhanceName(ITEMS[stack.item].name, stack.enhance ?? 0);
+}
+
+interface RecycleTarget {
+  index: number;
+  item: ItemId;
+  count: number;
+  expectedCount: number;
+  expectedEnhance: number;
+  expectedGem?: GemId;
 }
 
 function stackSummary(stack: BagStack): string {
@@ -156,6 +165,8 @@ export class PlatformPanel {
   private bountyKind: BountyKind = 'collect';
   private bountyDraft = { title: '', description: '', targetName: '', item: '', required: '1', rewardGold: '', rewardItemIndex: '' };
   private sellDraft = { slot: null as number | null, count: '1', price: '' };
+  private recycleDraft = { index: null as number | null, count: '1' };
+  private recycleConfirm: RecycleTarget | null = null;
   private offerDrafts = new Map<string, string>();
   private allianceDraft = {
     name: '', tag: '', motto: '', joinMode: 'open' as AllianceJoinMode,
@@ -303,9 +314,18 @@ export class PlatformPanel {
   }
 
   inventoryChanged(): void {
-    if (!this.open || !this.sheetKind) return;
+    if (!this.open) return;
     if (this.sheetKind === 'market-sell' || this.sheetKind === 'mail-compose' || this.sheetKind === 'bounty-post') {
       this.rebuildSheet();
+    } else if (this.sheetKind === 'market-recycle') {
+      if (!this.recycleTargetMatches(this.recycleConfirm)) {
+        this.closeSheet();
+        this.showMessage('物品已变化，请重新选择。', true);
+      }
+    }
+    if (this.page === 'market' && this.marketTab === 'browse' && this.marketBrowse === 'recycle') {
+      this.validateRecycleDraft();
+      this.render();
     }
   }
 
@@ -330,7 +350,11 @@ export class PlatformPanel {
 
   private resetTabForPage(page: PlatformPage): void {
     if (page === 'bounty') { this.bountyTab = 'hall'; this.bountyFilter = 'all'; }
-    else if (page === 'market') { this.marketTab = 'browse'; this.marketBrowse = 'players'; this.marketFilter = 'todo'; }
+    else if (page === 'market') {
+      this.marketTab = 'browse'; this.marketBrowse = 'players'; this.marketFilter = 'todo';
+      this.recycleDraft = { index: null, count: '1' };
+      this.recycleConfirm = null;
+    }
     else if (page === 'alliance') {
       this.allianceTabTouched = false;
       this.allianceTab = this.alliance?.my ? 'mine' : 'hall';
@@ -385,6 +409,7 @@ export class PlatformPanel {
       this.allianceCountedChatId = Math.max(this.allianceCountedChatId, this.allianceSeenChatId);
       this.allianceUnread = 0;
     }
+    if (this.sheetKind === 'market-recycle') this.recycleConfirm = null;
     this.sheetKind = null;
     this.sheetBuilder = null;
     this.sheetLayer.hidden = true;
@@ -751,10 +776,16 @@ export class PlatformPanel {
   private renderMarketBrowse(body: HTMLElement, state: MarketState): void {
     const head = node('div', 'platform-section-head');
     const text = node('div', 'platform-head-text');
-    text.append(node('p', 'platform-note', `卖家手续费 ${state.feePercent}% · 买家成交税 ${state.taxPercent}% · 上架免费 · 成交货款与退回物品通过邮箱投递。`));
+    const note = this.marketBrowse === 'recycle'
+      ? '系统回收价按物品基础回收价结算，远低于玩家交易价格；强化、宝石和符文不增值，镶嵌的宝石会退回行囊。'
+      : this.marketBrowse === 'system'
+        ? '系统补给按物品原价出售，不参与手续费、成交税和砍价。'
+        : `卖家手续费 ${state.feePercent}% · 买家成交税 ${state.taxPercent}% · 上架免费 · 成交货款与退回物品通过邮箱投递。`;
+    text.append(node('p', 'platform-note', note));
     const mode = this.segmented([
       { value: 'players' as MarketBrowse, label: '玩家上架' },
       { value: 'system' as MarketBrowse, label: '系统补给' },
+      { value: 'recycle' as MarketBrowse, label: '系统回收' },
     ], this.marketBrowse, value => {
       this.marketBrowse = value;
       this.content.scrollTop = 0;
@@ -764,6 +795,10 @@ export class PlatformPanel {
     body.append(head);
     if (this.marketBrowse === 'system') {
       this.renderSystemSupply(body, state);
+      return;
+    }
+    if (this.marketBrowse === 'recycle') {
+      this.renderSystemRecycle(body);
       return;
     }
     if (!state.listings.length) {
@@ -841,6 +876,197 @@ export class PlatformPanel {
       grid.append(card);
     }
     body.append(grid);
+  }
+
+  private validateRecycleDraft(): void {
+    const index = this.recycleDraft.index;
+    if (index === null) { this.recycleDraft.count = '1'; return; }
+    const stack = this.getBag()?.slots[index];
+    if (!stack || systemBuybackPrice(stack.item) === undefined) {
+      this.recycleDraft = { index: null, count: '1' };
+      return;
+    }
+    const count = positiveInt(this.recycleDraft.count);
+    if (this.recycleDraft.count.trim() === '' || (count !== null && count > stack.count)) this.recycleDraft.count = '1';
+  }
+
+  private recycleSelection(): { stack: BagStack; index: number; price: number } | null {
+    const index = this.recycleDraft.index;
+    if (index === null) return null;
+    const stack = this.getBag()?.slots[index];
+    if (!stack) return null;
+    const price = systemBuybackPrice(stack.item);
+    return price === undefined ? null : { stack, index, price };
+  }
+
+  private recycleTargetMatches(target: RecycleTarget | null): boolean {
+    if (!target) return false;
+    const stack = this.getBag()?.slots[target.index];
+    return !!stack && stack.item === target.item && stack.count === target.expectedCount &&
+      (stack.enhance ?? 0) === target.expectedEnhance && stack.gem === target.expectedGem &&
+      target.count >= 1 && target.count <= target.expectedCount && systemBuybackPrice(stack.item) !== undefined;
+  }
+
+  private renderSystemRecycle(body: HTMLElement): void {
+    this.validateRecycleDraft();
+    body.append(node('p', 'platform-note', '选择行囊中的装备或道具卖给系统商人，金币立刻入账。矿石、原木、木柴、原石、宝石和符文不回收；带强化、宝石或符文/词条的装备只按基础价回收，宝石会退回行囊。'));
+    const bag = this.getBag();
+    if (!bag) {
+      body.append(this.empty('正在读取行囊…'));
+      return;
+    }
+    const entries: { stack: BagStack; index: number; price: number }[] = [];
+    bag.slots.forEach((stack, index) => {
+      if (!stack) return;
+      const price = systemBuybackPrice(stack.item);
+      if (price !== undefined) entries.push({ stack, index, price });
+    });
+    if (!entries.length) {
+      body.append(this.empty('行囊里没有系统商人会回收的装备或道具。'));
+      return;
+    }
+    const grid = node('div', 'platform-bag-grid platform-recycle-grid');
+    for (const { stack, index, price } of entries) {
+      const selected = this.recycleDraft.index === index;
+      const b = node('button', `platform-bag-slot${selected ? ' selected' : ''}`);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(selected));
+      b.setAttribute('aria-label', `${stackName(stack)} ×${stack.count}，系统回收单价 ${price} 金币`);
+      b.append(itemIcon(stack.item), node('span', 'platform-bag-label', stackName(stack)),
+        node('span', 'platform-bag-count', `×${stack.count}`), node('span', 'platform-bag-price', `${price} 金/件`));
+      b.onclick = () => {
+        this.recycleDraft = { index, count: '1' };
+        this.render();
+      };
+      grid.append(b);
+    }
+    body.append(grid);
+    const chosen = this.recycleSelection();
+    if (!chosen) {
+      body.append(node('p', 'platform-muted', '点选物品查看回收价。'));
+      return;
+    }
+    const { stack, index, price } = chosen;
+    const card = node('article', 'platform-card platform-recycle-detail');
+    const top = node('div', 'platform-card-top');
+    const icon = node('span', 'platform-item-icon');
+    icon.append(itemIcon(stack.item));
+    const info = node('div', 'platform-card-main');
+    const title = node('div', 'platform-card-title');
+    title.append(document.createTextNode(stackName(stack)), node('span', 'platform-count', `×${stack.count}`));
+    if (stack.gem) title.append(tag('宝石退回', 'mine'));
+    if (stack.affixes?.length) title.append(tag(`${stack.affixes.length} 条符文`, 'muted'));
+    const meta = node('div', 'platform-card-meta');
+    meta.textContent = `系统回收单价 ${price} 金币 · 回收价远低于玩家市场`;
+    info.append(title, meta);
+    top.append(icon, info);
+    card.append(top);
+    const special = Boolean(stack.gem || stack.affixes?.length || (stack.enhance ?? 0) > 0);
+    if (special) card.append(node('p', 'platform-note platform-recycle-warning',
+      `强化${stack.enhance ? ` +${stack.enhance}` : ''}、符文和词条不会额外计价${stack.gem ? '；镶嵌的宝石会退回行囊' : ''}，出售后无法找回。`));
+    const controls = node('div', 'platform-recycle-controls');
+    const readCount = (): number | null => stack.count > 1 ? positiveInt(this.recycleDraft.count) : 1;
+    const totalEl = node('div', 'platform-recycle-total');
+    const sellBtn = button('卖给系统', () => {}, 'platform-btn primary');
+    const updateTotal = (): void => {
+      const count = readCount();
+      const valid = count !== null && count >= 1 && count <= stack.count;
+      totalEl.replaceChildren(document.createTextNode(valid ? `回收 ${count} 件，获得 ` : '输入有效数量后获得 '), itemIcon('gold'),
+        document.createTextNode(valid ? `${price * count} 金币` : '—'));
+      sellBtn.disabled = !valid;
+      sellBtn.textContent = valid ? `卖给系统（+${price * count} 金币）` : '卖给系统';
+    };
+    if (stack.count > 1) {
+      const input = this.draftInput('market-recycle-count', this.recycleDraft.count, value => {
+        this.recycleDraft.count = value;
+        updateTotal();
+      }, '数量', 'number');
+      input.max = String(stack.count);
+      const all = button('全部', () => {
+        this.recycleDraft.count = String(stack.count);
+        input.value = this.recycleDraft.count;
+        updateTotal();
+      }, 'platform-btn small');
+      controls.append(this.field('回收数量', input), all);
+    } else {
+      controls.append(node('span', 'platform-muted', '该格只有 1 件，按基础回收价结算。'));
+    }
+    sellBtn.onclick = () => {
+      const count = readCount();
+      if (count === null || count < 1 || count > stack.count) return;
+      const target: RecycleTarget = {
+        index, item: stack.item, count, expectedCount: stack.count,
+        expectedEnhance: stack.enhance ?? 0, ...(stack.gem ? { expectedGem: stack.gem } : {}),
+      };
+      if (!this.recycleTargetMatches(target)) {
+        this.showMessage('物品已变化，请重新选择。', true);
+        return;
+      }
+      this.recycleConfirm = target;
+      this.openSheet('market-recycle', '确认卖给系统', () => this.buildRecycleConfirmSheet());
+    };
+    updateTotal();
+    const actions = node('div', 'platform-card-actions');
+    actions.append(totalEl, sellBtn);
+    card.append(controls, actions);
+    body.append(card);
+  }
+
+  private buildRecycleConfirmSheet(): void {
+    this.sheetBody.replaceChildren();
+    const target = this.recycleConfirm;
+    const stack = target ? this.getBag()?.slots[target.index] : null;
+    if (!target || !stack || !this.recycleTargetMatches(target)) {
+      this.sheetBody.append(this.empty('物品已变化，请关闭后重新选择。'));
+      const actions = node('div', 'platform-sheet-actions');
+      actions.append(button('关闭', () => this.closeSheet(), 'platform-btn'));
+      this.sheetBody.append(actions);
+      return;
+    }
+    const price = systemBuybackPrice(target.item) ?? 0;
+    const total = price * target.count;
+    const form = node('div', 'platform-form');
+    const top = node('div', 'platform-card-top');
+    const icon = node('span', 'platform-item-icon');
+    icon.append(itemIcon(stack.item));
+    const info = node('div', 'platform-card-main');
+    const title = node('div', 'platform-card-title');
+    title.append(document.createTextNode(stackName(stack)), node('span', 'platform-count', `×${target.count}`));
+    info.append(title, node('div', 'platform-card-meta', `系统回收单价 ${price} 金币 · 共 ${target.count} 件`));
+    top.append(icon, info);
+    const summary = node('div', 'platform-recycle-total');
+    summary.append(document.createTextNode(`确认卖给系统，获得 `), itemIcon('gold'), document.createTextNode(`${total} 金币？`));
+    form.append(top, summary);
+    const warnings = [
+      '系统回收价远低于玩家交易行，且不会按强化、宝石、符文或词条提高。',
+      '确认出售后无法撤回。',
+    ];
+    if ((stack.enhance ?? 0) > 0) warnings.push(`强化 +${stack.enhance} 会随装备出售，不返还强化消耗。`);
+    if (stack.affixes?.length) warnings.push(`装备上的 ${stack.affixes.length} 条符文/词条会随装备一起消失。`);
+    if (stack.gem) warnings.push(`镶嵌的${ITEMS[stack.gem].name}会退回行囊。`);
+    form.append(node('p', 'platform-note platform-recycle-warning', warnings.join('\n')));
+    const actions = node('div', 'platform-sheet-actions');
+    const cancel = button('取消', () => this.closeSheet(), 'platform-btn');
+    const confirm = button(`确认出售（+${total} 金币）`, () => {
+      const current = this.recycleConfirm;
+      if (!current || !this.recycleTargetMatches(current)) {
+        this.closeSheet();
+        this.showMessage('物品已变化，请重新选择。', true);
+        return;
+      }
+      if (!this.request({
+        t: 'market', op: 'sellSystem', index: current.index, item: current.item, count: current.count,
+        expectedCount: current.expectedCount,
+        ...(ITEMS[current.item].slot ? { expectedEnhance: current.expectedEnhance } : {}),
+        ...(current.expectedGem ? { expectedGem: current.expectedGem } : {}),
+      })) return;
+      this.recycleDraft = { index: null, count: '1' };
+      this.closeSheet();
+    }, 'platform-btn primary');
+    actions.append(cancel, confirm);
+    form.append(actions);
+    this.sheetBody.append(form);
+    cancel.focus({ preventScroll: true });
   }
 
   private threadLive(t: MarketThreadView): boolean {
