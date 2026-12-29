@@ -1,4 +1,6 @@
-# renrenmmo
+# renrenmo-player
+
+前往 [renrencodex/renrenmo-player](https://github.com/renrencodex/renrenmo-player) 浏览《人人大陆1》的源码或参与开发。[PR 迁移记录](docs/PULL_REQUESTS.md) 收录了原仓库的提案、讨论和新旧编号对照表。
 
 **《人人大陆·裂隙余烬》** 也称为 **《人人大陆1》**，是由 [人人Codex 平台](https://renrencodex.com/) 开发的开源产品，主要用于技术交流和品牌推广。
 
