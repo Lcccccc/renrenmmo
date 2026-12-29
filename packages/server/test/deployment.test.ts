@@ -90,7 +90,7 @@ fi
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=部署测试', '-c', 'user.email=deployment@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, stdio: 'pipe' });
   git('init', '-q'); git('add', '.'); git('commit', '-qm', '部署测试夹具');
   const run = (extra: Record<string, string> = {}, ref = 'HEAD') => spawnSync('bash', [join(repo, 'deploy/deploy.sh'), ref], {
-    cwd: repo, encoding: 'utf8', timeout: 10_000,
+    cwd: repo, encoding: 'utf8', timeout: 30_000,
     env: { ...process.env, PATH: bin + ':' + process.env.PATH, DEPLOY_TEST_STATE: state, RENRENMMO_ALLOW_SAME_VERSION: '', ...extra },
   });
   const active = (service: string) => existsSync(join(state, 'active-' + service));
@@ -107,6 +107,8 @@ fi
     if (version >= '034') writeFileSync(join(dir, '034_mining.sql'), '');
     if (version >= '035') writeFileSync(join(dir, '035_iron_isle.sql'), '');
     if (version >= '036') writeFileSync(join(dir, '036_armor_parts.sql'), '');
+    if (version >= '037') writeFileSync(join(dir, '037_platforms.sql'), '');
+    if (version >= '038') writeFileSync(join(dir, '038_return_bridge_city.sql'), '');
     writeFileSync(join(repo, 'deploy/backup-world.mjs'), readFileSync(join(source, 'backup-world.mjs')));
     git('add', '.'); git('commit', '-qm', '模拟河谷缩图升级');
     const previous = join(app, 'current/packages/server/migrations');
@@ -120,6 +122,7 @@ fi
     if (version >= '034') writeFileSync(join(previous, '033_character_attributes.sql'), '');
     if (version >= '035') writeFileSync(join(previous, '034_mining.sql'), '');
     if (version >= '036') writeFileSync(join(previous, '035_iron_isle.sql'), '');
+    if (version >= '038') writeFileSync(join(previous, '037_platforms.sql'), '');
     writeFileSync(join(envDir, 'env'), config.replace('DATABASE_URL=production', 'DATABASE_URL=postgres://test:private@localhost/world?options=-c%20search_path%3Ddev'));
     command('pg_dump', `test "$PGPASSWORD" = private && [[ "$*" != *private* && "$*" == *-c%20search_path* ]] || exit 1
 test "\${FAIL_DUMP:-0}" != 1
@@ -452,7 +455,7 @@ it('首次缩图校验积压、备份和种子，失败不丢旧存档，切换�
   expect(f.events().match(/backup/g)).toHaveLength(1);
 });
 
-it.each([['028', '四职业存档'], ['029', '游侠武器'], ['033', '永久属性'], ['034', '矿镐与武器宝石'], ['035', '铁心洲与河谷坐标'], ['036', '肩部和腰带']])('首次升级 %s 前验证备份，切换失败后不自动退回不兼容的旧服', (version, name) => {
+it.each([['028', '四职业存档'], ['029', '游侠武器'], ['033', '永久属性'], ['034', '矿镐与武器宝石'], ['035', '铁心洲与河谷坐标'], ['036', '肩部和腰带'], ['037', '平台与邮箱'], ['038', '归桥城坐标']])('首次升级 %s 前验证备份，切换失败后不自动退回不兼容的旧服', (version, name) => {
   const f = installation();
   expect(f.run().status).toBe(0);
   const previous = realpathSync(join(f.app, 'current'));

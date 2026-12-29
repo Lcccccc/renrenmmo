@@ -103,25 +103,11 @@ describe('永久属性', () => {
     expect(monsterHitPercent(0, 30, 'dragon')).toBe(90);
   });
 
-  it('协议严格拒绝伪造点数、属性总值、重置、非法版本及编号', () => {
+  it('已移除的永久属性加点协议会被严格拒绝', () => {
     const increase = { strength: 2, dexterity: 1, intelligence: 0 };
     const msg = { t: 'addAttributes', increase, requestId: 1, revision: 0 };
-    const decode = (override: object) => decodeClientMsg(JSON.stringify({ ...msg, ...override }));
-    expect(decode({})).toEqual(msg);
-    expect(decode({ expectedGem: 'gem_green_1' })).toEqual({ ...msg, expectedGem: 'gem_green_1' });
-    const preview = { expectedEquipment: increase, expectedGem: 'gem_green_1' };
-    expect(decode(preview)).toEqual({ ...msg, ...preview });
-    for (const expectedEquipment of [null, [], {}, { ...increase, hp: 1 }, { ...increase, intelligence: -1 },
-      { ...increase, dexterity: .5 }, { ...increase, strength: 30 }, { ...increase, strength: '1' }])
-      expect(decode({ expectedEquipment })).toBeNull();
-    for (const expectedGem of [null, 'raw_gem', 'gem_red_4', 'gem_gray_1', 1, false, {}])
-      expect(decode({ expectedGem })).toBeNull();
-    expect(decode({ expectedGem: 'gem_red_1', equipment: { strength: 99 } })).toBeNull();
-    for (const patch of [{ t: 'resetAttributes' }, { revision: -1 }, { revision: 30 }, { requestId: 0 },
-      { requestId: 1.1 }, { requestId: Number.MAX_SAFE_INTEGER + 1 }, { reset: true }, { increase: null },
-      { increase: { ...increase, maxHp: 999 } }, { increase: { ...increase, dexterity: undefined } },
-      { increase: { ...increase, strength: 29 } }, { increase: { ...increase, strength: 0, dexterity: 0 } }])
-      expect(decode(patch)).toBeNull();
-    for (const strength of [-1, .5, '2', true, null, 30]) expect(decode({ increase: { ...increase, strength } })).toBeNull();
+    for (const patch of [{}, { expectedGem: 'gem_green_1' }, { reset: true }, { increase: { ...increase, strength: 30 } }]) {
+      expect(decodeClientMsg(JSON.stringify({ ...msg, ...patch }))).toBeNull();
+    }
   });
 });

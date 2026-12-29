@@ -58,7 +58,7 @@ describe('法师套装的服务端结算', () => {
     const hits = spellHits(s.messages, 'fireBolt');
     expect(hits).toHaveLength(1);
     expect(hits[0]!.damage).toBeGreaterThan(Math.round(levelDamage(s.player.stats.damage, 30) * 1.6));
-    expect(s.player.mana).toBe(Math.min(maxMana('mage', 30), before - 15 + 5));
+    expect(s.player.mana).toBe(Math.min(maxMana('mage', 30, s.player.activePoints), before - 15 + 5));
     expect(s.messages.some(m => m.t === 'setFx')).toBe(false);
   });
 

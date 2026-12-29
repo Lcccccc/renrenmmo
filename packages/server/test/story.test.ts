@@ -131,7 +131,7 @@ describe('前两章服务器权威流程', () => {
   });
 
   it('完成章节和经验一起存档，写库失败重试与重新读取不会漏掉调查或重复领奖', async () => {
-    let row: Record<string, unknown> = { x: 1, z: 1, hp: 100, items: {}, xp: 0, quests: {} };
+    let row: Record<string, unknown> = { x: 1, z: 1, hp: 100, items: {}, xp: 0, quests: {}, talent_spec: null, talent_investment: {}, talent_revision: 0 };
     let fail = true;
     const db = { async query(sql: string, params: unknown[]) {
       if (sql.startsWith('SELECT')) return { rows: [row] };

@@ -4,7 +4,7 @@ import meadowFlowers from './meadowFlowers.json';
 import { mountainGeometry } from './relief';
 import * as THREE from 'three';
 import { WorldLabel } from './worldLabels';
-import { Biome, mineDebris, mulberry32, Terrain, VEGETATION, villagePositions } from '@mmo/shared';
+import { Biome, insideCapitalCity, insideCapitalGround, mineDebris, mulberry32, serviceVillages, Terrain, VEGETATION } from '@mmo/shared';
 import type { Bridge, Discovery, GameMap, Obstacle, Point, Village } from '@mmo/shared';
 import { FACTION_CRESTS } from './ui';
 import { inView, Scenery, SceneryResources } from './scenery';
@@ -14,6 +14,7 @@ import { veinBed } from './isleOre';
 import { riverDetails, type RiverDetail } from './isleSurface';
 import { createTerrain } from './terrain';
 import { VillageBuildings } from './villageBuildings';
+import { CityWalls } from './cityWalls';
 import type { SceneModels } from './entryModels';
 import type { SurfaceDetails } from './surfaceDetails';
 import type { LandscapeTextures, TerrainLayerData } from './terrain';
@@ -55,6 +56,8 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   const scenery = new Scenery(nature, surfaces?.programs);
   const buildings = new VillageBuildings(map.obstacles, surfaces, models);
   group.add(buildings.group);
+  const cityWalls = map.obstacles.some(o => o.kind === 'wall' && o.cityWall) ? new CityWalls(map) : null;
+  if (cityWalls) group.add(cityWalls.group);
   // 标准地图的两处新手区也走分块，只有独立小图整张常驻。
   const outerObstacles = new Map<string, Obstacle[]>();
   const resources = new SceneryResources(textures.wood, textures.dirt);
@@ -91,6 +94,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   const random = mulberry32(map.seed ^ 0xf132ac43);
   for (const obstacle of map.obstacles) {
     if (obstacle.kind === 'house') continue;
+    if (obstacle.kind === 'wall' && obstacle.cityWall) continue;
     if (map.expansion) {
       const key = chunkKey(Math.floor(obstacle.x / chunkSize), Math.floor(obstacle.z / chunkSize));
       const entries = outerObstacles.get(key) ?? [];
@@ -105,7 +109,8 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
       case 'stall': if (!map.sites) addStall(scenery, obstacle, random); break;
     }
   }
-  for (const bridge of map.bridges) addBridge(scenery, map, bridge, random);
+  // 归桥城有自己的完整石板城址；旧中桥的广场甲板只保留碰撞与数据身份，不能再盖住城内街坊。
+  for (const bridge of map.bridges) if (!(cityWalls && bridge.id === 'middle')) addBridge(scenery, map, bridge, random);
   if (!map.expansion) {
     addShoreDetails(scenery, map, mulberry32(map.seed ^ 0x45fcd711));
     addPlants(scenery, map, mulberry32(map.seed ^ 0x78a27b51));
@@ -113,7 +118,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   }
   for (const site of map.landmarks) if (site.kind === 'village') addPlazaRim(scenery, site, random);
   addSigns(scenery, group, map);
-  const villages = villagePositions(map.size);
+  const villages = serviceVillages(map.size);
   const standards = villages.map(village => villageStandard(scenery, village));
   const plaza = map.bridges.find(b => b.style === 'plaza');
   if (plaza) for (const village of villages) {
@@ -138,7 +143,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
         addTree(chunk,obstacle,rand,expansion.biomes[i],map.seed,harvestable.has(i));
       }
       else if (obstacle.kind === 'rock') addRock(chunk, obstacle, map.terrain[obstacle.z * map.size + obstacle.x] as Terrain, rand, bedAt(obstacle));
-      else if (obstacle.kind === 'wall') addWall(chunk, obstacle, rand);
+      else if (obstacle.kind === 'wall') { if (!obstacle.cityWall) addWall(chunk, obstacle, rand); }
       else if (obstacle.kind === 'fence') addFence(chunk, obstacle);
       else if (obstacle.kind === 'stall' && !map.sites) addStall(chunk, obstacle, rand);
       if (++count % 32 === 0) yield;
@@ -167,6 +172,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
     dispose() {
       surface.dispose();
       outer?.dispose();
+      cityWalls?.dispose();
       scenery.dispose(); resources.dispose(); buildings.dispose();
       for (const standard of standards) {
         standard.material.map?.dispose();
@@ -520,7 +526,8 @@ function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks, expans
     const biome = expansion?.biomes[index];
     if (biome !== undefined && random() * 304 >= VEGETATION[biome][2]) continue;
     const reeds = surface === Terrain.Bank || (biome === Biome.Marsh && surface === Terrain.Grass);
-    const villageEdge = surface === Terrain.Village && villages.every((site) => Math.hypot(x - site.x, z - site.z) > 9.8);
+    const villageEdge = surface === Terrain.Village && villages.every((site) => Math.hypot(x - site.x, z - site.z) > 9.8)
+      && !insideCapitalGround(x, z);
     if (!reeds && !villageEdge && !(expansion && surface === Terrain.Stone) && surface !== Terrain.Grass && surface !== Terrain.Meadow && surface !== Terrain.Forest) continue;
     const fern = surface === Terrain.Forest && random() < 0.24;
     const height = (reeds ? 0.47 : fern ? 0.42 : 0.30) * (0.72 + random() * 0.65);
@@ -607,13 +614,17 @@ function addSigns(scenery: Scenery, group: THREE.Group, map: GameMap): void {
   };
   if (map.expansion) {
     for (const site of map.landmarks) {
+      // 归桥城已有四门门名牌、店招和初火台本体，不再在城心重复立木牌。
+      if (insideCapitalCity(site.x, site.z)) continue;
       post({ x: site.x - 4.7, z: site.z - 2.9 }, site.name, 1.55);
       if (site.kind === 'village') {
-        post({ x: site.x + Math.sign(map.size / 2 - site.x) * 19, z: site.z - 4.6 }, '往中桥', 1.8);
+        post({ x: site.x + 2.5, z: site.z - 4.6 }, '初火台', 1.55);
       }
     }
     for (const bridge of map.bridges) if (bridge.name) {
       for (const x of [bridge.x - 3, bridge.x + bridge.w + 3]) {
+        // 归桥城里的旧中桥已被石街取代，不再在城内立桥牌。
+        if (insideCapitalCity(x, bridge.z + bridge.d + 1.2)) continue;
         const name = bridge.span ? bridge.span.endsWith('Side') ? '铁心洲 · 侧桥' : '北三桥 · 铁心洲' : bridge.name;
         post({ x, z: bridge.z + bridge.d + 1.2 }, name, 1.78);
       }

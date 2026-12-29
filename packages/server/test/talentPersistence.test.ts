@@ -19,8 +19,8 @@ describe.runIf(connectionString)('PostgreSQL 天赋存档', () => {
       await db.query(`CREATE TABLE characters(id int PRIMARY KEY, xp integer NOT NULL, class_id text NOT NULL,
         profession_pending boolean NOT NULL);
         INSERT INTO characters VALUES (1,4100,'archer',false), (2,95700,'mage',true)`);
-      await db.query(await readFile(new URL('../migrations/037_talents.sql', import.meta.url), 'utf8'));
-      await db.query(await readFile(new URL('../migrations/038_talent_routes.sql', import.meta.url), 'utf8'));
+      await db.query(await readFile(new URL('../migrations/039_talents.sql', import.meta.url), 'utf8'));
+      await db.query(await readFile(new URL('../migrations/040_talent_routes.sql', import.meta.url), 'utf8'));
       const old = await db.query('SELECT * FROM characters ORDER BY id');
       expect(old.rows[0]).toMatchObject({ talent_spec: null, talent_investment: {}, talent_revision: 0 });
       for (const assignment of [

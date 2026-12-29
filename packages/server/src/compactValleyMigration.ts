@@ -1,4 +1,4 @@
-import { bridgeById, isWalkable, MAP_SIZE, riverBank, Terrain, VALLEY_V12_SIZE, villageAt, villagePositions } from '@mmo/shared';
+import { bridgeById, isWalkable, MAP_SIZE, riverBank, Terrain, VALLEY_V12_SIZE, villageAt, legacyVillagePositions } from '@mmo/shared';
 import type { CellRect, Faction, GameMap, Point } from '@mmo/shared';
 
 function contains(rect: CellRect, p: Point): boolean {
@@ -19,8 +19,8 @@ export function compactValleyRelocator(old: GameMap, map: GameMap) {
   if (old.seed !== map.seed || old.size !== VALLEY_V12_SIZE || map.size !== MAP_SIZE || !old.expansion || !map.expansion) {
     throw new Error('迁移 027 需要同一种子的布局 12 和 13');
   }
-  const villages = villagePositions(map.size);
-  const oldVillages = villagePositions(old.size);
+  const villages = legacyVillagePositions(map.size);
+  const oldVillages = legacyVillagePositions(old.size);
   const oldHouses = old.obstacles.filter(o => o.kind === 'house');
   const houses = map.obstacles.filter(o => o.kind === 'house');
   const scale = map.size / old.size;
@@ -62,7 +62,7 @@ export function ironIsleRelocator(old: GameMap, map: GameMap) {
   if (old.seed !== map.seed || old.size !== MAP_SIZE || map.size !== MAP_SIZE ||
       !old.expansion || old.expansion.riverSpans || !map.expansion?.riverSpans)
     throw new Error('迁移 035 需要同一种子的布局 14 和 15');
-  const villages = villagePositions(map.size), houses = map.obstacles.filter(o => o.kind === 'house');
+  const villages = legacyVillagePositions(map.size), houses = map.obstacles.filter(o => o.kind === 'house');
   return (p: Point, faction?: Faction): Point => {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) throw new Error('迁移 035 的坐标无效');
     const bank = riverBank(old, p.x, p.z);

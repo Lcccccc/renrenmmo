@@ -7,11 +7,14 @@ import { MONSTERS, REGULAR_MONSTER_KINDS, XP_SCALE } from './monsters';
 import type { Point } from './pathfinding';
 import { MAX_LEVEL, xpForNextLevel } from './progression';
 import type { Faction } from './villages';
-import { villagePosition } from './villages';
+import { capitalServicePoint, villagePosition } from './villages';
+import { CAPITAL_CITY } from './capital';
 import { storyClue } from './story';
 import type { StoryClueId } from './story';
 import { PATROL_SITE_IDS, SUPPLY_ITEMS, readWeeklyState, weeklySnapshot } from './weekly';
 import type { PatrolSiteId, WeeklySnapshot, WeeklyState } from './weekly';
+import { readMetaState, readNewYearState } from './festival';
+import type { MetaState, NewYearState } from './festival';
 
 export const QUEST_INTERACTION_RANGE = 3;
 export const CLIENT_QUEST_INTERACTION_RANGE = 2.5;
@@ -107,6 +110,10 @@ export interface QuestState {
   contractVariants: [number, number, number, number, number];
   active: ContractProgress[];
   weekly: WeeklyState;
+  /** 长期盼头：晨钟、印记与外观/坐骑。 */
+  meta: MetaState;
+  /** 元旦「岁启新元」活动进度。与任务 JSON 一起落库，不需要额外迁移列。 */
+  newyear: NewYearState;
 }
 
 export interface QuestSnapshot extends Omit<QuestState, 'weekly' | 'rewardVersion' | 'xpRemainder' | 'legacyStory'> {
@@ -171,7 +178,8 @@ export function readQuestState(value: unknown, level: number, now = Date.now()):
     ...(input.mageInitiationClaimed === true ? { mageInitiationClaimed: true } : {}),
     storyChapter, storyCount, storyVersion: 1, storyAccepted, storyClues,
     contractRevisions, contractLevels, contractVariants, active,
-    weekly: readWeeklyState(input.weekly, level, now, upgrade) };
+    weekly: readWeeklyState(input.weekly, level, now, upgrade),
+    meta: readMetaState(input.meta, now), newyear: readNewYearState(input.newyear, now) };
 }
 
 export function storyReady(state: Pick<QuestState, 'storyChapter' | 'storyCount' | 'storyAccepted' | 'storyClues'>): boolean {
@@ -286,11 +294,13 @@ export function questSnapshot(state: QuestState, characterId: number, level?: nu
 
 export function mentorPosition(size: number, faction: Faction): Point {
   const home = villagePosition(size, faction);
+  if (capitalServicePoint(size)) return { ...CAPITAL_CITY.servicePoints.mentor };
   return { x: home.x + (faction === 'stonewatch' ? -5.5 : 5.5), z: home.z - 4.5 };
 }
 
 export function contractBoardPosition(size: number, faction: Faction): Point {
   const home = villagePosition(size, faction);
+  if (capitalServicePoint(size)) return { ...CAPITAL_CITY.servicePoints.contractBoard };
   return { x: home.x, z: home.z + 5.5 };
 }
 
@@ -311,3 +321,4 @@ export function patrolSites(map: GameMap): Record<PatrolSiteId, Point> {
     southBridge: bridge('south1'),
   };
 }
+

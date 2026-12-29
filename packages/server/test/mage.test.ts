@@ -240,7 +240,7 @@ describe('法师的权威战斗与资源', () => {
     const p = world['players'].get(id)!, m = world['monstersById'].get(monster)!;
     m.contributions.set(id, { damage: 10, lastAt: 0 });
     world['kill'](m, p, 100);
-    const weapon = [...world['drops'].values()].find(drop => drop.item === 'mage_staff_1');
+    const weapon = [...world['drops'].values()].find(drop => drop.item === 'mage_staff_2');
     expect(weapon?.reservedFor).toEqual({ characterId: 7, until: 10_100 });
   });
   it.each(['已断线', '贡献过期'] as const)('%s的法师不能触发普通怪专属武器掉落', state => {
@@ -359,7 +359,7 @@ describe('法师的权威战斗与资源', () => {
     s.world.disconnect(s.id, 6100); s.world['tickMage'](s.p, 20000); expect(s.p.mana).toBe(51);
     s.world.reconnect(s.id, { send() {} }, 20000); s.world['tickMage'](s.p, 20000); expect(s.p.mana).toBe(51);
     expect(s.world.getSaveState(s.id)?.mana).toBe(51);
-    s.world['respawn'](s.p, 21000); expect(s.p.mana).toBe(maxMana('mage', 15) + 2);
+    s.world['respawn'](s.p, 21000); expect(s.p.mana).toBe(maxMana('mage', 15, s.p.activePoints));
   });
 });
 
@@ -374,7 +374,7 @@ describe('法师背包确认顺序', () => {
     expect(s.messages.some(m => m.t === 'inv' || m.t === 'manaState')).toBe(false);
     expect(s.world.useSkill(s.id, 'fireBolt', 8000)).toBe(false);
     confirm!('potion', 6001);
-    expect(s.messages).toContainEqual({ t: 'manaState', mana: 40, maxMana: 144 });
+    expect(s.messages).toContainEqual({ t: 'manaState', mana: 40, maxMana: maxMana('mage', 15, s.p.activePoints) });
     Object.assign(s.p, mentorPosition(256, 'stonewatch')); s.messages.length = 0;
     expect(s.world.acceptStory(s.id, 0)).toBe(true);
     expect(saved).toMatchObject({ items: { mage_staff_1: 1 }, quests: { mageInitiationClaimed: true, storyAccepted: true } });

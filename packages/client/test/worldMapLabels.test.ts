@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   bountyOfficerPosition, bridgeCenter, contractBoardPosition, contractOffer, CROSSINGS, FOREST_SITES, generateMap, IRON_ISLE,
-  mentorPosition, patrolSites, villagePositions,
+  mentorPosition, patrolSites, serviceVillages,
 } from '@mmo/shared';
 import type { Point } from '@mmo/shared';
 import { isSilver, markerBounds, MINE_BADGE, mineGroupScale } from '../src/mineMarkers';
@@ -46,8 +46,8 @@ describe('七桥河谷全图标注', () => {
   const map = generateMap(20261127);
   const center = { x: map.size / 2, z: map.size / 2 };
   const sites = patrolSites(map);
-  const villages = villagePositions(map.size);
-  const names = [...CROSSINGS, ...villages, IRON_ISLE].map(site => site.name);
+  const villages = serviceVillages(map.size);
+  const names = [...CROSSINGS.filter(crossing => crossing.id !== 'middle'), ...villages, IRON_ISLE].map(site => site.name);
   const patrol = contractOffer(3, 2, 0, 15);
   function patrolMarkers(faction: 'stonewatch' | 'tidebound', world = map) {
     const points = patrolSites(world);

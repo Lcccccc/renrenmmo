@@ -283,7 +283,7 @@ export class ActionBar {
     if (!this.allowed({ kind: 'skill', id })) return;
     this.pending = { kind: 'skill', id }; this.openEditor(0, true);
   }
-  private openEditor(index = 0, keepPending = false): void {
+  openEditor(index = 0, keepPending = false): void {
     this.onPreviewSkill?.(null);
     if (!keepPending) this.pending = undefined;
     this.selected = index; this.renderEditor();

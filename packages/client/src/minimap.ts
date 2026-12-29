@@ -1,6 +1,6 @@
 import { loadMapFont, mapFont } from './mapFonts';
 import { paintAtlas } from './atlas';
-import { dayPeriod, IRON_ISLE, bridgeCenter, merchantPosition, warehousePosition, villagePositions } from '@mmo/shared';
+import { dayPeriod, IRON_ISLE, bridgeCenter, merchantPosition, serviceVillages, warehousePosition } from '@mmo/shared';
 import type { GameMap, Point } from '@mmo/shared';
 import { uiText } from './ui';
 
@@ -75,7 +75,11 @@ export class Minimap {
   setMap(map: GameMap, atlas?: HTMLCanvasElement | ImageBitmap | null): void {
     this.carriers = [];
     this.terrain = atlas ?? terrainImage(map);
-    this.bridges = map.bridges.flatMap(b => b.name ? [{ ...bridgeCenter(b), name: b.span?.endsWith('Side') ? '侧桥' : b.name }] : []);
+    const capital = map.landmarks.some(site => site.kind === 'village' && site.name === '归桥城');
+    this.bridges = map.bridges.flatMap(b => b.name ? [{
+      ...bridgeCenter(b),
+      name: capital && b.id === 'middle' ? '归桥城' : b.span?.endsWith('Side') ? '侧桥' : b.name,
+    }] : []);
     if (map.expansion?.riverSpans) this.bridges.push(IRON_ISLE);
     const bridges = this.bridges;
     const paintLabels = () => {
@@ -88,8 +92,8 @@ export class Minimap {
     };
     paintLabels();
     loadMapFont('hud', paintLabels);
-    this.merchants = villagePositions(map.size).map(({ faction }) => merchantPosition(map.size, faction));
-    this.warehouses = villagePositions(map.size).map(({ faction }) => warehousePosition(map.size, faction));
+    this.merchants = serviceVillages(map.size).map(({ faction }) => merchantPosition(map.size, faction));
+    this.warehouses = serviceVillages(map.size).map(({ faction }) => warehousePosition(map.size, faction));
     this.lastPaint = this.lastX = this.lastZ = this.lastYaw = -Infinity;
   }
 

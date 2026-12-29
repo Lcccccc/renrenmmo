@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SceneModels } from './entryModels';
-import { merchantPosition, warehousePosition, SAFE_ZONE_RADIUS, villagePositions, valleySky, VALLEY_NOON_MS } from '@mmo/shared';
+import { CAPITAL_CITY, CAPITAL_NAME, insideCapitalCity, merchantPosition, warehousePosition, SAFE_ZONE_RADIUS, serviceVillages, valleySky, VALLEY_NOON_MS } from '@mmo/shared';
 import type { GameMap, Point } from '@mmo/shared';
 import { isWebGPU, ScenePrograms, type GameRenderer } from './renderer';
 import { GameScene } from './worldLabels';
@@ -75,9 +75,13 @@ export class WorldScene {
     clipShadowFrustum(sun.shadow.getFrustum(), this.landscape.frustum, this.light.slope);
     this.footprints = new Footprints(map, this.landscape.layers, this.landscape.reserved, textures.soles, !this.webgpu);
     scene.add(this.landscape.group, createSurroundings(map.size), this.footprints.mesh);
-    for (const village of villagePositions(map.size)) {
-      scene.add(createSafeZoneRing(village), createMerchantRug(merchantPosition(map.size, village.faction)));
-      scene.add(createMerchantRug(warehousePosition(map.size, village.faction), 0x2f6b5e));
+    for (const village of serviceVillages(map.size)) {
+      scene.add(createSafeZoneRing(village));
+      // 归桥城的商人、仓管都搬进了商铺屋里，室内小房间不再铺门口圆毯。
+      const merchant = merchantPosition(map.size, village.faction);
+      if (!insideCapitalCity(merchant.x, merchant.z)) scene.add(createMerchantRug(merchant));
+      const warehouse = warehousePosition(map.size, village.faction);
+      if (!insideCapitalCity(warehouse.x, warehouse.z)) scene.add(createMerchantRug(warehouse, 0x2f6b5e));
     }
     this.followSun(map.size / 2, map.size / 2);
   }
@@ -164,7 +168,8 @@ function createSurroundings(size: number): THREE.Mesh {
 }
 
 /** 出生点周围安全区的边界：地上的一圈浅色线，怪物不会越过它。 */
-function createSafeZoneRing(village: Point): THREE.Mesh {
+function createSafeZoneRing(village: Point & { name?: string }): THREE.Object3D {
+  if (village.name === CAPITAL_NAME) return createCapitalSafeBorder();
   const geometry = new THREE.RingGeometry(SAFE_ZONE_RADIUS - 0.12, SAFE_ZONE_RADIUS + 0.12, 128);
   geometry.rotateX(-Math.PI / 2);
   const ring = new THREE.Mesh(
@@ -173,6 +178,29 @@ function createSafeZoneRing(village: Point): THREE.Mesh {
   );
   ring.position.set(village.x, 0.03, village.z);
   return ring;
+}
+
+/** 归桥城的安全区沿城内墙脚围一圈细线，而不是只罩住城心的小圆。 */
+function createCapitalSafeBorder(): THREE.Group {
+  const group = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({ color: 0xd8f6ff, transparent: true, opacity: 0.44, depthWrite: false });
+  const { x, z, w, d } = CAPITAL_CITY.inner;
+  const inset = 0.75, thickness = 0.16, y = 0.034;
+  const horizontal = new THREE.PlaneGeometry(w - inset * 2, thickness);
+  horizontal.rotateX(-Math.PI / 2);
+  for (const side of [z + inset, z + d - inset]) {
+    const mesh = new THREE.Mesh(horizontal, material);
+    mesh.position.set(x + w / 2, y, side);
+    group.add(mesh);
+  }
+  const vertical = new THREE.PlaneGeometry(thickness, d - inset * 2);
+  vertical.rotateX(-Math.PI / 2);
+  for (const side of [x + inset, x + w - inset]) {
+    const mesh = new THREE.Mesh(vertical, material);
+    mesh.position.set(side, y, z + d / 2);
+    group.add(mesh);
+  }
+  return group;
 }
 
 /**

@@ -692,7 +692,7 @@ export class ItemTooltip {
       const prices = document.createElement('footer');
       prices.className = 'item-tooltip-prices';
       if (model.buyPrice) prices.append(uiText('item-tooltip-price', `商店买价 ${model.buyPrice}`));
-      if (model.sellPrice) prices.append(uiText('item-tooltip-price', `商店售价 ${model.sellPrice}`));
+      if (model.sellPrice) prices.append(uiText('item-tooltip-price', `系统回收 ${model.sellPrice}`));
       content.push(prices);
     }
     this.element.replaceChildren(...content);

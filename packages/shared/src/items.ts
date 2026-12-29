@@ -100,7 +100,7 @@ export type ItemId =
   | 'cloth_hands_3' | 'leather_feet_3' | 'plate_head_3'
   | 'cloth_chest_4' | 'leather_chest_4' | 'plate_chest_4'
   | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
-  | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
+  | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember' | 'teleport_sigil';
 
 /** 银狼卫的七件装备独立掉落，不占用军装套装。 */
 export const WOLF_GUARD = {
@@ -565,6 +565,8 @@ function defineItems(): Record<ItemId, ItemDef> {
     description: '刻精雕符文需要 1 份，刻龙纹符文需要 3 份。' });
   add('dragon_ember', '龙心余烬', { quality: 'rare', stackSize: 20, sellPrice: 20,
     description: '来自高阶讨伐、每周悬赏和巨龙挑战，龙纹符文每次需要 2 份。' });
+  add('teleport_sigil', '传送符石', { quality: 'rare', stackSize: 20, sellPrice: 25,
+    description: '在传送阵之间穿行时消耗 1 枚，另付金币。可从补给箱、铁锁箱和珍藏箱中获得。' });
 
   // 野外杂物与珍藏品可堆叠，不占用稀缺的装备格。它们不带战斗属性，
   // 但让怪物掉落不再只是装备；卖价是它们的主要用途。
@@ -660,7 +662,7 @@ export const FIELD_LOOT = ITEM_IDS.filter(
 );
 export const TREASURE_LOOT = ITEM_IDS.filter((id) => !ITEMS[id].mining && !ITEMS[id].forestry && !ITEMS[id].runeDrop && id !== 'battle_sigil' &&
   !ITEMS[id].craftLevel && !ITEMS[id].slot && !['mana_potion', 'greater_mana_potion', 'concentrated_potion', 'treasure_scroll', 'fire_resist_potion',
-    'guard_bone', 'rift_crystal', 'dragon_ember', 'military_steel'].includes(id) && (ITEMS[id].quality === 'fine' || ITEMS[id].quality === 'rare'));
+    'guard_bone', 'rift_crystal', 'dragon_ember', 'military_steel', 'teleport_sigil'].includes(id) && (ITEMS[id].quality === 'fine' || ITEMS[id].quality === 'rare'));
 
 /**
  * 各档装备的掉落池。1、2 阶是商店同款与精制防具，4 阶另有护肩和腰带，6、7 阶另有高阶防具；

@@ -870,7 +870,7 @@ function attackControls(mode: 'mouse' | 'wasd') {
   const game = Object.create(Game.prototype) as Game;
   Object.assign(game, {
     selfName: '法师', selfView: { root: { rotation: { y: 0 } } }, selfDead: false, mouseAttackSlot: null,
-    local: { inCombatMotion: false }, targeting: { targetId: 7 }, manualTarget: false,
+    remotes: new Map(), local: { inCombatMotion: false }, targeting: { targetId: 7 }, manualTarget: false,
     hud: { panelOpen: false, mouseAction: () => ({ kind: 'attack' }) },
     net: { send }, onAttackPick: () => true,
   });

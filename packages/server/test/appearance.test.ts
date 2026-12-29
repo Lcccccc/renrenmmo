@@ -112,7 +112,7 @@ describe('人物造型延迟写回', () => {
     const store = new CharacterStore({
       async query(sql, params) {
         if (sql.startsWith('SELECT')) return { rows: [{
-          x: 10, z: 10, hp: 100, items: {}, weapon: null,
+          x: 10, z: 10, hp: 100, items: {}, weapon: null, talent_spec: null, talent_investment: {}, talent_revision: 0,
           faction: 'stonewatch', appearance: stored,
         }] };
         const appearances = (params[1] as string[]).map((value) => JSON.parse(value) as Appearance);

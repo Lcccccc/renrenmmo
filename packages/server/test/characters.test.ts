@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
-import { defaultAppearance, bridgeById, villagePosition, DROP_LIFETIME_MS, generateMap, isWalkable, maxMana, playerMaxHp, readQuestState, SPAWN_RADIUS, Terrain, totalXpForLevel } from '@mmo/shared';
+import { autoAttributesForLevel, defaultAppearance, bridgeById, equipmentAttributes, sumAttributes, villagePosition, DROP_LIFETIME_MS, generateMap, isWalkable, maxMana, playerMaxHp, readQuestState, SPAWN_RADIUS, Terrain, totalXpForLevel } from '@mmo/shared';
 import type { Inventory, ItemId, ServerMsg } from '@mmo/shared';
 import { CharacterStore, spawnFromSave } from '../src/characters';
 import type { CharacterState, Queryable, SavedCharacter } from '../src/characters';
@@ -18,6 +18,9 @@ interface Row {
   profession_parcel?: unknown[];
   profession_pending?: boolean;
   row_version?: string;
+  talent_spec?: unknown;
+  talent_investment?: unknown;
+  talent_revision?: number;
 }
 
 /**
@@ -56,6 +59,9 @@ class FakeDb implements Queryable {
                 hp: row?.hp ?? null,
                 items: row?.items ?? {},
                 weapon: row?.weapon ?? null,
+                talent_spec: row?.talent_spec ?? null,
+                talent_investment: row?.talent_investment ?? {},
+                talent_revision: row?.talent_revision ?? 0,
               },
             ];
       await this.wait();
@@ -110,7 +116,8 @@ function saved(
   items: Inventory = {},
   weapon: ItemId | null = null,
 ): SavedCharacter {
-  return { x, z, hp, items, weapon, mana: 0, xp: 0, quests: readQuestState(undefined, 1) };
+  return { x, z, hp, items, weapon, mana: 0, xp: 0, quests: readQuestState(undefined, 1),
+    talents: { spec: null, investment: {}, revision: 0 } };
 }
 
 function setup() {
@@ -200,7 +207,7 @@ describe('CharacterStore', () => {
   });
 
   it('备用委托选择与已接进度在存档副本及重新读取后保持一致', async () => {
-    let row: Record<string, unknown> = { ...state(5, 6, 90) };
+    let row: Record<string, unknown> = { ...state(5, 6, 90), talent_spec: null, talent_investment: {}, talent_revision: 0 };
     const db: Queryable = { async query(sql, params) {
       if (sql.startsWith('SELECT')) return { rows: [row] };
       row = { ...row, xp: (params[9] as number[])[0], quests: JSON.parse((params[10] as string[])[0]) };
@@ -259,21 +266,24 @@ describe('CharacterStore', () => {
     }
   });
 
-  it('读档与周期存档都按永久点、穿戴和主手宝石保留有效生命与小数法力', async () => {
-    const hp = playerMaxHp(10, 'mage') + 6, mana = maxMana('mage', 10) + 12;
-    const row = { ...state(5, 6, hp), xp: totalXpForLevel(10), class_id: 'mage', mana: mana - .25,
-      strength_points: 2, dexterity_points: 0, intelligence_points: 3, attribute_revision: 1,
-      equipment: { mainHand: 'mage_staff_1', chest: 'cloth_chest_1' }, weapon_gem: 'gem_blue_2' };
+  it('读档与周期存档都按自动属性、穿戴和主手宝石保留有效生命与小数法力', async () => {
+    const permanent = { ...autoAttributesForLevel('mage', 10), revision: 0 };
+    const equipment = { mainHand: 'mage_staff_1' as const, chest: 'cloth_chest_1' as const };
+    const active = sumAttributes(permanent, equipmentAttributes('mage', permanent, equipment, 'gem_blue_2'));
+    const hp = playerMaxHp(10, 'mage', active), mana = maxMana('mage', 10, active);
+    const row = { ...state(5, 6, hp + 6), xp: totalXpForLevel(10), class_id: 'mage', mana: mana - .25,
+      talent_spec: null, talent_investment: {}, talent_revision: 0,
+      equipment, weapon_gem: 'gem_blue_2' };
     const store = new CharacterStore({ async query() { return { rows: [row] }; } });
     expect(await store.load(1)).toMatchObject({ hp, mana: mana - .25, weaponGem: 'gem_blue_2',
-      attributes: { strength: 2, dexterity: 0, intelligence: 3, revision: 1 } });
+      talents: { spec: null, investment: {}, revision: 0 } });
     store.markVitals(1, { x: 6, z: 7, hp: hp + 50, mana: mana + 50 });
     expect(await store.load(1)).toMatchObject({ hp, mana, x: 6, z: 7 });
   });
 
   it('未写回的状态仍从数据库取得已确认的阵营与造型，保留旧版发型', async () => {
     const appearance = { model: 'female', body: 'superhero', hair: 'retired-hairstyle' };
-    const row = { ...state(5, 6, 100), faction: 'stonewatch', appearance };
+    const row = { ...state(5, 6, 100), faction: 'stonewatch', appearance, talent_spec: null, talent_investment: {}, talent_revision: 0 };
     const store = new CharacterStore({ async query() { return { rows: [row] }; } });
     const profile = { faction: 'stonewatch', appearance };
     expect(await store.load(1)).toMatchObject({ profile, hp: 100 });
@@ -679,7 +689,8 @@ describe('格子、装备与旧角色', () => {
   it('旧剑与已穿戴的主手各自保留，重试写入时冻结空格、堆叠与所有装备', async () => {
     let writes: unknown[] | undefined;
     let fail = true;
-    const legacy = { x: 4, z: 7, hp: 85, items: { gold: 28, potion: 20, sword: 5 }, weapon: 'sword' };
+    const legacy = { x: 4, z: 7, hp: 85, items: { gold: 28, potion: 20, sword: 5 }, weapon: 'sword',
+      talent_spec: null, talent_investment: {}, talent_revision: 0 };
     const db: Queryable = { async query(sql, args) {
       if (sql.startsWith('SELECT')) return { rows: [legacy] };
       if (fail) { fail = false; throw new Error('模拟掉线'); }
@@ -688,7 +699,7 @@ describe('格子、装备与旧角色', () => {
     } };
     const store = new CharacterStore(db);
     const saved = await store.load(9);
-    expect(saved).toMatchObject(legacy);
+    expect(saved).toMatchObject({ x: 4, z: 7, hp: 85, items: legacy.items, weapon: 'sword' });
     const world = new World(generateMap(20261127));
     const id = world.join('旅人', { send() {} }, 0, { x: 4, z: 7 }, 85, saved!.items, saved!.weapon);
     const current = world.getPlayer(id)!;

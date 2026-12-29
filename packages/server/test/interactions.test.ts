@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyMap,
+  autoAttributesForLevel,
   defaultAppearance,
   FACTIONS, REGEN_DELAY_MS, SAFE_ZONE_RADIUS, TICK_MS, villagePosition,
   playerMaxHp,
@@ -46,7 +47,7 @@ const objects: WorldObject[] = [
   },
 ];
 function setup(persistence?: WorldPersistence) {
-  const map: GameMap = { ...emptyMap(), sites: { objects, props: [] } };
+  const map: GameMap = { ...emptyMap(256), sites: { objects, props: [] } };
   return new World(
     map,
     () => 0.99,
@@ -126,7 +127,8 @@ describe('本村自动休息', () => {
 
   it('脱战满六秒才坐下，整秒回复，满血自动起身且不超过上限', () => {
     const w = setup(), { x, z } = villagePosition(w.map.size, 'stonewatch');
-    const hp = playerMaxHp(10, 'adventurer') - 1;
+    const maxHp = playerMaxHp(10, 'adventurer', autoAttributesForLevel('adventurer', 10));
+    const hp = maxHp - 1;
     const { id, messages } = join(w, x + 1, z, {}, hp);
     w.tick(REGEN_DELAY_MS - 1);
     expect(w.getPlayer(id)!.hp).toBe(hp);
@@ -136,7 +138,7 @@ describe('本村自动休息', () => {
     w.tick(REGEN_DELAY_MS + 999);
     expect(w.getPlayer(id)!.hp).toBe(hp);
     w.tick(REGEN_DELAY_MS + 1000);
-    expect(w.getSaveState(id)!.hp).toBe(hp + 1);
+    expect(w.getSaveState(id)!.hp).toBe(maxHp);
     w.tick(20000);
     expect(messages.filter(m => m.t === 'restPose')).toEqual([
       { t: 'restPose', id, at: { x, z } }, { t: 'restPose', id, at: null },
@@ -239,7 +241,7 @@ describe('世界交互', () => {
     expect(w.interact(b.id, 'chest_test', 0)).toBe(false);
     w.tick(CHEST_OPEN_MS);
     expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
-    expect(w.dropCount).toBe(6);
+    expect(w.dropCount).toBe(7);
     expect(w.interactions.chests.get('chest_test')).toMatchObject({ phase: 'cooldown', generation: 1 });
     expect(w.interact(a.id, 'chest_test', 4000)).toBe(false);
   });
@@ -276,7 +278,7 @@ describe('世界交互', () => {
     expect(queue[1][2]).toMatchObject({ kind: 'death', stacks: [] });
     expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
     queue[0][3]('claim', 3000);
-    expect(w.dropCount).toBe(6);
+    expect(w.dropCount).toBe(7);
     expect(w.interactions.chests.get('chest_test')!.until).toBe(303000);
   });
   it('站在营火边不会回血，主动休息每秒恢复最大生命的 2%，移动后停止', () => {
@@ -306,7 +308,7 @@ describe('世界交互', () => {
     w.tick(20_000);
     expect(w.getPlayer(id)!.hp).toBe(10);
     if (place === '营火') expect(w.interact(id, 'camp_test', 20_000)).toBe(true);
-    const base = Math.floor(playerMaxHp(25, 'knight') * .02);
+    const base = Math.floor(w['players'].get(id)!.maxHp * .02);
     // 四件各加 0.2 点，套装再加 4 点。第五秒刚好累计 24 点额外回复。
     for (let i = 1; i <= 5; i++) {
       w.tick(20_000 + i * 1000);
@@ -406,7 +408,8 @@ describe('交互布局', () => {
   it.each([1, 99, 12345, 20261127])('种子 %s 包含全部点位且每个操作点可到达', (seed) => {
     const map = generateMap(seed),
       path = new Pathfinder(map);
-    expect(map.sites!.objects).toHaveLength(59);
+    expect(map.sites!.objects).toHaveLength(67);
+    expect(map.sites!.objects.filter(o => o.kind === 'portal')).toHaveLength(9);
     expect(map.sites!.objects.filter(o => o.mine === 'normal')).toHaveLength(16);
     expect(map.sites!.objects.filter(o => o.mine === 'rich')).toHaveLength(4);
     for (const o of map.sites!.objects) {

@@ -6,15 +6,15 @@ import {
 
 describe('职业目录一致性', () => {
   it('每个职业有完整独有主动技能、两个被动和完整的七件军装成长路线', () => {
-    expect(new Set(Object.values(CLASS_SKILLS).flat()).size).toBe(31);
+    expect(new Set(Object.values(CLASS_SKILLS).flat()).size).toBe(35);
     expect(new Set(Object.values(CLASS_SETS).flat()).size).toBe(28);
     for (const role of CHARACTER_CLASSES) {
       expect(CLASS_SKILLS[role].map(id => SKILLS[id].level)).toEqual(
-        role === 'adventurer' ? [2, 2, 8, 5, 6, 7, 10, 9, 10, 5, 15]
-          : role === 'archer' ? [2, 5, 5, 8, 8, 12, 15, 12] : role === 'knight' ? [2, 5, 8, 5, 12, 18] : [2, 2, 8, 5, 10, 18]);
+        role === 'adventurer' ? [2, 2, 8, 5, 6, 7, 10, 9, 10, 5, 15, 2, 4]
+          : role === 'archer' ? [2, 5, 5, 8, 8, 12, 15, 12, 12] : role === 'knight' ? [2, 5, 8, 5, 12, 18, 6] : [2, 2, 8, 5, 10, 18, 18]);
       expect(PASSIVES[role].map(p => p.level)).toEqual([20, 25]);
       expect(skillForClass(role, 'jump') && skillForClass(role, 'dodge')).toBe(true);
-      for (const id of CLASS_SKILLS[role]) expect(CHARACTER_CLASSES.filter(c => skillForClass(c, id))).toEqual([role]);
+      for (const id of CLASS_SKILLS[role]) expect(CHARACTER_CLASSES.filter(c => skillForClass(c, id))).toEqual(id === 'shieldBash' ? ['adventurer', 'knight'] : [role]);
       for (const item of STARTING_ITEMS[role]) expect(canEquip(role, 1, item), item).toBe(true);
       for (const [n, id] of CLASS_SETS[role].entries()) {
         const set = EQUIPMENT_SETS[id];

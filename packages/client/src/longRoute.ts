@@ -1,4 +1,4 @@
-import { bridgeCenter, isWalkable, riverBank, VILLAGE_ROAD_OFFSET, villageAt, villagePositions } from '@mmo/shared';
+import { bridgeCenter, isWalkable, riverBank, serviceVillages, VILLAGE_ROAD_OFFSET, villageAt } from '@mmo/shared';
 import type { GameMap, Pathfinder, Point } from '@mmo/shared';
 
 const GRID = 32;
@@ -145,10 +145,17 @@ function graphPath(graph: Graph, start: number, goal: number): number[] | null {
 /** 两岸从村庄至桥头沿同一套主路行走，避免稀疏路网随机绕林造成护送路程不公平。 */
 export function bridgeRoute(map: GameMap, finder: Finder, from: Point, target: Point): Point[] | null {
   if (!map.expansion) return null;
-  const villages = villagePositions(map.size);
+  const villages = serviceVillages(map.size);
   const source = villageAt(villages, from.x, from.z);
   const home = source ?? villageAt(villages, target.x, target.z);
   if (!home) return null;
+  // 归桥城只有一个城心，进出城可走任意门；用分段路网绕开城内建筑和河流。
+  if (home.name === '归桥城') {
+    const forward = from.x < target.x || (from.x === target.x && from.z <= target.z);
+    const a = forward ? from : target, b = forward ? target : from;
+    const path = finder.findPath(a.x, a.z, b.x, b.z, map.size ** 2);
+    return path ? (forward ? path : path.reverse()) : null;
+  }
   const start = source ? from : target, goal = source ? target : from;
   const island = riverBank(map, goal.x, goal.z) === 'island';
   const west = home.faction === 'stonewatch';

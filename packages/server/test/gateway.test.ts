@@ -27,6 +27,21 @@ function channel(earlyAck = false) {
 }
 
 describe('独立网关', () => {
+  it('网关桥接把网关线程读到的握手特征交给服务端连接', () => {
+    const peers: Peer[] = [];
+    const bridge = new GatewayBridge(peer => {
+      peers.push(peer);
+      return { message() {}, closed() {} };
+    }, () => {}, totals(), new GatewayMetrics(), undefined);
+    bridge.receive({
+      type: 'inputs',
+      events: [{ event: 'open', id: 1, transport: { browser: false, ip: '198.51.100.3' } }],
+    });
+    expect(peers).toHaveLength(1);
+    expect(peers[0]?.transport).toEqual({ browser: false, ip: '198.51.100.3' });
+    bridge.stop();
+  });
+
   it('网关跳过 1000 条积压仇恨条的编码，混合广播仍保持可靠顺序和独立额度', async () => {
     const { peers: [slow, fast], posts, bridge, profile, metrics } = channel();
     slow.conn.sendSnapshotAsync!(new Uint8Array(1 << 20), () => {});

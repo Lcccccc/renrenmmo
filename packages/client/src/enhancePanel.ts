@@ -674,7 +674,12 @@ export class EnhancePanel {
     const entry = this.selectedEntry();
     if (!entry) {
       this.renderedSelection = undefined;
-      this.detail.replaceChildren(uiText('detail-note', '从左侧选择一件装备开始强化，已穿戴的装备也可以直接选。'));
+      const empty = block('forge-empty');
+      empty.append(
+        uiText('forge-empty-title', '选择装备开始强化'),
+        uiText('forge-empty-hint', '在左侧点选已穿戴或背包里的装备，这里会显示强化成功率、费用与属性变化，确认后点下方「强化装备」。'),
+      );
+      this.detail.replaceChildren(empty);
       this.method.hidden = true; this.guarantee.textContent = '';
       this.cost.textContent = '—';
       this.status.textContent = '';

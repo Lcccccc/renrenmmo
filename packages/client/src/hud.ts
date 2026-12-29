@@ -11,8 +11,8 @@ import {
   totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
-  AffixMap, AvatarModel, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
-  PartyRecruitApplicant, PartyRecruitPost, PartyState,
+  AffixMap, AvatarModel, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, NewyearPhase, Point, SkillId, SkillState,
+  PartyRecruitApplicant, PartyRecruitPost, PartyState, TeleportQuestState, WorldObject,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
@@ -25,7 +25,7 @@ import { PartyLayout } from './partyLayout';
 import type { PartyRequest } from './partyPanel';
 import type { DuelRequest } from '@mmo/shared';
 import type { CameraRig } from './camera';
-import type { GameMenu } from './gameMenu';
+import type { GameMenu, MenuStyleSummary } from './gameMenu';
 import { setPortraitImage } from './portraits';
 import { type OwnRank, setOwnRank } from './militaryBadge';
 import type { GameSettings } from './settings';
@@ -34,7 +34,8 @@ import { Minimap } from './minimap';
 import { WorldMapPanel } from './worldMap';
 import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
-import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
+import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, FrameId, RuneErrorReason, RunePouch, RuneTarget, TitleId } from '@mmo/shared';
+import { TITLE_NAMES } from '@mmo/shared';
 import { ShopPanel } from './shop';
 import { SetStatusPanel } from './setStatus';
 import type { SetStateView } from './setStatus';
@@ -67,6 +68,8 @@ class UnitFrame {
   readonly element = document.createElement('section');
   readonly portrait = document.createElement('div');
   readonly name = uiText('unit-name', '');
+  readonly title = uiText('unit-title', '');
+  private readonly frameOverlay = document.createElement('span');
   readonly details = document.createElement('div');
   private readonly bar = document.createElement('div');
   private readonly fill = document.createElement('span');
@@ -79,6 +82,11 @@ class UnitFrame {
     this.element.setAttribute('aria-label', label);
     this.portrait.className = 'unit-portrait';
     this.portrait.setAttribute('aria-hidden', 'true');
+    this.frameOverlay.className = 'unit-portrait-frame';
+    this.frameOverlay.hidden = true;
+    this.portrait.append(this.frameOverlay);
+    this.title.className = 'unit-title';
+    this.title.hidden = true;
     this.details.className = 'unit-details';
     this.bar.className = 'unit-health';
     this.bar.setAttribute('role', 'meter');
@@ -86,7 +94,7 @@ class UnitFrame {
     this.bar.setAttribute('aria-valuemin', '0');
     this.fill.className = 'unit-health-fill';
     this.bar.append(this.fill, this.value);
-    this.details.append(this.name, this.bar);
+    this.details.append(this.title, this.name, this.bar);
     if (rank) {
       const identity = document.createElement('div');
       identity.className = 'unit-identity';
@@ -94,6 +102,28 @@ class UnitFrame {
       this.element.append(identity, this.details);
     } else {
       this.element.append(this.portrait, this.details);
+    }
+  }
+
+  setStyle(frame?: FrameId | null, title?: TitleId | null): void {
+    this.frameOverlay.hidden = frame !== 'newyear';
+    this.frameOverlay.classList.toggle('newyear', frame === 'newyear');
+    this.title.className = 'unit-title';
+    this.title.replaceChildren();
+    if (title === 'newyear') {
+      const img = document.createElement('img');
+      img.src = `${import.meta.env.BASE_URL}ui/newyear-title.png`;
+      img.alt = TITLE_NAMES.newyear;
+      img.draggable = false;
+      this.title.append(img);
+      this.title.classList.add('newyear');
+      this.title.hidden = false;
+    } else if (title === 'river') {
+      this.title.textContent = TITLE_NAMES.river;
+      this.title.classList.add('river');
+      this.title.hidden = false;
+    } else {
+      this.title.hidden = true;
     }
   }
 
@@ -171,6 +201,12 @@ export class Hud {
   onPreviewSkill: ((skill: SkillId | null) => void) | null = null;
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
+  onFestival: (() => void) | null = null;
+  onDaily: (() => void) | null = null;
+  onPlatform: ((page: 'bounty' | 'market' | 'alliance' | 'mail') => void) | null = null;
+  onSelectFrame: ((on: boolean) => void) | null = null;
+  onSelectTitle: ((title: TitleId | null) => void) | null = null;
+  onMount: ((on: boolean) => void) | null = null;
   onEquip: ((item: ItemId, index: number, requestId: number) => boolean) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
@@ -180,7 +216,6 @@ export class Hud {
   onRuneUnsocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
   onSell: ((item: ItemId, count: number, index?: number, expectedEnhance?: number) => void) | null = null;
-  onToggleSound: (() => void) | null = null;
   onPanelSound: (() => void) | null = null;
   onPanelVisibility: ((open: boolean) => void) | null = null;
   onEditAppearance: (() => void) | null = null;
@@ -231,9 +266,17 @@ export class Hud {
   private readonly mouseSkills = new MouseSkillBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
+  private readonly dailyButton = document.createElement('button');
+  private readonly festivalButton = document.createElement('button');
+  private festivalReady = false;
+  private festivalPhase: NewyearPhase = 'before';
+  private readonly bountyButton = document.createElement('button');
+  private readonly marketButton = document.createElement('button');
+  private readonly allianceButton = document.createElement('button');
+  private readonly mailButton = document.createElement('button');
+  private readonly mailBadge = uiText('hud-badge', '');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
-  private readonly soundButton = document.createElement('button');
   private readonly bannerIcon = uiIcon('skull');
   private readonly bannerText = uiText('banner-text', '');
   private bannerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -260,7 +303,7 @@ export class Hud {
   constructor(
     private readonly el: HTMLElement,
     private readonly banner: HTMLElement,
-    private readonly menu: GameMenu,
+    readonly menu: GameMenu,
   ) {
     this.targetMenu = new TargetMenu(this.target.portrait,
       name => !this.el.hidden && !this.panelOpen && this.chat.canWhisper(name),
@@ -386,6 +429,55 @@ export class Hud {
     this.bagButton.append(uiIcon('bag'), keyHint('B'), uiText('hud-action-label', '背包'));
     this.bagButton.addEventListener('click', () => this.toggleBag());
 
+    // 岁启新元入口沿用竖式挂牌造型，挂在 HUD 根节点而不是动作栏里。
+    const hangingPlaque = (el: HTMLButtonElement, cls: string, label: string, controls: string, title: string): void => {
+      el.type = 'button';
+      el.className = `hud-button hud-hanging ${cls}`;
+      el.title = title;
+      el.setAttribute('aria-controls', controls);
+      const rod = document.createElement('span');
+      rod.className = 'hud-hanging-rod';
+      rod.setAttribute('aria-hidden', 'true');
+      const plaque = document.createElement('span');
+      plaque.className = 'hud-hanging-plaque';
+      plaque.append(uiText('hud-hanging-label', label));
+      const tassel = document.createElement('span');
+      tassel.className = 'hud-hanging-tassel';
+      tassel.setAttribute('aria-hidden', 'true');
+      el.append(rod, plaque, tassel);
+    };
+    // 每日任务入口：日历徽章按钮，悬在小地图左侧。
+    this.dailyButton.type = 'button';
+    this.dailyButton.className = 'hud-button hud-daily';
+    this.dailyButton.title = '打开每日任务（每日任务、长期成就与每周悬赏）';
+    this.dailyButton.setAttribute('aria-controls', 'daily-panel');
+    const dailyBadge = document.createElement('span');
+    dailyBadge.className = 'hud-daily-badge';
+    dailyBadge.setAttribute('aria-hidden', 'true');
+    dailyBadge.append(uiIcon('daily'));
+    this.dailyButton.append(dailyBadge, uiText('hud-daily-label', '每日任务'));
+    this.dailyButton.addEventListener('click', () => this.onDaily?.());
+    hangingPlaque(this.festivalButton, 'hud-festival', '岁启新元', 'festival-panel', '查看岁启新元活动');
+    this.festivalButton.addEventListener('click', () => this.onFestival?.());
+    this.setFestivalPhase('before');
+
+    const setupPlatformButton = (
+      el: HTMLButtonElement, cls: string, icon: string, label: string, title: string,
+      page: 'bounty' | 'market' | 'alliance' | 'mail',
+    ): void => {
+      el.type = 'button';
+      el.className = `hud-button ${cls}`;
+      el.title = title;
+      el.setAttribute('aria-controls', 'platform-panel');
+      el.append(uiText('hud-platform-icon', icon), uiText('hud-action-label', label));
+      el.addEventListener('click', () => this.onPlatform?.(page));
+    };
+    setupPlatformButton(this.bountyButton, 'hud-bounty', '悬', '悬赏', '打开悬赏平台（悬赏大厅、我的悬赏）', 'bounty');
+    setupPlatformButton(this.marketButton, 'hud-market', '市', '市场', '打开玩家市场（交易行、我的交易）', 'market');
+    setupPlatformButton(this.allianceButton, 'hud-alliance', '盟', '联盟', '打开联盟（联盟大厅、我的联盟）', 'alliance');
+    setupPlatformButton(this.mailButton, 'hud-mail', '邮', '邮箱', '打开邮箱（收件箱、已寄出与写信）', 'mail');
+    this.mailBadge.hidden = true;
+    this.mailButton.append(this.mailBadge);
 
     this.menuButton.type = 'button';
     this.menuButton.className = 'hud-button hud-menu';
@@ -396,16 +488,15 @@ export class Hud {
     this.menuButton.onclick = () => this.openMenu();
     this.menu.onClose = () => this.closeMenu();
     this.menu.onEditAppearance = () => this.onEditAppearance?.();
+    this.menu.onEditActions = () => {
+      this.closeMenu();
+      this.onBeforePanelOpen?.();
+      this.actionBar.openEditor(0);
+    };
+    this.menu.onSelectFrame = on => this.onSelectFrame?.(on);
+    this.menu.onSelectTitle = title => this.onSelectTitle?.(title);
+    this.menu.onMount = on => this.onMount?.(on);
 
-    this.soundButton.type = 'button';
-    this.soundButton.className = 'hud-button hud-sound';
-    this.soundButton.append(
-      uiIcon('sound', 'sound-on-icon'),
-      uiIcon('mute', 'sound-off-icon'),
-      uiText('hud-action-label', '音效'),
-    );
-    this.soundButton.addEventListener('click', () => this.toggleSound());
-    this.setSoundOn(true);
     this.worldMap.element.id = 'world-map';
     this.worldMap.onClose = () => this.closeMap();
     this.minimap.element.setAttribute('aria-keyshortcuts', 'M');
@@ -416,7 +507,9 @@ export class Hud {
     this.minimap.element.addEventListener('keydown', event => {
       if (event.code === 'Space' || event.key === 'Enter') event.stopPropagation();
     });
-    this.touch.extras.append(this.menuButton, this.soundButton, this.actionBar.edit);
+    this.touch.extras.append(
+      this.menuButton, this.mailButton, this.bountyButton, this.marketButton, this.allianceButton,
+    );
     actions.append(this.bagButton, this.touch.more, this.touch.extras);
     dock.append(this.comboHint, weapon, this.actionBar.element, this.touch.page, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';
@@ -500,7 +593,7 @@ export class Hud {
     this.interactionPrompt.className = 'world-interaction';
     this.interactionPrompt.hidden = true;
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element,
-      this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
+      this.dailyButton, this.festivalButton, this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest, this.interactionPrompt);
     this.setPlayer('冒险者', 'male');
@@ -577,6 +670,44 @@ export class Hud {
 
   set onMilitary(fn: (() => void) | undefined) { this.bag.onMilitary = fn; }
   setOwnHonor(text: string): void { this.bag.setHonor(text); }
+  /** 自己的头像框与称号：角色栏与目标栏共用同一套样式。 */
+  setOwnStyle(frame?: FrameId | null, title?: TitleId | null): void { this.player.setStyle(frame, title); }
+  setMenuStyle(style: MenuStyleSummary | null): void { this.menu.setStyle?.(style); }
+  setMenuStyleNote(text: string | null): void { this.menu.setStyleNote(text); }
+  setTargetStyle(frame?: FrameId | null, title?: TitleId | null): void { this.target.setStyle(frame, title); }
+  setFestivalNotice(ready: boolean): void {
+    this.festivalReady = ready;
+    this.festivalButton.classList.toggle('notice', ready && this.festivalPhase === 'active');
+  }
+  /** 每日任务有可领取奖励时，在 HUD 的「每日任务」挂牌上显示红点。 */
+  setDailyNotice(ready: boolean): void {
+    const title = ready ? '打开每日任务（有可领取奖励）' : '打开每日任务（每日任务、长期成就与每周悬赏）';
+    this.dailyButton.classList.toggle('notice', ready);
+    this.dailyButton.title = title;
+    this.dailyButton.setAttribute('aria-label', title);
+  }
+  /** 活动阶段：开始前常驻倒计时入口，进行中为活动入口，结束后隐藏。 */
+  setFestivalPhase(phase: NewyearPhase): void {
+    this.festivalPhase = phase;
+    this.festivalButton.hidden = phase === 'ended';
+    this.festivalButton.dataset.phase = phase;
+    this.festivalButton.title = phase === 'before'
+      ? '查看岁启新元活动开启倒计时'
+      : phase === 'active' ? '打开岁启新元元旦活动' : '岁启新元活动已结束';
+    this.festivalButton.setAttribute('aria-label', phase === 'before' ? '查看岁启新元活动开启倒计时' : '打开岁启新元元旦活动');
+    this.festivalButton.classList.toggle('notice', this.festivalReady && phase === 'active');
+  }
+  /** 邮箱未读/未领红点：有未读显示封数，只有未领附件时显示感叹号。 */
+  setMailBadge(unread: number, unclaimed: number): void {
+    const active = unread > 0 || unclaimed > 0;
+    this.mailBadge.hidden = !active;
+    this.mailBadge.textContent = unread > 0 ? (unread > 9 ? '9+' : String(unread)) : '!';
+    this.mailBadge.classList.toggle('unclaimed', unread <= 0 && unclaimed > 0);
+    this.mailButton.classList.toggle('notice', unclaimed > 0);
+    this.mailButton.title = active
+      ? `打开邮箱（${unread > 0 ? `${unread} 封未读` : ''}${unread > 0 && unclaimed > 0 ? ' · ' : ''}${unclaimed > 0 ? `${unclaimed} 封待领取` : ''}）`
+      : '打开邮箱（收件箱、已寄出与写信）';
+  }
   setSetState(view: SetStateView, serverNow: number): void {
     this.setStatus.setState(view);
     this.setStatus.update(performance.now(), serverNow);
@@ -887,10 +1018,6 @@ export class Hud {
     this.onPanelSound?.();
   }
 
-  toggleSound(): void {
-    this.onToggleSound?.();
-  }
-
   get mapOpen(): boolean { return this.worldMap.open; }
 
   toggleMap(): void {
@@ -911,20 +1038,27 @@ export class Hud {
     this.onPanelSound?.();
   }
 
+  /** 点传送阵后直接用世界地图选目的地，不再另开一块面板。 */
+  openTeleport(from: WorldObject, quests: TeleportQuestState | undefined, gold: number, sigils: number): void {
+    if (this.menuOpen || this.externalPanel) return;
+    this.onBeforePanelOpen?.();
+    if (this.bag.open) this.bag.hide();
+    if (this.shop.open) this.shop.hide();
+    this.worldMap.openTeleport(from, quests, gold, sigils);
+    this.syncPanels();
+    this.onPanelSound?.();
+  }
+
+  syncTeleport(player: Point, stance: boolean, pending: boolean, quests: TeleportQuestState | undefined, gold: number, sigils: number): void {
+    this.worldMap.syncTeleport(player, stance, pending, quests, gold, sigils);
+  }
+
   setSettings(settings: GameSettings): void {
     this.menu.setSettings(settings);
     this.mouseSkills.setControlMode(settings.controlMode);
     this.status.hidden = !settings.showStats;
     this.el.style.setProperty('--hud-scale', String(settings.hudScale / 100));
     this.el.dataset.hudScale = String(settings.hudScale);
-    this.setSoundOn(settings.sfxEnabled);
-  }
-
-  private setSoundOn(on: boolean): void {
-    this.soundButton.classList.toggle('off', !on);
-    this.soundButton.title = on ? '关闭音效' : '开启音效';
-    this.soundButton.setAttribute('aria-label', '音效');
-    this.soundButton.setAttribute('aria-pressed', String(on));
   }
 
   setPotionCooldown(readyAt: number): void {

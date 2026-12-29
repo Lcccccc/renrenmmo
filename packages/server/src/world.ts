@@ -7,8 +7,8 @@ import { militarySupplyItems, type BagStack, type MilitaryRequest } from '@mmo/s
 import { TECHNIQUES, rangerMultiplier, checkGear, techniqueDamage, setFocus, playerSpeed, attackDistance, type Technique } from './professionCombat';
 import { CLASS_INFO, readFocus, STARTING_ITEMS, isBow, AFFIX_CAPS, MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
 import { equipmentAttributes, weaponGem, prepareSmith, rollWildRune } from '@mmo/shared';
-import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest } from '@mmo/shared';
-import type { EnhanceProblem, EnhanceMap, MageSpell } from '@mmo/shared';
+import type { CampRequest, GemId, Pickaxe, ChestState, SmithRequest, MemeMonsterSpawn, MonsterQuadrantId, RareMonsterSpawn } from '@mmo/shared';
+import type { EnhanceProblem, EnhanceMap, MageSpell, TeleportError } from '@mmo/shared';
 import { prepareEnhance, readEnhanceMap, rollMageWeaponDrop, isStaff, staffSpec, isRangerShot,
   SPARK_MAX_STACKS, SPARK_LIFETIME_MS, MOVING_STAFF_DAMAGE_MULTIPLIER } from '@mmo/shared';
 import { LOOT_RESERVE_MS, lootOwnerParty, pickBlendOwner, pickRandomOwner } from '@mmo/shared';
@@ -49,6 +49,7 @@ import {
   lifestealHeal, thornsDamage, THORNS_ARMOR_BREAK_MS,
   equipFromBag, equipmentDrop, FIELD_LOOT,
   putInBag, readAffixMap, readBag, readEquipment, sameAffixes, sortBag, swapBagSlots, takeFromBag, TREASURE_LOOT, unequipToBag,
+  portalById, portals, teleportCost, TELEPORT_COOLDOWN_MS, TELEPORT_ITEM, TELEPORT_SIGIL_COST,
   buyProblem,
   DISCARD_COOLDOWN_MS, prepareDiscard, readDiscardRequestId,
   levelDamage, levelForXp,
@@ -59,6 +60,8 @@ import {
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
   QUEST_INTERACTION_RANGE,
+  AFK_HUNTER,
+  MONSTER_RARE_SPAWNS, MONSTER_RARE_GOLD_MULTIPLIER, MEME_MONSTER_ATTACKS, MEME_MONSTER_TUNING, MONSTER_ATTACKS, memeMonsterPool, RIFT_SURGE, nextRiftSurgeAt, mulberry32,
   isValidMoveTarget,
   isWalkable,
   ITEMS,
@@ -130,6 +133,7 @@ import {
   SET_SUNDRAKE_LOW_HP_BONUS, SET_SUNDRAKE_LOW_HP_THRESHOLD, SET_SUNDRAKE_MS,
   SET_SUNDRAKE_PVP_COST_MULTIPLIER, SET_SUNDRAKE_PVP_CRIT_RATE, SET_SUNDRAKE_PVP_SPELL_POWER,
   SET_SUNDRAKE_SPELL_POWER, SET_SUNDRAKE_THRESHOLD,
+  INTERACTION_RANGE,
   SAFE_ZONE_RADIUS,
   setEffects, hasSetEffect, craftMilitary, militarySteelDrop, rollWolfGuard,
   SHOP_RANGE,
@@ -152,6 +156,15 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import { addRune, readRunePouch, socketProblem, socketRune, unsocketProblem, unsocketRune } from '@mmo/shared';
+import {
+  ACHIEVEMENTS, DAILY_CHEST_REWARDS, DAILY_GOALS, DAILY_STREAK_MILESTONES, IMPRINT_MILESTONES,
+  MONTHLY_GOAL_WEEKS, MOUNT_SPEED_FACTOR, NEWYEAR_FORTUNES, NEWYEAR_SHOP, NEWYEAR_SIGN_REWARDS, NEWYEAR_TASKS, NEWYEAR_WORLD_TIERS,
+  WEEKLY_BONUS_THRESHOLDS, achievementKey, achievementTierReady, beijingDayKey, beijingMonthKey,
+  createDailyState, creditEvent, dailyChestReady, frameUnlocked, imprintMilestoneReady, milestoneAvailable,
+  mountOwned, newYearFortuneIndex, newYearReadyTaskIndexes, newYearReadyTaskPoints, newYearShopOwned, newYearSignDay, newYearTaskReady, newyearClosedReason, readMonthlyState, refreshNewYearDay, refreshStreak, titleUnlocked,
+  touchActiveDay, weekKey,
+} from '@mmo/shared';
+import type { FestivalErrorReason, FestivalOp, FestivalReward } from '@mmo/shared';
 import type { RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import {
   addThreat, chooseThreatTarget, decayThreat, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER,
@@ -204,7 +217,9 @@ import type { WorldCompute, PathJob, PathResult } from './compute';
 import { Durations, WorldProfile } from './metrics';
 import { Parties } from './parties';
 import { Duels } from './duels';
-import type { DuelRequest } from '@mmo/shared';
+import { Platforms } from './platforms';
+import type { PlatformSnapshot } from './platforms';
+import type { DuelRequest, PlatformClientMsg } from '@mmo/shared';
 
 export type { Connection } from './entity';
 
@@ -289,6 +304,7 @@ interface PlayerProfile extends CharacterProfile {
 }
 
 export interface WorldPersistence {
+  platform?(state: PlatformSnapshot): void;
   results?(result: Results, confirm: () => void): void;
   relic?(change: RelicChange, confirm: () => void): void;
   save(characterId: number, state: CharacterState): void;
@@ -335,6 +351,7 @@ export class World {
   private nextMageCastId = 1;
   private readonly duels: Duels;
   private readonly parties: Parties;
+  readonly platforms: Platforms;
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
   /** 下一次固定钟点刷新的世界时间；到点移除旧龙并刷新。 */
@@ -343,6 +360,29 @@ export class World {
   private dragonLastEngagedAt: number | null = null;
   /** 本轮刷新是否已经预告过。 */
   private dragonWarned = false;
+  /** 稀有精英的驻点定义，复活时按实体编号查公告里的地名。 */
+  private readonly rareById = new Map<number, RareMonsterSpawn>();
+  /** 梗怪刷新位抽签用的随机源，跟地图种子走，刷新顺序可复现。 */
+  private memeRandom: () => number = Math.random;
+  /** 复读机分裂出的分身：不复活，尸体消失后要移除，避免长局不断堆积。 */
+  private readonly memeClones = new Set<number>();
+  /** 裂隙涌动：调度由启动入口开启，测试和单世界对局不调用就不会触发。 */
+  private riftSurgeNextAt = 0;
+  private riftSurgeWarned = false;
+  private riftSurgeIds: number[] = [];
+  private riftSurgeUntil = 0;
+  private riftSurgeRounds = 0;
+  /** 挂机猎手：调度只由启动入口开启，测试和单世界对局不调用就不会触发。 */
+  private afkHunterEnabled = false;
+  /** 空闲多久算挂机。只有本地预览会传更短的值，正式服沿用 AFK_HUNTER.idleMs。 */
+  private afkHunterIdleMs: number = AFK_HUNTER.idleMs;
+  private afkHunterScanAt = 0;
+  /** 猎手实体编号 → 目标玩家与消散时间。 */
+  private readonly afkHunters = new Map<number, { playerId: number; until: number }>();
+  /** 玩家实体编号 → 下一次可以刷出猎手的世界时间。 */
+  private readonly afkHunterCooldowns = new Map<number, number>();
+  /** 全服积分累计：活动期间所有玩家获得积分都会推进，用于全服点亮档位。 */
+  private festivalWorldSparks = 0;
   readonly interactions: WorldInteractions;
   readonly relics: RelicTransport;
   readonly military: MilitaryService;
@@ -405,6 +445,7 @@ export class World {
   private readonly discardRequests = new WeakMap<Connection, { session: string; sequence: number }>();
   private readonly workshopRequests = new WeakMap<Connection, number>();
   private readonly talentRequests = new WeakMap<Connection, number>();
+  private readonly teleportRequests = new WeakMap<Connection, number>();
   private readonly craftRequests = new WeakMap<Connection, number>();
   private readonly equipRequests = new WeakMap<Connection, { last: number; confirmed?: number }>();
   private readonly dropGrid: DropGrid;
@@ -446,9 +487,10 @@ export class World {
   private tickCount = 0;
 
   /** 正式服与本地预览共用掉落开关。单测、测算仍可通过构造函数独立控制随机序列。 */
-  static withRandomDrops(map: GameMap, persistence?: WorldPersistence, compute?: WorldCompute): World {
-    return new World(map, Math.random, persistence, compute, undefined, undefined, undefined, undefined,
-      Math.random, undefined, undefined, undefined, Math.random, () => randomInt(10_000) / 10_000, Math.random, Math.random);
+  static withRandomDrops(map: GameMap, persistence?: WorldPersistence, compute?: WorldCompute, wallClock?: () => number): World {
+    return new World(map, Math.random, persistence, compute, undefined, undefined, undefined,
+      wallClock ?? (() => performance.timeOrigin + performance.now()), Math.random, undefined, undefined, undefined,
+      Math.random, () => randomInt(10_000) / 10_000, Math.random, Math.random);
   }
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
@@ -489,13 +531,24 @@ export class World {
       playerByCharacter: characterId => this.characters.get(characterId),
       players: () => this.players.values(),
     });
+    this.platforms = new Platforms({
+      now: () => this.wallClock(),
+      playerByCharacter: characterId => this.characters.get(characterId),
+      onlinePlayers: () => [...this.players.values()],
+      commitInventory: p => this.commitInventory(p),
+      sameParty: (a, b) => this.parties.sameParty(a, b),
+      inSafeZone: (x, z) => this.inSafeZone(x, z),
+      persist: snapshot => this.persistence?.platform?.(snapshot),
+      spawnAllianceBoss: (allianceId, bossHp) => this.spawnAllianceBoss(allianceId, bossHp),
+      despawnAllianceBoss: allianceId => this.despawnAllianceBoss(allianceId),
+    });
     this.chat = new WorldChat(this.players, this.aoi, characterId => {
       const party = this.parties.partyOf(characterId);
       return party ? { id: party.id, members: this.parties.members(characterId) } : null;
     });
     this.duels = new Duels({
       player: id => this.players.get(id),
-      sameParty: (a, b) => this.parties.sameParty(a.characterId, b.characterId),
+      sameParty: (a, b) => this.parties.sameParty(a.characterId, b.characterId) || this.platforms.sameAlliance(a.characterId, b.characterId),
       safe: p => this.inSafeZone(p.x, p.z),
       visible: (a, b) => this.pathfinder.lineOfSight(a.x, a.z, b.x, b.z),
       start: (p, other) => {
@@ -565,8 +618,29 @@ export class World {
       findPlayer: (id) => this.players.get(id),
       inSafeZone: (x, z) => this.inSafeZone(x, z),
       canRespawn: (m, point) => this.canRespawnMonster(m, point),
-      dealDamage: (attacker, target, amount, now) => this.dealDamage(attacker, target, amount, now),
+      dealDamage: (attacker, target, amount, now, fx) => this.dealDamage(attacker, target, amount, now, undefined, fx ?? {}),
       healed: (m, amount) => this.messages.broadcastNear(m.id, { t: 'heal', id: m.id, amount }),
+      // 黏糊和孢子复用寒霜减速，同时广播状态让受击者和其他玩家看到减速图标。
+      slowed: (p, until, now) => {
+        if (until <= (p.frostUntil ?? 0)) return;
+        p.frostUntil = until;
+        this.broadcastEffects(p, now);
+      },
+      // 范围出手：孢子云、横扫和裂地打到落点周围的玩家，安全区里和墙后的不受伤。
+      areaDamage: (m, center, radius, damage, now, fx, slowMs) => {
+        for (const p of this.playersNear(m)) {
+          if (p.dead || p.disconnectedUntil !== null || this.inSafeZone(p.x, p.z)) continue;
+          if (Math.hypot(p.x - center.x, p.z - center.z) > radius) continue;
+          if (!this.monsterPathfinder.lineOfSight(center.x, center.z, p.x, p.z)) continue;
+          const dealt = this.dealDamage(m, p, damage, now, undefined, fx ?? {});
+          if (typeof dealt === 'number' && dealt > 0 && slowMs > 0) {
+            if (now + slowMs > (p.frostUntil ?? 0)) {
+              p.frostUntil = now + slowMs;
+              this.broadcastEffects(p, now);
+            }
+          }
+        }
+      },
       moved: (m) => this.view.afterMove(m),
       hide: (m) => {
         this.removeFromView(m, false);
@@ -578,8 +652,26 @@ export class World {
         this.view.addToView(m);
       },
       targetChanged: (m, previousId) => this.monsterTargetChanged(m, previousId),
+      rareSpawned: (m) => {
+        const rare = this.rareById.get(m.id);
+        if (!rare) return;
+        this.announceSystem(`${rare.meme ? '梗怪' : '稀有精英'}「${rare.name}」在${rare.zone}刷新了。`);
+      },
+      memeAggroed: (m) => {
+        if (m.memeTaunt) this.tellNear(m, m.memeTaunt);
+        // 奥利给：开打时给自己打气，只提高这只怪的普攻。
+        if (m.meme === 'cheer' && !m.cheered) {
+          m.cheered = true;
+          m.attackDamage = Math.max(1, Math.round((m.baseDamage ?? m.attackDamage) * MEME_MONSTER_TUNING.cheer.damageMultiplier));
+          this.tellNear(m, '「奥利给」给自己打了口气：普攻 +25%。');
+        }
+      },
+      memeFled: (m) => this.tellNear(m, `「${m.name}」血量见底，掉头就跑！`),
+      memeStrike: (m, text) => this.memeStrike(m, text),
+      memeReroll: (m) => this.dressMemeSlot(m),
     };
     this.ai = new MonsterAi(host, map.seed);
+    this.memeRandom = mulberry32(map.seed ^ 0x51ed270b);
     this.interactions = new WorldInteractions({
       seed: map.seed,
       blocked: p => !!this.duels.opponentId(p.id) || this.keyboardSteps.has(p) || this.relics.channeling(p),
@@ -600,6 +692,7 @@ export class World {
           this.growth.produced(p, 'chest', stack.item, stack.count);
         this.transferLoot(p, change, now, done);
       },
+      gather: (p, at) => this.platforms.onGather(p, 1, at),
       drops: (stacks, id, at) => { stacks.forEach((stack, index) => this.restoreLoot({ ...stack, key: lootKey(id, stack.item, index),
         settledAt: at, publicAt: at + stack.exclusiveMs!, expiresAt: at + stack.lifetimeMs! })); },
       chestOpened: (p) => this.chestOpened(p),
@@ -759,9 +852,10 @@ export class World {
       rationsUntil: undefined, nextRationAt: undefined, fireResistUntil: undefined, restAt: undefined,
       partyId: undefined, mageCast: undefined, spellLifestealBudget: undefined, work: undefined,
       villageRest: undefined, relicId: undefined, relicUntil: undefined, stunnedUntil: undefined,
+      mount: quests.meta.mount && mountOwned(quests.meta) ? quests.meta.mount : undefined,
       dodgeUntil: undefined, trialId: undefined, runeOffer: undefined, scavengerPicks: undefined, awaitingWarehouse: undefined,
       lastPvpAt: -Infinity,
-      lastAttacker: 0, attackedAt: -Infinity, enteredWorldAt: now,
+      lastAttacker: 0, attackedAt: -Infinity, lastInputAt: now, enteredWorldAt: now,
       visiblePlayers: new Set(), observers: new Set(), viewRevision: 0, sentViewRevision: -1, monstersChanged: false,
       lastFrame: 0, nextKeyframe: 0,
       moveSeq: 0, requestedAt: now, publishedEquipment: { ...equipment }, publishedAffixes: { ...equipmentAffixes },
@@ -842,6 +936,7 @@ export class World {
     this.entities.set(id, player);
     if (profile?.respawning) this.military.respawn(player, now);
     this.sendWelcome(player, now);
+    this.platforms.playerJoined(player);
     this.view.addToView(player);
     this.parties.online(player, now);
     this.grantPendingDragonRewards(player, now);
@@ -906,6 +1001,7 @@ export class World {
     // 新客户端的目标序号从 0 开始，旧连接的受击提示不能延续到新会话。
     p.targetSeq = undefined;
     this.sendWelcome(p, now);
+    this.platforms.playerJoined(p);
     this.sendSetState(p, now);
     const cell = this.aoi.cellOf(id);
     if (cell !== undefined) {
@@ -1046,6 +1142,7 @@ export class World {
     this.keyboardSteps.delete(player);
     this.duels.interrupt(id, 'disconnected', this.clock);
     this.parties.offline(player, this.clock);
+    this.platforms.leave(player.characterId);
     this.dragon.leave(player.characterId, onDragonChapter(player), player);
     this.characters.delete(player.characterId);
     this.interactions.cancel(player);
@@ -1171,6 +1268,53 @@ export class World {
     if (p && started) { this.cancelCast(p.id, now); this.relics.cancel(p); this.cancelReload(p); }
     return started;
   }
+  private acceptTeleport(p: Player, requestId: number): boolean {
+    if (!Number.isSafeInteger(requestId) || requestId <= (this.teleportRequests.get(p.conn) ?? 0)) return false;
+    this.teleportRequests.set(p.conn, requestId);
+    return true;
+  }
+
+  /**
+   * 传送阵是服务端权威操作：确认目的地与费用后扣金币和符石，再移动角色。
+   * 先扣费再移动，断线或迟到请求都不会免费送达；失败只回原因，客户端须重新确认。
+   */
+  teleport(id: number, to: string, requestId: number, now: number): boolean {
+    const p = this.players.get(id);
+    if (!p || !this.acceptTeleport(p, requestId)) return false;
+    const conn = p.conn;
+    const reject = (reason: TeleportError) => { conn.send({ t: 'teleportError', reason, requestId }); return false; };
+    if (p.dead || p.disconnectedUntil !== null) return reject('dead');
+    if (p.lootWrites) return reject('busy');
+    if (p.motion || p.mageCast || p.profession.sequence || this.interactions.busy(id) ||
+        this.relics.channeling(p) || this.keyboardSteps.has(p) || p.path || p.pathJobSeq !== null ||
+        p.pendingTarget || p.firearm.reloadUntil !== null || this.duels.opponentId(id)) return reject('busy');
+    if (p.teleportReadyAt !== undefined && now < p.teleportReadyAt) return reject('cooldown');
+    if (now - p.lastCombatAt < REGEN_DELAY_MS) return reject('combat');
+    const source = portals(this.map).find(o => Math.hypot(o.at.x - p.x, o.at.z - p.z) <= INTERACTION_RANGE);
+    if (!source) return reject('distance');
+    const dest = portalById(this.map, to);
+    if (!dest) return reject('invalid');
+    if (dest.id === source.id) return reject('same');
+    const cost = teleportCost(this.map, source.at, dest.at, p.quests);
+    if (p.bag.gold < cost.gold) return reject('gold');
+    if ((bagTotals(p.bag)[TELEPORT_ITEM] ?? 0) < TELEPORT_SIGIL_COST) return reject('item');
+    if (!takeFromBag(p.bag, 'gold', cost.gold) || !takeFromBag(p.bag, TELEPORT_ITEM, TELEPORT_SIGIL_COST))
+      return reject('item');
+    this.stopPlayer(p);
+    this.interactions.cancel(p);
+    this.relics.cancel(p);
+    this.cancelReload(p);
+    this.forgetThreat(p.id);
+    this.removeFromView(p, true);
+    p.x = dest.at.x;
+    p.z = dest.at.z;
+    p.teleportReadyAt = now + TELEPORT_COOLDOWN_MS;
+    this.view.addToView(p);
+    this.commitInventory(p, () => {
+      if (p.conn === conn) conn.send({ t: 'teleported', x: p.x, z: p.z, portal: dest.id, requestId });
+    });
+    return true;
+  }
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
   private acceptWorkshop(p: Player, requestId: number): boolean {
     if (!Number.isSafeInteger(requestId) || requestId <= (this.workshopRequests.get(p.conn) ?? 0)) return false;
@@ -1231,6 +1375,7 @@ export class World {
     const result = prepareEnhance(p.bag, index, item, target, this.enhanceRandom, mode);
     if (typeof result === 'string') return reject(result);
     p.bag = result.bag;
+    if (result.success && this.touchFestivalEvent(p, 'enhance')) p.questUpdatePending = true;
     this.growth.gold(p, 'enhance', -result.gold);
     this.cancelCast(p.id, now);
     this.relics.cancel(p);
@@ -1523,7 +1668,7 @@ export class World {
   }
 
   private chestOpened(p: Player): void {
-    if (this.creditWeekly(p, 'chest')) {
+    if (this.creditWeekly(p, 'chest') || p.questUpdatePending) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
@@ -1623,6 +1768,7 @@ export class World {
     else {
       weekly.accepted.splice(acceptedIndex, 1);
       weekly.delivered.push(offerId);
+      if (this.touchFestivalEvent(p, 'weekly', at)) p.questUpdatePending = true;
       if (clear) weekly.clearClaimed = true;
     }
     const merit = reward.merit + (clear ? WEEKLY_CLEAR_MERIT : 0);
@@ -1631,6 +1777,7 @@ export class World {
     this.growth.produced(p, 'weekly', 'battle_sigil', reward.sigils);
     this.growth.produced(p, 'weekly', 'dragon_ember', ember);
     this.addXp(p, reward.xp, 'weekly');
+    this.platforms.onBountyDelivered(p, at);
     p.questUpdatePending = true;
     // 功勋、经验、任务和背包随同一笔事务确认；确认前不能显示可花费的奖励。
     const military = clear ? this.military.ledger.reserve(p, 'weekly', at) : [];
@@ -1687,6 +1834,11 @@ export class World {
       entry.count = Math.min(offer.required, before + 1);
       if (entry.count !== before) changed = true;
     }
+    // 周常进度和长期盼头在同一事件点推进；返回值保持周常语义，盼头进度通过 questUpdatePending 通知调用方补发。
+    const festivalKind = kind === 'hunt' ? 'hunt' : kind === 'elite' ? 'elite' : kind === 'collect' ? 'collect'
+      : kind === 'skill' ? 'skill' : kind === 'chest' ? 'chest' : kind === 'contract' ? 'contract'
+        : kind === 'dragon' ? 'dragon' : undefined;
+    if (festivalKind) this.touchFestivalEvent(p, festivalKind);
     return changed;
   }
 
@@ -1701,6 +1853,312 @@ export class World {
       if (entry.count !== count) { entry.count = count; changed = true; }
     }
     return changed;
+  }
+
+  // ---------- 长期盼头与元旦活动「岁启新元」 ----------
+
+  /** 玩家每次打开相关界面、操作或发生事件前，对齐自然日与自然月。 */
+  private refreshFestivalClock(p: Player, now: number): void {
+    const meta = p.quests.meta;
+    if (meta.daily.day !== beijingDayKey(now)) meta.daily = createDailyState(now);
+    if (meta.monthly.month !== beijingMonthKey(now)) meta.monthly = readMonthlyState(undefined, now);
+    refreshNewYearDay(p.quests.newyear, now);
+    refreshStreak(meta, now);
+  }
+
+  /** 把奖励放进背包副本；背包放不下时整个不发。积分同时累计到全服（字段沿用 sparks）。 */
+  private applyFestivalReward(p: Player, reward: FestivalReward, _now: number): boolean {
+    const bag = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots) };
+    bag.gold += reward.gold ?? 0;
+    const sigils = reward.sigils ?? 0;
+    if (sigils > 0 && putInBag(bag, 'battle_sigil', sigils) !== sigils) return false;
+    const embers = reward.embers ?? 0;
+    if (embers > 0 && putInBag(bag, 'dragon_ember', embers) !== embers) return false;
+    for (const entry of reward.items ?? []) {
+      if (putInBag(bag, entry.id, entry.count) !== entry.count) return false;
+    }
+    p.bag = bag;
+    const sparks = reward.sparks ?? 0;
+    if (sparks > 0) {
+      p.quests.newyear.sparks += sparks;
+      p.quests.newyear.earned += sparks;
+      this.addWorldSparks(sparks);
+    }
+    return true;
+  }
+
+  private festivalChanged(p: Player, after?: () => void): void {
+    p.questUpdatePending = true;
+    this.commitInventory(p, after ?? (() => {}));
+  }
+
+  private addWorldSparks(amount: number): void {
+    if (amount <= 0) return;
+    this.festivalWorldSparks = Math.min(10_000_000, this.festivalWorldSparks + amount);
+    this.messages.broadcastAll({ t: 'festivalWorld', sparks: this.festivalWorldSparks });
+  }
+
+  private broadcastStyle(p: Player): void {
+    this.messages.broadcastNear(p.id, { t: 'styleState', id: p.id, frame: p.quests.meta.frame, title: p.quests.meta.title });
+  }
+
+  private broadcastMount(p: Player): void {
+    this.messages.broadcastNear(p.id, { t: 'mountState', id: p.id, mount: p.mount ?? null });
+  }
+
+  /** 记录一次活动事件：推进河谷印记、今日晨钟与元旦每日活动任务。时间取墙钟毫秒。 */
+  private touchFestivalEvent(p: Player, kind: 'hunt' | 'elite' | 'collect' | 'skill' | 'chest' | 'weekly' | 'contract' | 'enhance' | 'dragon', wall = this.wallClock()): boolean {
+    this.refreshFestivalClock(p, wall);
+    const changed = creditEvent(p.quests.meta, p.quests.newyear, kind, wall);
+    if (changed) p.questUpdatePending = true;
+    return changed;
+  }
+
+  /** 当前全服积分累计（字段沿用 festivalWorldSparks），供测试与外部展示读取。 */
+  getFestivalWorldSparks(): number {
+    return this.festivalWorldSparks;
+  }
+
+  /** 领奖、兑换与外观选择统一入口；所有奖励先过背包校验再落库。时间取墙钟毫秒。 */
+  festivalAction(id: number, op: FestivalOp, a?: number, b?: number, now = this.wallClock()): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const fail = (reason: FestivalErrorReason): false => {
+      p.conn.send({ t: 'festivalError', reason });
+      return false;
+    };
+    if (p.dead) return fail('dead');
+    if (p.lootWrites) return fail('busy');
+    this.refreshFestivalClock(p, now);
+    const meta = p.quests.meta;
+    const ny = p.quests.newyear;
+    const newyearClosed = newyearClosedReason(now);
+    switch (op) {
+      case 'dailyGoal': {
+        const def = a === undefined ? undefined : DAILY_GOALS[a];
+        if (a === undefined || !def) return fail('unavailable');
+        if ((meta.daily.progress[a] ?? 0) < def.target) return fail('notReady');
+        if (meta.daily.claimedGoals.includes(a)) return fail('claimed');
+        if (!this.applyFestivalReward(p, def.reward, now)) return fail('bagFull');
+        meta.daily.claimedGoals.push(a);
+        touchActiveDay(meta, now);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'dailyChest': {
+        const chest = a === undefined ? undefined : DAILY_CHEST_REWARDS[a];
+        if (a === undefined || !chest) return fail('unavailable');
+        if (meta.daily.claimedChests.includes(a)) return fail('claimed');
+        if (!dailyChestReady(meta.daily, a)) return fail('notReady');
+        if (!this.applyFestivalReward(p, chest.reward, now)) return fail('bagFull');
+        meta.daily.claimedChests.push(a);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'dailyStreak': {
+        const def = a === undefined ? undefined : DAILY_STREAK_MILESTONES[a];
+        if (a === undefined || !def) return fail('unavailable');
+        if (!milestoneAvailable(meta.streak, meta.streakClaimed, def.day)) return fail('notReady');
+        if (!this.applyFestivalReward(p, def.reward, now)) return fail('bagFull');
+        meta.streakClaimed.push(def.day);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'achieve': {
+        const def = a === undefined ? undefined : ACHIEVEMENTS[a];
+        const tier = def && b !== undefined ? def.tiers[b] : undefined;
+        if (a === undefined || b === undefined || !def || !tier) return fail('unavailable');
+        if (!achievementTierReady(meta, def.id, b)) return fail('notReady');
+        if (!this.applyFestivalReward(p, tier.reward, now)) return fail('bagFull');
+        meta.achievements.push(achievementKey(def.id, b));
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'imprint': {
+        const milestone = a === undefined ? undefined : IMPRINT_MILESTONES[a];
+        if (a === undefined || !milestone) return fail('unavailable');
+        if (!imprintMilestoneReady(meta, a)) return fail('notReady');
+        if (!this.applyFestivalReward(p, milestone.reward, now)) return fail('bagFull');
+        meta.imprintClaimed.push(milestone.points);
+        if (milestone.unlockTitle && !meta.titles.includes(milestone.unlockTitle)) meta.titles.push(milestone.unlockTitle);
+        this.festivalChanged(p, () => this.broadcastStyle(p));
+        return true;
+      }
+      case 'monthly': {
+        const monthly = meta.monthly;
+        if (monthly.claimed || monthly.month !== beijingMonthKey(now) || monthly.weeks.length < MONTHLY_GOAL_WEEKS) return fail('monthly');
+        const reward: FestivalReward = {
+          gold: 888, sigils: 8, embers: 2,
+          items: [{ id: 'gold_key', count: 1 }, { id: 'forge_ingot', count: 3 }],
+        };
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        monthly.claimed = true;
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'weeklyBonus': {
+        if (a === undefined || !(WEEKLY_BONUS_THRESHOLDS as readonly number[]).includes(a)) return fail('unavailable');
+        const threshold = a as 3 | 6;
+        const weekly = p.quests.weekly;
+        if (weekly.delivered.length < threshold) return fail('notReady');
+        if (weekly.bonusClaimed.includes(threshold)) return fail('claimed');
+        const reward: FestivalReward = threshold === 3
+          ? { gold: 140 + p.level * 6, sigils: 3 }
+          : { gold: 260 + p.level * 10, sigils: 5, embers: 1 };
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        weekly.bonusClaimed.push(threshold);
+        if (threshold === 6) {
+          const month = beijingMonthKey(now);
+          if (meta.monthly.month !== month) meta.monthly = { month, weeks: [], claimed: false };
+          const key = weekKey(now);
+          if (!meta.monthly.weeks.includes(key)) meta.monthly.weeks.push(key);
+        }
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearSign': {
+        if (newyearClosed) return fail(newyearClosed);
+        const day = newYearSignDay(now);
+        const reward = day >= 0 ? NEWYEAR_SIGN_REWARDS[day] : undefined;
+        if (!reward) return fail('signEnded');
+        if (ny.signDays.includes(day)) return fail('claimed');
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        ny.signDays.push(day);
+        ny.signDays.sort((x, y) => x - y);
+        touchActiveDay(meta, now);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearFortune': {
+        if (newyearClosed) return fail(newyearClosed);
+        const day = newYearFortuneIndex(now);
+        const fortune = day >= 0 ? NEWYEAR_FORTUNES[day] : undefined;
+        if (!fortune) return fail('signEnded');
+        if (ny.fortuneDays.includes(day)) return fail('claimed');
+        if (!this.applyFestivalReward(p, fortune.reward, now)) return fail('bagFull');
+        ny.fortuneDays.push(day);
+        ny.fortuneDays.sort((x, y) => x - y);
+        touchActiveDay(meta, now);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearTask': {
+        if (newyearClosed) return fail(newyearClosed);
+        const task = a === undefined ? undefined : NEWYEAR_TASKS[a];
+        if (a === undefined || !task) return fail('unavailable');
+        if (ny.taskClaimed.includes(a)) return fail('claimed');
+        if (!newYearTaskReady(ny, a)) return fail('notReady');
+        if (!this.applyFestivalReward(p, { sparks: task.sparks }, now)) return fail('bagFull');
+        ny.taskClaimed.push(a);
+        ny.taskClaimed.sort((x, y) => x - y);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearClaimAll': {
+        if (newyearClosed) return fail(newyearClosed);
+        const ready = newYearReadyTaskIndexes(ny);
+        if (!ready.length) return fail(ny.taskClaimed.length >= NEWYEAR_TASKS.length ? 'claimed' : 'notReady');
+        const sparks = newYearReadyTaskPoints(ny);
+        if (!this.applyFestivalReward(p, { sparks }, now)) return fail('bagFull');
+        ny.taskClaimed.push(...ready);
+        ny.taskClaimed.sort((x, y) => x - y);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearShop': {
+        if (newyearClosed) return fail(newyearClosed);
+        const item = a === undefined ? undefined : NEWYEAR_SHOP[a];
+        if (a === undefined || !item) return fail('unavailable');
+        if (item.unique && newYearShopOwned(ny, item.id)) return fail('claimed');
+        if (ny.sparks < item.cost) return fail('notEnough');
+        if (item.unlock) {
+          ny.sparks -= item.cost;
+          ny.shopBought.push(item.id);
+          if (item.unlock === 'frame') {
+            if (!meta.frames.includes('newyear')) meta.frames.push('newyear');
+            meta.frame = 'newyear';
+          } else if (item.unlock === 'title') {
+            if (!meta.titles.includes('newyear')) meta.titles.push('newyear');
+            meta.title = 'newyear';
+          } else if (item.unlock === 'mount' && !meta.mounts.includes('newyear')) {
+            meta.mounts.push('newyear');
+          }
+          this.festivalChanged(p, item.unlock === 'mount' ? undefined : () => this.broadcastStyle(p));
+          return true;
+        }
+        const reward = item.reward ?? {};
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        ny.sparks -= item.cost;
+        ny.shopBought.push(item.id);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearWorld': {
+        if (newyearClosed) return fail(newyearClosed);
+        const tier = a === undefined ? undefined : NEWYEAR_WORLD_TIERS[a];
+        if (a === undefined || !tier) return fail('unavailable');
+        if (ny.worldClaimed.includes(a)) return fail('claimed');
+        if (this.festivalWorldSparks < tier.need) return fail('notReady');
+        if (!this.applyFestivalReward(p, tier.reward, now)) return fail('bagFull');
+        ny.worldClaimed.push(a);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'selectFrame': {
+        if (a === 0) meta.frame = null;
+        else if (a === 1) {
+          if (!frameUnlocked(meta)) return fail('notOwned');
+          meta.frame = 'newyear';
+        } else return fail('unavailable');
+        this.checkpoint(p);
+        this.sendQuests(p);
+        this.broadcastStyle(p);
+        return true;
+      }
+      case 'selectTitle': {
+        if (a === 0) meta.title = null;
+        else if (a === 1) {
+          if (!meta.titles.includes('newyear')) return fail('notOwned');
+          meta.title = 'newyear';
+        } else if (a === 2) {
+          if (!titleUnlocked(meta, 'river')) return fail('notOwned');
+          meta.title = 'river';
+        } else return fail('unavailable');
+        this.checkpoint(p);
+        this.sendQuests(p);
+        this.broadcastStyle(p);
+        return true;
+      }
+      default:
+        return fail('unavailable');
+    }
+  }
+
+  /** 上下坐骑：需要已拥有、存活、站定且脱战。 */
+  mountAction(id: number, on: boolean, now = this.clock): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const fail = (reason: FestivalErrorReason): false => {
+      p.conn.send({ t: 'festivalError', reason });
+      return false;
+    };
+    if (p.dead) return fail('dead');
+    if (on) {
+      if (!mountOwned(p.quests.meta)) return fail('notOwned');
+      if (p.mount) return true;
+      if (p.lootWrites) return fail('busy');
+      if (p.moving || p.path || p.pendingTarget || p.motion || p.mageCast || p.work) return fail('inCombat');
+      if (p.lastCombatAt !== p.enteredWorldAt && now - p.lastCombatAt < REGEN_DELAY_MS) return fail('inCombat');
+      p.mount = 'newyear';
+    } else {
+      if (!p.mount) return true;
+      delete p.mount;
+    }
+    p.quests.meta.mount = p.mount ?? null;
+    this.broadcastMount(p);
+    this.checkpoint(p);
+    this.sendQuests(p);
+    return true;
   }
 
   private skillBusy(p: Player, skill: SkillId, busyReason: SkillBusyReason): false {
@@ -1779,7 +2237,7 @@ export class World {
     }
     this.sendSkillState(p, now);
     this.broadcastEffects(p, now);
-    if (this.creditWeekly(p, 'skill')) {
+    if (this.creditWeekly(p, 'skill') || p.questUpdatePending) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
@@ -1990,7 +2448,7 @@ export class World {
       ...(sparkBonus ? { overcharge: true as const } : {}) });
     this.sendSkillState(p, now);
     this.broadcastEffects(p, now);
-    if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+    if (this.creditWeekly(p, 'skill') || p.questUpdatePending) { this.sendQuests(p); this.checkpoint(p); }
     if (def.cost) this.commitInventory(p);
     this.tickTechnique(p, now);
     return true;
@@ -2267,7 +2725,7 @@ export class World {
       this.messages.broadcastNear(p.id, { t:'technique', id:p.id, skill, center:{x:p.x,z:p.z}, at:now });
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
-      if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+      if (this.creditWeekly(p, 'skill') || p.questUpdatePending) { this.sendQuests(p); this.checkpoint(p); }
       return true;
     }
     if (skill !== 'arcaneShield') {
@@ -2647,6 +3105,7 @@ export class World {
     this.refreshSupplyProgress(p);
     this.refreshWeeklyProgress(p);
     p.conn.send({ t: 'quests', state: questSnapshot(p.quests, p.characterId, p.level) });
+    p.conn.send({ t: 'festivalWorld', sparks: this.festivalWorldSparks });
   }
 
   private sendSkillState(p: Player, now: number): void {
@@ -3031,33 +3490,73 @@ export class World {
 
   /** 手动放置时建立局部固定栖息地；世界初始化传入共享的生态区候选表。 */
   spawnMonster(x: number, z: number, monsterKind: RegularMonsterKind = 'wolf', level = 1,
-    habitat?: MonsterHabitat, elite = false, relicGuard = false): number {
+    habitat?: MonsterHabitat | null, elite = false, relicGuard = false,
+    special?: { rare?: boolean; rareId?: string; memeSlot?: MonsterQuadrantId; surge?: boolean; hunter?: boolean; clone?: boolean; cloneOf?: string; allianceBoss?: number; bossHp?: number }): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
-    const safeLevel = Math.max(definition.minLevel, Math.min(elite ? 30 : definition.maxLevel, Math.floor(level)));
+    const rare = special?.rare === true, surge = special?.surge === true, hunter = special?.hunter === true;
+    const clone = special?.clone === true;
+    // 梗怪刷新位每次入场都随机抽一只：物种由刷新位定下，名字、机制和等级随抽到的名册走。
+    const rareSpawn = rare ? (special?.rareId ? MONSTER_RARE_SPAWNS.find(entry => entry.id === special.rareId)
+      : special?.memeSlot ? this.drawMemeSlot(special.memeSlot, monsterKind) : undefined) : undefined;
+    const safeLevel = Math.max(definition.minLevel, Math.min(30, Math.floor(rareSpawn?.level ?? level)));
     const maxHp = monsterMaxHp(monsterKind, safeLevel);
+    const meme = rareSpawn?.meme;
+    const ranged = meme === 'ranged';
+    // 键盘侠和蓝瘦香菇都能隔着一段距离出手，停步距离要跟着放宽，不能贴到近战位才停。
+    const memeReach = meme ? Math.max(MEME_MONSTER_ATTACKS[meme].reach ?? 0, ranged ? MEME_MONSTER_TUNING.ranged.reach : 0) : 0;
+    // 普通怪按物种轮换招式，停步距离取轮换里最长的一段射程，免得只有远程那一下够得着。
+    const reach = meme ? memeReach : Math.max(...MONSTER_ATTACKS[monsterKind].map(step => step.reach ?? 0));
+    // 稀有精英沿用精锐的奖励与掉落路径，生命和伤害再高一档；涌动怪保持普通数值。
+    const hpScale = rare ? 1.6 : hunter ? AFK_HUNTER.hpMultiplier : elite ? 1.35 : 1;
+    const damageScale = (rare ? 1.25 : hunter ? AFK_HUNTER.damageMultiplier : elite ? 1.2 : 1) *
+      (ranged ? MEME_MONSTER_TUNING.ranged.damageMultiplier : 1) *
+      (meme === 'boast' ? MEME_MONSTER_TUNING.boast.damageMultiplier : 1);
+    // 显眼包的满血加成不算进基础伤害，挨一下后按 baseDamage 恢复。
+    const boast = meme === 'boast' ? MEME_MONSTER_TUNING.boast.damageMultiplier : 1;
+    // 复读机分身按原怪的同级数值打折，重生、公告和独特机制都不继承。
+    const cloneHp = clone ? MEME_MONSTER_TUNING.split.hpRatio : 1;
+    const cloneDamage = clone ? MEME_MONSTER_TUNING.split.damageRatio : 1;
+    const hp = special?.bossHp ? Math.max(1, Math.floor(special.bossHp)) : Math.round(maxHp * hpScale * cloneHp);
+    const damage = Math.round(monsterDamage(monsterKind, safeLevel) * damageScale * cloneDamage);
     const monster: Monster = {
       kind: 'monster',
       id,
       ...(relicGuard && { relicGuard: true as const }),
-      name: relicGuard ? '北二桥遗迹守卫' : elite ? `精锐·${definition.name}` : definition.name,
+      ...(rare && { rare: true as const }),
+      ...(surge && { surge: true as const }),
+      ...(hunter && { hunter: true as const }),
+      ...(clone && { clone: true as const }),
+      ...(special?.allianceBoss !== undefined && { allianceBoss: special.allianceBoss }),
+      ...(rareSpawn?.meme ? { meme: rareSpawn.meme, memeTaunt: rareSpawn.taunt } : {}),
+      ...(special?.memeSlot && rareSpawn ? { memeSlot: special.memeSlot, memeId: rareSpawn.id } : {}),
+      ...(meme === 'ambush' ? { ambushReady: true } : {}),
+      ...(meme === 'boast' ? { boasting: true } : {}),
+      name: relicGuard ? '北二桥遗迹守卫'
+        : clone ? `${special?.cloneOf ?? '复读机'}·分身`
+        : rare ? `${rareSpawn?.meme ? '梗怪' : '稀有'}·${rareSpawn?.name ?? definition.name}`
+        : hunter ? AFK_HUNTER.name
+        : elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
       level: safeLevel,
-      ...(elite ? { elite: true, rewards: new BattleContributions() } : {}),
+      ...(elite || rare ? { elite: true, rewards: new BattleContributions() } : {}),
       x,
       z,
       path: null,
       pathIndex: 0,
-      maxHp: elite ? Math.round(maxHp * 1.35) : maxHp,
-      hp: elite ? Math.round(maxHp * 1.35) : maxHp,
-      attackDamage: Math.round(monsterDamage(monsterKind, safeLevel) * (elite ? 1.2 : 1)),
+      maxHp: hp,
+      hp,
+      attackDamage: damage,
+      baseDamage: Math.round(damage / boast),
       attackIntervalMs: MONSTER_ATTACK_INTERVAL_MS,
-      moveSpeed: definition.speed,
-      aggroRadius: MONSTER_AGGRO_RADIUS,
-      stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius,
+      moveSpeed: hunter ? AFK_HUNTER.speed : definition.speed,
+      aggroRadius: hunter ? AFK_HUNTER.aggroRadius : meme === 'ambush' ? MEME_MONSTER_TUNING.ambush.aggroRadius : MONSTER_AGGRO_RADIUS,
+      // 键盘侠的射程同时作用于停步距离，免得它贴到近战位才出手。
+      stopDistance: MONSTER_STOP_DISTANCE + definition.combatRadius + reach,
+      reach: reach || undefined,
       combatRadius: definition.combatRadius,
       separationRadius: definition.separationRadius,
-      habitat: relicGuard ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
+      habitat: relicGuard || surge || hunter || clone ? null : habitat ?? (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).local({ x, z }),
       // 提前声明，避免首次交战或死亡后给部分怪物动态加字段，拖慢整批 AI 更新。
       recovery: undefined,
       contributions: new Map(),
@@ -3069,6 +3568,7 @@ export class World {
       dead: false,
       targetId: 0,
       nextAttackAt: 0,
+      attackStep: 0,
       respawnAt: 0,
       homeX: x,
       homeZ: z,
@@ -3085,6 +3585,7 @@ export class World {
     this.entities.set(id, monster);
     this.monsterHomes.add(id, x, z);
     this.view.addToView(monster);
+    if (rareSpawn) this.rareById.set(id, rareSpawn);
     return id;
   }
 
@@ -3149,7 +3650,7 @@ export class World {
       contributions: new Map(), rewards: this.dragon.contributions, bossCast: null,
       threat: new Map(), lastAttacked: new Map(), threatSwitchAt: 0, tauntUntil: 0, tauntBy: null,
       nextBossSkillAt: now + ANCIENT_DRAGON.skillIntervalMs, nextBossSkill: 'breath',
-      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, respawnAt: 0,
+      moving: false, dead: sleeping, targetId: 0, nextAttackAt: 0, attackStep: 0, respawnAt: 0,
       ai: 'idle', inWorld: !sleeping, nextThinkAt: Infinity, nextPathAt: Infinity,
       chaseX: x, chaseZ: z, hideAt: 0,
     };
@@ -3213,12 +3714,361 @@ export class World {
     this.dragon.remember(rewards);
   }
 
+  /** 按墙钟推导下一次涌动钟点并开启调度；只有启动入口调用，测试不调用就不会触发。 */
+  scheduleRiftSurge(): number {
+    this.riftSurgeNextAt = this.toWorldTime(nextRiftSurgeAt(this.wallClock()));
+    return this.riftSurgeNextAt;
+  }
+
+  /** 裂隙涌动：到点在裂隙石阵刷出一批临时恶魔，持续一段时间后全部移除。 */
+  private updateRiftSurge(now: number): void {
+    if (!(this.riftSurgeNextAt > 0)) return;
+    if (this.riftSurgeIds.length && now >= this.riftSurgeUntil) this.endRiftSurge();
+    if (now >= this.riftSurgeNextAt) {
+      this.startRiftSurge(now);
+      this.riftSurgeNextAt = this.toWorldTime(nextRiftSurgeAt(this.wallClock()));
+      this.riftSurgeWarned = false;
+      return;
+    }
+    if (!this.riftSurgeWarned && now >= this.riftSurgeNextAt - RIFT_SURGE.warnMs) {
+      this.riftSurgeWarned = true;
+      this.announceSystem(`${RIFT_SURGE.name}将在 ${Math.round(RIFT_SURGE.warnMs / 60_000)} 分钟后出现在${RIFT_SURGE.site}。`);
+    }
+  }
+
+  private startRiftSurge(now: number): void {
+    const site = this.map.expansion?.discoveries.find(entry => entry.name === RIFT_SURGE.site);
+    if (!site) return;
+    const random = mulberry32(this.map.seed ^ Math.imul(++this.riftSurgeRounds, 0x9e3779b1));
+    const candidates: Point[] = [];
+    for (let z = Math.max(0, Math.floor(site.z - RIFT_SURGE.radius)); z <= Math.min(this.map.size - 1, site.z + RIFT_SURGE.radius); z++) {
+      for (let x = Math.max(0, Math.floor(site.x - RIFT_SURGE.radius)); x <= Math.min(this.map.size - 1, site.x + RIFT_SURGE.radius); x++) {
+        const point = { x: x + .5, z: z + .5 };
+        if (Math.hypot(point.x - site.x, point.z - site.z) > RIFT_SURGE.radius
+          || !isWalkable(this.map, point.x, point.z) || this.inSafeZone(point.x, point.z)) continue;
+        candidates.push(point);
+      }
+    }
+    // 用地图种子推导的随机源打乱，位置可复现，也不占用掉落随机序列。
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j]!, candidates[i]!];
+    }
+    const taken: Point[] = [];
+    for (const point of candidates) {
+      if (taken.length >= RIFT_SURGE.count) break;
+      if (taken.some(p => Math.hypot(p.x - point.x, p.z - point.z) < 4)) continue;
+      taken.push(point);
+      const level = RIFT_SURGE.minLevel + Math.floor(random() * (RIFT_SURGE.maxLevel - RIFT_SURGE.minLevel + 1));
+      this.riftSurgeIds.push(this.spawnMonster(point.x, point.z, 'demon', level, null, false, false, { surge: true }));
+    }
+    if (!this.riftSurgeIds.length) return;
+    this.riftSurgeUntil = now + RIFT_SURGE.durationMs;
+    this.announceSystem(`${RIFT_SURGE.name}：${taken.length} 只裂隙恶魔出现在${RIFT_SURGE.site}（${RIFT_SURGE.minLevel}–${RIFT_SURGE.maxLevel} 级）。`);
+  }
+
+  private endRiftSurge(): void {
+    for (const id of this.riftSurgeIds) {
+      const monster = this.monstersById.get(id);
+      if (!monster) continue;
+      if (monster.inWorld) this.removeFromView(monster, false);
+      this.monsterHomes.remove(id);
+      this.entities.delete(id);
+      this.monstersById.delete(id);
+      const index = this.monsters.indexOf(monster);
+      if (index >= 0) this.monsters.splice(index, 1);
+      monster.inWorld = false;
+    }
+    const count = this.riftSurgeIds.length;
+    this.riftSurgeIds = [];
+    this.riftSurgeUntil = 0;
+    if (count) this.announceSystem(`${RIFT_SURGE.name}已经平息。`);
+  }
+
+  /** 开启挂机猎手调度；只有启动入口调用，测试和单世界对局不调用就不会触发。 */
+  scheduleAfkHunter(idleMs: number = AFK_HUNTER.idleMs): void {
+    this.afkHunterEnabled = true;
+    this.afkHunterIdleMs = idleMs;
+  }
+
+  /** 记录一次玩家操作。挂机猎手只按服务器时钟判断，不信客户端上报的活跃状态。 */
+  noteInput(playerId: number, now: number = this.clock): void {
+    const p = this.players.get(playerId);
+    if (p) p.lastInputAt = now;
+  }
+
+  /** 挂机猎手：玩家连续没有操作时，在他附近刷一只主动索敌的怪，直到它被击败或到点消散。 */
+  private updateAfkHunter(now: number): void {
+    if (!this.afkHunterEnabled) return;
+    for (const [id, state] of this.afkHunters) {
+      const monster = this.monstersById.get(id);
+      const target = this.players.get(state.playerId);
+      const stale = !monster || now >= state.until || !target || target.dead || target.disconnectedUntil !== null
+        // 玩家跑到别处就别再跟着，避免猎手跟着一路追进村庄或过河。
+        || Math.hypot(target.x - monster.x, target.z - monster.z) > MONSTER_LEASH_RADIUS
+        || (monster.dead && now >= monster.hideAt);
+      if (stale) this.removeAfkHunter(id);
+    }
+    if (now < this.afkHunterScanAt) return;
+    this.afkHunterScanAt = now + 2000;
+    if (this.afkHunters.size >= AFK_HUNTER.maxActive) return;
+    const hunted = new Set([...this.afkHunters.values()].map(state => state.playerId));
+    for (const p of this.players.values()) {
+      if (p.dead || p.disconnectedUntil !== null || hunted.has(p.id)) continue;
+      if (now - p.lastInputAt < this.afkHunterIdleMs) continue;
+      if ((this.afkHunterCooldowns.get(p.id) ?? 0) > now) continue;
+      // 安全区里的玩家不受影响：本村休息是正常玩法，不算挂机。
+      if (this.inSafeZone(p.x, p.z)) continue;
+      const point = this.afkHunterPoint(p);
+      if (!point) continue;
+      const id = this.spawnMonster(point.x, point.z, 'wolf', p.level, null, false, false, { hunter: true });
+      this.afkHunters.set(id, { playerId: p.id, until: now + AFK_HUNTER.durationMs });
+      this.afkHunterCooldowns.set(p.id, now + AFK_HUNTER.cooldownMs);
+      p.conn.send(this.chat.systemNotice(`${AFK_HUNTER.name}出现了：长时间没有操作。`));
+      if (this.afkHunters.size >= AFK_HUNTER.maxActive) break;
+    }
+  }
+
+  /** 刷出点必须可走、能直视玩家且不在安全区，否则玩家会被卡在墙后的怪身上。 */
+  private afkHunterPoint(p: Player): Point | undefined {
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2 + (p.id % 7) * .37;
+      const radius = AFK_HUNTER.minRadius + (i % 3) * (AFK_HUNTER.maxRadius - AFK_HUNTER.minRadius) / 2;
+      const x = p.x + Math.cos(angle) * radius, z = p.z + Math.sin(angle) * radius;
+      if (x < 1 || z < 1 || x >= this.map.size - 1 || z >= this.map.size - 1) continue;
+      if (!isWalkable(this.map, x, z) || this.inSafeZone(x, z)) continue;
+      if (!this.pathfinder.lineOfSight(x, z, p.x, p.z)) continue;
+      if (this.monsters.some(m => !m.dead && Math.hypot(m.x - x, m.z - z) < 2)) continue;
+      return { x, z };
+    }
+    return undefined;
+  }
+
+  /** 梗怪台词只发给能看到它的连接，不让整张地图刷屏。 */
+  private tellNear(m: Monster, text: string): void {
+    for (const p of this.playersNear(m)) p.conn.send(this.chat.systemNotice(text));
+  }
+
+  /** 梗怪的特殊出手喊一句；同一只怪 6 秒内只喊一次，连击不会刷屏。 */
+  private memeStrike(m: Monster, text: string): void {
+    if ((m.memeLineAt ?? 0) > this.clock) return;
+    m.memeLineAt = this.clock + 6000;
+    this.tellNear(m, text);
+  }
+
+  /**
+   * 梗怪刷新位随机抽一只：同象限同物种里优先抽当前不在场的，全部在场时才允许重复。
+   * 物种由刷新位固定，换的只是名字、机制和等级，模型和位置不受影响。
+   */
+  private drawMemeSlot(quadrant: MonsterQuadrantId, kind: RegularMonsterKind, exclude?: Monster): MemeMonsterSpawn {
+    const pool = memeMonsterPool(quadrant, kind);
+    const alive = new Set<string>();
+    for (const m of this.monsters) {
+      if (m === exclude || m.dead || !m.memeId || m.memeSlot !== quadrant) continue;
+      alive.add(m.memeId);
+    }
+    const free = pool.filter(entry => !alive.has(entry.id));
+    const list = free.length ? free : pool;
+    return list[Math.min(list.length - 1, Math.floor(this.memeRandom() * list.length))]!;
+  }
+
+  /** 梗怪的数值：生命和伤害按稀有精英加成，射程、索敌和停步距离随机制变化。 */
+  private memeStats(kind: RegularMonsterKind, entry: MemeMonsterSpawn):
+    { maxHp: number; damage: number; baseDamage: number; reach: number; aggroRadius: number; stopDistance: number } {
+    const tuning = MEME_MONSTER_TUNING;
+    const reach = Math.max(MEME_MONSTER_ATTACKS[entry.meme].reach ?? 0, entry.meme === 'ranged' ? tuning.ranged.reach : 0);
+    const boast = entry.meme === 'boast' ? tuning.boast.damageMultiplier : 1;
+    const damage = Math.round(monsterDamage(kind, entry.level) * 1.25 *
+      (entry.meme === 'ranged' ? tuning.ranged.damageMultiplier : 1) * boast);
+    return {
+      maxHp: Math.round(monsterMaxHp(kind, entry.level) * 1.6),
+      damage,
+      baseDamage: Math.round(damage / boast),
+      reach,
+      aggroRadius: entry.meme === 'ambush' ? tuning.ambush.aggroRadius : MONSTER_AGGRO_RADIUS,
+      stopDistance: MONSTER_STOP_DISTANCE + MONSTERS[kind].combatRadius + reach,
+    };
+  }
+
+  /** 梗怪重生时换一只：名字、机制、等级和数值按新抽到的名册重算，位置由栖息地随机点给出。 */
+  private dressMemeSlot(m: Monster): void {
+    const slot = m.memeSlot;
+    // 巨龙没有刷新位；梗怪位只会是普通物种。
+    if (!slot || m.monsterKind === 'ancientDragon') return;
+    const entry = this.drawMemeSlot(slot, m.monsterKind, m);
+    const stats = this.memeStats(m.monsterKind, entry);
+    m.memeId = entry.id;
+    m.name = `梗怪·${entry.name}`;
+    m.meme = entry.meme;
+    m.memeTaunt = entry.taunt;
+    m.level = entry.level;
+    m.maxHp = stats.maxHp;
+    m.hp = stats.maxHp;
+    m.attackDamage = stats.damage;
+    m.baseDamage = stats.baseDamage;
+    m.aggroRadius = stats.aggroRadius;
+    m.stopDistance = stats.stopDistance;
+    m.reach = stats.reach || undefined;
+    m.ambushReady = entry.meme === 'ambush';
+    m.boasting = entry.meme === 'boast';
+    m.laststood = false;
+    m.laststandUntil = undefined;
+    m.lazyAt = 0;
+    m.lazyUntil = undefined;
+    m.woken = false;
+    m.clumsyStrikes = 0;
+    m.nightowlAt = undefined;
+    this.rareById.set(m.id, entry);
+  }
+
+  /** 受击后的梗怪反应：显眼包挨打就萜，电子木鱼敲四下回一点血。 */
+  private memeOnDamaged(m: Monster): void {
+    if (m.clone || m.dead || m.hp <= 0) return;
+    if (m.meme === 'boast' && m.boasting) {
+      m.boasting = false;
+      m.attackDamage = m.baseDamage ?? m.attackDamage;
+      this.memeStrike(m, `「${m.name}」挨了一下就不吹了。`);
+    } else if (m.meme === 'bounce') {
+      const tuning = MEME_MONSTER_TUNING.bounce;
+      m.taps = (m.taps ?? 0) + 1;
+      if (m.taps % tuning.everyHits !== 0) return;
+      const before = m.hp;
+      m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * tuning.healRatio));
+      if (m.hp <= before) return;
+      this.messages.broadcastNear(m.id, { t: 'heal', id: m.id, amount: m.hp - before });
+      this.memeStrike(m, `「${m.name}」敲了一下木鱼：功德+1，生命回复。`);
+    }
+  }
+
+  /**
+   * 复读机和芭比Q的死亡效果。分身只出现在可走、能直视且不在安全区的位置；
+   * 爆炸走普通伤害结算，安全区里的玩家不会被炸到。
+   */
+  private memeDeath(m: Monster, now: number): void {
+    if (m.clone || m.monsterKind === 'ancientDragon') return;
+    if (m.meme === 'split') {
+      const tuning = MEME_MONSTER_TUNING.split;
+      for (let i = 0; i < tuning.count; i++) {
+        const angle = (i / tuning.count) * Math.PI * 2 + (m.id % 7) * .37;
+        const x = m.x + Math.cos(angle) * tuning.radius, z = m.z + Math.sin(angle) * tuning.radius;
+        if (!isWalkable(this.map, x, z) || this.inSafeZone(x, z)) continue;
+        if (!this.pathfinder.lineOfSight(m.x, m.z, x, z)) continue;
+        if (this.monsters.some(other => !other.dead && Math.hypot(other.x - x, other.z - z) < 1)) continue;
+        const id = this.spawnMonster(x, z, m.monsterKind, m.level, null, false, false, { clone: true, cloneOf: m.name });
+        this.memeClones.add(id);
+      }
+    } else if (m.meme === 'explode') {
+      const tuning = MEME_MONSTER_TUNING.explode;
+      const damage = Math.max(1, Math.round(m.maxHp * tuning.damageRatio));
+      for (const p of this.playersNear(m)) {
+        if (p.dead || p.disconnectedUntil !== null) continue;
+        if (Math.hypot(p.x - m.x, p.z - m.z) > tuning.radius) continue;
+        if (!this.pathfinder.lineOfSight(m.x, m.z, p.x, p.z)) continue;
+        this.dealDamage(m, p, damage, now, undefined, {}, 'ground');
+      }
+    }
+  }
+
+  /**
+   * 梗怪的生命阈值事件：破防、真香干饭、难受想哭、躺平。每次刷新只触发一次，
+   * 只改这只怪自己的普攻和周围玩家，不改变伤害计算本身。
+   */
+  private memeThreshold(m: Monster, now: number): void {
+    if (m.clone || m.dead || m.hp <= 0) return;
+    const ratio = m.hp / m.maxHp;
+    if (m.meme === 'enrage' && !m.enraged && ratio <= MEME_MONSTER_TUNING.enrage.hpRatio) {
+      m.enraged = true;
+      m.attackDamage = Math.max(1, Math.round((m.baseDamage ?? m.attackDamage) * MEME_MONSTER_TUNING.enrage.damageMultiplier));
+      this.tellNear(m, `「${m.name}」破防了：普攻更痛，别再站桩。`);
+    } else if (m.meme === 'feast' && !m.feasted && ratio <= MEME_MONSTER_TUNING.feast.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.feast;
+      m.feasted = true;
+      const before = m.hp;
+      m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * tuning.healRatio));
+      this.messages.broadcastNear(m.id, { t: 'heal', id: m.id, amount: m.hp - before });
+      m.attackDamage = Math.max(1, Math.round((m.baseDamage ?? m.attackDamage) * tuning.damageMultiplier));
+      this.tellNear(m, `「${m.name}」真香：当场干了一碗饭，生命回复、普攻更痛。`);
+    } else if (m.meme === 'wail' && !m.wailed && ratio <= MEME_MONSTER_TUNING.wail.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.wail;
+      m.wailed = true;
+      this.tellNear(m, `「${m.name}」哭了出来：附近的你蓝瘦香菇，走不动道。`);
+      for (const p of this.playersNear(m)) {
+        if (p.dead || p.disconnectedUntil !== null) continue;
+        if (Math.hypot(p.x - m.x, p.z - m.z) > tuning.radius) continue;
+        p.frostUntil = Math.max(p.frostUntil ?? 0, now + tuning.slowMs);
+        p.conn.send(this.chat.systemNotice(`你被「${m.name}」哭得难受想哭：移动减速 ${Math.round(tuning.slowMs / 1000)} 秒。`));
+      }
+    } else if (m.meme === 'slack' && !m.slacked && ratio <= MEME_MONSTER_TUNING.slack.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.slack;
+      m.slacked = true;
+      m.slackUntil = now + tuning.durationMs;
+      this.tellNear(m, `「${m.name}」就地躺平：${Math.round(tuning.durationMs / 1000)} 秒不还手，但打它更痛。`);
+    } else if (m.meme === 'laststand' && !m.laststood && ratio <= MEME_MONSTER_TUNING.laststand.hpRatio) {
+      const tuning = MEME_MONSTER_TUNING.laststand;
+      m.laststood = true;
+      m.laststandUntil = now + tuning.durationMs;
+      this.tellNear(m, `「${m.name}」硬气了：${(tuning.durationMs / 1000).toFixed(1)} 秒内不吃伤害。`);
+    }
+  }
+
+  /** 杠精反伤：按减伤前的近战伤害计算，封顶攻击者最大生命的 5%，不递归触发反甲。 */
+  private reflectMemeThorns(m: Monster, attacker: Player, raw: number, now: number): void {
+    const damage = thornsDamage(raw, MEME_MONSTER_TUNING.thorns.rate, attacker.maxHp, false, false);
+    // 挨了近战就安排一次抬杠反击，冷却期间不重复安排。
+    const riposte = MEME_MONSTER_TUNING.thorns.riposte;
+    if ((m.nextRiposteAt ?? 0) <= now) {
+      m.riposteAt = now + riposte.delayMs;
+      m.nextRiposteAt = now + riposte.cooldownMs;
+    }
+    if (damage <= 0 || attacker.dead || this.inSafeZone(attacker.x, attacker.z)) return;
+    attacker.hp = Math.max(0, attacker.hp - damage);
+    attacker.lastAttacker = m.id;
+    attacker.attackedAt = attacker.lastCombatAt = now;
+    this.stats.hits++;
+    this.messages.broadcastNear(attacker.id, { t: 'hit', from: m.id, to: attacker.id, damage, skillFx: { thorns: true } });
+    if (attacker.hp === 0) this.kill(attacker, m, now);
+  }
+
+  /** 复读机分身不复活，尸体消失后直接移除，避免长局里不断堆积。 */
+  private updateMemeClones(now: number): void {
+    if (!this.memeClones.size) return;
+    for (const id of this.memeClones) {
+      const monster = this.monstersById.get(id);
+      if (monster && (!monster.dead || now < monster.hideAt)) continue;
+      if (monster) {
+        if (monster.inWorld) this.removeFromView(monster, false);
+        this.monsterHomes.remove(id);
+        this.entities.delete(id);
+        this.monstersById.delete(id);
+        const index = this.monsters.indexOf(monster);
+        if (index >= 0) this.monsters.splice(index, 1);
+        monster.inWorld = false;
+      }
+      this.memeClones.delete(id);
+    }
+  }
+
+  private removeAfkHunter(id: number): void {
+    const monster = this.monstersById.get(id);
+    if (monster) {
+      if (monster.inWorld) this.removeFromView(monster, false);
+      this.monsterHomes.remove(id);
+      this.entities.delete(id);
+      this.monstersById.delete(id);
+      const index = this.monsters.indexOf(monster);
+      if (index >= 0) this.monsters.splice(index, 1);
+      monster.inWorld = false;
+    }
+    this.afkHunters.delete(id);
+  }
+
   /** 位置规划只在初始化执行；返回实际生成数量，由启动入口报告缺额。 */
   spawnMonsters(count: number, seed: number = this.map.seed): number {
     const { spawns, habitats } = (this.habitatPlanner ??= new MonsterHabitatPlanner(this.map)).plan(count, seed);
     this.spawnHints = spawns.map(({ kind, x, z, level, elite }) => ({ kind, x, z, level, ...(elite ? { elite: true as const } : {}) }));
     for (const point of spawns) this.spawnMonster(point.x, point.z, point.kind, point.level,
-      habitats.get(point.habitatId!), point.elite === true);
+      point.habitatId ? habitats.get(point.habitatId) : undefined, point.elite === true, false,
+      point.rare ? { rare: true, rareId: point.rareId, memeSlot: point.memeSlot } : undefined);
     return spawns.length;
   }
 
@@ -3257,6 +4107,7 @@ export class World {
     if (this.tickCount % 20 === 1) this.military.roll(now);
     this.duels.tick(now);
     this.parties.tick(now);
+    if (this.tickCount % 100 === 1) this.platforms.tick(now);
     for (const m of this.monsters) {
       if (!m.dead) this.updateCombatMotion(m, now);
       if (!m.dead) this.tickBleed(m, now);
@@ -3267,6 +4118,9 @@ export class World {
     this.processPathQueue(now);
     const pathsDone = performance.now();
     this.updateDragonSchedule(now);
+    this.updateRiftSurge(now);
+    this.updateAfkHunter(now);
+    this.updateMemeClones(now);
     this.updateBosses(now);
     this.ai.update(this.monsters, now);
     if (this.tickCount % 10 === 0) { this.pruneThreat(); this.sendThreatStates(now); }
@@ -3442,8 +4296,9 @@ export class World {
     return changed;
   }
 
+  /** 坐骑只乘在移速倍率上，不改变任何战斗属性、伤害、回复、掉落或经验。 */
   private playerSpeedFactor(p: Player, now: number): number {
-    return (p.relicId ? RELIC.speed : 1) * frostSpeedFactor(true, p.frostUntil, now) * playerSpeed(p, now);
+    return (p.relicId ? RELIC.speed : 1) * (p.mount ? MOUNT_SPEED_FACTOR : 1) * frostSpeedFactor(true, p.frostUntil, now) * playerSpeed(p, now);
   }
 
   /** 离场只写本人。按角色号轮转，始终以当前记录的截止时间为准。 */
@@ -4041,9 +4896,17 @@ export class World {
 
   private canFightPlayer(attacker: Player, target: Player, now: number): boolean {
     if (!attacker.faction || !target.faction || attacker === target) return false;
-    if (attacker.faction === target.faction) return !!this.duels.pair(attacker.id, target.id, now) &&
-      !this.inSafeZone(attacker.x, attacker.z) && !this.inSafeZone(target.x, target.z);
+    if (this.platforms.sameAlliance(attacker.characterId, target.characterId)) return false;
+    const outsideSafe = !this.inSafeZone(attacker.x, attacker.z) && !this.inSafeZone(target.x, target.z);
+    if (this.platforms.atWar(attacker.characterId, target.characterId, now)) return outsideSafe;
+    if (attacker.faction === target.faction) return !!this.duels.pair(attacker.id, target.id, now) && outsideSafe;
     return villagePvpProblem(this.villages, attacker, target) === null;
+  }
+
+  /** 平台类消息（交易行、悬赏、联盟）的统一入口。 */
+  platformAction(id: number, msg: PlatformClientMsg): boolean {
+    const player = this.players.get(id);
+    return player ? this.platforms.handle(player, msg) : false;
   }
 
   /** 越过硬边界的怪物继续回家；边界内的返家怪可以受击并重新追敌。 */
@@ -4163,11 +5026,14 @@ export class World {
     skillFx: NonNullable<Extract<ServerMsg, { t: 'hit' }>['skillFx']> = {},
     damageKind: 'melee' | 'ranged' | 'ground' | 'breath' = 'melee'): number | false {
     if (target.dead) return false;
+    if (target.kind === 'monster' && target.allianceBoss !== undefined && attacker.kind === 'player' &&
+      this.platforms.allianceIdOf(attacker.characterId) !== target.allianceBoss) return false;
     // 在扣盾、挂负面状态和打断交互之前复查，范围伤害也不能绕过本村庇护。
     if (attacker.kind === 'player' && target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return false;
     const duel = this.duels.beforeDamage(attacker, target, now);
     // 失效的友方攻击不能在取消单挑后继续结算。
-    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return false;
+    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction &&
+      !this.platforms.atWar(attacker.characterId, target.characterId, now)) return false;
     if (attacker.kind === 'player') this.setCombatStance(attacker, now + REGEN_DELAY_MS);
     if (attacker.kind === 'player' && attacker.profession.blessing && attacker.profession.blessing.until > now) {
       amount = Math.max(1, Math.round(amount * attacker.profession.blessing.damage));
@@ -4189,6 +5055,8 @@ export class World {
       return false;
     }
     if (target.kind === 'monster' && (target.brokenArmorUntil ?? 0) > now) amount = Math.round(amount * ARMOR_BREAK_MONSTER_MULTIPLIER);
+    // 绝绝子：濒死硬气的 1.5 秒内完全不吃伤害。
+    if (target.kind === 'monster' && (target.laststandUntil ?? 0) > now) return 0;
     if (target.kind === 'player') {
       this.setCombatStance(target, now + REGEN_DELAY_MS);
       this.interactions.cancel(target);
@@ -4275,8 +5143,27 @@ export class World {
       return 0;
     }
     const defeated = duel && amount >= target.hp - 1;
+    // 摸鱼佬：摸鱼期间挨打更疼，鼓励趁它停手时打完。
+    if (target.kind === 'monster' && (target.lazyUntil ?? 0) > now)
+      amount = Math.max(1, Math.round(amount * MEME_MONSTER_TUNING.lazy.damageTakenMultiplier));
+    // 躺平：摆烂期间受到更多伤害，鼓励趁它躺下时打完。
+    if (target.kind === 'monster' && (target.slackUntil ?? 0) > now)
+      amount = Math.max(1, Math.round(amount * MEME_MONSTER_TUNING.slack.damageTakenMultiplier));
+    // 尊嘟假嘟：每第 3 次受击装傻，只吃一半伤害。
+    if (target.kind === 'monster' && target.meme === 'dodge' && amount > 0) {
+      const tuning = MEME_MONSTER_TUNING.dodge;
+      target.dodges = (target.dodges ?? 0) + 1;
+      if (target.dodges % tuning.everyHits === 0) {
+        amount = Math.max(1, Math.round(amount * tuning.damageMultiplier));
+        this.memeStrike(target, `「${target.name}」装傻：尊嘟假嘟，这一下没完全打到。`);
+      }
+    }
     amount = Math.min(duel ? Math.max(0, target.hp - 1) : target.hp, amount);
     target.hp = Math.max(0, target.hp - amount);
+    if (target.kind === 'monster') {
+      this.memeThreshold(target, now);
+      if (amount > 0) this.memeOnDamaged(target);
+    }
     if (amount > 0 && shot && attacker.kind === 'player' && attacker.classId === 'archer') {
       this.rewardRangerHit(attacker, now);
     }
@@ -4307,6 +5194,10 @@ export class World {
 
     if (target.kind === 'monster' && attacker.kind === 'player') {
       this.recordMonsterHit(target, attacker, amount, now, skillFx);
+      if (target.allianceBoss !== undefined && amount > 0) this.platforms.onAllianceBossDamage(attacker.characterId, amount, now);
+      // 杠精：近战反伤，走独立的 hit，不再递归触发反甲。
+      if (target.meme === 'thorns' && amount > 0 && damageKind === 'melee' && target.hp > 0)
+        this.reflectMemeThorns(target, attacker, raw, now);
     } else if (attacker.kind === 'monster' && target.kind === 'player') {
       // 命中就记时刻，治疗仇恨靠它判断「正被这只怪攻击」。
       attacker.lastAttacked.set(target.id, now);
@@ -4393,7 +5284,8 @@ export class World {
     if (target.dead || amount <= 0) return 0;
     if (target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return 0;
     const duel = this.duels.pair(attacker.id, target.id, now);
-    if (!duel && target.kind === 'player' && attacker.faction === target.faction) return 0;
+    if (!duel && target.kind === 'player' && attacker.faction === target.faction &&
+      !this.platforms.atWar(attacker.characterId, target.characterId, now)) return 0;
     this.setCombatStance(attacker, now + REGEN_DELAY_MS);
     if (target.kind === 'player') {
       this.setCombatStance(target, now + REGEN_DELAY_MS);
@@ -4479,6 +5371,11 @@ export class World {
     }
     if (e.kind === 'player') {
       this.setCombatStance(e, undefined);
+      if (e.mount) {
+        delete e.mount;
+        e.quests.meta.mount = null;
+        this.broadcastMount(e);
+      }
       this.setPlayerTarget(e, 0);
       e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
       e.rationsUntil = e.nextRationAt = e.fireResistUntil = undefined;
@@ -4505,6 +5402,7 @@ export class World {
         e.disconnectedUntil = this.relics.hasOrAcquiring(e) ? Math.max(e.disconnectedUntil, e.respawnAt) : e.respawnAt;
       }
       if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
+      if (attacker.kind === 'player') this.platforms.onPvpKill(attacker, e, now);
       this.forgetThreat(e.id);
     } else {
       // 死亡立即清除战斗仇恨，结算只读独立的奖励贡献。
@@ -4512,9 +5410,13 @@ export class World {
       if (e.bossCast) this.messages.broadcastNear(e.id, { t: 'bossCast', id: e.id, cast: null });
       e.bossCast = null;
       if (this.relics.guardDied(e.id)) { e.contributions.clear(); return; }
-      if (e.monsterKind === 'ancientDragon') {
+      if (e.allianceBoss !== undefined) {
+        e.rewards?.clear();
+        e.contributions.clear();
+      } else if (e.monsterKind === 'ancientDragon') {
         this.settleDragon(e, now);
       } else {
+        this.memeDeath(e, now);
         this.rewardRegularMonster(e, now);
         this.dropLoot(e, now);
         e.rewards?.clear();
@@ -4558,9 +5460,12 @@ export class World {
       if (now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS) continue;
       const p = this.players.get(id);
       if (!p) continue;
+      this.platforms.onMonsterKill(p, now);
       if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killer = p; }
-      const milli = monsterXpMilli(monster.level, !!monster.elite, p.level,
+      const base = monsterXpMilli(monster.level, !!monster.elite, p.level,
         contribution.damage / xpBasis, this.partyXpBonus(p));
+      const milli = monster.surge ? Math.round(base * RIFT_SURGE.xpMultiplier)
+        : monster.hunter ? Math.round(base * AFK_HUNTER.xpMultiplier) : base;
       if (milli > 0 && p.xp < MAX_TOTAL_XP) {
         this.growth.xp(p, monster.elite ? 'elite' : 'monster',
           Math.min(milli, (MAX_TOTAL_XP - p.xp) * XP_SCALE - p.quests.xpRemainder));
@@ -4760,7 +5665,7 @@ export class World {
     // 巨龙不计入普通讨伐；猎首进度在贡献奖励确认后才记。
     const weeklyChanged = kind === 'ancientDragon' ? false
       : this.creditWeekly(p, options.elite ? 'elite' : 'hunt', { target: kind });
-    if (changed || weeklyChanged) {
+    if (changed || weeklyChanged || p.questUpdatePending) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
@@ -4768,6 +5673,8 @@ export class World {
 
   private addXp(p: Player, amount: number, source?: 'weekly' | 'dragon' | 'story' | 'contract'): boolean {
     if (amount <= 0 || p.xp >= MAX_TOTAL_XP) return false;
+    const allianceBonus = this.platforms.allianceXpBonus(p.characterId);
+    if (allianceBonus > 0) amount = Math.round(amount * (1 + allianceBonus));
     if (source) this.growth.xp(p, source, Math.min(amount * XP_SCALE, (MAX_TOTAL_XP - p.xp) * XP_SCALE - p.quests.xpRemainder));
     const oldLevel = p.level;
     p.xp = Math.min(MAX_TOTAL_XP, p.xp + amount);
@@ -4865,9 +5772,13 @@ export class World {
       batch.push({ item, count, ...this.scatterPoint(m, angle) });
     };
     const gold = GOLD_DROP_MIN + Math.floor(this.lootRandom() * (GOLD_DROP_MAX - GOLD_DROP_MIN + 1));
+    // 稀有精英、涌动怪与挂机猎手给更多金币；直接放大已抽好的数量，不额外消耗随机数。
+    const goldCount = m.rare ? gold * MONSTER_RARE_GOLD_MULTIPLIER
+      : m.surge ? gold * RIFT_SURGE.goldMultiplier
+      : m.hunter ? gold * AFK_HUNTER.goldMultiplier : gold;
     // 几样东西落在尸体周围不同的方向上，不会叠在一起。
     const angle = this.lootRandom() * Math.PI * 2;
-    add('gold', gold, angle);
+    add('gold', goldCount, angle);
     if (this.lootRandom() < POTION_DROP_CHANCE) add('potion', 1, angle + Math.PI);
     // 青铜剑只从低等级怪物身上掉；随机数照读，高等级怪物只是永远不会命中。
     if (this.lootRandom() < SWORD_DROP_CHANCE && m.level <= SWORD_DROP_MAX_LEVEL) {
@@ -4884,6 +5795,8 @@ export class World {
     const material: ItemId | null = m.monsterKind === 'skullGhost' ? 'guard_bone'
       : m.monsterKind === 'demon' || m.level > 20 ? 'rift_crystal' : null;
     if (material && this.lootRandom() < (m.level > 20 ? 0.15 : 0.12)) add(material, 1, angle - Math.PI / 3);
+    // 稀有精英额外必掉两枚裂隙结晶，仍放在原有随机数读取之后。
+    if (m.rare) add('rift_crystal', 2, angle + Math.PI / 7);
     // 装备按怪物等级分档掉落，低等级怪物不会掉出高阶装备。
     const equipment = equipmentDrop(m.level, this.lootRandom, this.setRandom, lootClass);
     if (equipment) add(equipment, 1, angle + Math.PI / 6);
@@ -5149,7 +6062,7 @@ export class World {
         this.consumeDrop(drop, 1);
         this.stats.pickedUp++;
         changed = true;
-        if (this.creditWeekly(p, 'collect')) weeklyChanged = true;
+        if (this.creditWeekly(p, 'collect') || p.questUpdatePending) weeklyChanged = true;
         this.scavengerPickup(p, now);
         continue;
       }
@@ -5157,13 +6070,13 @@ export class World {
       if (drop.persistent) {
         this.pickUpPersistent(p, drop, Math.min(room, drop.count), now);
         // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
-        if (drop.item !== 'gold' && this.creditWeekly(p, 'collect')) this.sendQuests(p);
+        if (drop.item !== 'gold' && (this.creditWeekly(p, 'collect') || p.questUpdatePending)) this.sendQuests(p);
         return;
       }
       this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count, drop.affixes, drop.enhance ?? 0, drop.gem));
       this.stats.pickedUp++;
       changed = true;
-      if (drop.item !== 'gold' && this.creditWeekly(p, 'collect')) weeklyChanged = true;
+      if (drop.item !== 'gold' && (this.creditWeekly(p, 'collect') || p.questUpdatePending)) weeklyChanged = true;
       // 奖励落在脚边的那一份不再计数，避免“捡奖励又触发下一次奖励”。
       if (!drop.noCredit) this.scavengerPickup(p, now);
     }
@@ -5252,7 +6165,43 @@ export class World {
   }
 
   private playersNear(m: Monster): readonly Player[] {
-    return this.view.playersNear(m);
+    const near = this.view.playersNear(m);
+    const allianceId = m.allianceBoss;
+    if (allianceId === undefined) return near;
+    return near.filter(p => this.platforms.allianceIdOf(p.characterId) === allianceId);
+  }
+
+  private spawnAllianceBoss(allianceId: number, bossHp: number): void {
+    this.despawnAllianceBoss(allianceId);
+    const point = this.allianceBossPoint();
+    if (!point) return;
+    this.spawnMonster(point.x, point.z, 'demon', 30, null, true, false, { allianceBoss: allianceId, bossHp });
+  }
+
+  private despawnAllianceBoss(allianceId: number): void {
+    const monster = this.monsters.find(m => m.allianceBoss === allianceId);
+    if (!monster) return;
+    if (monster.inWorld) this.removeFromView(monster, false);
+    this.monsterHomes.remove(monster.id);
+    this.entities.delete(monster.id);
+    this.monstersById.delete(monster.id);
+    const index = this.monsters.indexOf(monster);
+    if (index >= 0) this.monsters.splice(index, 1);
+    this.forgetThreat(monster.id);
+  }
+
+  private allianceBossPoint(): Point | null {
+    const size = this.map.size;
+    const cx = size / 2, cz = size / 2;
+    for (let radius = 80; radius <= 320; radius += 8) {
+      for (let step = 0; step < 16; step++) {
+        const angle = (step / 16) * Math.PI * 2;
+        const x = Math.round((cx + Math.cos(angle) * radius) * 100) / 100;
+        const z = Math.round((cz + Math.sin(angle) * radius) * 100) / 100;
+        if (isWalkable(this.map, x, z) && !this.inSafeZone(x, z)) return { x, z };
+      }
+    }
+    return null;
   }
 
   private removeFromView(e: Entity, notifySelf: boolean): void {
@@ -5296,7 +6245,7 @@ export class World {
 function withSafeZonesBlocked(map: GameMap, villages: readonly Village[]): GameMap {
   const size = map.size;
   const blocked = map.blocked.slice();
-  const reach = Math.ceil(SAFE_ZONE_RADIUS) + 1;
+  const reach = Math.max(Math.ceil(SAFE_ZONE_RADIUS) + 1, 52);
   for (const { x, z } of villages) {
     for (let cz = Math.max(0, z - reach); cz <= Math.min(size - 1, z + reach); cz++) {
       for (let cx = Math.max(0, x - reach); cx <= Math.min(size - 1, x + reach); cx++) {

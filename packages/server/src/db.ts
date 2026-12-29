@@ -1,4 +1,4 @@
-import { generateMap, generateValley14, VALLEY_V12_SIZE, type GameMap } from '@mmo/shared';
+import { generateMap, generateValley14, generateValley16, VALLEY_V12_SIZE, type GameMap } from '@mmo/shared';
 import { migrateValleyPositions, valleyRelocator } from './riverValleyMigration';
 import { compactValleyRelocator, ironIsleRelocator } from './compactValleyMigration';
 import { readdir, readFile } from 'node:fs/promises';
@@ -32,7 +32,7 @@ export async function migrate(pool: Pool, map?: GameMap): Promise<string[]> {
     const done = await client.query<{ name: string }>('SELECT name FROM schema_migrations');
     const applied = new Set(done.rows.map((r) => r.name));
     const pending = files.filter((file) => !applied.has(file));
-    let valley12: GameMap | undefined, valley14: GameMap | undefined;
+    let valley12: GameMap | undefined, valley14: GameMap | undefined, valley16: GameMap | undefined;
     for (const file of pending) {
       try {
         const sql = await readFile(new URL(file, MIGRATIONS_DIR), 'utf8');
@@ -47,7 +47,9 @@ export async function migrate(pool: Pool, map?: GameMap): Promise<string[]> {
         }
         if (file === '035_iron_isle.sql') {
           if (!map?.expansion?.riverSpans) throw new Error('铁心洲迁移需要配置的完整世界地图');
-          await migrateValleyPositions(client, map.seed, ironIsleRelocator(valley14 ??= generateValley14(map.seed), map));
+          // 035 的目标固定为布局 16 的旧双村；随后 038 再做归桥城并城登记。
+          await migrateValleyPositions(client, map.seed,
+            ironIsleRelocator(valley14 ??= generateValley14(map.seed), valley16 ??= generateValley16(map.seed)));
         }
         await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
       } catch (err) {

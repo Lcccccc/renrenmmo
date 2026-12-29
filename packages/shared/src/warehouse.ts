@@ -2,7 +2,8 @@ import { WAREHOUSE_BASE_SIZE, WAREHOUSE_MAX_SIZE, WAREHOUSE_OFFSET_X, WAREHOUSE_
 import { ITEMS } from './items';
 import type { ItemId } from './items';
 import type { Point } from './pathfinding';
-import { villagePosition } from './villages';
+import { capitalServicePoint, villagePosition } from './villages';
+import { CAPITAL_CITY } from './capital';
 import type { Faction } from './villages';
 
 export const WAREHOUSE_CATEGORIES = ['all', 'weapon', 'armor', 'supply', 'loot'] as const;
@@ -27,6 +28,7 @@ export function warehouseCategory(item: ItemId): Exclude<WarehouseCategory, 'all
 /** 仓库管理员站在村庄中心的另一侧，和商人、导师分开。 */
 export function warehousePosition(mapSize: number, faction: Faction = 'stonewatch'): Point {
   const center = villagePosition(mapSize, faction);
+  if (capitalServicePoint(mapSize)) return { ...CAPITAL_CITY.servicePoints.warehouse };
   return {
     x: center.x + (faction === 'tidebound' ? -WAREHOUSE_OFFSET_X : WAREHOUSE_OFFSET_X),
     z: center.z + WAREHOUSE_OFFSET_Z,

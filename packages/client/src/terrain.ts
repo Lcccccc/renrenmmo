@@ -1,6 +1,6 @@
 import { environmentField, soilFinish } from './ecology';
 import * as THREE from 'three';
-import { Biome, IRON_ISLE, quarryRim, QUARRY_TINT, mulberry32, Terrain } from '@mmo/shared';
+import { Biome, CAPITAL_CITY, CAPITAL_NAME, insideCapitalGround, IRON_ISLE, quarryRim, QUARRY_TINT, mulberry32, Terrain } from '@mmo/shared';
 import type { GameMap } from '@mmo/shared';
 import grassUrl from './assets/landscape/grass.webp';
 import dirtUrl from './assets/landscape/dirt.webp';
@@ -85,6 +85,7 @@ export function terrainLayers(map: GameMap): TerrainLayerData {
   const tones = Float32Array.from({ length: side * side }, random);
   const ruins = landmarks.find((site) => site.kind === 'ruins');
   const villages = landmarks.filter(({ kind }) => kind === 'village');
+  const capital = villages.some(v => v.name === CAPITAL_NAME && v.x === CAPITAL_CITY.center.x && v.z === CAPITAL_CITY.center.z);
 
   for (let z = 0; z < size; z++) {
     for (let x = 0; x < size; x++) {
@@ -111,18 +112,24 @@ export function terrainLayers(map: GameMap): TerrainLayerData {
       const natural = surface === Terrain.Stone && !!expansion;
       let stone = surface === Terrain.Stone && !natural ? 1 : 0;
       if (plaza) {
-        let fromCenter = villages.length ? Infinity : Math.hypot(x + 0.5 - size / 2, z + 0.5 - size / 2);
-        for (const village of villages) {
-          fromCenter = Math.min(fromCenter, Math.hypot(x + 0.5 - village.x, z + 0.5 - village.z));
+        if (capital && insideCapitalGround(x + .5, z + .5)) {
+          // 归桥城整块城址铺满石板，不再只围着城心画一小圈。
+          stone = 1;
+        } else {
+          let fromCenter = villages.length ? Infinity : Math.hypot(x + 0.5 - size / 2, z + 0.5 - size / 2);
+          for (const village of villages) {
+            fromCenter = Math.min(fromCenter, Math.hypot(x + 0.5 - village.x, z + 0.5 - village.z));
+          }
+          stone = 1 - THREE.MathUtils.smoothstep(fromCenter, 6.45, 7.4);
         }
-        stone = 1 - THREE.MathUtils.smoothstep(fromCenter, 6.45, 7.4);
       }
       if (ruins && Math.abs(z - ruins.z) < 14 && surface === Terrain.Road) {
         const inside = Math.abs(x + 0.5 - ruins.x);
         stone = Math.max(stone, (1 - THREE.MathUtils.smoothstep(inside, 8, 11.5)) * 0.65);
       }
       const dirt = surface === Terrain.Road || surface === Terrain.Bridge || surface === Terrain.Bank || wet
-        ? 1 : natural ? .59 + .32 * tone : surface === Terrain.Village ? 0.23 + tone * 0.29 : 0;
+        ? 1 : natural ? .59 + .32 * tone
+        : surface === Terrain.Village ? (capital && insideCapitalGround(x + .5, z + .5) ? .06 + tone * .08 : 0.23 + tone * 0.29) : 0;
       const at = index * 4;
       layers[at] = Math.round(dirt * (1 - stone) * 255);
       layers[at + 1] = Math.round(stone * 255);

@@ -37,6 +37,7 @@ import type { WeeklyErrorReason } from './weekly';
 import { storyClue } from './story';
 import type { StoryRequest, StoryErrorReason } from './story';
 import type { MonsterSpawn } from './monsterSpawns';
+import type { TeleportError } from './teleport';
 
 import type { BagSlots } from './bag';
 import type { FirearmState } from './firearms';
@@ -51,6 +52,19 @@ import { RUNE_CANDIDATES, RUNE_RECIPES, readRune, readRuneTarget } from './runes
 import { THREAT_STATE_TOP } from './threat';
 import type { RuneErrorReason, RunePouch, RuneTarget } from './runes';
 import type { SetFxKind, SetId } from './sets';
+import { FESTIVAL_OPS } from './festival';
+import type { FestivalErrorReason, FestivalOp, FrameId, MountId, TitleId } from './festival';
+import {
+  ALLIANCE_APPLY_NOTE_MAX, ALLIANCE_CHAT_MAX, ALLIANCE_JOIN_MODES, ALLIANCE_MOTTO_MAX,
+  BOUNTY_DESC_MAX, BOUNTY_KINDS, BOUNTY_MAX_GOLD, BOUNTY_TITLE_MAX,
+  MAIL_MAX_GOLD, MAIL_MAX_ITEM_STACKS, MAIL_TEXT_MAX,
+  cleanPlatformText, systemBuybackPrice, validAllianceName, validAllianceTag, validPlatformPrice,
+} from './platforms';
+import type {
+  AllianceJoinMode, AllianceState, BountyKind, BountyState, MailState, MarketState, PlatformClientMsg,
+  PlatformErrorReason, PlatformFeature,
+} from './platforms';
+
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -150,6 +164,11 @@ export interface CharacterInfo {
   equipment?: Equipment;
   /** 和 equipment 对齐的强化等级。 */
   equipmentEnhance?: EnhanceMap;
+  /** 玩家当前骑乘的新年坐骑；省略表示未骑乘。 */
+  mount?: MountId;
+  /** 佩戴的头像框与称号，供头顶名牌和人物面板显示。 */
+  frame?: FrameId;
+  title?: TitleId;
 }
 
 /** 地上的物品进入视野时下发的信息。它不会动，所以不出现在快照里，消失时和其他实体一样收到 leave。 */
@@ -302,6 +321,7 @@ export function readChatText(value: unknown): string | null {
 }
 
 export type ClientMsg =
+  | PlatformClientMsg
   | SmithRequest
   | LearnTalent
   | AutoLearnTalents
@@ -312,6 +332,8 @@ export type ClientMsg =
   | MilitaryCraft
   | { t: 'reload' }
   | CampRequest
+  /** 从当前传送阵前往另一个传送阵；服务端扣除金币与符石后才移动角色。 */
+  | { t: 'teleport'; to: string; requestId: number }
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
   /** 铁匠强化：只能逐级强化背包里单独一格的装备，失败最多降 1 级。 */
@@ -352,6 +374,10 @@ export type ClientMsg =
   /** 每周悬赏：接取、放弃、交付都在本村悬赏官旁进行。 */
   | { t: 'weekly'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'weeklyRefresh' }
+  /** 盼头与元旦活动：按 op 领取对应奖励，a/b 为列表下标。 */
+  | { t: 'festival'; op: FestivalOp; a?: number; b?: number }
+  /** 上马或下马；服务端复核存活、脱战与是否已拥有坐骑。 */
+  | { t: 'mount'; on: boolean }
   /** 两种持续方向输入使用相同的收包计时，点地和追击不带标记。 */
   | { t: 'moveTo'; x: number; z: number; keyboard?: true; joystick?: true }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
@@ -368,7 +394,22 @@ export type ClientMsg =
   | { t: 'buy'; item: ItemId; count: number }
   /** 装备必须按原格出售；预期强化等级用于防止同名装备换位后的误卖。 */
   | { t: 'sell'; item: ItemId; count: number; index?: number; expectedEnhance?: number }
-  | { t: 'ping'; c: number };
+  /** 人机验证：按提示顺序提交被点选选项的 id。 */
+  | { t: 'verifyReply'; id: number; picks: number[] }
+  | { t: 'ping'; c: number; webdriver?: boolean; human?: boolean };
+
+export interface VerifyItem {
+  id: number;
+  label: string;
+}
+
+/** 安全验证。客户端按 prompt 顺序点击 items，再发 verifyReply。 */
+export interface VerifyMessage {
+  t: 'verify';
+  id: number;
+  prompt: 'asc' | 'desc';
+  items: VerifyItem[];
+}
 
 export interface ThreatOwn {
   threat: number;
@@ -426,6 +467,8 @@ export type ServerMsg =
   | { t: 'enhanceResult'; index: number; item: ItemId; from: number; to: number; success: boolean;
       downgraded: boolean; gold: number; ingots?: number; requestId: number }
   | { t: 'enhanceError'; reason: EnhanceProblem; requestId: number }
+  | { t: 'teleported'; x: number; z: number; portal: string; requestId: number }
+  | { t: 'teleportError'; reason: TeleportError; requestId: number }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; dayPhaseMs: number; chatVersion?: typeof CHAT_VERSION; monsterSpawns?: MonsterSpawn[] }
   | ChatMessage | ChatError
   | { t: 'focusState'; focus: number }
@@ -446,6 +489,19 @@ export type ServerMsg =
   | { t: 'quests'; state: QuestSnapshot }
   | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
   | { t: 'weeklyError'; reason: WeeklyErrorReason; offerId?: number }
+  | { t: 'festivalError'; reason: FestivalErrorReason }
+  | { t: 'marketState'; state: MarketState }
+  | { t: 'bountyState'; state: BountyState }
+  | { t: 'allianceState'; state: AllianceState }
+  | { t: 'mailState'; state: MailState }
+  | { t: 'platformError'; feature: PlatformFeature; reason: PlatformErrorReason }
+  | { t: 'platformNotice'; text: string }
+  /** 全服积分点亮进度；所有在线玩家收到同一数值（字段沿用 sparks）。 */
+  | { t: 'festivalWorld'; sparks: number }
+  /** 骑乘状态变化，可靠广播给视野内的玩家。 */
+  | { t: 'mountState'; id: number; mount: MountId | null }
+  /** 佩戴的头像框与称号变化。 */
+  | { t: 'styleState'; id: number; frame: FrameId | null; title: TitleId | null }
   | ({ t: 'skillState' } & SkillState)
   | { t: 'skillError'; skill: SkillId; reason: SkillErrorReason; busyReason?: SkillBusyReason }
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
@@ -488,6 +544,7 @@ export type ServerMsg =
   /** 角色在己方新手村确认的新造型。和装备消息一样必须可靠投递。 */
   | { t: 'appearance'; id: number; appearance: Appearance }
   | { t: 'appearanceError'; reason: 'unavailable' | 'cooldown'; retryMs?: number }
+  | VerifyMessage
   | { t: 'pong'; c: number; s: number };
 
 // 编解码都收在这里，以后换成二进制协议只需要改这个文件。
@@ -640,6 +697,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t:'campAction', id:m.id, action:m.action, requestId:m.requestId };
     case 'interact':
       return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) ? { t: 'interact', id: m.id } : null;
+    case 'teleport':
+      return Object.keys(m).length === 3 && typeof m.to === 'string' && /^portal_[a-z_]{1,32}$/.test(m.to) && isPositiveId(m.requestId)
+        ? { t: 'teleport', to: m.to, requestId: m.requestId } : null;
     case 'smith': return readSmith(m);
     case 'enhance':
       if (Object.keys(m).some(k => !['t','id','index','item','target','mode','requestId','gem'].includes(k)) ||
@@ -683,6 +743,159 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         : null;
     case 'weeklyRefresh':
       return Object.keys(m).length === 1 ? { t: 'weeklyRefresh' } : null;
+    case 'festival': {
+      if (typeof m.op !== 'string' || !FESTIVAL_OPS.includes(m.op as FestivalOp)) return null;
+      if (Object.keys(m).some((key) => key !== 't' && key !== 'op' && key !== 'a' && key !== 'b')) return null;
+      for (const value of [m.a, m.b]) {
+        if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 1000)) return null;
+      }
+      return { t: 'festival', op: m.op as FestivalOp,
+        ...(m.a !== undefined ? { a: m.a as number } : {}), ...(m.b !== undefined ? { b: m.b as number } : {}) };
+    }
+    case 'platform': {
+      const keys = Object.keys(m);
+      if ((m.op === 'sync' || m.op === 'close') && keys.length === 2)
+        return { t: 'platform', op: m.op };
+      return null;
+    }
+    case 'market': {
+      const keys = Object.keys(m);
+      const positiveId = Number.isSafeInteger(m.id) && (m.id as number) > 0;
+      if (m.op === 'list' && keys.length === 5 && keys.every(key => ['t', 'op', 'index', 'count', 'price'].includes(key)) &&
+          Number.isSafeInteger(m.index) && (m.index as number) >= 0 && (m.index as number) < BAG_SIZE &&
+          Number.isSafeInteger(m.count) && (m.count as number) >= 1 && (m.count as number) <= 999 && validPlatformPrice(m.price))
+        return { t: 'market', op: 'list', index: m.index as number, count: m.count as number, price: m.price as number };
+      if ((m.op === 'cancel' || m.op === 'buy' || m.op === 'offerAccept' || m.op === 'offerDecline') &&
+          keys.length === 3 && positiveId)
+        return { t: 'market', op: m.op, id: m.id as number };
+      if (m.op === 'buySystem' && keys.length === 4 && isItemId(m.item) && ITEMS[m.item].buyPrice !== undefined &&
+          Number.isSafeInteger(m.count) && (m.count as number) >= 1 && (m.count as number) <= MAX_TRADE_COUNT)
+        return { t: 'market', op: 'buySystem', item: m.item, count: m.count as number };
+      if (m.op === 'sellSystem') {
+        const optional = (m.expectedEnhance === undefined ? 0 : 1) + (m.expectedGem === undefined ? 0 : 1);
+        if (keys.length !== 6 + optional || !keys.every(key => ['t', 'op', 'index', 'item', 'count', 'expectedCount', 'expectedEnhance', 'expectedGem'].includes(key)) ||
+            !isBagIndex(m.index) || !isItemId(m.item) || systemBuybackPrice(m.item) === undefined ||
+            !Number.isSafeInteger(m.count) || !Number.isSafeInteger(m.expectedCount)) return null;
+        const count = m.count as number, expectedCount = m.expectedCount as number, def = ITEMS[m.item];
+        if (count < 1 || expectedCount < 1 || expectedCount > def.stackSize || count > expectedCount) return null;
+        if (def.slot && (count !== 1 || expectedCount !== 1)) return null;
+        if (m.expectedEnhance !== undefined && (!def.slot || !Number.isSafeInteger(m.expectedEnhance) ||
+            (m.expectedEnhance as number) < 0 || (m.expectedEnhance as number) > ENHANCE_MAX)) return null;
+        if (m.expectedGem !== undefined && !weaponGem(m.item, m.expectedGem)) return null;
+        return { t: 'market', op: 'sellSystem', index: m.index as number, item: m.item, count, expectedCount,
+          ...(m.expectedEnhance === undefined ? {} : { expectedEnhance: m.expectedEnhance as number }),
+          ...(m.expectedGem === undefined ? {} : { expectedGem: m.expectedGem as GemId }) };
+      }
+      if ((m.op === 'offer' || m.op === 'offerCounter') && keys.length === 4 && positiveId && validPlatformPrice(m.price))
+        return { t: 'market', op: m.op, id: m.id as number, price: m.price as number };
+      return null;
+    }
+    case 'bounty': {
+      const keys = Object.keys(m);
+      const positiveId = Number.isSafeInteger(m.id) && (m.id as number) > 0;
+      if ((m.op === 'accept' || m.op === 'abandon' || m.op === 'submit' || m.op === 'cancel') &&
+          keys.length === 3 && positiveId)
+        return { t: 'bounty', op: m.op, id: m.id as number };
+      if (m.op !== 'create' || !BOUNTY_KINDS.includes(m.kind as BountyKind) ||
+          !keys.every(key => ['t', 'op', 'kind', 'title', 'description', 'targetName', 'item', 'required', 'rewardGold', 'rewardItemIndex'].includes(key)))
+        return null;
+      const title = cleanPlatformText(m.title, BOUNTY_TITLE_MAX);
+      const description = m.description === undefined || m.description === '' ? '' : cleanPlatformText(m.description, BOUNTY_DESC_MAX);
+      const rewardGold = m.rewardGold ?? 0;
+      if (!title || description === null || !Number.isSafeInteger(rewardGold) || (rewardGold as number) < 0 || (rewardGold as number) > BOUNTY_MAX_GOLD)
+        return null;
+      const rewardGoldValue = rewardGold as number;
+      const rewardItemIndex = m.rewardItemIndex;
+      if (rewardGoldValue < 1 && rewardItemIndex === undefined) return null;
+      if (rewardItemIndex !== undefined && (!Number.isSafeInteger(rewardItemIndex) || (rewardItemIndex as number) < 0 || (rewardItemIndex as number) >= BAG_SIZE)) return null;
+      const result: Extract<ClientMsg, { t: 'bounty'; op: 'create' }> = {
+        t: 'bounty', op: 'create', kind: m.kind as BountyKind, title, description, rewardGold: rewardGoldValue,
+      };
+      if (rewardItemIndex !== undefined) result.rewardItemIndex = rewardItemIndex as number;
+      if (m.kind === 'kill') {
+        if (m.item !== undefined || m.required !== undefined) return null;
+        const targetName = cleanPlatformText(m.targetName, MAX_NAME_LENGTH);
+        if (!targetName) return null;
+        result.targetName = targetName;
+      } else {
+        if (m.targetName !== undefined || !isItemId(m.item) || m.item === 'gold' || ITEMS[m.item].runeDrop || ITEMS[m.item].slot ||
+            !Number.isSafeInteger(m.required) || (m.required as number) < 1 || (m.required as number) > 999) return null;
+        result.item = m.item;
+        result.required = m.required as number;
+      }
+      return result;
+    }
+    case 'alliance': {
+      const keys = Object.keys(m);
+      if (m.op === 'create') {
+        if (!keys.every(key => ['t', 'op', 'name', 'tag', 'motto', 'joinMode'].includes(key)) ||
+            !validAllianceName(m.name) || !validAllianceTag(m.tag)) return null;
+        const motto = m.motto === undefined || m.motto === '' ? '' : cleanPlatformText(m.motto, ALLIANCE_MOTTO_MAX);
+        if (motto === null) return null;
+        const joinMode = (m.joinMode ?? 'open') as AllianceJoinMode;
+        if (!ALLIANCE_JOIN_MODES.includes(joinMode)) return null;
+        return {
+          t: 'alliance', op: 'create', name: m.name.trim(), tag: m.tag.trim(), motto, joinMode,
+        };
+      }
+      if (m.op === 'join' && keys.length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0)
+        return { t: 'alliance', op: 'join', id: m.id as number };
+      if (m.op === 'join' && keys.length === 4 && keys.includes('note') &&
+          Number.isSafeInteger(m.id) && (m.id as number) > 0) {
+        const note = m.note === undefined || m.note === '' ? '' : cleanPlatformText(m.note, ALLIANCE_APPLY_NOTE_MAX);
+        if (note === null) return null;
+        return { t: 'alliance', op: 'join', id: m.id as number, ...(note ? { note } : {}) };
+      }
+      if (m.op === 'cancelJoin' && keys.length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0)
+        return { t: 'alliance', op: 'cancelJoin', id: m.id as number };
+      if (m.op === 'buyShop' && keys.length === 3 && isItemId(m.item))
+        return { t: 'alliance', op: 'buyShop', item: m.item as ItemId };
+      if (m.op === 'setJoinMode' && keys.length === 3 && ALLIANCE_JOIN_MODES.includes(m.joinMode as AllianceJoinMode))
+        return { t: 'alliance', op: 'setJoinMode', joinMode: m.joinMode as AllianceJoinMode };
+      if (m.op === 'review' && keys.length === 4 && typeof m.accept === 'boolean' &&
+          Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0)
+        return { t: 'alliance', op: 'review', characterId: m.characterId as number, accept: m.accept as boolean };
+      if ((m.op === 'leave' || m.op === 'disband') && keys.length === 2)
+        return { t: 'alliance', op: m.op };
+      if ((m.op === 'kick' || m.op === 'appoint') && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0) {
+        if (m.op === 'kick' && keys.length === 3) return { t: 'alliance', op: 'kick', characterId: m.characterId as number };
+        if (m.op === 'appoint' && keys.length === 4 && (m.role === 'officer' || m.role === 'member'))
+          return { t: 'alliance', op: 'appoint', characterId: m.characterId as number, role: m.role };
+      }
+      if (m.op === 'donate' && keys.length === 3 && Number.isSafeInteger(m.amount) && (m.amount as number) >= 1 && (m.amount as number) <= 1_000_000)
+        return { t: 'alliance', op: 'donate', amount: m.amount as number };
+      if (m.op === 'chat' && keys.length === 3) {
+        const text = cleanPlatformText(m.text, ALLIANCE_CHAT_MAX);
+        return text ? { t: 'alliance', op: 'chat', text } : null;
+      }
+      if (m.op === 'war' && keys.length === 3 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0)
+        return { t: 'alliance', op: 'war', targetId: m.targetId as number };
+      return null;
+    }
+    case 'mail': {
+      const keys = Object.keys(m);
+      const positiveId = Number.isSafeInteger(m.id) && (m.id as number) > 0;
+      if ((m.op === 'sync' || m.op === 'read' || m.op === 'close' || m.op === 'claimAll') && keys.length === 2)
+        return { t: 'mail', op: m.op };
+      if (m.op === 'claim' && keys.length === 3 && positiveId)
+        return { t: 'mail', op: 'claim', id: m.id as number };
+      if (m.op === 'send' && keys.length === 6 && keys.every(key => ['t', 'op', 'toName', 'text', 'gold', 'itemIndexes'].includes(key))) {
+        if (typeof m.toName !== 'string' || !isValidUsername(m.toName.trim())) return null;
+        const text = m.text === '' ? '' : cleanPlatformText(m.text, MAIL_TEXT_MAX);
+        if (text === null) return null;
+        const gold = m.gold;
+        if (!Number.isSafeInteger(gold) || (gold as number) < 0 || (gold as number) > MAIL_MAX_GOLD) return null;
+        const indexes = m.itemIndexes;
+        if (!Array.isArray(indexes) || indexes.length > MAIL_MAX_ITEM_STACKS) return null;
+        if (!indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < BAG_SIZE)) return null;
+        if (new Set(indexes).size !== indexes.length) return null;
+        if (!text && (gold as number) === 0 && indexes.length === 0) return null;
+        return { t: 'mail', op: 'send', toName: m.toName.trim(), text, gold: gold as number, itemIndexes: indexes as number[] };
+      }
+      return null;
+    }
+    case 'mount':
+      return typeof m.on === 'boolean' && Object.keys(m).length === 2 ? { t: 'mount', on: m.on } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;
@@ -758,8 +971,24 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
           (m.expectedEnhance as number) < 0 || (m.expectedEnhance as number) > ENHANCE_MAX)) return null;
       return { t: 'sell', item: m.item, count: m.count, index: m.index,
         ...(m.expectedEnhance === undefined ? {} : { expectedEnhance: m.expectedEnhance as number }) };
-    case 'ping':
-      return isFiniteNumber(m.c) ? { t: 'ping', c: m.c } : null;
+    case 'verifyReply': {
+      const picks = m.picks;
+      return Object.keys(m).length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0 &&
+        Array.isArray(picks) && picks.length >= 1 && picks.length <= 8 &&
+        picks.every(pick => Number.isSafeInteger(pick) && pick > 0 && pick <= 999)
+        ? { t: 'verifyReply', id: m.id as number, picks: picks as number[] } : null;
+    }
+    case 'ping': {
+      if (!isFiniteNumber(m.c)) return null;
+      if (m.webdriver !== undefined && typeof m.webdriver !== 'boolean') return null;
+      if (m.human !== undefined && typeof m.human !== 'boolean') return null;
+      if (m.webdriver === undefined && m.human === undefined) return { t: 'ping', c: m.c };
+      return {
+        t: 'ping', c: m.c,
+        ...(m.webdriver === undefined ? {} : { webdriver: m.webdriver }),
+        ...(m.human === undefined ? {} : { human: m.human }),
+      };
+    }
     default:
       return null;
   }
@@ -858,3 +1087,4 @@ function isBagIndex(v: unknown): v is number {
 function isTradeCount(v: unknown): v is number {
   return Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= MAX_TRADE_COUNT;
 }
+

@@ -34,8 +34,17 @@
 - 标题、地名、日志外的任务名、物品名和剧情按用途选择思源宋体。界面、按钮和战斗数字使用思源黑体。冒险日志标题、任务、线索和悬赏正文与「北二桥物资争夺」共用面板的黑体和字号。触屏日志的操作文字比正文小 1px，手机按钮至少高 24px，平板至少高 26px。沿用 `style.css` 中的六个字体变量，Canvas 地图使用 `mapFonts.ts`。固定文案变动后运行 `pnpm fonts:check`。缺字时按 [字体说明](docs/TYPOGRAPHY.md) 重建并比对。
 - 小地图下沿的时段牌须和地图共用点击入口。冒险日志按牌面实际包围盒避让，修改 HUD 缩放时检查第一帧与重排后的上、中、下三个点击点。操作条和日志共用 HUD 生命周期。日志与操作条上沿之间至少留出 8 像素，可用高度不足 48 像素时临时隐藏日志。操作条展开、进度条出现和关闭时都要复查遮挡与浏览器布局错误。
 - 改动触屏场景交互框时，在 568×320 和 600×320 横屏将 HUD 调到 115%，让游侠装上手枪、显示专注条并选中另一名玩家。打开营火操作条后，检查目标头像能打开玩家菜单，操作按钮和聊天入口可点，显示护盾后不互相遮挡，关闭操作条后恢复聊天记录高度。
-- 调整底栏时按安全区和 HUD 缩放后的可用宽度排版。用真实字库回归 85%、100%、115% 三档。手机每行五格，检查四字技能名和四个功能入口。横屏分别检查两页及「更多」内的菜单、音效、快捷栏设置。电脑用 WASD 模式检查聊天输入、发送和收起按钮与动作栏互不遮挡。
+- 调整底栏时按安全区和 HUD 缩放后的可用宽度排版。用真实字库回归 85%、100%、115% 三档。手机每行五格，检查四字技能名和六个功能入口（背包、菜单、邮箱、悬赏、市场、联盟；横屏在「更多」内）。横屏分别检查两页及「更多」内的菜单、邮箱、悬赏、市场、联盟；快捷栏设置放在游戏菜单「系统设置」页。电脑用 WASD 模式检查聊天输入、发送和收起按钮与动作栏互不遮挡。窄桌面窗口（`pointer: fine` 且底栏容器宽度不足 840px）把六个功能入口换到动作栏下方一行六格，图标保持 16px，不再缩成 10px 挤在动作栏右侧；容器不足 1004px 时先隐藏武器信息。鼠标左右键旁的编辑按钮用独立 `mouse` 图标，不要复用「菜单」的 `settings` 齿轮。
 - 字库制作规则、固定来源和预览在图鉴 `scripts/fonts/`，缓存放在图鉴的 `.material-work/fonts/`。游戏提交 `src/assets/fonts/` 的字体、清单和 CSS，以及 `public/licenses/fonts/` 的授权。不得把字体原件写进基础库或扩展包。
+
+### 客户端界面风格（v1.51「功能菜单顺手化」，沿用原版橄榄墨绿配色）
+
+- 配色沿用 `style.css` 顶部的 `:root` 原版色板：橄榄墨绿底 `--ink #0c100f`、面板渐变 `--metal`（`#34372d → #1c221e → #101512` 斜纹）、暖金 `--gold #dfbc78`、古铜 `--bronze #7d623e`、羊皮纸字 `--cream #f0e7d2`、灰字 `--muted #b9b4a1`、语义绿 `--green #98d88f`，以及 `--inset`、`--hud-shadow`。不要再另立一套色板（深蓝「墨蓝金辉」方案被否，备份只在未跟踪的 `test/ui-redesign-backup/` 里，不要恢复）；圆角克制在 4–6px。
+- 面板边框用 `public/ui/panel-frame.svg` 的 128×128 九宫格（切边 24，经 `--frame` 以 `border-image` 的 8–12px 边宽拉伸），铁棕金属底加细金线和四角小菱形；世界地图保留木轴羊皮卷轴外观。
+- 图标集 `packages/client/public/ui/icons.svg` 为统一彩色徽章风：32 网格、深暖棕描边 + 渐变高光；战士技能琥珀 / 圣骑士金白 / 法师紫蓝 / 游侠翠绿，功能图标黄铜与羊皮纸质感（`crest` 保留 64 viewBox 品牌徽章，`close` 为 24；`close`/`rotate-*`/七个装备槽仍用 `currentColor` 线描）。每个 symbol 内的渐变 id 必须唯一（新图标用 `i-<icon>-<name>` 前缀，`gold`/`potion` 沿用原 id）。新增图标要同步 `src/ui.ts` 的 `UiIcon` 联合类型；世界地图画布内的标记仍由 `worldMapArt.ts` 负责。
+- 游戏菜单 `#game-menu`（`src/gameMenu.ts`）为宽 640px 的面板：顶部 `.menu-tabs` 四个带 17px 图标的页签（账号 / 系统设置 / 操作指南 / 关于），标题栏右侧保留音效开关 `#menu-sound-toggle`；每日任务已移到 HUD 的日历徽章按钮，菜单里不再有该页签，`#menu-guide` 是 `.guide-grid` 2×2 的 `.guide-card`（细金边橄榄底），键位用 `<kbd>` 键帽；桌面卡片标 `.desktop-card`、触屏单卡标 `.touch-card`（`pointer: coarse` 下只显示后者）。≤680px 隐藏页签图标、指南改单列。页面切换与左右／上下方向键在 `src/gameMenu.ts`，新增页签要同步 `MenuPage`、`index.html` 和样式；登录页的 `#controls-guide` 折叠指南保留不动。
+- 主行动按钮（`#primary-button`、`.primary`）用暖金实底深字；`#menu-switch`、`#menu-logout` 是暗红危险按钮。改动菜单或指南文案后运行 `node tools/fonts.mjs --check`，缺字时改用字库已有字符或按 [字体说明](docs/TYPOGRAPHY.md) 重建字库。
+- `style.css` 末尾的 v1.51 主题层统一二级功能面板，不要在各自模块里另写一套配色：所有页签与筛选项（`.forge-page-tab`、`.military-tabs button`、`.pack-filter`、`.armory-tab`、`.village-cat`、`.village-side-tabs button`、`.party-tabs .party-tab`、`.shop-bulk`）统一成橄榄底金边胶囊，选中态（`aria-pressed="true"` 或 `.on`）为暖金渐变底带金色下边；主行动按钮（`.story-primary`、`.forge-submit`、`.village-transfer`）金实底深字，次按钮（`.story-secondary`）橄榄底描边。商人标题栏显示 `.shop-wallet` 金币药丸，商品说明最多两行，右侧金色「买」与描边「卖」，底部 `.shop-hint` 用 `<kbd>Shift</kbd>` 提示批量。铁匠强化页未选装备时显示 `.forge-empty` 引导卡（标题加一句说明），不要退回纯文字 note。世界地图、剧情对话、冒险日志、仓库、队伍、平台与每日任务等面板保持原版羊皮纸 / 橄榄墨底外观。新增面板或页签要复用这些类名，不再另造一套页签与按钮样式。
 
 ## 命令
 
@@ -150,7 +159,10 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 每个观察者最多同步 96 名其他玩家。更新名单时同步维护 `visiblePlayers` 与对方的 `observers`，先投递可靠的进出场，再发送引用这些编号的二进制快照。慢连接和重新进场的连接有各自的关键帧基线。已接受的单挑对手持续优先占用一个名额，不能只在开始时加入视野；后台快照也要复核当前单挑，结束后解除该优先级。
 - 普通怪、精锐脱战时立刻清仇恨，按 `MONSTER_RECOVERY` 分别在满 3 秒、5 秒时首次回复最大生命的 10%、5%，之后每秒一次。回复按累计值取整，通过 `heal` 广播实际增量，血量以快照为准。到达驻点和日常活动不改变计时，受击、成功索敌或嘲讽重新开战时立即中断，死亡和重生取消计时。返家怪在本轮驻点 24 米内可再次受击并重新追击，越过边界后可选中但拒绝攻击并通知客户端原因。自动索敌收到拒绝后暂缓重选同一只怪，避免重复提示。
 - 主动索敌在可贴身攻击或确认追击路线未超出驻点 24 米后再锁定、记初始仇恨并停止回血。寻路失败或路线越界时保留原回复计时和日常路线，不广播目标变化。同一只怪对同一名玩家暂停寻路 2 秒，可直达时提前重试。受击、成功嘲讽和其他玩家不受此限制。寻路额度耗尽时下一 tick 重试，不算失败。成功路线直接用于追击，不能重复寻路。
+- 挂机猎手（`AFK_HUNTER`）只在启动入口调用 `World.scheduleAfkHunter()` 后启用，单测和单世界对局不调用就不会触发。`Player.lastInputAt` 只由 `index.ts` 的消息分发经 `World.noteInput` 刷新（`syncReady` 除外），不能相信客户端上报的活跃状态。玩家连续 `AFK_HUNTER.idleMs` 没有操作、不在安全区且冷却已过时，在 7–11 米内可走、能直视且不在安全区的点刷一只 `hunter: true` 的狼：`habitat: null`、生命 ×1.5、普攻 ×1.1、索敌 16 米、移速 4.2、名字为 `AFK_HUNTER.name`。它不复活（`MonsterRespawns.onDeath` 与遗迹守卫同走 `respawnAt = Infinity`），目标死亡、断线、离开 24 米或 2 分钟到点后由 `updateAfkHunter` 从世界移除，击杀给双倍金币与 1.5 倍经验。它不参与 446 只常驻配额，也不改变栖息地规划和复活调度。
+
 - 怪物 AI（`server/src/monsterAi.ts`）是同步的状态机，通过 `AiHost` 接口访问世界。怪物寻路有单独的每 tick 上限（`MAX_MONSTER_PATHFINDS_PER_TICK`），不占玩家的额度。
+- 普通怪按物种轮换出手方式，规则在 `shared/src/monsters.ts` 的 `MONSTER_ATTACKS`（`MonsterAttackStyle`）：`attackStep` 每出手一次前进一步，`heavy` 只标记重击飘字，`slowMs` 复用寒霜减速，`aoe` 按落点或自身半径结算并逐个复查视线与安全区，`lunge` 在蓄力期间目标拉开距离时先扑上去；梗怪用 `MEME_MONSTER_ATTACKS` 与 `MEME_MONSTER_TUNING`，巨龙用空轮换，两者都不推进 `attackStep`。死亡、重生和重置把它归零。射程与停步距离取该物种各段的最大值，`AiHost.slowed` 负责写 `frostUntil` 并广播状态。一轮的总伤害除以用时必须和原来的一次普攻接近，连击每段倍率乘段数也要接近 1，只改节奏不白送伤害。
 - 怪物感知通过 `VisibilityManager.playersNear` 查询九宫格内全部存活玩家。玩家入场、离场、复活和跨格时与 AOI 同步更新，保留同格入场顺序。重生避让仍检查完整 AOI 和驻点索引。
 - 普通怪的固定栖息地由 `monsterSpawns.ts` 初始化，`homeX/homeZ` 只是本轮驻点，重生换点后巡逻和返回都围绕新驻点。`monsterRespawns.ts` 独立抽取死亡后 60–90 秒的冷却并限额、轮转选点，失败每秒重试，不能重抽冷却。不要再在 `World.kill` 覆盖 `respawnAt`，也不要使用掉落随机数。候选位置避让使用完整 AOI 和独立驻点索引，不能使用最多 96 人的观察者名单；驻点间距在死亡等待期间也必须保留，防止其他怪物抢占候选区域。世界首领不参与普通怪调度。
 - 无人观察时，闲逛／巡逻中的普通怪先结束当前路线，再沿日常路线走到精确驻点后暂停，不能停在外面长期阻挡其他怪物重生。归位共用日常寻路预算与速度，仍可受击和索敌，不触发脱战回复，也不套用 `return` 的 0.6 米到达容差。到家后不重复寻路。
@@ -184,14 +196,14 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 **武器和装备**
 
-- 协议 51 增加 `shoulders` 与 `belt`，两者独立保存、渲染、强化和镶嵌。职业散件和军装的七件列表用 `ARMOR_SLOTS`，激活军装效果、荣誉光环与拾荒者只按 `SET_PIECE_SLOTS` 原五件计数。图鉴导出 `countsForSet`，军装护肩、腰带仍按军衔制作与穿戴。迁移 036 固定升级时的旧物品映射，仅通过迁移记录执行一次。跨越该迁移须备份，旧程序不能读取新增物品。拆分规则、装备配置和图标同时按图鉴的 `scripts/outfit-parts.mjs`、`scripts/outfit-catalog.json`、`scripts/wolf-guard.mjs` 重建并核对。
+- 协议 54 增加 `shoulders` 与 `belt`，两者独立保存、渲染、强化和镶嵌。职业散件和军装的七件列表用 `ARMOR_SLOTS`，激活军装效果、荣誉光环与拾荒者只按 `SET_PIECE_SLOTS` 原五件计数。图鉴导出 `countsForSet`，军装护肩、腰带仍按军衔制作与穿戴。迁移 036 固定升级时的旧物品映射，仅通过迁移记录执行一次。跨越该迁移须备份，旧程序不能读取新增物品。拆分规则、装备配置和图标同时按图鉴的 `scripts/outfit-parts.mjs`、`scripts/outfit-catalog.json`、`scripts/wolf-guard.mjs` 重建并核对。
 - `Player.equipment` 的九个部位独立于行囊。装备请求带格子序号和物品，替换时旧装备回到原格。卸下请求带部位和原物品，行囊有空格时才执行。捡到的装备由玩家主动穿戴。
 - 确认装备与右键穿戴共用 `requestEquip`。客户端发送正安全整数 `equip.requestId`，服务端按连接拒绝重复或回退的序号，兼容省略编号的旧请求。成功后仅在存档确认的 `inv.equipRequestId` 上回执一次，失败按原编号返回 `equipError`。只有匹配的回执或连接结束才解除等待，关面板与普通背包刷新保持等待，断线不重发。
 - `inv` 把格子、金币和全部装备发给本人。`CharacterInfo.equipment` 随进入视野下发，`equipment` 可靠消息覆盖之后的换装。比较拾取与消耗时，使用 `carriedItems` 把所有穿戴件计入前后总数。
 - 攻击、间隔、护甲和休息加成使用 `shared/src/items.ts` 的 `combatStats`。本村自动休息和营火主动休息共用 `REGEN_DELAY_MS` 脱战判定和 `WorldInteractions` 的整秒结算。装备和套装的 `regen` 只计入 `campHealBonus`，按 `campHealPerSecond` 计算，零头不跨次保留。行尸和 PvP 对玩家的伤害共用 `armoredDamage`。
 - 倒地期间无法换装。怪物击杀保留全部物品；PvP 死亡由 `server/src/pvpLoss.ts` 在背包副本中扣除最多 100 金币和一种最多 2 个的普通补给，穿戴与背包装备、钥匙、材料和高级补给保留。PvP 事务同时保存剩余背包、原装备与地面战利品。老档 `weapon` 按主手读取，新存档同时维护该列。
 - `shared/src/items.ts` 中的 `isTwoHandedMelee` 覆盖 3 阶及以上斧、2 阶及以上锤（含传奇）。两类装备和手枪、法杖通过 `isTwoHanded` 与副手互斥。试穿和正式换装共用 `equipmentWithItem`，`prepareEquipFromBag` 原子归还装备、符文和强化。读取旧档保留已穿的斧盾、锤盾，换其他护甲不能触发互斥，仍带盾时用单手动作。
-- 协议 51 保留可靠消息 `combatStance` 和进场字段 `CharacterInfo.combatStance`，两者只同步战士无副手的双手斧交战姿势。服务端按有效出手、受击和嘲讽成功续期 6 秒，换装按已确认的装备重新判定。空挥、锁定、跳跃、翻滚和出生脱战等待不能启动姿势计时。倒地立即清除，反甲致死后同一击的追加结算不能重启计时。不要从可丢弃的 `hit` 或 `attackMiss` 推断持续握姿。右手始终使用同一个 `AxeSocket`，单手动作只覆盖基础动作的右臂和挂点，方向切换要保留步频。单手持斧的基础动作与右臂片段按 `client/src/axeCarry.json` 对应，跑动时按体型检查右肘屈伸和手腕相对肩部的前后摆幅，横移、后退和坐姿检查柄尾与腿甲的间隙。双手锤继续使用双手待机。
+- 协议 54 保留可靠消息 `combatStance` 和进场字段 `CharacterInfo.combatStance`，两者只同步战士无副手的双手斧交战姿势。服务端按有效出手、受击和嘲讽成功续期 6 秒，换装按已确认的装备重新判定。空挥、锁定、跳跃、翻滚和出生脱战等待不能启动姿势计时。倒地立即清除，反甲致死后同一击的追加结算不能重启计时。不要从可丢弃的 `hit` 或 `attackMiss` 推断持续握姿。右手始终使用同一个 `AxeSocket`，单手动作只覆盖基础动作的右臂和挂点，方向切换要保留步频。单手持斧的基础动作与右臂片段按 `client/src/axeCarry.json` 对应，跑动时按体型检查右肘屈伸和手腕相对肩部的前后摆幅，横移、后退和坐姿检查柄尾与腿甲的间隙。双手锤继续使用双手待机。
 - 双手斧交战跑动按 `client/src/axeGuard.json` 匹配前跑、左右转弯、左右横移和后退。素材库烘焙双手与肩背动作，游戏从 `spine_01` 起替换上身，保留原骨盆和双腿，与步态共用时间轴。移动挥击仍分层，收招、切换方向和换握都要接续步频。换握抬肘的局部旋转来自素材库 `AxeSocket.gripArc`，只在过渡时叠加，不能在游戏另填一份角度。检查肩背摆动、两掌握点和柄尾与腿甲的间隙。
 - `tools/models/build-combat.mjs` 只读查看器发布的两套六体型动作清单和 GLB。缺少体型应在查看器内重新生成，禁止在游戏中重算持械姿势。脚本默认输出六体型的 `local-assets/combat/staff/` 和 `local-assets/combat/two-hand/`，同步更新仓库清单。传入自定义输出目录时只写该目录。保留右手局部挂点、左手引导点和动作命中时间。客户端 `WeaponMotions` 复用角色混合器，按体型和装备请求序号拒绝过期资源。持杖直线前跑使用全身循环 `Staff_Run`，移动施法、转向、侧移和后退沿用分层动作，切换时同步步伐进度。只改变手持副本，不能改变地面物件尺寸或附加伤害。
 - `windExtra`、`spellEcho`、`riftEcho`、`thorns` 的独立 `hit` 保留伤害飘字，不能再次触发攻击、接触特效或攻击音效。伏击和格挡属于原攻击。仅在实际播放 `Drink` 时暂时收起主手，武器挂载、动作切换和中断都要刷新可见性。
@@ -215,13 +227,13 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 强化不替换物品，只把原格的 `enhance` 加一或减一，因此不会移动、覆盖或丢弃符文；不要再调用 `runesCarriedByForge` 处理强化。
 - 客户端只在铁匠面板的符文页和背包详情里用按钮操作，手机不依赖拖放；成功声效跟随已确认的 `runeOffer`，不跟随请求。
 
-**采矿与锻造（当前开发版，协议 51）**
+**采矿与锻造（当前开发版，协议 54）**
 
 - [采矿与锻造](docs/MINING_AND_SMITHING.md)的矿脉、矿镐、切割、镶嵌和拆卸复用 `shared/src/mining.ts`。客户端发 `interact`、`smith`、`enhance`，服务端校验地点、站定、脱战、原格和完整费用。武器保成模式按 `ingotCost` 扣锻铁锭，不能改扣金币。`campAction`、`smith` 和 `enhance` 跨页共用同一连接的递增正安全整数 `requestId`，确认前不自动重发。强化必须指定 `mode` 和原格宝石 `gem`（省略表示空孔），服务端拒绝重复编号和过期宝石，客户端只处理匹配编号的强化回执。
 - `AccountEntries` 按账号串行处理登录、建角和职业重塑确认。在线角色直接接管现有实体，离线读档、矿脉查询和补领直到入场均在同一个排队请求内完成。不能把等待矿脉查询之前的旧背包套用到刚下线的角色。
 - 普通矿按永久角色编号隔离。富矿及铁心洲五处精铁矿按世界共享，钢镐、共享范围、产物和冷却分别读取 `MINES` 的 `steel`、`shared`、`item` 和 `cooldown`。精铁矿不抽原石。中央矿刷新前一分钟按轮次广播一次，重启不补发错过的提醒。轮次和冷却使用 `mineWorldKey`，复用宝箱的幂等事务，矿产只进个人行囊。不得更改原宝箱键。`pickaxe` 随升级费用写入背包事务，事务确认后才更新 `publishedPickaxe`。重连、矿脉校验和采矿姿势只使用已确认的工具。可靠 `mines` 同步冷却，`workPose` 和进场信息恢复临时矿镐，取消采集须恢复原武器。
 - 采矿、伐木和劈柴复用 `LocalPlayer.atWorkStance`。本地进入 `CLIENT_WORK_STANCE_RANGE`，且本次选择或确认后的本人快照在 `WORK_STANCE_RANGE` 内站定，才发一次意图。寻路失败、提前停步、改选战斗目标、受伤或本地到位后等待满 3 秒都撤销待发操作。服务端拒绝后不能自动重试。服务器仍复核落脚点、视线和占用状态。
-- 协议 51 的 `workPose` 和进场姿势都带 `objectId` 和 `startedAt`。图鉴 `miningPose.ts`、`isleOre.ts`、`harvestFx.ts` 维护双手、镐尖、接触点和碎屑，四击在每秒的第 820 毫秒。本人一次预排剩余各击，其他人物只预排下一击，打断或离场时取消。矿面变暗依赖已确认的冷却，特效不得推进结算。
+- 协议 54 的 `workPose` 和进场姿势都带 `objectId` 和 `startedAt`。图鉴 `miningPose.ts`、`isleOre.ts`、`harvestFx.ts` 维护双手、镐尖、接触点和碎屑，四击在每秒的第 820 毫秒。本人一次预排剩余各击，其他人物只预排下一击，打断或离场时取消。矿面变暗依赖已确认的冷却，特效不得推进结算。
 - 林场使用 `shared/src/forestry.ts`。在原有地形、矿点和故事点完成后，从已有树木选择 16 棵可伐林木。树桩保留原阻挡。4 处野外火塘与原有常燃营火分开，操作点给普通怪驻点留出索敌与巡逻距离，仍允许追击和 PvP。点击林木或按 F 走到位才发送 `interact`，大地图导航后要确认。劈柴和点火只接受明确的 `campAction`，劈柴与伐木均需站定 4 秒。树木和营火一律按 `forestWorldKey` 走条件更新，木料与世界轮次同事务，成功后才发布 `forest`。劈柴同一木墩一次一人，已有火焰仍可休息。倒树只播一次，刷新不改地形。图鉴维护 `forestScene.ts`、`campEffects.ts` 和挥斧动作，不能在游戏单独改落点。`woodContact` 标记伐木的侧劈，劈柴仍从上方落斧。每棵树只复制并释放自身的树皮几何。两岸岩石和顶部矿簇共用 `isleOre.ts` 的 `veinBed`，保留原格阻挡和近侧矿晶的锚点。
 - `InteractionView` 将矿石、原石和场景包分开加载。重试只补失败项，不能重复放置已有模型或阻断铁匠、营火和宝箱加载。
 - `BagStack.gem`、穿戴的 `weaponGem` 和地面宝石随主手装备转移。穿戴事务确认后才发布有效属性，敏捷合计最高 27，永久属性单独保存。野外符文追加独立抽取，地面直接进符文袋。同步矿镐、矿石、宝石、符文和动作时由图鉴维护来源，运行 `node tools/models/build-mining.mjs` 后核对模型、图标、六种手型与预览。
@@ -261,7 +273,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 **商人和买卖**
 
-- 商人不是服务器的实体：他不会动，位置由 `shared/src/shop.ts` 的 `merchantPosition(地图大小)` 算出来，没有 id，不进 AOI、`enter`、`leave` 和快照。客户端自己在那个位置画一个人（`EntityView` 的 `kind: 'npc'`）和一块地毯。不要为了“让客户端知道商人在哪”加消息。
+- 商人不是服务器的实体：他不会动，位置由 `shared/src/shop.ts` 的 `merchantPosition(地图大小)` 算出来，没有 id，不进 AOI、`enter`、`leave` 和快照。客户端自己在那个位置画一个人（`EntityView` 的 `kind: 'npc'`），归桥城的商人在河市商栈屋内、不再铺圆毯，旧小图仍画一块地毯。不要为了“让客户端知道商人在哪”加消息。
 - 走到商人跟前是客户端发的普通 `moveTo`，服务器不知道“去找商人”这回事。服务器只在 `World.buy`、`World.sell` 里判定：活着、按服务器算的位置离商人不超过 `SHOP_RANGE`、通过 `buyProblem` / `sellProblem`。成了就发一次 `inv`，不成什么也不发；没有“买卖结果”这种消息，客户端也是从前后两次 `inv` 看出结果的。
 - `buyProblem`、`sellProblem`、`maxBuy` 在 `shared/src/shop.ts`，服务器靠它们决定买卖成不成，客户端靠它们决定按钮能不能点、Shift 一次买几个。改规则只改这一处。
 - 客户端打开商店的距离 `CLIENT_SHOP_RANGE` 故意比 `SHOP_RANGE` 小，和攻击距离是同一个道理；改其中一个时保持这个关系。商人的位置加上 `SHOP_RANGE` 必须还在出生点的空地（`SPAWN_CLEAR_RADIUS`）里面，这样不用判断中间有没有墙（`shared/test/shop.test.ts` 里有检查）。
@@ -272,7 +284,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 **仓库**
 
-- 仓库管理员也是固定 NPC，不是实体；位置由 `shared/src/warehouse.ts` 的 `warehousePosition(地图大小, 阵营)` 计算，客户端画 `EntityView` 的 NPC 和青绿色地毯，不进入 AOI、`enter`、`leave` 或快照。两村各一个，两村共用同一份个人仓库，玩家可在任一安全区的仓库管理员处使用。
+- 仓库管理员也是固定 NPC，不是实体；位置由 `shared/src/warehouse.ts` 的 `warehousePosition(地图大小, 阵营)` 计算，客户端画 `EntityView` 的 NPC，不进入 AOI、`enter`、`leave` 或快照。归桥城的仓库管理员在仓廪屋内，两脉共用同一份个人仓库；旧小图仍按己方安全区绘制 NPC 与青绿色地毯。
 - 仓库沿用 `VillageAssets.bank`，不是按村庄分桶。默认 `WAREHOUSE_BASE_SIZE = 60` 格，上限 `WAREHOUSE_MAX_SIZE = 120`；容量保存在 `characters.warehouse_size`（迁移 020），旧档默认 60。玩家行囊仍固定 40 格。
 - `Bag.capacity` 只用于仓库这类非行囊容器；行囊不写该字段，读取时按 `BAG_SIZE`。`bagRoom`、`putInBag`、`readBag` 必须走 `bagCapacity`，不能把仓库写死成 40 格。`validWarehouse` 的索引上限是仓库最大容量，真实能否存下再由目标 `Bag.capacity` 和 `bagRoom` 校验。
 - 分类「全部／武器／护甲／补给／战利品」是客户端显示过滤，规则在 `warehouseCategory`，不改变真实格子序号；存取仍提交原格、原物品和数量。金币单列，不参与分类。
@@ -281,6 +293,15 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 客户端打开仓库用 `CLIENT_WAREHOUSE_RANGE`，比服务端 `WAREHOUSE_RANGE` 小；改一个时保持这个关系。仓库位置必须可走、在本村安全区内，并和商人、导师、任务板分开站位（`shared/test/warehouse.test.ts` 有检查）。
 - 仓库的行囊和仓库两栏均用 `.pack-cell`，分别维护分类、搜索、已用格数、容量和金币。竖屏宽度小于 700px 或窗口宽度小于 540px 时只显示当前栏，转屏后保留选中物品所在栏和数量。「全部」且无搜索词时显示真实空格，筛选和搜索不得改变格子序号。点选后通过底部按钮存取，多件或金币可填数量或点「全部」。整组快捷存取仅接受鼠标左键双击同一物品格，或用鼠标将物品或金币拖到对侧。触摸和触控笔连点只选中。以服务器回执为准。
 - 仓库物品格与金币按钮复用 `ItemTooltip`。仓库通过 `showModal()` 打开，详情浮层须临时移入该 `dialog`，关闭时移回 `document.body`。保持鼠标悬停和键盘聚焦均可读。
+
+**传送阵**
+
+- 规则集中在 `shared/src/teleport.ts`：`TELEPORT_ITEM`（`teleport_sigil`）、`TELEPORT_SIGIL_COST`、`TELEPORT_BASE_GOLD`／`TELEPORT_GOLD_PER_100_M`／`TELEPORT_MAX_GOLD`（距离部分）、`TELEPORT_QUEST_GOLD`／`TELEPORT_QUEST_MAX_POINTS`／`TELEPORT_QUEST_RADIUS`（任务点部分）、`TELEPORT_COOLDOWN_MS`、`TeleportError` 与 `TELEPORT_ERRORS`、`teleportQuestPoints`、`teleportCost(map, from, to, quests)`、`portals`、`portalById`。改费用、距离或文案只改这一处，并同步 `README.md`、`docs/RELEASE_NOTES.md`、`docs/WORLD_MAP.md` 和 `docs/PLAYER_CATALOG.md`。
+- 报价只依赖 `storyChapter` 与 `storyClues`，客户端 `QuestSnapshot` 和服务端 `QuestState` 都能直接传入。目的地 45 米内：当前章节尚未调查的线索点算 2 点，地图调查点各 1 点，合计封顶 3 点，每点 8 金；已调查的线索不再计价。总价 = 距离价 + 任务点价，符石固定 1 枚。
+- `worldObjects.ts` 的 `placePortals` 只在标准地图放置 9 座传送阵（城心初火台，北三桥、旧栈道、石匠小屋、松影林、晨渡遗境、东境哨站、南三桥、西境哨站覆盖四边与四角），不占用阻挡格、不写宝箱存档键。阵体圆台六米多宽，离营火、宝箱和调查点留出 5 米；传送阵彼此至少相隔 24 米。挪点要递增 `MAP_LAYOUT_VERSION`，但不能顺带改 `CHEST_LAYOUT_VERSION`。
+- 服务端 `World.teleport` 是唯一入口：`acceptTeleport` 按连接拒绝重复请求号，然后依次校验倒地、写库、位移／读条／寻路／交互／单挑等忙状态、冷却、脱战（`REGEN_DELAY_MS`）、是否站在阵内、目的地、同阵、金币与符石；全部通过才扣费，并 `stopPlayer`、取消交互／圣物／换弹、清仇恨、离开再进入视野、设置 `teleportReadyAt`，最后在 `commitInventory` 确认后发 `teleported`。失败只发 `teleportError` 且不扣费。`World.tick` 不能等待 I/O。
+- 客户端 `client/src/worldMap.ts` 的 `WorldMapPanel` 是唯一目的地界面：点传送阵后由 `hud.openTeleport` 直接打开世界地图并进入传送模式（`element.dataset.mode = 'teleport'`，隐藏资源筛选与图例，只画其他传送阵，脚下的阵标「所在」），点任意其他传送阵即预览距离、任务点与总价，报价必须调用同一个 `teleportCost`，不能另写公式。`interactionView.ts` 负责传送阵模型、调用地图和确认；确认按钮要等本次选择后本人站定的快照才可点，点击时再校验一次距离、金币和符石。`teleported` 只在请求号匹配时关闭面板并结束等待，`game.ts` 以消息坐标调用 `local.place`，不做本地预测。断线不重发，关地图不解除等待。
+- 阵体是专用模型 `models/portal.glb`，由 `tools/models/build-portal.mjs` 程序化生成（磨损石板圆台、暖金刻纹内盘、八座风化立石、苔痕与嵌入地面的碎石，约 4.8k 三角形），石材色调取自村屋墙面，阵体压到地面以下一截并与碎石、苔草相接，不能再做成一圈悬空的平盘或青蓝辉光法阵。`loadPortals` 克隆后各自用 `Idle` 循环推进符文盘回转与微光呼吸，不能改成常驻阶段播放。改造型只改脚本再重新生成，不要手改 GLB；传送阵与矿晶不再共用晶石模型。
 
 **营火、宝箱和铁匠**
 
@@ -307,14 +328,16 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 长途导航的 `longRoute.ts` 按地图缓存路网。直连后仍不连通的相邻节点才尝试局部寻路，每次最多扩展 512 格。绕障拐点双向保留且不占起终点附近的候选名额。山区回村和前往北二桥的分段导航回归用例见 `client/test/questNavigation.test.ts`。
 
 - 地图生成、寻路、移动这些代码客户端预测和服务器模拟用的是同一份。只改一边会让客户端不断被服务器纠正。
-- 标准世界为 724×724，布局 16，石溪、晨渡各有一块 182×182 的新手区。每格仍为 1 米。村庄与哨站内部、模型和战斗距离保留原尺寸。地图末行末列只有 20 米，按 64 米分块时要裁到实际边界。共用的锚点、七桥身份、练级区、山口与湖泊见 `shared/src/worldLayout.ts`。任务、导航和物资须用桥 ID，不能用桥数组下标。北一桥和南一桥承接巡逻、寻火和宝箱，北二桥为遗迹物资，南三桥为巨龙。高地四角与阻挡共用同一张高度图，山口和可走地面保持平坦。独立小图仍用原生成器。
+- 标准世界为 724×724，布局 21，中央归桥城（96×64 米城墙）是唯一主城和出生点，旧石溪、晨渡为两处遗境。每格仍为 1 米。村庄与哨站内部、模型和战斗距离保留原尺寸。地图末行末列只有 20 米，按 64 米分块时要裁到实际边界。共用的锚点、七桥身份、练级区、山口与湖泊见 `shared/src/worldLayout.ts`。任务、导航和物资须用桥 ID，不能用桥数组下标。北一桥和南一桥承接巡逻、寻火和宝箱，北二桥为遗迹物资，南三桥为巨龙。高地四角与阻挡共用同一张高度图，山口和可走地面保持平坦。独立小图仍用原生成器。
 - 七个渡口有十段桥面。`north3` 包括铁心洲两侧的主桥和侧桥，按 `span` 区分。标准图 `riverSpans` 每行记录两对左闭右开水域端点，第二对为零表示单河道。岛屿归属使用 `riverBank`，岛上不布常驻怪或安全区。村庄到矿场路线必须可绕行本岸侧桥。水纹、河湾装饰、营地、矿脉造型在素材库维护，用 `node tools/models/import-isle.mjs` 同步，加 `--check` 核对。
 - 迁移 035 的来源使用冻结的 `generateValley14`，也是 027 的目标。复用角色、PvP 掉落和本世界物资的事务迁移。原岸可走的旧位置保留，失效位置回原岸，不能直接投到铁心洲。跨越 035 时验证 `before-035-*` 备份，回退必须同时恢复数据库、种子和版本。
+- 迁移 037 新增平台与邮箱的 `platform_state`，迁移 038 将旧双村角色并入布局 21 的归桥城城心。旧布局地图和迁移器材必须继续使用 `legacyVillagePositions` 与旧双村生成结果；只有当前标准地图使用归桥城服务点和 `villagePositions`。跨越 037、038 时部署脚本按 `before-037-*`、`before-038-*` 备份，回退须同时恢复数据库和旧程序。
 - 迁移 027 从 1024 格布局 12 切换到 724 格布局 13。保留房屋、桥面和村内局部坐标，野外投影后按数据库 real 精度校验原岸和可走格。角色单轴格内偏移最多 0.98 米，确保 real、入场厘米坐标和 2 厘米快照落在同一格。地面掉落和物资沿用 real 精度。护送标记按 8 米分格，东、南末格按剩余宽度取中心。连续升级时，026 的目标地图与 027 的源地图必须是同一张 `generateMap(seed, VALLEY_V12_SIZE)`。改共享生成器时用迁移测试核对旧地图摘要，保留旧版输入。
 - 迁移 026 在同一事务内按原种子修正角色和有效掉落的位置。旧村按布局 11 的安全区格、村庄地面和村屋判断，避免把周围野地划入村内。遗迹物资落地与坐标校正都只处理当前 `relicWorldKey` 下未过期的记录，先按持有人的旧位置落地，再搬迁角色。迁移只执行一次，保留宝箱、巨龙和遗迹存档键。若更新旧小地图生成器，须确保迁移仍能还原布局 11 的河道和两座村庄。首次升级存档检查和恢复见 [河谷地图](docs/WORLD_MAP.md#迁移与恢复)。
-- 标准地图有 446 只常驻怪物，其中野外普通怪 306 只、双村新手怪 60 只、精锐 80 只。`monsters.ts` 的 `baseCount` 保留旧图配额和等级顺序，`count` 是标准地图配额。10–30 级按原有每级数量扩为 4 倍，每岸共 223 只，10 级蛮牛在两岸新手区南部各 10 只，外围按等级在两岸均分。首领、任务守卫和试炼怪单独生成。
+- 标准地图共 446 只常驻怪物，其中 4 只稀有精英和 26 个网络梗怪刷新位（`RARE_ELITE_SPAWNS` 与 `MEME_MONSTER_SLOTS` 各占一格，名册 `MEME_MONSTER_SPAWNS` 共 26 只，21–26 级、固定刷新位、稀有精英 15–25 分钟冷却、梗怪 4–7 分钟、刷新公告、金币 ×2 并额外掉落 2 份裂隙结晶）。
+- 网络梗怪和稀有精英共用刷新位、精锐奖励和刷新公告；稀有精英 15–25 分钟冷却，梗怪由 `MonsterRespawns` 的 `memeRespawnDelay` 抽 4–7 分钟，死了很快换一只回来。`MEME_MONSTER_SLOTS` 每象限固定几格且只定物种（西北蛮牛 4、幽魂 4，东北幽魂 6，西南骷髅幽魂 6，东南恶魔 6），`World.drawMemeSlot` 用地图种子派生的随机源在同象限同物种名册里抽一只，优先避开当前在场的编号，因此每次入场和重生都可能换名字、机制、等级和数值（`World.dressMemeSlot` 在 `MonsterAi.respawn` 的 `memeReroll` 里重算名字、等级、生命、伤害、`aggroRadius`、`stopDistance`、`reach` 和 `rareById`），位置沿用栖息地随机点，落在 230–268 米带内。`planCapital` 按刷新位（`RARE_ELITE_SPAWNS` 加 `MEME_MONSTER_SLOTS`）的实际数量扣减田野配额，`MonsterSpawn.rareId`／`memeSlot` 决定名字（`梗怪·`／`稀有·`）和机制；`MonsterAi.startChase` 首次锁定玩家时经 `memeAggroed` 让 `World.tellNear` 喊一次台词。机制数值只在 `MEME_MONSTER_TUNING` 调整：加班牛马、真香、奥利给分别由 `World.dealDamage` 的生命阈值和首次交战的 `cheer` 分支改 `attackDamage`，重生用 `baseDamage` 恢复；退退退在 `MonsterAi.onDamaged` 掉头返家，逃跑期间 `think` 只回家、不再锁定；杠精在 `dealDamage` 末尾按减伤前伤害反弹近战（远程和 `ground` 不触发）；蓝瘦香菇给 5 米内玩家写 `frostUntil`；躺平在 `slackUntil` 之前 `update` 跳过移动和出手，`dealDamage` 把受到的伤害放大；老六 `aggroRadius` 只有 4 米，首击读 `ambushReady`；键盘侠的 `reach` 同时加进 `stopDistance` 和 `fight` 的距离校验；呵呵（`snub`）的 `think` 不主动索敌。复读机与芭比Q在 `World.memeDeath` 处理，分身 `clone: true`、`habitat: null`、不继承机制也不复活，尸体消失后由 `updateMemeClones` 移除；爆炸复用普通 `dealDamage`，安全区和墙后不受伤。出手节奏只在 `MEME_MONSTER_ATTACKS` 调（前摇、连击段数与间隔、每段倍率、射程、吸血、后退），破防三连和诈尸一击放在 `MEME_MONSTER_TUNING` 的 `enrage.enragedAttack` 与 `slack.reviveAttack`；`MonsterAi.fight` 依次处理杠精 `riposte`、`strike`（推进 `MemeBurst`）和普通出手，`swing` 负责倍率与前摇、`land` 负责吸血回血、`stepBack` 负责后退，段与段之间目标失效就整次作废不补刀；连击的每段倍率乘段数要接近 1，只改节奏不白送伤害。新增梗怪只改名册，掉落、经验与公告仍走稀有精英路径。卷王在 `MonsterAi.land` 命中后累加 `intervalScale`（最多 -40%），`startReturn`／重生时恢复；电子木鱼与显眼包在 `World.memeOnDamaged` 处理（第 4 次受击回 4% 生命、掉血后 `attackDamage` 回到 `baseDamage`）；尊嘟假嘟在 `dealDamage` 每第 3 次受击减半，绝绝子在 `memeThreshold` 写入 `laststandUntil` 并在扣血前直接返回 0；喷嚏精在 `swing` 每第 5 次出手直接跳过；打卡机在 `fight` 里按 `kpiAt` 每 6 秒回血；栓Q 只在追击时乘 `sticky.speedMultiplier`；摸鱼佬在 `fight` 按 `lazyAt` 每 4 秒停手 1.5 秒，期间 `dealDamage` 把受到的伤害乘 `lazy.damageTakenMultiplier`；早八在 `onDamaged` 被叫醒一次（`woken`）；手滑在 `swing` 每第 4 次出手抡到自己、目标不受伤；熬夜在 `fight` 血量降到三成时写 `nightowlAt` 并把 `intervalScale` 压到 0.6、移速 ×1.2；雪王的出手带 `slowMs`，由 `AiHost.slowed` 复用寒霜减速；网抑云在 `swing` 按当前生命比例把普攻打折到至少六成。`EntityBase.name` 可写以支持梗怪重生换名，`aggroRadius`／`stopDistance` 同样可写。
 - 快照坐标用 2 厘米精度的 16 位整数，生命用 32 位无符号整数，单实体为 13 字节。调整编码必须同时更新 `SNAPSHOT_VERSION`、`GAME_PROTOCOL_VERSION` 与两端。地图与地形遮罩在客户端 worker 中预处理，全图树石、山体与地被按附近 64 米区块加载和释放。长途任务导航沿普通 `moveTo` 分段，不能提高服务器的单次移动上限。
-- M 键和右上角小地图打开羊皮纸世界地图。每次打开默认同时显示矿点和四处伐木场，图例常驻并复用 `worldMapArt.ts` 的图标。筛选只在本次打开期间生效。资源经 `mineMarkers.ts` 按画布像素排版，避开玩家、任务和主要地标。普通矿只在同岸合并，精铁矿按铁心洲合并，林木按林场分组，放大林场后同时标出火塘。按下时使用当前绘制帧的点选范围，任务菱形含描边优先于资源触控容差。导航使用原对象。点合并图标或数量角标只放大到整组，拖动和缩放不提交移动。窄屏无空位时先重排地名，再按需缩小资源图标，角标绘制和命中共用缩放比例。局部小地图使用 `atlas.ts`，世界地图使用 `parchmentAtlas.ts`，两者共用真实地图坐标，独立着色。Worker 和无离屏画布的回退路径须使用相同的 `tintTerrain`。地形与插画按视口缓存，地名、玩家和任务标记按屏幕像素另画。玩家箭头与任务菱形保留真实坐标，优先排七个渡口、铁心洲、两座村庄、物资箱和龙首，再放次要地标。验收全图时要覆盖中桥巡逻任务和小屏横屏。
+- M 键和右上角小地图打开羊皮纸世界地图。每次打开默认同时显示矿点和四处伐木场，图例常驻并复用 `worldMapArt.ts` 的图标。筛选只在本次打开期间生效。资源经 `mineMarkers.ts` 按画布像素排版，避开玩家、任务和主要地标。普通矿只在同岸合并，精铁矿按铁心洲合并，林木按林场分组，放大林场后同时标出火塘。按下时使用当前绘制帧的点选范围，任务菱形含描边优先于资源触控容差。导航使用原对象。点合并图标或数量角标只放大到整组，拖动和缩放不提交移动。窄屏无空位时先重排地名，再按需缩小资源图标，角标绘制和命中共用缩放比例。局部小地图使用 `atlas.ts`，世界地图使用 `parchmentAtlas.ts`，两者共用真实地图坐标，独立着色。Worker 和无离屏画布的回退路径须使用相同的 `tintTerrain`。地形与插画按视口缓存，地名、玩家和任务标记按屏幕像素另画。玩家箭头与任务菱形保留真实坐标，优先排除中桥外的渡口、铁心洲、归桥城与两处遗境、物资箱和龙首，再放次要地标。验收全图时要覆盖中桥巡逻任务和小屏横屏。
 - 协议的类型和编解码都集中在 `protocol.ts`，游戏参数集中在 `constants.ts`，物品的定义集中在 `items.ts`，不要在别处写死数字。
 - `shared` 没有构建步骤，其他包直接引用它的 TypeScript 源码。
 
@@ -367,7 +390,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 鼠标和触摸共用指针事件。鼠标走位模式下电脑版右键与触摸点选／移动走 `client/src/gestures.ts` 的 `PointerGestures`；WASD 模式下鼠标左右键交给 `mouseSkills.ts` 的技能槽，不能进入右键点地，但点中商人、掉落物和场景交互点时仍走普通场景交互；手机竖屏保留原有点地和按住移动；粗指针横屏轻点目标可选中或交互，轻点空地可移动，左侧摇杆走位，右侧场景拖动旋转镜头，双指捏合场景缩放。鼠标走位模式下左键点中商人、掉落物和场景交互点时沿用普通点选，不提交攻击，点敌人锁定并自动普攻，点空地沿用手动攻击入口。中键或 Alt+右键旋转镜头，双击中键或快速按两下 Alt 平滑回正。Alt+右键不能发移动、选敌或攻击，松开 Alt、右键、失焦或打开面板都要结束旋转。哪些算“按下”、哪些算“双指缩放”由不碰 DOM 的 `PointerGestures` 判断，有单测。触摸的按下会晚 `TOUCH_PRESS_DELAY_MS` 才算数（很快抬起的轻点不用等），这是为了双指缩放时先落下的那根手指不被当成点击；鼠标右键没有这个延迟。
 - 镜头远近统一通过 `CameraRig.zoomBy` 改。滚轮和双指直接传倍率，系统设置的滑条和每次 2 米的远近按钮通过 `zoomTo` 转成倍率。面板读取 `zoomRange`，按当前画幅和俯角显示平滑缩放后的目标距离。俯角范围为 10°–80°，默认和回正均为 35°，回正保留缩放。低于 25° 时按俯角比例收窄垂直视场，最远距离按实际视场角计算，保证画面上沿的射线仍能命中地面。近处上半幅不足 3 米时抬高跟随点，避免头顶名牌出画。画面比 `MIN_ASPECT` 窄时镜头按比例拉远，雾也要跟着变远（`WorldScene.setViewScale`），改其中一个时看一下另一个。转屏时按新画幅分别限制当前距离和目标距离，从首帧起实际距离就不能超过 `MAX_VIEW_DISTANCE`（88 米），避免看到服务器尚未下发实体的区域。
 - 每个操作都要有屏幕上的按钮，不能只有快捷键或者只有 Shift+点击；Tab 最近目标选取除外，触摸屏直接点目标。
-- 底部动作栏（快捷格、武器信息、背包／音效／菜单／快捷栏入口、换弹和取消施法）不参与 Tab 导航，不保留鼠标、触摸或程序返回的焦点。关闭面板不能再把焦点送到动作栏按钮；设置窗口内的控件仍正常聚焦。释放焦点要延至下一任务，不能取消按下事件、在焦点事件内或微任务里立即 blur，否则会打断快捷格原生拖拽的初始化；延迟回调只能释放原控件，不能误清新打开窗口的焦点。
+- 底部动作栏（快捷格、武器信息、背包／菜单／邮箱／悬赏／市场／联盟入口、换弹和取消施法）不参与 Tab 导航，不保留鼠标、触摸或程序返回的焦点。关闭面板不能再把焦点送到动作栏按钮；设置窗口内的控件仍正常聚焦。释放焦点要延至下一任务，不能取消按下事件、在焦点事件内或微任务里立即 blur，否则会打断快捷格原生拖拽的初始化；延迟回调只能释放原控件，不能误清新打开窗口的焦点。
 - 物品属性浮层只由鼠标悬停或键盘可见焦点触发；触摸仍用背包现有的点击详情，不能用长按拦截购买、使用或换位。
 - 触摸屏上的按钮大小、手机横屏的排布都写在 `style.css` 末尾的媒体查询里（`pointer: coarse`、`orientation: landscape`），不要在脚本里判断是不是手机。
 - 目标头像请求在 `portraitQueue.ts` 按玩家造型或怪物的物种与等级外观缓存，并丢弃过期结果。地图和离线摄影共用 `creatureLooks.json` 的模型、色调和尺寸。模型、等级外观、材质或取景有变动时，用 `tools/models/build-portraits.mjs` 重拍静态头像与清单，资源单测会检查来源哈希。
@@ -398,7 +421,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 **河谷昼夜**
 
-- 协议 51 的 `welcome` 同时带服务器单调时刻 `serverTime` 和按整点计算的 `dayPhaseMs`（0 至 3,600,000 毫秒，不含上限）。用 `DayClock` 按 `serverNow()` 平滑小幅误差，切回前台、重连重新对齐。不得用客户端日历时间计算昼夜，不能把天色校正写回战斗、动作或冷却时钟。
+- 协议 54 的 `welcome` 同时带服务器单调时刻 `serverTime` 和按整点计算的 `dayPhaseMs`（0 至 3,600,000 毫秒，不含上限）。用 `DayClock` 按 `serverNow()` 平滑小幅误差，切回前台、重连重新对齐。不得用客户端日历时间计算昼夜，不能把天色校正写回战斗、动作或冷却时钟。
 - 日月共用一张阴影图。地块、实例和采集模型裁剪须考虑光源方向与投到地面的影子，转动镜头时检查远处树影。林木包围盒预留倒伏范围，采场木料按堆合批。名称与交互距离独立于模型裁剪。村屋只给外墙玻璃副本加暖光，进屋时保留原有透明效果。门口、铁匠和营火固定共用一盏无阴影点光。无照明时将强度设为零，保留灯光节点可见，避免跨越照明范围时批量重编译着色器。流畅档关闭局部照明和门前光斑。区域配乐与战鼓沿用战况，夜间切换环境声时也要检查倒地。
 - 在图鉴维护 `src/lib/valleyClock.ts`、`valleyLight.ts`、`campEffects.ts` 与 `isleSurface.ts`，用游戏 `node tools/models/import-isle.mjs` 导入。村窗选件由图鉴 `scripts/village.mjs` 定义，游戏 `build-village.mjs` 重建后同时核对预览、对照表和模型基准。本人采集的剩余击打音由 Web Audio 预排，仍受 14 路短声上限约束。其他人物逐击取声像，打断和离场要撤销排程。
 
@@ -460,18 +483,18 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - `packages/client/vite.config.ts` 的 `allowedHosts` 里放行了一个远程预览域名，换预览环境时要在这里加新的域名。
 
 
-## 职业路线与天赋（协议 52）
+## 职业路线与天赋（协议 54）
 
 - 共享规则只在 `talents.ts`。2 级起每级 1 点天赋点，30 级共 29 点；角色属性改为 `autoAttributesForLevel` 自动成长，旧 `addAttributes` 协议与加点界面已移除，由 `learnTalent`、`autoLearnTalents`、`resetTalents` 替代。每个职业两条路线可以自由混合投入，不锁定路线；`spec` 只按投入最多的路线自动归纳主修用于展示。主动节点 1 点学习技能，被动节点可多级并叠加力量/智慧、护甲、法术伤害或控制时长；`controlPct` 延长冰霜减速等控制时长，`damagePct` 提高法师法术伤害。`learnedSkills` 是唯一已学技能来源，真实登录角色 `talentStrict=true` 时未学职业技能不能释放。
-- `attributeState` 与 `attributeError` 保留用于装备、宝石变化时的属性同步；天赋状态使用 `talentState` / `talentError`，请求带递增 `requestId` 与 `revision`，服务端在 `transferLoot` 确认后应用并下发带 `requestId` 的 `talentState` 与 `attributeState`。迁移 `037_talents.sql` 新增 `talent_spec`、`talent_investment`、`talent_revision`，存档与重塑使用自动属性加天赋计算生命与法力。
+- `attributeState` 与 `attributeError` 保留用于装备、宝石变化时的属性同步；天赋状态使用 `talentState` / `talentError`，请求带递增 `requestId` 与 `revision`，服务端在 `transferLoot` 确认后应用并下发带 `requestId` 的 `talentState` 与 `attributeState`。迁移 `039_talents.sql` 新增 `talent_spec`、`talent_investment`、`talent_revision`，迁移 `040_talent_routes.sql` 扩展 16 条路线枚举与 revision 上限 1023，存档与重塑使用自动属性加天赋计算生命与法力。
 - 客户端 `actionBindings.ts` 默认快捷栏不预置职业技能；`actionBar.ts` 与 `mouseSkills.ts` 只允许已学技能，天赋页 `talentPanel.ts` 展示路线、节点与可拖入快捷栏的已学技能。其他客户端入口不得绕过 `hasLearnedSkill`。
 - 本人进场、升级、`attributeState` 与 `maxHpChanged` 统一通过 `Game.setSelfMaxHp` 更新头像与头顶血条，先截断超过新上限的生命。后续快照低于截断值或倒地才中断导航与待执行的交互，不能把卸装本身当作受伤。
-- 迁移 037 首次启用前按[职业与属性存档](docs/PROFESSIONS.md#升级与恢复)核对旧角色天赋为空时的回退规则；老档未选路线前不计算天赋效果。旧协议 51 客户端不能加入协议 52 服务器。
+- 迁移 039、040 首次启用前按[职业与属性存档](docs/PROFESSIONS.md#升级与恢复)核对旧角色天赋为空时的回退规则；老档未选路线前不计算天赋效果。旧协议 51 客户端不能加入协议 54 服务器。
 - 玩家对怪物普攻在射程、视线和冷却通过后独立抽取命中，敏捷每点加 6 命中值，命中率 90%–100%。技能、PvP 与怪物出手不抽取。对怪普攻落空仍算有效出手，延长战斗姿势，消耗弹药和冷却，保持锁定，保留蓄力重击和破甲的原截止时间。发 `attackMiss.targetId` 供攻击者本人显示「未命中」飘字。旁观者即使选中同一目标，也只播放出手动作和弹道等表现。空挥省略目标编号，不可通过 `hit` 补发未命中。实服与预览使用 `World.withRandomDrops`，单测和数值测算单独注入命中随机源。
 
 ## 四职业存档与战斗（v1.1.0）
 
-- 协议 51。迁移 029 只转换已定职法师的枪械，包含旧武器列、穿戴、行囊格与汇总、仓库、待领记录，保持格位、强化和符文。普通枪与魔铳按阶换法杖，传奇换龙星法杖。首次切换前验证对应迁移号的备份，不要单独回退程序。
+- 协议 54。迁移 029 只转换已定职法师的枪械，包含旧武器列、穿戴、行囊格与汇总、仓库、待领记录，保持格位、强化和符文。普通枪与魔铳按阶换法杖，传奇换龙星法杖。首次切换前验证对应迁移号的备份，不要单独回退程序。
 - 迁移 028 只标记已建角的旧存档。服务器返回四个重塑预览，`confirmProfession` 只能选择职业，确认时锁定预览行版本、备份、结算装备与符文并关闭重塑。补领只在离线角色入场前按行版本写入，不能用客户端提供的物品列表。若有待领物品和未写完的存档，先通过 `flushCharacters` 完成写入，再重读行囊、符文袋、待领区和行版本。不得将数据库待领记录直接拼入未写回的内存快照。写入失败保留待领记录，原实体重连不执行补领。待领格已有的合法镶嵌通过 `readAffixes` 校验后随强化等级一起进包，另列的独立符文回到符文袋。恢复时数据库和代码必须成对回退，见 [职业说明](docs/PROFESSIONS.md)。
 - 权威职业规则在 `professionCombat.ts` 和 `world.ts`。重复伤害逐次核对目标、距离、视线、村庄与单挑权限。断线、直接替换连接和成功更换或卸下主手（含同款换装）时，立即调用 `cancelTechnique` 清除连续攻击的未结算段与旋风斩减速，保留消耗和冷却。换装失败不打断。后跃只上报朝向并走 `combatMotion`。专注仅发本人并进入三条存档路径。`technique` 和命中消息仅表现，不能驱动资源或扣血。战士锁甲、骑士板甲、法师布甲、游侠皮甲，拾荒者通用。战士三类武器均占双手，骑士专用副手。传奇物品仅来自巨龙。巨龙五阶、六阶稀有池各七件武器，四职业均有对应武器，同档内等概率。
 - 素材库维护 `scripts/professions.mjs`、`src/lib/professionPose.ts` 和 `scripts/audio/foley.json`，游戏用 `build-professions.mjs` 和 `build-audio.mjs` 导入，再双向验证。禁止手改导入的动作副本。新增职业装备须覆盖穿戴、地面、图标、体型与装备尺寸测试。
@@ -486,7 +509,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 施法动画用 `build.mjs --complete --mage-only` 从 UAL Pro 原素材重定向，输出六份动画包到 `models/mage/`；保持原身体包不变，按职业延迟加载，并检查异步结果的模型身份。法力药水用 `build-advanced-items.mjs ... --mage-only` 导出，不使用程序化替代模型。
 - 专项压测 `pnpm capacity --count 50 --duration 60 --mages --local-cleanup`，只对开发服本次新建账号准备法师装备，结束自动清理。必须检查法术完成、法术命中和 fractionalManaUpdates 大于 0，未知实体、failedFlushes 和 skippedTicks 为 0。
 
-## 军衔与军功（v1.5.0 起，当前协议 51）
+## 军衔与军功（v1.5.0 起，当前协议 54）
 
 - 规则见 [军衔与军功](docs/MILITARY_RANKS.md)。军功、护运积分、原功勋各自独立。所有阵营角色只按累计军功和其中的对战军功授衔。0 军功时下发 `militaryStatus`，省略 `rank` 和徽章，首次获得军功后列兵编号为 0。升级不授衔。非击杀军功最多补到 880。少校起只有敌方阵营的有效主攻击杀增加军功。客户端只提交意图，排名和奖励由服务端判定。大元帅位于元帅之后，迁移 032 将领取军衔上限放宽到 15。
 - [军衔套装](docs/MILITARY_SETS.md)的费用和资格在 `militaryCraft.ts`。`militaryCraft` 只发目标、请求号和可选的行囊原件快照。由服务端校验战团导师、角色状态、存档与支付，事务确认后再发布。成功回执后清空制作方式，同档同部位须重新选择，不能将原件消耗后的空选择当成直接制作。登录、原实体重连和职业重塑时复核已穿套装，退回行囊或在同一事务写入待领区，保留强化和符文。军用钢锭在原掉落归属结算后独立判定，沿用整批归属。
@@ -501,13 +524,35 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 ## 每周悬赏（v0.21.0）
 
 - 定义、生成与清洗都在 `shared/src/weekly.ts`，`quests.ts` 只保留剧情、委托和周悬赏的装配。板面 6 条（15 级前Ⅰ×2、Ⅱ×4，之后各档两条）、全部可接、没有积分与里程碑，交付直接发奖。改数量、奖励或门槛只改这一处，并同步 `docs/WEEKLY_BOUNTY.md`、`README.md` 和 `docs/PLAYER_CATALOG.md`。
-- 悬赏官不是服务器实体：位置由 `bountyOfficerPosition` 算，客户端自绘，不进 AOI、`enter`、`leave` 和快照。接取、放弃、刷新、交付都必须站在本村悬赏官旁（`WEEKLY_INTERACTION_RANGE` + 视线）且站定；客户端用更小的 `CLIENT_WEEKLY_RANGE` 打开面板，改其中一个要保持这个关系。冒险日志平时只显示已接条目、上周遗留和「已交付」标记，一条都没有就整块不显示；完整板面（未接条目、已放弃槽位、刷新与全清提示）只在悬赏官旁展开，走开自动收起。
+- 悬赏官不是服务器实体：位置由 `bountyOfficerPosition` 算（归桥城悬赏所屋内，与告示牌同屋），客户端自绘，不进 AOI、`enter`、`leave` 和快照。接取、放弃、刷新、交付都必须站在本村悬赏官旁（`WEEKLY_INTERACTION_RANGE` + 视线）且站定；客户端用更小的 `CLIENT_WEEKLY_RANGE` 打开面板，改其中一个要保持这个关系。冒险日志平时只显示已接条目、上周遗留和「已交付」标记，一条都没有就整块不显示；完整板面（未接条目、已放弃槽位、刷新与全清提示）只在悬赏官旁展开，走开自动收起。
 - 客户端只发意图（`weekly` 的 accept／abandon／turnIn 与 `weeklyRefresh`），进度、奖励和全清都由服务器判定；`decodeClientMsg` 严格校验编号范围。
 - 任务编号 `offerId = revision × 6 + slot + 1`。刷新、跨周、升级都会递增版本号；单槽内容只取决于角色、周、槽位、版本和等级，改内容必须先递增版本，否则旧页面迟到的请求会作用在别的任务上。类型随版本号逐个轮换，约束求解一定能收敛。
 - 已接任务在接取时冻结整份 `offer`，跨周保留、升级和刷新都不能改变它。跨周只保留“已达成未交付”的条目，按 Ⅰ 档发奖、不给余烬、不占名额、不计全清；再跨一周作废。
 - 放弃不返还名额：槽位本周作废，全清奖励失效。手动刷新每周 2 次免费，之后按 `WEEKLY_REFRESH_COSTS` 收费，次数用完拒绝。
 - 计数复用现有钩子：击杀（普通怪走 `hunt`、精锐走 `elite`，巨龙不计入）、巡查 tick、开箱、战技、拾取、委托交付、圣物交付确认回调、巨龙贡献确认回调。只有达标者的个人奖励经数据库确认后才推进猎首。无人达标时仍提交场次和地面装备，`rewards` 为空。旧版零奖励凭据正常确认并保留其中的装备，不推进猎首。
 - 交付在背包副本上整笔完成（征集先扣、奖励做容量校验），功勋、经验、任务和背包随同一笔事务确认，确认前不发布。读档严格清洗 `weekly`，结构非法或周键不符一律重建；旧档的 `daily`、`bounty` 字段忽略即可。
+
+## 悬赏、玩家市场与联盟及邮箱（协议 54）
+
+- 规则、常量、视图与客户端消息集中在 `shared/src/platforms.ts`，文案 `PLATFORM_ERRORS` 和价格/费用函数也在这里。改费用、上限或有效期同步 `docs/PLATFORMS.md`、`README.md`、`docs/RELEASE_NOTES.md` 和 `docs/PLAYER_CATALOG.md`（如平台规则已写入图鉴）。
+- 服务端运行在 `server/src/platforms.ts`，`platformStore.ts` 负责 `platform_state` 单行 JSONB 的读取和节流落库（迁移 037）。平台变化和背包/金币变化走 `host.commitInventory`；不要绕过它直接发布背包。平台与邮箱消息只有 `platform`、`market`、`bounty`、`alliance`、`mail` 五类，全部经 `decodeClientMsg` 校验，回复只发 `marketState`、`bountyState`、`allianceState`、`mailState`、`platformError`、`platformNotice`。平台钱包已移除，禁止再引入钱包字段或客户端钱包入口。
+- 邮箱：`mail` 支持 `sync / read / close / claim / claimAll / send`。玩家之间寄文字、金币和背包物品，寄金币收 8% 手续费（向上取整，从寄出金额扣），寄物品每封固定 30 金币；一封最多 3 组物品、正文 200 字、每天最多 20 封、30 天未领自动退回寄件人且手续费不退；收件人可离线，领取前校验背包容量。平台奖励、货款、退款和退回物品统一由系统邮件送达；旧钱包迁移后立即 `persist`，避免旧快照重复迁移。`expireAll` 必须依次执行市场、悬赏、宣战和邮件过期检查，不能短路。
+- 市场：上架从行囊托管，带强化/宝石/词条/符文的装备只能整组上架；成交时向卖家收 5% 手续费、向买家收 2% 成交税，砍价出价冻结含税总价且同一会话可无限来回，对话合并成一条记录在「我的交易」展示；卖家还价和买家还价都不得高于标价，成交由 `offerAccept` 统一提交一次买家背包。货款、退款和退回物品发系统邮件；系统补给保留在市场页内按原价出售。
+- 悬赏：面板两页签「悬赏大厅 / 我的悬赏」，发布为右上角弹层表单；材料委托可从任意物品中选择，不要求背包已有该材料，附加奖励仍从背包选。发布冻结金币和附加物品，取消、过期或放弃通过邮件退回；提交收集委托在背包副本上扣物品；击杀悬赏只由 `onPvpKill` 在安全区外结算，同联盟/同队伍/自己不可领取，结算后按领取人+目标记 6 小时冷却。不要改成从战斗消息或 `hit` 推断击杀。
+- 联盟：未加入时联盟页只显示大厅的加入列表（无「我的联盟」页签、无排行榜）；入盟后才有「联盟大厅 / 我的联盟」两页签，创建为右上角弹层，可选 `open`（默认直接加入）或 `approval`（需盟主/副盟主在「我的联盟」审核，队列上限 50，同一玩家仅一条待审申请）。10 级 + 500 金币创建 1 级（上限 30 人），盟主可任命副盟主、降级、请离、解散并切换加入方式，成员可捐赠和聊天；盟主/副盟主花盟库 300 金币宣战 24 小时，同一对联盟不可重复宣战，每个联盟最多同时参与两场。宣战期间安全区外击杀对方成员计 1 分，结束时领先者取走奖池、平局退回。联盟成员之间不能互相攻击，也不能领取针对盟友的击杀悬赏。
+- 客户端 `client/src/platformPanel.ts` 是唯一界面，四个 HUD 入口分别调用 `show('bounty' | 'market' | 'alliance' | 'mail')`，标题随入口切换，不设主标签；每页两个二级页签，主操作（发布悬赏／上架物品／创建联盟／写信）统一放右上角并打开弹层，「我的联盟」内部用联盟主城（`.alliance-bar` 顶栏 + `.alliance-village` / `.alliance-house` 油画底图上的五面竖幡，点概览／成员／活动／战报／商店竖幡打开对应功能）代替页签，联盟频道在「我的联盟」右上角带未读提示。打开平台时发 `{ t: 'platform', op: 'sync' }`，关闭发 `close`；邮箱有独立的 `mail sync`。`game.ts` 的 `onInventory` 同步刷新平台和邮箱的背包快照；商人到达后直接打开市场页，旧 `ShopPanel` 不再使用。底栏六入口为背包、菜单、邮箱、悬赏、市场、联盟，快捷栏设置并入游戏菜单「系统设置」页的 `#menu-action-bar`；底栏不放音效，音效快捷开关位于游戏菜单标题栏右侧，与系统设置共用 `sfxEnabled`。手机端邮箱与三个平台入口放 `touch.extras`，由「更多」或竖屏直显接管，不要塞进小地图或冒险日志。
+- 平台与邮箱改动使用协议 54；旧角色不需要迁移，继续沿用 `platform_state` 表即可。本地预览脚本 `preview.ts` 转发平台与 `mail` 消息并提供 3000 金币与 20 个铁矿石，不能把这些预览赠送带到正式建档路径。
+
+## 每日任务与元旦活动（协议 54）
+
+- 规则、奖励、签到、每日瑞签、每日任务、商店与印记阈值集中在 `shared/src/festival.ts`；`weekly.ts` 只增加 `WEEKLY_BONUS_THRESHOLDS` 与 `bonusClaimed`。改数值同步 `docs/NEWYEAR_FESTIVAL.md`、`docs/WEEKLY_BOUNTY.md`、`README.md` 和 `docs/PLAYER_CATALOG.md`。
+- 每日瑞签 `NEWYEAR_FORTUNES` 按活动天给一次金币与高级材料，不发积分；领取记录在 `newyear.fortuneDays`，跨日不清空。`newyearClaimAll` 只领取 `newYearReadyTaskIndexes` 中已达成且未领的任务，按 `newYearReadyTaskPoints` 一次走 `applyFestivalReward` 发积分。`newyear` 页顶部提供分区跳转、今日彩灯、任务就绪高亮、一键领取与坐骑积分提示。
+- 元旦活动窗口为北京时间 2027-01-01 00:00 至 2027-01-04 00:00（3 天），`NEWYEAR_SIGN_DAYS=3`；界面统一称「积分」，代码、协议与存档字段沿用 `sparks` / `festivalWorldSparks`。`NEWYEAR_TASKS` 是每日任务（做满一天共 `NEWYEAR_DAILY_POINTS=100` 分），状态存 `day` / `tasks[]` / `taskClaimed[]`，跨北京时间自然日由 `refreshNewYearDay` 重置；每项每天只领一次，进度封顶到 `task.target`。头像框与称号各 30 分，坐骑 210 分（超过两天满额 200 分），材料商店只卖高级材料；签到只发金币和材料不发积分，周常/月度追加奖励也不额外发积分。游戏菜单「账号」页的「头像框、称号与坐骑」区是唯一的外观佩戴与骑乘入口，活动面板不再提供佩戴/卸下或骑乘/下马按钮，也不受活动时间限制（`selectFrame` / `selectTitle` / `mount` 在活动结束后仍然有效）。菜单通过 `quests.meta`、`styleState` 与 `mountState`（`selfMount`）同步当前的已解锁、佩戴与骑乘状态；骑乘失败的原因显示在菜单外观列表下方。改任务/商店数值同步测试与文档。
+- 所有进度挂在 `QuestState.meta` 与 `QuestState.newyear`，随现有 `quests` JSONB 落库，不做数据库迁移。`festival`、`mount` 客户端消息必须走 `decodeClientMsg` 校验；领奖、兑换和选择外观由服务端 `festivalAction` 校验背包容量后统一走 `festivalChanged`，确认前不发布结果。
+- 积分奖励通过 `applyFestivalReward` 进入个人积分与全服积分；全服积分目前只保存在进程内存（重启归零），个人已领档位在 `newyear.worldClaimed`。若改为持久化，沿用世界状态事务并保留个人已领记录。
+- 坐骑要求已拥有、存活、站定且脱战；`mountAction` 通过 `mountState` 同步，死亡自动下马，攻击、技能和跳跃都不会清除坐骑。坐骑只有在骑乘状态（`p.mount` / `selfMount` 非空）下才提供移速加成，客户端只在 `movementFactor` 乘 `MOUNT_SPEED_FACTOR`（1.2），服务端只在 `playerSpeedFactor` 乘同一常量；仅拥有、选择坐骑或下马后都不加速。不得用 `p.mount` 或 `selfMount` 修改攻击、防御、生命、法力、回复、掉落、经验或任何技能效果，也不改变服务器移动与战斗规则。`tools/models/build-newyear-mount.mjs` 用 three 程序几何与内嵌 SVG→WebP 贴图直接生成 `mount_newyear.glb`（约 7.9 万三角形、独立节点与 `Idle` / `Walk` / `Gallop` 动画，不再读取 `monster_bull.glb`）。`EntityView` 以 `RIDE_SEAT_Y=0.64`、`RIDE_SEAT_Z=-0.16` 把人物放在鞍座上：`updateMountGait` 混合 `Idle` / `Gallop` 并驱动鞍座起伏与骑手前倾；`refreshAction` 骑乘时禁用 walk/run 等全身位移动作，挥击与装填优先叠加 `punchUpper` / `pistolReloadUpper`；`applyRidePose` 在混合器推进后覆盖大腿、小腿、脚踝（放松时连同脊柱与手臂），`canVaryIdle` 排除骑乘待机。骑乘期间不得调用 `setMount(null)` 或隐藏 `mountGroup`。
+- 每日任务与元旦「岁启新元」已拆开：`dailyPanel.ts` 的 `DailyPanel` 是 HUD 每日任务入口打开的独立 `#daily-panel` 窗口，含「每日任务 / 长期成就 / 每周悬赏」三页，界面不要使用「盼头」文案；红点由 `dailyRewardReady` 控制入口 `.hud-daily.notice`，游戏菜单不再有每日任务页签；`festivalPanel.ts` 只负责岁启新元活动。每日任务入口是圆形日历徽章按钮（`.hud-daily` > `.hud-daily-badge` + `.hud-daily-label`），岁启新元仍用 `.hud-hanging` 竖式红木金边挂牌，两者都挂在 `#hud` 根节点、小地图左侧，每日任务在活动挂牌下方，不要塞进 `.hud-actions`（会破坏桌面与手机布局）；矮横屏活动挂牌收为 2×2 字小挂牌并与小地图顶对齐，避免遮住冒险日志。活动前入口常驻，点击先显示北京时间 2027-01-01 00:00 的开启倒计时，到点自动切到活动页，2027-01-04 00:00 后隐藏入口并关闭面板；旧圆牌 `.hud-festival-icon` 已删除。HUD 称号角标放在头像上沿，不要放到名字右侧（会压住金币）或框外（会被顶部裁切/顶到目标框）。切换面板页签时重置滚动位置。
+- 新符号「◈☀⚒❖」已加入字库，图鉴 `scripts/fonts/sources.json` 也需保持同步；改 UI 文案后跑 `pnpm fonts:check`。
 
 ## 组队掉落分配（v0.21.0）
 
@@ -525,4 +570,4 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 骑士 5 级群体嘲讽对 6 米内最多 5 只视线内可交战的普通怪或精锐生效，持续 3 秒，冷却 15 秒，无徽记消耗。玩家和巨龙免疫。没有合法目标不进入冷却。保留怪物寻路预算与仇恨失效条件。
 - 巨龙免疫嘲讽。`World.bossTargets` 分开判定维持交战（18 米）、普攻（3.8 米内有效仇恨及换人门槛）与吐息（14 米内最高仇恨，预警开始时锁定朝向）。判定和预警复用 `ANCIENT_DRAGON.breath.range`。没有普攻目标时也能维持交战。
 - 精锐和巨龙的 `BattleContributions` 独立于实时仇恨。按永久角色编号记本场实际伤害和有效定向普攻的减伤前承伤，承伤上限为怪物最大生命的 10%。必须先有伤害或成功嘲讽，躲开的攻击、范围技、治疗与仇恨增益不计分。分母含整场所有记录。精锐脱战回满、巨龙重置、重生和新场次清空。玩家死亡或断线只移除战斗仇恨，结算重试复用已冻结的结果。普通怪和精锐回满前保留本场贡献。经验按全场总伤害与最大生命的较大值作分母，超时者保留分母份额，任务击杀门槛仍为最大生命的 20%。`THREAT_ENABLED` 不控制奖励。
-- 协议 51 保留可靠 `monsterTarget` 与进场 `combatTargetId`。每 0.5 秒仅向选中怪物的人发可丢弃的 `threatState`，每只怪每轮只计算一次前三名和换人门槛。客户端用 `you.danger`、`you.warning` 和 `tauntUntil`，不从排名猜测，切目标或超时 1.5 秒清除。巨龙只显示实际普攻目标。
+- 协议 54 保留可靠 `monsterTarget` 与进场 `combatTargetId`。每 0.5 秒仅向选中怪物的人发可丢弃的 `threatState`，每只怪每轮只计算一次前三名和换人门槛。客户端用 `you.danger`、`you.warning` 和 `tauntUntil`，不从排名猜测，切目标或超时 1.5 秒清除。巨龙只显示实际普攻目标。

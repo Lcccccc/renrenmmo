@@ -49,18 +49,20 @@
     <dialog id="game-menu" class="game-panel game-menu" aria-labelledby="menu-title">
       <header class="panel-header">
         <h2 id="menu-title" class="panel-title">游戏菜单</h2>
+        <button type="button" id="menu-sound-toggle" class="menu-sound-toggle" aria-label="切换音效" aria-pressed="true" title="切换音效"></button>
         <button type="button" class="panel-close" aria-label="关闭游戏菜单"></button>
       </header>
       <div class="menu-tabs" role="tablist" aria-label="菜单页面">
-        <button type="button" id="menu-account-tab" role="tab" aria-controls="menu-account" aria-selected="true">账号</button>
-        <button type="button" id="menu-system-tab" role="tab" aria-controls="menu-system" aria-selected="false" tabindex="-1">系统设置</button>
-        <button type="button" id="menu-about-tab" role="tab" aria-controls="menu-about" aria-selected="false" tabindex="-1">关于</button>
+        <button type="button" id="menu-account-tab" role="tab" aria-controls="menu-account" aria-selected="true"><svg class="ui-icon" viewBox="0 0 64 64" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#crest"></use></svg>账号</button>
+        <button type="button" id="menu-system-tab" role="tab" aria-controls="menu-system" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#settings"></use></svg>系统设置</button>
+        <button type="button" id="menu-guide-tab" role="tab" aria-controls="menu-guide" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#guide"></use></svg>操作指南</button>
+        <button type="button" id="menu-about-tab" role="tab" aria-controls="menu-about" aria-selected="false" tabindex="-1"><svg class="ui-icon" viewBox="0 0 32 32" aria-hidden="true"><use href="%BASE_URL%ui/icons.svg#info"></use></svg>关于</button>
       </div>
       <div class="menu-pages">
         <section id="menu-account" role="tabpanel" aria-labelledby="menu-account-tab">
           <div class="menu-identity">
-            <span class="unit-portrait" aria-hidden="true"></span>
-            <div><span class="menu-caption">账号名</span><strong id="menu-name"></strong></div>
+            <span class="unit-portrait" aria-hidden="true"><span id="menu-portrait-frame" class="unit-portrait-frame" hidden></span></span>
+            <div><span id="menu-title-preview" class="menu-title-preview" hidden></span><span class="menu-caption">账号名</span><strong id="menu-name"></strong></div>
           </div>
           <dl class="menu-profile">
             <div><dt>阵营</dt><dd id="menu-faction"></dd></div>
@@ -69,6 +71,7 @@
             <div><dt>发型</dt><dd id="menu-hair"></dd></div>
             <div><dt>肤色</dt><dd id="menu-skin"></dd></div>
           </dl>
+          <div id="menu-style" class="menu-style"></div>
           <p id="menu-appearance-note" class="menu-account-note">回到己方新手村并站定后，可以修改人物造型。</p>
           <footer class="menu-footer">
             <button type="button" id="menu-appearance" class="menu-action primary">修改造型</button>
@@ -129,8 +132,45 @@
             <p id="auto-attack-note" class="menu-account-note">站定且没有目标时，自动攻击射程内最近且无遮挡的怪物。打开背包或聊天仍有效。此开关只控制空闲索敌。用左键普攻点中敌人或按 Tab 锁定后，进入射程就会自动攻击。按 Tab 或 Esc 可取消锁定。</p>
             <label class="menu-toggle">自动拾取掉落物<input type="checkbox" name="autoPickup" aria-describedby="auto-pickup-note" /></label>
             <p id="auto-pickup-note" class="menu-account-note">脱战且附近没有敌人时，自动走向 12 米内可拾取的掉落物。拾取资格、距离和背包空间仍由服务器判定；关闭后需手动点击地面物品。</p>
+            <button type="button" id="menu-action-bar" class="menu-action menu-wide-action">快捷栏设置</button>
           </div>
           <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
+        </section>
+        <section id="menu-guide" role="tabpanel" aria-labelledby="menu-guide-tab" hidden>
+          <div class="guide-grid">
+            <article class="guide-card desktop-card">
+              <h3>移动与探索</h3>
+              <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 朝屏幕方向跑动，<kbd>Q</kbd><kbd>E</kbd> 斜向，松键即停；转动镜头后移动方向随画面改变。</p>
+              <p>按 <kbd>F</kbd> 或点击附近的商人、掉落物和交互点。</p>
+              <p>系统设置可切换到鼠标走位：右键点击或按住地面移动。</p>
+            </article>
+            <article class="guide-card desktop-card">
+              <h3>战斗</h3>
+              <p>按 <kbd>Tab</kbd> 锁定最近敌人，再按一次取消；<kbd>Esc</kbd> 取消目标。</p>
+              <p>左键点中敌人即锁定，进入射程且无遮挡时自动攻击，左键不追击。</p>
+              <p>WASD 模式下左右键各绑定一个动作栏技能；鼠标走位下右键点敌人追击并自动攻击。</p>
+              <p>站定且没有目标时会自动攻击射程内的怪物，可在系统设置关闭。</p>
+            </article>
+            <article class="guide-card desktop-card">
+              <h3>镜头</h3>
+              <p>按住鼠标中键，或 <kbd>Alt</kbd> + 右键拖动，左右旋转 360° 并调整俯角。</p>
+              <p>双击中键或快速按两下 <kbd>Alt</kbd> 回正，恢复 45° 俯角。</p>
+              <p>滚轮或系统设置滑条缩放距离；手机双指缩放。</p>
+            </article>
+            <article class="guide-card desktop-card">
+              <h3>背包与聊天</h3>
+              <p><kbd>B</kbd> 背包　<kbd>M</kbd> 世界地图　<kbd>1</kbd>–<kbd>0</kbd> 快捷栏</p>
+              <p>按 <kbd>Enter</kbd> 或点「聊天」输入，回车发送，<kbd>Esc</kbd> 保留草稿返回游戏。</p>
+              <p>鼠标悬停查看物品属性，右键打开快捷操作；拖动整格换位。</p>
+              <p>快捷栏设置、音效开关和更多选项都在系统设置里。</p>
+            </article>
+            <article class="guide-card touch-card">
+              <h3>触屏操作</h3>
+              <p>左下摇杆走位，点地也能移动；点敌人选中并攻击。</p>
+              <p>单指拖动右侧场景转视角，双指缩放。</p>
+              <p>右下按键普攻、闪避与技能，底栏或「更多」里打开背包、菜单、邮箱、悬赏、市场和联盟。</p>
+            </article>
+          </div>
         </section>
         <section id="menu-about" role="tabpanel" aria-labelledby="menu-about-tab" hidden>
           <div class="menu-about-card">
@@ -140,7 +180,7 @@
           <dl class="menu-about-links">
             <div><dt>开发平台与维护</dt><dd><a href="https://renrencodex.com" target="_blank" rel="noopener noreferrer">人人Codex</a></dd></div>
             <div><dt>许可</dt><dd><a href="/licenses/renrenmmo.txt" target="_blank" rel="noopener noreferrer">MITNC-1.0 + 署名与商业运营协议</a></dd></div>
-            <div><dt>项目源码</dt><dd><a href="https://github.com/renrencodex/renrenmmo" target="_blank" rel="noopener noreferrer">GitHub</a></dd></div>
+            <div><dt>项目源码</dt><dd><a href="https://github.com/renrencodex/renrenmo-player" target="_blank" rel="noopener noreferrer">GitHub</a></dd></div>
           </dl>
           <p class="menu-about-note">商业运营须在人人Codex平台部署并运行游戏核心服务端，事先另获书面授权的除外。非商业开服可自选平台。</p>
           <p class="menu-about-note">本许可不向 Anthropic 及其关联方授权。分发时须保留三份协议和署名。公开运营游戏时须展示原作名称、人人Codex 署名及官网。</p>
@@ -207,6 +247,12 @@
       <p class="control-touch">触屏点地移动，横屏可用左侧摇杆走位。</p>
       <button type="button" class="menu-action primary" id="control-accept">确认使用 WASD 走位</button>
       <p id="control-note">之后可在「系统设置」中切换操作方式</p>
+    </dialog>
+    <dialog id="human-verify" class="game-panel verify-panel" aria-labelledby="verify-title" aria-describedby="verify-prompt verify-hint">
+      <h2 id="verify-title">安全验证</h2>
+      <p id="verify-prompt" class="verify-prompt"></p>
+      <div id="verify-options" class="verify-options" role="group" aria-labelledby="verify-prompt"></div>
+      <p id="verify-hint" class="verify-hint">请依次点选上方全部数字，完成后会自动继续游戏。</p>
     </dialog>
     <dialog id="reshape-confirm" class="game-panel reshape-confirm" aria-labelledby="reshape-title" aria-describedby="reshape-identity reshape-info">
       <header class="reshape-header">
@@ -326,7 +372,7 @@
               <dt>镜头</dt>
               <dd>电脑版按住中键，或按住 Alt 再用右键拖动，可左右旋转 360° 并上下调整俯角（10°–80°）。双击中键或快速按两下 Alt 平滑回正，恢复 35° 俯角并保留远近。滚轮、双指或「系统设置」里的镜头滑条可调节距离，点「拉近」「拉远」每次调整 2 米。</dd>
               <dt>背包与聊天</dt>
-              <dd>数字键 1–0 使用十格快捷栏，B 打开背包，M 打开世界地图，点击动作栏的「音效」切换全部声音。拖动快捷格可换位，恢复用品可从背包拖到快捷栏；右键快捷格或点「快捷栏」设置技能和用品，触屏也可在背包详情中选「放入快捷栏」。悬停装备可查看当前装备名称、逐项属性变化和升降合计；点选背包装备会弹出详情与属性对比面板（空部位两列，替换时三列），点取消关闭，悬停其他物品查看属性；右键打开快捷操作。背包拖动整格换位，触屏用「调整位置」。按 Enter 或点「聊天」输入，回车发送，空行回车收起，Esc 保留草稿返回游戏。附近发言显示头顶气泡，点玩家名字或目标头像可跨阵营私聊；「系统」频道只读，可单独回看公告。</dd>
+              <dd>数字键 1–0 使用十格快捷栏，B 打开背包，M 打开世界地图，点游戏菜单右上角的音效按钮可快速开关音效，详细声音设置也在菜单的「系统设置」里。拖动快捷格可换位，恢复用品可从背包拖到快捷栏；右键快捷格或点「快捷栏」设置技能和用品，触屏也可在背包详情中选「放入快捷栏」。悬停装备可查看当前装备名称、逐项属性变化和升降合计；点选背包装备会弹出详情与属性对比面板（空部位两列，替换时三列），点取消关闭，悬停其他物品查看属性；右键打开快捷操作。背包拖动整格换位，触屏用「调整位置」。按 Enter 或点「聊天」输入，回车发送，空行回车收起，Esc 保留草稿返回游戏。附近发言显示头顶气泡，点玩家名字或目标头像可跨阵营私聊；「系统」频道只读，可单独回看公告。</dd>
             </dl>
           </details>
         </form>

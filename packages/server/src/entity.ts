@@ -33,7 +33,8 @@ interface EntityBase extends Mover {
   /** 割裂流血：按 nextAt 周期结算，until 到期后移除。 */
   bleed?: { from: number; until: number; nextAt: number; damage: number };
   readonly id: number;
-  readonly name: string;
+  /** 梗怪刷新位重生时换名，其余实体保持创建时的名字。 */
+  name: string;
   maxHp: number;
   hp: number;
   moving: boolean;
@@ -98,6 +99,8 @@ export interface Player extends EntityBase {
   publishedHonor: string;
   publishedMerit: { balance: number; earned: number };
   awaitingWarehouse?: true;
+  /** 当前骑乘的坐骑；脱战、站定才可上下马，移动时提供速度加成。 */
+  mount?: import('@mmo/shared').MountId;
   relicId?: string;
   relicUntil?: number;
   firearm: FirearmState;
@@ -123,6 +126,8 @@ export interface Player extends EntityBase {
   lastPvpAt: number;
   lastAttacker: number;
   attackedAt: number;
+  /** 最近一次收到这个连接的操作意图；挂机猎手据此判断玩家是否长时间没有动作。 */
+  lastInputAt: number;
   enteredWorldAt: number;
   readonly visiblePlayers: Set<number>;
   readonly observers: Set<Player>;
@@ -201,6 +206,8 @@ export interface Player extends EntityBase {
   lastPathAt: number;
   /** 最近一次打人或挨打的时间，用来判断是否脱离战斗。 */
   lastCombatAt: number;
+  /** 下一次可以再次使用传送阵的时间；只存内存，重连不保留。 */
+  teleportReadyAt?: number;
   /** 只用于交战握姿。出生和复活的脱战等待不触发握姿。 */
   combatStanceUntil?: number;
   bag: Bag;
@@ -239,11 +246,116 @@ export interface Player extends EntityBase {
  */
 export type MonsterAiState = 'idle' | 'wander' | 'patrol' | 'chase' | 'return';
 
+/** 一次出手：前摇等待或连击段之间的等待，到点由 AI 结算。 */
+export interface MemeBurst {
+  nextHitAt: number;
+  remaining: number;
+  damage: number;
+  gapMs: number;
+  lifesteal: number;
+  stepBack: number;
+  /** 命中后的减速时长，复用寒霜减速。 */
+  slowMs: number;
+  /** 范围伤害半径，0 表示只打当前目标。 */
+  aoe: number;
+  /** 范围伤害的中心：围着怪物自己，还是落在目标身上。 */
+  aoeAt: 'self' | 'target';
+  /** 前摇结束前先朝目标扑出的距离，0 表示不冲。 */
+  lunge: number;
+  /** 这一串连击已经扑过，扑咬只在第一下之前冲一次。 */
+  lunged: boolean;
+  fx: { crit?: true };
+}
+
 export interface Monster extends EntityBase {
   readonly kind: 'monster';
+  /** 联盟 Boss 所属联盟；只有该联盟成员可以索敌和造成伤害。 */
+  allianceBoss?: number;
   /** 试炼场怪物所属的独立会话；开放世界怪物省略。 */
   trialId?: number;
   readonly elite?: true;
+  /** 稀有精英：长冷却、刷新公告、掉落与经验加成，按精锐结算奖励。 */
+  readonly rare?: true;
+  /** 网络梗机制；复读机的分身不继承，梗怪每次刷新换一只时重新抽。 */
+  meme?: import('@mmo/shared').MemeMonsterTrait;
+  /** 索敌时喊给附近玩家的梗台词。 */
+  memeTaunt?: string;
+  /** 所在象限的梗怪刷新位；这一格每次刷新随机抽一只。 */
+  memeSlot?: import('@mmo/shared').MonsterQuadrantId;
+  /** 当前抽到的名册编号，同一象限内避免重复。 */
+  memeId?: string;
+  /** 卷王：命中后累积的出手加速。 */
+  intervalScale?: number;
+  /** 电子木鱼：累计受击次数。 */
+  taps?: number;
+  /** 尊嘟假嘟：累计受击次数。 */
+  dodges?: number;
+  /** 喷嚏精：已经出手的次数。 */
+  sneezes?: number;
+  /** 打卡机：下一次打卡回血的时间。 */
+  kpiAt?: number;
+  /** 显眼包：还在满血嚣张。 */
+  boasting?: boolean;
+  /** 绝绝子：濒死硬气的到期时间。 */
+  laststandUntil?: number;
+  /** 绝绝子已经硬气过，重生后恢复。 */
+  laststood?: boolean;
+  /** 台词每次刷新只喊一次。 */
+  memeTaunted?: boolean;
+  /** 加班牛马破防：普攻和移速提高，重生后恢复。 */
+  enraged?: boolean;
+  /** 真香干饭：已经吃过一次，重生后恢复。 */
+  feasted?: boolean;
+  /** 蓝瘦香菇：已经哭过一次，重生后恢复。 */
+  wailed?: boolean;
+  /** 奥利给：已经给自己打过气，重生后恢复。 */
+  cheered?: boolean;
+  /** 老六：下一次出手打出双倍以上的背刺伤害，重生后恢复。 */
+  ambushReady?: boolean;
+  /** 躺平：到这个时间之前不还手、不移动，受到的伤害提高。 */
+  slackUntil?: number;
+  /** 躺平已经用过、诈尸也预告过，重生后恢复。 */
+  slacked?: boolean;
+  /** 躺平结束后的诈尸一击还没打出去。 */
+  reviveReady?: boolean;
+  /** 诈尸已经预告过，重生后恢复。 */
+  revived?: boolean;
+  /** 梗怪一次出手：前摇等待或连击的剩余段数，到点由 AI 结算。 */
+  burst?: MemeBurst;
+  /** 杠精抬杠反击的到期时间与冷却，由世界在反伤时安排。 */
+  riposteAt?: number;
+  nextRiposteAt?: number;
+  /** 老六已经出手的次数，用来判断第几次再摸到你身后。 */
+  strikes?: number;
+  /** 普通怪本轮出手轮换到第几步；梗怪不用，死亡和重生归零。 */
+  attackStep?: number;
+  /** 摸鱼佬：下一次开始摸鱼的时间，以及摸鱼结束时间。 */
+  lazyAt?: number;
+  lazyUntil?: number;
+  /** 早八：已经挨过打，醒来后下一击提前到点。 */
+  woken?: boolean;
+  /** 手滑：已经抡出去的次数，每第 4 下打到自己。 */
+  clumsyStrikes?: number;
+  /** 熬夜：已经进入过越熬越精神的状态。 */
+  nightowlAt?: number;
+  /** 梗怪特殊出手的喊话节流，避免连击刷屏。 */
+  memeLineAt?: number;
+  /** 退退退掉头返家：返家途中移速提高，到家休息后解除。 */
+  fleeing?: boolean;
+  /** 复读机死亡时分裂出的分身：不继承机制、不复活，尸体消失后移除。 */
+  readonly clone?: true;
+  /** 梗怪破防、干饭、打气前的普攻，重生时用来恢复。 */
+  baseDamage?: number;
+  /** 键盘侠、蓝瘦香菇：近战距离之外多出来的射程。 */
+  reach?: number;
+  /** 键盘侠、蓝瘦香菇和绝绝子换刷时的停步距离。 */
+  stopDistance: number;
+  /** 显眼包、老六换刷后的索敌半径。 */
+  aggroRadius: number;
+  /** 裂隙涌动的临时怪：没有栖息地，涌动结束由世界统一移除。 */
+  readonly surge?: true;
+  /** 挂机猎手：在长时间没有操作的玩家附近刷出，不复活，到点或目标恢复操作后由世界移除。 */
+  readonly hunter?: true;
   readonly relicGuard?: true;
   /** 本轮出生驻点；巡逻和脱战返回围绕它，固定栖息地不随它移动。 */
   homeX: number;
@@ -254,8 +366,6 @@ export interface Monster extends EntityBase {
   attackDamage: number;
   readonly attackIntervalMs: number;
   readonly moveSpeed: number;
-  readonly aggroRadius: number;
-  readonly stopDistance: number;
   readonly combatRadius: number;
   readonly separationRadius: number;
   /** 脱战回复独立于返家路线，到达驻点后继续，重新交战即取消。 */

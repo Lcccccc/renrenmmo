@@ -1,9 +1,10 @@
-import { bridgeById, valleyLayout } from './worldLayout';
+import { bridgeById, bridgeCenter, valleyLayout } from './worldLayout';
 import type { Biome, Discovery } from './worldLayout';
 import type { GameMap } from './map';
 import { Terrain, riverBank } from './map';
 import type { Point } from './pathfinding';
-import { FACTIONS, villagePositions } from './villages';
+import { CAPITAL_NAME, FACTIONS, legacyVillagePositions, serviceVillages, villagePositions } from './villages';
+import { CAPITAL_CITY } from './capital';
 import type { Faction } from './villages';
 import type { ChestKind } from './interactions';
 import { SAFE_ZONE_RADIUS } from './constants';
@@ -12,7 +13,7 @@ import type { StoryClueId } from './story';
 
 export interface WorldObject extends Point {
   id: string;
-  kind: 'chest' | 'campfire' | 'forge' | 'mine' | 'timber' | 'hearth';
+  kind: 'chest' | 'campfire' | 'forge' | 'mine' | 'timber' | 'hearth' | 'portal';
   mine?: import('./mining').MineKind;
   rockHeight?: number;
   treeHeight?: number;
@@ -39,6 +40,12 @@ export interface StorySite extends Point {
   clue: StoryClueId;
 }
 
+/** 迁移和旧布局重建使用旧双村坐标；只有当前主城地图使用归桥城与并城服务点。 */
+function villagesForMap(map: Pick<GameMap, 'landmarks' | 'size'>) {
+  return map.landmarks.some(l => l.kind === 'village' && l.name === CAPITAL_NAME)
+    ? villagePositions(map.size) : legacyVillagePositions(map.size);
+}
+
 export function isStorySiteId(value: unknown): value is string {
   return typeof value === 'string' && /^story_(stonewatch|tidebound)_(patrol|water)$/.test(value);
 }
@@ -46,7 +53,7 @@ export function isStorySiteId(value: unknown): value is string {
 /** 取水人把河水留样带回本岸警戒线，避免让新手为调查穿过巨龙或遗迹的活动区。 */
 export function placeStorySites(map: GameMap): StorySite[] {
   const result: StorySite[] = [];
-  const villages = villagePositions(map.size);
+  const villages = villagesForMap(map);
   for (const village of villages) {
     const seen = new Uint8Array(map.size * map.size), queue: number[] = [];
     const visit = (x: number, z: number) => {
@@ -88,7 +95,8 @@ export function placeWorldSites(map: GameMap, reserved: Uint8Array): WorldSites 
   const objects: WorldObject[] = [],
     props: SceneProp[] = [];
   if (map.size < 200) return { objects, props };
-  const villages = villagePositions(map.size);
+  const capital = map.landmarks.some(l => l.kind === 'village' && l.name === CAPITAL_NAME);
+  const villages = villagesForMap(map);
   const free = (x: number, z: number, r: number, wild: boolean) => {
     for (let dz = -r; dz <= r; dz++)
       for (let dx = -r; dx <= r; dx++) {
@@ -165,7 +173,18 @@ export function placeWorldSites(map: GameMap, reserved: Uint8Array): WorldSites 
       });
     }
   };
-  for (const v of villages) {
+  const forgeVillages = capital ? serviceVillages(map.size) : villages;
+  for (const v of forgeVillages) {
+    if (capital) {
+      // 并城后的铁匠炉直接安在铁匠铺屋里后墙正中，交互点放在屋内过道。
+      const house = CAPITAL_CITY.houses.stonewatch_northwest;
+      add(
+        { id: `forge_${v.faction}`, kind: 'forge', name: '归桥城铁匠', model: 'Anvil_Log', faction: v.faction },
+        { x: house.x + 2.5, z: house.z + 1.5 },
+      );
+      objects[objects.length - 1].at = { x: house.x + 3.5, z: house.z + 2.5 };
+      continue;
+    }
     const stall = map.obstacles
       .filter((o) => o.kind === 'stall')
       .sort((a, b) => Math.hypot(a.x - v.x, a.z - v.z) - Math.hypot(b.x - v.x, b.z - v.z))[0];
@@ -210,6 +229,75 @@ export function placeWorldSites(map: GameMap, reserved: Uint8Array): WorldSites 
         point,
       );
   return { objects, props };
+}
+
+/**
+ * 传送阵沿全图地标分布，不占用阻挡格。玩家站到圆心即可打开世界地图选目的地。
+ * 只放在标准地图，旧布局和小图保持原样，避免迁移后的坐标与新点位冲突。
+ */
+export function placePortals(map: GameMap, sites: WorldSites, discoveries: readonly Discovery[] = []): void {
+  if (map.size < 200) return;
+  const landmark = (name: string): Point | undefined => {
+    const found = map.landmarks.find(l => l.name === name);
+    return found ? { x: found.x, z: found.z } : undefined;
+  };
+  const bridge = (id: Parameters<typeof bridgeById>[1]): Point | undefined => {
+    const plan = bridgeById(map, id);
+    return plan ? bridgeCenter(plan) : undefined;
+  };
+  // 调查点在传送阵之前摆好，锚点用它们的实际位置，别拿布局稿里的坐标。
+  const discovery = (name: string): Point | undefined => {
+    const found = discoveries.find(d => d.name === name);
+    return found ? { x: found.x, z: found.z } : undefined;
+  };
+  const flame = CAPITAL_CITY.firstFlame;
+  // 城心加四角、四边：每片区域都能就近找到一座，不把三座挤在同一条边上。
+  const plans: { key: string; name: string; anchor: Point | undefined }[] = [
+    // 初火台是统一出生点，城里这座阵负责把玩家送回出生地。
+    { key: 'capital', name: '初火台传送阵', anchor: { x: flame.x + flame.w / 2, z: flame.z + flame.d + 7 } },
+    { key: 'north', name: '北三桥传送阵', anchor: bridge('north3') },
+    { key: 'northeast', name: '旧栈道传送阵', anchor: discovery('旧栈道') },
+    { key: 'east', name: '晨渡遗境传送阵', anchor: landmark('晨渡遗境') },
+    { key: 'southeast', name: '东境哨站传送阵', anchor: landmark('东境哨站') },
+    { key: 'south', name: '南三桥传送阵', anchor: bridge('south3') },
+    { key: 'southwest', name: '西境哨站传送阵', anchor: landmark('西境哨站') },
+    { key: 'west', name: '松影林传送阵', anchor: landmark('松影林') },
+    { key: 'northwest', name: '石匠小屋传送阵', anchor: discovery('石匠小屋遗址') },
+  ];
+  // 阵体圆台有六米多宽，离营火、宝箱等物件留出余量，免得压住别人的模型。
+  const taken = (x: number, z: number): boolean =>
+    sites.objects.some(o => Math.hypot(o.at.x - x, o.at.z - z) < 5 || Math.hypot(o.x - x, o.z - z) < 4.5)
+    // 传送阵彼此留出足够距离，避免两个目的地挤在同一片空地。
+    || sites.objects.some(o => o.kind === 'portal' && Math.hypot(o.at.x - x, o.at.z - z) < 24)
+    || (sites.story ?? []).some(s => Math.hypot(s.x - x, s.z - z) < 4)
+    || discoveries.some(d => Math.hypot(d.x - x, d.z - z) < 5)
+    || sites.props.some(p => Math.hypot(p.x - x, p.z - z) < 4);
+  const walkable = (x: number, z: number): boolean => {
+    if (x < 2 || z < 2 || x >= map.size - 2 || z >= map.size - 2) return false;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const i = (z + dz) * map.size + x + dx;
+      if (map.blocked[i] || map.terrain[i] === Terrain.Water || map.terrain[i] === Terrain.Bridge) return false;
+    }
+    return true;
+  };
+  const locate = (anchor: Point): Point | null => {
+    for (let ring = 0; ring <= 36; ring++)
+      for (let dz = -ring; dz <= ring; dz++)
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+          const x = Math.floor(anchor.x) + dx, z = Math.floor(anchor.z) + dz;
+          if (walkable(x, z) && !taken(x + 0.5, z + 0.5)) return { x: x + 0.5, z: z + 0.5 };
+        }
+    return null;
+  };
+  for (const plan of plans) {
+    // 旧布局地图没有这些地标（迁移测试只重建地形），缺锚点时跳过，不阻塞生成。
+    if (!plan.anchor) continue;
+    const point = locate(plan.anchor);
+    if (!point) throw new Error(`地图无法安置传送阵：${plan.key}`);
+    sites.objects.push({ id: `portal_${plan.key}`, kind: 'portal', name: plan.name,
+      model: 'item_rift_crystal', x: point.x, z: point.z, at: point });
+  }
 }
 
 export interface ChestState {
@@ -284,7 +372,7 @@ export function placeMines(map: GameMap, sites: WorldSites, discoveries: Discove
     x: o.x + o.w / 2, z: o.z + o.d / 2, height: o.h,
   }));
   const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
-  for (const home of villagePositions(map.size)) {
+  for (const home of villagesForMap(map)) {
     const west = home.faction === 'stonewatch', sign = west ? -1 : 1;
     const rich = west ? ['霜顶矿道', '裂隙石阵'] : ['风蚀石门', '红岩采石场'];
     const targets = [[32,-32],[55,-118],[-55,-118],[-32,-32],[-32,32],[-55,118],[55,118],[32,32]]

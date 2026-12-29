@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CharacterStore } from '../src/characters';
 import type { LootTransfer } from '../src/pvpLoot';
 
-const state = { x: 1, z: 2, hp: 70, mana: 31.5, items: { gold: 1 }, weapon: null };
+const state = { x: 1, z: 2, hp: 70, mana: 31.5, items: { gold: 1 }, weapon: null, talent_spec: null, talent_investment: {}, talent_revision: 0 };
 const inventory = { kind: 'inventory' } as const;
 const receipt = { rows: [{ settled_at: 123 }] };
 

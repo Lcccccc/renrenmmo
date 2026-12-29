@@ -125,7 +125,7 @@ it('自动重连发现协议不符后，迟到的异常断线和欢迎包不能�
 });
 
 it('协议升级拒绝旧欢迎包，不需要改变地图布局版本', () => {
-  expect(GAME_PROTOCOL_VERSION).toBe(52);
+  expect(GAME_PROTOCOL_VERSION).toBe(54);
   const welcome = { t: 'welcome', selfId: 1, seed: 1, serverTime: 1, mapVersion: MAP_LAYOUT_VERSION,
     protocolVersion: GAME_PROTOCOL_VERSION, dayPhaseMs: 0 };
   for (const invalid of [{ protocolVersion: undefined }, { protocolVersion: GAME_PROTOCOL_VERSION - 1 },

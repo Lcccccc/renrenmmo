@@ -5,6 +5,7 @@
  * 用法：仓库根目录 `pnpm preview`（会先构建客户端），或先 `pnpm build` 再 `pnpm --filter @mmo/server preview`。
  * 打开 http://127.0.0.1:8791 ，用任意账号名和密码登录即可。
  * 可以在地址后加参数换阵营、职业和等级：?faction=tidebound&class=mage&level=25
+ * 设 PREVIEW_AFK_IDLE_MS 可缩短挂机猎手的空闲判定，方便本地验收。
  */
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -12,25 +13,45 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg, defaultAppearance, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
-  MAX_LEVEL, MONSTER_COUNT, MONSTERS, readQuestState, TICK_MS, totalXpForLevel, villagePosition,
+  CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg,
+  defaultAppearance, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
+  MAX_LEVEL, MONSTER_COUNT, MONSTERS, NEWYEAR_TASKS, readQuestState, TICK_MS, totalXpForLevel, villagePosition, createNewYearState,
 } from '@mmo/shared';
 import type { CharacterClass, Faction } from '@mmo/shared';
+import { AntiCheat, readTransport, type TransportInfo } from '../src/antiCheat';
 import { World } from '../src/world';
 import { createConnection } from '../src/connection';
 
 const DIST = fileURLToPath(new URL('../../client/dist', import.meta.url));
 const PORT = Number(process.env.PREVIEW_PORT ?? 8791);
 const SEED = Number(process.env.PREVIEW_SEED ?? 20261127);
+/** 设置 PREVIEW_NEWYEAR=1 时把预览时间固定在元旦活动第 2 天（2027-01-02 10:00 北京时间），并预置积分与任务进度。 */
+const NEWYEAR_PREVIEW = process.env.PREVIEW_NEWYEAR === '1';
+const PREVIEW_NOW = Date.UTC(2027, 0, 2, 2, 0, 0);
+const previewWallClock = NEWYEAR_PREVIEW ? () => PREVIEW_NOW : () => performance.timeOrigin + performance.now();
 
 const map = generateMap(SEED);
-const world = World.withRandomDrops(map);
+const world = World.withRandomDrops(map, undefined, undefined, previewWallClock);
+if (NEWYEAR_PREVIEW) (world as unknown as { festivalWorldSparks: number }).festivalWorldSparks = 420;
 // 预览也要有怪可打：普通怪按标准配额生成，南三桥放一只 20 级巨龙。
 world.spawnMonsters(MONSTER_COUNT);
 world.spawnWorldBoss();
+// 挂机猎手和正式服一样只在启动入口开启；预览默认等满 5 分钟，缩短判定时不要超过冷却时间。
+world.scheduleAfkHunter(Number(process.env.PREVIEW_AFK_IDLE_MS ?? 0) || undefined);
 const wire = { bytes: 0, skippedSnapshots: 0, slowDisconnects: 0 };
 
-interface Client { conn: ReturnType<typeof createConnection>; playerId: number | null }
+const ANTI_CHEAT_PREVIEW = process.env.PREVIEW_ANTI_CHEAT === '1';
+const antiCheat = new AntiCheat({ enabled: ANTI_CHEAT_PREVIEW });
+let nextPreviewAccount = 0;
+
+interface Client {
+  ws: import('ws').WebSocket;
+  conn: ReturnType<typeof createConnection>;
+  playerId: number | null;
+  accountId: number;
+  transport: TransportInfo;
+  attached: boolean;
+}
 const clients = new Map<import('ws').WebSocket, Client>();
 
 /** 地址栏参数只对下一次进场生效；可以同时开多个号，每次进场自动换一个角色编号和名字。 */
@@ -106,6 +127,22 @@ const server = createServer(async (req, res) => {
       .map(m => ({ id: m.id, kind: m.monsterKind, level: m.level, elite: m.elite === true, x: m.x, z: m.z, hp: m.hp, maxHp: m.maxHp, ai: m.ai })));
     return;
   }
+  if (path === '/debug/antiCheat') {
+    json(res, 200, antiCheat.statsSnapshot());
+    return;
+  }
+  if (path === '/debug/verify') {
+    const target = [...clients.values()].reverse().find(c => c.playerId !== null);
+    if (!target) { json(res, 404, { error: '还没有玩家进场' }); return; }
+    const msg = antiCheat.forceChallenge(target.accountId, performance.now());
+    if (!msg) {
+      json(res, 409, { error: ANTI_CHEAT_PREVIEW ? '这个连接已有待回答的验证' : '预览没有开启反脚本，请用 PREVIEW_ANTI_CHEAT=1 启动' });
+      return;
+    }
+    target.conn.send(msg);
+    json(res, 200, { sent: true, id: msg.id, prompt: msg.prompt, items: msg.items });
+    return;
+  }
   if (path === '/debug/spawn') {
     const x = Number(url.searchParams.get('x')), z = Number(url.searchParams.get('z'));
     const kind = url.searchParams.get('kind') ?? 'wolf', level = Number(url.searchParams.get('level') ?? 1);
@@ -143,7 +180,7 @@ const server = createServer(async (req, res) => {
     const body = JSON.parse((await readBody(req)) || '{}') as { x: number; z: number };
     p.x = body.x; p.z = body.z; p.path = null; p.moving = false;
     // 传送后要更新视野格子，否则附近的进出视野消息和战斗广播都收不到。
-    (world as unknown as { afterMove(e: unknown): void }).afterMove(p);
+    (world as unknown as { view: { afterMove(e: unknown): void } }).view.afterMove(p);
     world.requestKeyframe(p.id);
     json(res, 200, { id: p.id, x: p.x, z: p.z });
     return;
@@ -195,7 +232,10 @@ const server = createServer(async (req, res) => {
   const file = normalize(join(DIST, path === '/' ? 'index.html' : path));
   if (!file.startsWith(DIST)) { res.writeHead(403); res.end(); return; }
   try {
-    const data = await readFile(file);
+    let data = await readFile(file);
+    if (NEWYEAR_PREVIEW && (path === '/' || path === '/index.html')) {
+      data = Buffer.from(data.toString('utf8').replace('<head>', `<head><script>Date.now=()=>${PREVIEW_NOW};</script>`));
+    }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(data);
   } catch {
@@ -206,15 +246,34 @@ const server = createServer(async (req, res) => {
 });
 
 const wss = new WebSocketServer({ server, path: '/ws' });
-wss.on('connection', (ws) => {
-  const client: Client = { conn: createConnection(ws, undefined, wire, true), playerId: null };
+wss.on('connection', (ws, req) => {
+  const accountId = ++nextPreviewAccount;
+  const client: Client = {
+    ws, conn: createConnection(ws, undefined, wire, true), playerId: null,
+    accountId, transport: readTransport(req), attached: false,
+  };
   clients.set(ws, client);
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;
     const msg = decodeClientMsg(data.toString());
     if (!msg) return;
     const now = performance.now();
+    if (msg.t === 'verifyReply') {
+      if (client.attached) {
+        const outcome = antiCheat.reply(client.accountId, msg, now);
+        if (outcome.action === 'kick') ws.close(outcome.code, outcome.reason);
+      }
+      return;
+    }
+    if (client.attached) {
+      const outcome = antiCheat.observe(client.accountId, msg, now);
+      if (outcome.action === 'verify') { client.conn.send(outcome.msg); return; }
+      if (outcome.action === 'kick') { ws.close(outcome.code, outcome.reason); return; }
+      if (outcome.action === 'block') return;
+    }
     const id = client.playerId;
+    // 与正式服一致：任何操作都重置挂机计时，入场握手 syncReady 不算操作。
+    if (id !== null && msg.t !== 'syncReady') world.noteInput(id, now);
     switch (msg.t) {
       case 'join': {
         if (msg.mapVersion !== MAP_LAYOUT_VERSION || msg.protocolVersion !== GAME_PROTOCOL_VERSION) {
@@ -228,12 +287,31 @@ wss.on('connection', (ws) => {
         const home = villagePosition(map.size, options.faction);
         joins++;
         // 每个号自带测试用的战技徽记、药水、一把稀有武器、军用钢锭和刻符文材料。
-        client.playerId = world.join('预览玩家' + joins, client.conn, now, { x: home.x + 1.5, z: home.z + 1.5 }, undefined,
-          { gold: 500, military_steel: 5, battle_sigil: 6, potion: 6, blade_5: 1, whetstone: 12, chain: 8,
+        const joinedId = world.join('预览玩家' + joins, client.conn, now, { x: home.x + 1.5, z: home.z + 1.5 }, undefined,
+          { gold: 3000, iron_ore: 20, military_steel: 5, battle_sigil: 6, potion: 6, blade_5: 1, whetstone: 12, chain: 8,
+            teleport_sigil: 3,
             ...(options.classId === 'mage' ? { mage_staff_1: 1 } : options.classId === 'archer' ? { pistol_1: 1, apprentice_pistol: 1 } : {}) }, null, {
             characterId: 900000 + joins, faction: options.faction, appearance: defaultAppearance('male'),
             classId: role, equipment: { ...ARMOR_SERIES[CLASS_SERIES[role][0]].items, mainHand, offHand }, xp: totalXpForLevel(options.level), quests,
           });
+        client.playerId = joinedId;
+        if (client.attached) antiCheat.detach(client.accountId, now, false);
+        antiCheat.attach(client.accountId, joinedId, client.transport, now);
+        client.attached = true;
+        if (NEWYEAR_PREVIEW) {
+          // readQuestState 按真实时钟清洗过每日进度，进场后按预览时钟重新预置并下发。
+          const previewPlayer = players().get(joinedId);
+          if (previewPlayer) {
+            const ny = createNewYearState(PREVIEW_NOW);
+            ny.signDays = [0];
+            ny.sparks = 300;
+            ny.earned = 300;
+            ny.tasks = NEWYEAR_TASKS.map(task => task.target);
+            ny.taskClaimed = [];
+            previewPlayer.quests.newyear = ny;
+            (world as unknown as { sendQuests(p: unknown): void }).sendQuests(previewPlayer);
+          }
+        }
         break;
       }
       case 'ping': client.conn.send({ t: 'pong', c: msg.c, s: now }); break;
@@ -253,6 +331,7 @@ wss.on('connection', (ws) => {
       case 'buy': if (id !== null) world.buy(id, msg.item, msg.count); break;
       case 'sell': if (id !== null) world.sell(id, msg.item, msg.count, msg.index); break;
       case 'interact': if (id !== null) world.interact(id, msg.id, now); break;
+      case 'teleport': if (id !== null) world.teleport(id, msg.to, msg.requestId, now); break;
       case 'cancelInteraction': if (id !== null) world.cancelInteraction(id); break;
       case 'smith': if (id !== null) world.smith(id, msg, now); break;
       case 'enhance': if (id !== null) world.enhance(id, msg.id, msg.index, msg.item, msg.target, now, msg.mode, msg.requestId, msg.gem); break;
@@ -289,12 +368,22 @@ wss.on('connection', (ws) => {
       case 'duelInvite': case 'duelReply': case 'duelCancel': case 'duelSurrender':
         if (id !== null) world.duel(id, msg, now);
         break;
+      case 'festival':
+        if (id !== null) world.festivalAction(id, msg.op, msg.a, msg.b);
+        break;
+      case 'mount':
+        if (id !== null) world.mountAction(id, msg.on, now);
+        break;
+      case 'platform': case 'market': case 'bounty': case 'alliance': case 'mail':
+        if (id !== null) world.platformAction(id, msg);
+        break;
       default: break;
     }
   });
   ws.on('close', () => {
     clients.delete(ws);
     if (client.playerId !== null) world.leave(client.playerId);
+    if (client.attached) antiCheat.detach(client.accountId, performance.now(), true);
   });
   ws.on('error', () => ws.terminate());
 });
@@ -309,9 +398,21 @@ setInterval(() => {
     world.tick(now);
   }
 }, 5);
+setInterval(() => {
+  if (!ANTI_CHEAT_PREVIEW) return;
+  const now = performance.now();
+  for (const event of antiCheat.tick(now)) {
+    const target = [...clients.values()].find(c => c.accountId === event.accountId && c.playerId !== null);
+    if (!target) continue;
+    if (event.action === 'verify') target.conn.send(event.msg);
+    else target.ws.close(event.code, event.reason);
+  }
+}, 1000);
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[preview] http://127.0.0.1:${PORT} （内存世界，不连数据库；任意账号密码登录）`);
+  if (NEWYEAR_PREVIEW) console.log('[preview] 新年版本预览：时间锁定在 2027-01-02 10:00（北京时间），预置 300 积分与已完成每日任务。');
   console.log('[preview] 可选参数：?faction=tidebound&class=mage&level=25');
   console.log('[preview] 调试接口：/debug/state、/debug/partner（加或移除陪练）、/debug/complete（完成已接悬赏）、/debug/reject（触发一次拒绝）、/debug/teleport');
+  if (ANTI_CHEAT_PREVIEW) console.log('[preview] 反脚本已开启：/debug/verify 手动触发一次安全验证，/debug/antiCheat 查看验证统计。');
 });

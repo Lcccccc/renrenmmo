@@ -1,6 +1,8 @@
 # 参与贡献
 
-欢迎通过 GitHub Issue 和 Pull Request 改进 RenrenMMO。
+欢迎在 [renrencodex/renrenmo-player](https://github.com/renrencodex/renrenmo-player) 提交 [Issue](https://github.com/renrencodex/renrenmo-player/issues) 和 [Pull Request](https://github.com/renrencodex/renrenmo-player/pulls)，一起改进《人人大陆1》。
+
+如果你已在原仓库提交过 PR，可在 [PR 迁移记录](docs/PULL_REQUESTS.md) 中查找对应的新编号。迁移后的分支彼此独立，继续维护时请以新仓库的目标分支为准。
 
 提交新的原创贡献即表示你确认自己有权提供这些内容，并同意同时按 [MITNC-1.0 主许可](LICENSE)、[附加署名协议](ATTRIBUTION.md) 和[商业运营附加协议](COMMERCIAL.md) 授权该贡献。**商业运营须在人人Codex平台部署并运行游戏核心服务端，事先另获书面授权的除外。**
 

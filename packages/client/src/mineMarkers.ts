@@ -5,7 +5,7 @@ export const MINE_BADGE = { x: 10, z: 6, radius: 7.5 };
 export const NORMAL_DETAIL_SCALE = .75;
 const DETAIL_SCALE = 1.45;
 
-export type ResourceFilter = 'all' | 'mines' | 'normal' | 'rich' | 'refined' | 'timber' | 'hearth';
+export type ResourceFilter = 'all' | 'mines' | 'normal' | 'rich' | 'refined' | 'timber' | 'hearth' | 'none';
 
 /** 总览用树群标示整片林场。展开林场后同时标出树木和可操作的火塘。 */
 export function mapResources(objects: readonly WorldObject[], scale: number, filter: ResourceFilter = 'all') {
@@ -16,6 +16,8 @@ export function mapResources(objects: readonly WorldObject[], scale: number, fil
       case 'refined': return isSilver(o);
       case 'normal': case 'rich': return o.mine === filter;
       case 'timber': case 'hearth': return o.kind === filter;
+      // 传送模式只看传送阵，不显示任何资源图标。
+      case 'none': return false;
     }
   });
 }

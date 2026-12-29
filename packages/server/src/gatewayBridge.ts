@@ -2,8 +2,10 @@ import type { ServerMsg } from '@mmo/shared';
 import { DISCONNECT_BYTES, encodeControl, isTransient, SNAPSHOT_DROP_BYTES, type Encoded, type WireStats } from './connection';
 import { Durations, type WorldProfile } from './metrics';
 import type { Accept, Intent, Peer, Receiver } from './socketEndpoint';
+import type { TransportInfo } from './antiCheat';
 
-export type Incoming = { id: number; event: 'open' | 'close' } |
+export type Incoming = { id: number; event: 'open'; transport?: TransportInfo } |
+  { id: number; event: 'close' } |
   { id: number; event: 'input'; msg: Intent; receivedAt: number };
 export interface Writes {
   type: 'write';
@@ -127,7 +129,7 @@ export class GatewayBridge {
       while (this.cursor < events.length && this.closes < LEAVE_BATCH_SIZE) {
         const event = events[this.cursor++];
         const peer = this.peers.get(event.id);
-        if (event.event === 'open') this.connect(event.id);
+        if (event.event === 'open') this.connect(event.id, event.transport);
         else if (event.event === 'close') {
           this.peers.delete(event.id);
           if (peer) { peer.open = false; peer.receiver.closed(); }
@@ -150,7 +152,7 @@ export class GatewayBridge {
     }
   }
 
-  private connect(id: number): void {
+  private connect(id: number, transport?: TransportInfo): void {
     const peer: Remote = { open: true, queued: 0, serial: -1, slot: 0, snapshotSlot: 0, receiver: undefined! };
     const close = (code: number, reason: string) => {
       if (!peer.open) return;
@@ -160,6 +162,7 @@ export class GatewayBridge {
     };
     const endpoint: Peer = {
       get open() { return peer.open; },
+      ...(transport ? { transport } : {}),
       close,
       conn: {
         canSend: () => peer.open,

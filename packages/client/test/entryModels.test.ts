@@ -27,14 +27,16 @@ afterEach(() => {
 });
 
 describe('首次触屏进场预下载', () => {
-  it('本人尚未入场、已离开、身处野外或敌村时均不额外等待', () => {
+  it('本人尚未入场、已离开、身处野外时均不额外等待', () => {
     expect(protectedEntryView(MAP_SIZE, 1, [])).toBeUndefined();
     expect(protectedEntryView(MAP_SIZE, 1, [
       { t: 'enter', entities: [self] }, { t: 'leave', ids: [1] },
     ])).toBeUndefined();
-    for (const player of [{ ...self, x: self.x + 60 }, { ...self, faction: 'tidebound' as const }]) {
+    // 并城后两脉共用归桥城城约，敌方在城内同样受保护；走到城外才不等待。
+    for (const player of [{ ...self, x: self.x + 60 }, { ...self, z: self.z + 60 }]) {
       expect(protectedEntryView(MAP_SIZE, 1, [{ t: 'enter', entities: [player] }])).toBeUndefined();
     }
+    expect(protectedEntryView(MAP_SIZE, 1, [{ t: 'enter', entities: [{ ...self, faction: 'tidebound' }] }])).toBeDefined();
   });
 
   it('同一批只准备本人的造型和最近四种可见怪物模型，等级换色共用，等级换形分开', async () => {

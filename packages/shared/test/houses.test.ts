@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateMap, houseDoorCells, houseFurniture, houseRoom, Pathfinder } from '../src';
+import { CAPITAL_CITY, generateMap, houseDoorCells, houseFurniture, houseRoom, Pathfinder } from '../src';
 import type { HouseObstacle, Point } from '../src';
 
 function outside(house: HouseObstacle, cell: Point): Point {
@@ -17,7 +17,7 @@ describe('可进入的村庄房屋', () => {
     const houses = map.obstacles.filter((obstacle): obstacle is HouseObstacle => obstacle.kind === 'house');
     expect(houses).toHaveLength(12);
     expect(new Set(houses.map(house => house.houseId)).size).toBe(12);
-    expect(houses.find(house => house.houseId === 'stonewatch_northwest')).toMatchObject({ x: 235, z: 346 });
+    expect(houses.find(house => house.houseId === 'stonewatch_northwest')).toMatchObject(CAPITAL_CITY.houses.stonewatch_northwest);
     for (const house of houses) {
       const room = houseRoom(house), doors = houseDoorCells(house);
       const entry = outside(house, doors[0]);
@@ -36,7 +36,8 @@ describe('可进入的村庄房屋', () => {
       for (let z = room.z; z < room.z + room.d; z++) for (let x = room.x; x < room.x + room.w; x++) {
         if (!map.blocked[z * map.size + x]) walkable.push({ x: x + .5, z: z + .5 });
       }
-      expect(walkable.length, house.houseId).toBeGreaterThanOrEqual(4);
+      // 铁匠铺屋里安了铁砧，会占掉一格，其余过道仍须全部可达。
+      expect(walkable.length, house.houseId).toBeGreaterThanOrEqual(3);
       for (const point of walkable)
         expect(pathfinder.findPath(entry.x, entry.z, point.x, point.z), house.houseId).not.toBeNull();
       for (const item of houseFurniture(house)) for (let z = item.z; z < item.z + item.d; z++)

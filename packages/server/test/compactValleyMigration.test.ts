@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import { expect, it } from 'vitest';
 import {
   bridgeById, bridgeCenter, generateMap, generateValley14, houseDoorCells, isWalkable, Pathfinder, riverBank,
-  SNAPSHOT_EVERY_TICKS, Terrain, TICK_MS, VALLEY_V12_SIZE, villageAt, villagePositions,
+  SNAPSHOT_EVERY_TICKS, Terrain, TICK_MS, VALLEY_V12_SIZE, villageAt, villagePositions, legacyVillagePositions,
 } from '@mmo/shared';
 import type { Point, ServerMsg } from '@mmo/shared';
 import { compactValleyRelocator } from '../src/compactValleyMigration';
@@ -26,7 +26,7 @@ it('迁移使用的布局 12 与升级前的河道、通行格、地貌、建筑
 });
 
 it('角色保留村内偏移、原房屋门洞和桥面，进入对方村庄的角色不会被送回本村', () => {
-  const villages = villagePositions(map.size);
+  const villages = legacyVillagePositions(map.size);
   for (const [i, v] of villagePositions(old.size).entries()) {
     for (const offset of [-14, -4.75, 0, 5.25, 14]) {
       const p = { x: v.x + offset, z: v.z + .5 };
@@ -80,7 +80,7 @@ it('旧角色迁移后，存档、入场消息和首帧二进制快照落在同�
 });
 
 it('野外重连和掉落按比例缩图，靠近河岸、房屋、山体与边界时也能在原岸落脚', () => {
-  const villages = villagePositions(map.size);
+  const villages = legacyVillagePositions(map.size);
   expect(relocate({ x: 256, z: 512 })).toEqual({ x: 181, z: 362 });
   for (const p of [
     { x: 1023.99999, z: 1023.99999 }, { x: 0, z: 0 }, { x: 228, z: 288 }, { x: 836, z: 162 },

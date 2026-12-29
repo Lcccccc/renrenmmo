@@ -401,7 +401,7 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
       await page.close();
     }, 20_000);
 
-  it('手机竖屏与平板每行五格，四字技能完整，十格与四个功能按钮都能点中', async () => {
+  it('手机竖屏与平板每行五格，四字技能完整，十格与六个功能按钮都能点中', async () => {
     const { page, handle } = await open(true);
     for (const [width, height] of [[320, 568], [360, 800], [375, 812], [390, 844], [768, 540]]) {
       await page.setViewportSize({ width, height });
@@ -430,7 +430,7 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
           };
         }, { ...DEFAULT_SETTINGS, hudScale });
         expect(result, width + '×' + height + ' ' + hudScale + '%').toEqual({
-          firstRow: 5, slots: 10, actions: 4, blocked: [], fourChars: true, clipped: [], phone: false,
+          firstRow: 5, slots: 10, actions: 6, blocked: [], fourChars: true, clipped: [], phone: false,
         });
       }
     }
@@ -524,7 +524,7 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
             }
             if (seen.join('') !== '0123456789') errors.push('格子编号错误');
             el('.touch-more').click();
-            for (const selector of ['.hud-menu', '.hud-sound', '.action-edit', '.touch-page', '.touch-attack', '.hud-reload-button'])
+            for (const selector of ['.hud-menu', '.hud-mail', '.hud-bounty', '.hud-market', '.hud-alliance', '.touch-page', '.touch-attack', '.hud-reload-button'])
               check(el(selector), 36);
             el('.touch-more').click();
             // 同时回看聊天、收到私聊和队伍消息，未读入口不能上移遮住营火按钮。
@@ -590,7 +590,7 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
           hud.setSettings(settings);
           const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
           const panel = rect('.chat-panel'), dock = rect('.hud-dock');
-          const accessible = ['#chat-text', '.chat-send', '.chat-close', '.action-edit'].every(selector => {
+          const accessible = ['#chat-text', '.chat-send', '.chat-close', '.hud-mail'].every(selector => {
             const r = rect(selector);
             return r.right <= innerWidth && document.querySelector(selector)!.contains(
               document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));

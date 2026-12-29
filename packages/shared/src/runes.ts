@@ -89,7 +89,7 @@ export const RUNE_ERRORS: Readonly<Record<RuneErrorReason, string>> = {
   dead: '倒下或离线时不能操作',
   busy: '请等待当前操作结束',
   distance: '请走近并确保中间没有障碍',
-  faction: '请前往己方村庄铁匠',
+  faction: '请前往归桥城铁匠',
   level: '角色等级不足',
   gold: '金币不足',
   materials: '刻符文材料不足',

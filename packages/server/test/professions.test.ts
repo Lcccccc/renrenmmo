@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 import {
-  BAG_SIZE, CHARACTER_CLASSES, ITEM_IDS, ITEMS, SKILLS, TICK_MS, levelDamage, canEquipClass, defaultAppearance, emptyMap, maxMana, playerMaxHp, totalXpForLevel,
+  BAG_SIZE, CHARACTER_CLASSES, ITEM_IDS, ITEMS, SKILLS, TICK_MS, levelDamage, canEquipClass, defaultAppearance, emptyMap, maxMana, playerMaxHp, totalXpForLevel, autoAttributesForLevel, equipmentAttributes, sumAttributes,
 } from '@mmo/shared';
 import type { CharacterClass, Equipment, ServerMsg } from '@mmo/shared';
 import { CharacterStore } from '../src/characters';
@@ -192,7 +192,7 @@ describe('职业战斗', () => {
   });
   it('法师满蓝时不浪费回流，星辰陨落只在读条结束后生效', () => {
     const { world, id, p, m, messages } = setup('mage', { mainHand: 'mage_staff_7' });
-    expect(p.mana).toBe(maxMana('mage', 30) + 8);
+    expect(p.mana).toBe(maxMana('mage', 30, p.activePoints));
     expect(world.useSkill(id, 'manaFlow', 0)).toBe(false);
     expect(messages.at(-1)).toMatchObject({ reason: 'manaFull' });
     expect(world.useSkill(id, 'starfall', 0)).toBe(true);
@@ -208,9 +208,16 @@ describe('旧角色一次重塑', () => {
     const saved = { x: 50, z: 50, items: {}, weapon: 'blade_1' as const, weaponGem: 'gem_red_1' as const,
       attributes: { strength: 3, dexterity: 0, intelligence: 0, revision: 1 }, xp: totalXpForLevel(10),
       hp: playerMaxHp(10) + 10, profile: { faction: 'stonewatch' as const, appearance: defaultAppearance('male') } };
+    const oldPoints = { ...autoAttributesForLevel('adventurer', 10), revision: 0 };
+    const oldGear = equipmentAttributes('adventurer', oldPoints, { mainHand: 'blade_1' }, 'gem_red_1');
+    const oldMax = playerMaxHp(10, 'adventurer', sumAttributes(oldPoints, oldGear));
+    const nextPoints = { ...autoAttributesForLevel('mage', 10), revision: 0 };
+    const nextGear = equipmentAttributes('mage', nextPoints, { mainHand: 'mage_staff_1' }, 'gem_red_1');
+    const nextActive = sumAttributes(nextPoints, nextGear);
     const converted = planReshape(saved, 'mage');
     expect(converted).toMatchObject({ equipment: { mainHand: 'mage_staff_1' }, weaponGem: 'gem_red_1',
-      hp: playerMaxHp(10, 'mage') + 8, mana: maxMana('mage', 10) + 2 });
+      hp: Math.round(saved.hp * playerMaxHp(10, 'mage', nextActive) / oldMax),
+      mana: maxMana('mage', 10, nextActive) });
     expect(planReshape({ ...saved, hp: 0 }, 'mage').hp).toBe(0);
     expect(planReshape({ ...saved, profile: { ...saved.profile, classId: 'mage' },
       weapon: 'mage_staff_1', mana: 55.25 }, 'mage').mana).toBe(55.25);

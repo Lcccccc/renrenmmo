@@ -21,7 +21,7 @@ describe('职业、法力与快捷栏规则', () => {
   it('法师专用技能与共用位移分开，已有冒险者布局不迁移', () => {
     expect(SKILL_IDS.filter(s => skillForClass('mage', s)).sort()).toEqual([...MAGE_SPELLS, 'jump', 'dodge'].sort());
     const old = defaultBindings(); expect(readBindings(old)).toEqual(old);
-    expect(defaultBindings('mage').map(b => b?.id ?? null)).toEqual(['fireBolt', 'frostBolt', 'arcaneShield', 'potion', 'dodge', 'manaFlow', 'arcaneBurst', 'starfall', 'jump', 'mana_potion']);
+    expect(defaultBindings('mage').map(b => b?.id ?? null)).toEqual([null, null, null, 'potion', 'dodge', null, null, null, 'jump', 'mana_potion']);
   });
   it('十五把手枪全归游侠，法杖全归法师，导师发放对应职业的入门武器', () => {
     const pistols = ITEM_IDS.filter(item => ITEMS[item].weapon?.kind === 'pistol');
