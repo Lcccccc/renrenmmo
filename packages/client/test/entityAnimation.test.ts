@@ -384,6 +384,28 @@ describe('角色单次动作衔接', () => {
     advance(.3);
     expect(current()).toBe('Jog_Left_Loop');
   });
+  it('骑乘移动不播全身跑步，挥击只叠加上身，人物保持在鞍座上', () => {
+    const { view, current, advance } = fixture();
+    view.setEquipment({ mainHand: 'sword' });
+    view.setMount('newyear');
+    const model = Reflect.get(view, 'model') as THREE.Object3D;
+    expect(model.position.y).toBeCloseTo(0.64);
+    expect(model.position.z).toBeCloseTo(-0.16);
+    view.setPose(0, 0, true, undefined, 0);
+    view.setPose(1, 0, true, undefined, 0);
+    expect(current()).toBe('Idle_Loop');
+    expect(Reflect.get(view, 'overlay')).toBeNull();
+    expect(view.attack(1, 5)).toBe(true);
+    expect(current()).toBe('Idle_Loop');
+    expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Sword_Attack_upper');
+    advance(.3);
+    expect(model.position.y).toBeCloseTo(0.64);
+    expect(model.position.z).toBeCloseTo(-0.16);
+    expect(current()).toBe('Idle_Loop');
+    view.setMount(null);
+    expect(model.position.y).toBe(0);
+    expect(model.position.z).toBe(0);
+  });
   it('跑动改向时短暂侧倾，身体跟上后回到普通跑步', () => {
     const { view, current } = fixture();
     view.setPose(0, 0, true);

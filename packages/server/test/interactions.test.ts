@@ -46,7 +46,7 @@ const objects: WorldObject[] = [
   },
 ];
 function setup(persistence?: WorldPersistence) {
-  const map: GameMap = { ...emptyMap(), sites: { objects, props: [] } };
+  const map: GameMap = { ...emptyMap(256), sites: { objects, props: [] } };
   return new World(
     map,
     () => 0.99,
@@ -239,7 +239,7 @@ describe('世界交互', () => {
     expect(w.interact(b.id, 'chest_test', 0)).toBe(false);
     w.tick(CHEST_OPEN_MS);
     expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
-    expect(w.dropCount).toBe(6);
+    expect(w.dropCount).toBe(7);
     expect(w.interactions.chests.get('chest_test')).toMatchObject({ phase: 'cooldown', generation: 1 });
     expect(w.interact(a.id, 'chest_test', 4000)).toBe(false);
   });
@@ -276,7 +276,7 @@ describe('世界交互', () => {
     expect(queue[1][2]).toMatchObject({ kind: 'death', stacks: [] });
     expect(w.getPlayer(a.id)!.items.iron_key).toBe(1);
     queue[0][3]('claim', 3000);
-    expect(w.dropCount).toBe(6);
+    expect(w.dropCount).toBe(7);
     expect(w.interactions.chests.get('chest_test')!.until).toBe(303000);
   });
   it('站在营火边不会回血，主动休息每秒恢复最大生命的 2%，移动后停止', () => {
@@ -406,7 +406,8 @@ describe('交互布局', () => {
   it.each([1, 99, 12345, 20261127])('种子 %s 包含全部点位且每个操作点可到达', (seed) => {
     const map = generateMap(seed),
       path = new Pathfinder(map);
-    expect(map.sites!.objects).toHaveLength(59);
+    expect(map.sites!.objects).toHaveLength(67);
+    expect(map.sites!.objects.filter(o => o.kind === 'portal')).toHaveLength(9);
     expect(map.sites!.objects.filter(o => o.mine === 'normal')).toHaveLength(16);
     expect(map.sites!.objects.filter(o => o.mine === 'rich')).toHaveLength(4);
     for (const o of map.sites!.objects) {

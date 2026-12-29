@@ -2,6 +2,7 @@ import './assets/fonts/fonts.css';
 import './style.css';
 import {
   CHAT_VERSION,
+  CLOSE_ANTI_CHEAT,
   CLOSE_AUTH_FAILED,
   CLOSE_PASSWORD_CHANGED,
   CLOSE_PASSWORD_UNCERTAIN,
@@ -228,7 +229,6 @@ async function enterWorld(automatic = false): Promise<void> {
       menu.onChange = changeSettings;
       menu.onLogout = switchAccount;
       menu.password.onSubmit = submitPassword;
-      hud.onToggleSound = () => changeSettings({ sfxEnabled: !settings.sfxEnabled });
       hud.onPanelSound = () => sound.play('click');
       hud.setSettings(settings);
     }
@@ -382,6 +382,8 @@ async function enterWorld(automatic = false): Promise<void> {
       show('resume', '操作过于频繁，请稍后再试。');
     } else if (code === CLOSE_SERVER_FULL) {
       show('resume', '服务器人数已满，请稍后再试。');
+    } else if (code === CLOSE_ANTI_CHEAT) {
+      show('resume', '安全验证未通过，连接已断开，请稍后再试。');
     } else {
       show('resume', '暂时无法连接服务器，请检查网络后重试。');
     }

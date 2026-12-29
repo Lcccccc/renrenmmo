@@ -47,6 +47,7 @@ export class ShopPanel {
   private readonly buyRows = new Map<ItemId, Row>();
   private readonly sellRows = new Map<ItemId, Row>();
   private readonly nothingToSell = uiText('bag-empty', '背包里没有可出售的物品');
+  private readonly wallet = uiText('shop-wallet', '0');
   private readonly bulkButton = document.createElement('button');
   private readonly sellList = document.createElement('div');
   private readonly equipmentRows: HTMLButtonElement[] = [];
@@ -82,7 +83,12 @@ export class ShopPanel {
     close.setAttribute('aria-label', '关上商店');
     close.append(uiIcon('close'));
     close.addEventListener('click', () => this.onClose?.());
-    header.append(heading, this.bulkButton, close);
+    const coins = document.createElement('div');
+    coins.className = 'shop-wallet';
+    coins.setAttribute('aria-label', '随身金币');
+    coins.append(itemIcon('gold'), this.wallet);
+    this.tooltip.bind(coins, () => ({ item: 'gold', count: this.items.gold ?? 0 }));
+    header.append(heading, coins, this.bulkButton, close);
     this.setBulk(false);
 
     const buyList = document.createElement('div');
@@ -118,10 +124,14 @@ export class ShopPanel {
       section('商人出售', buyList),
       section('商人收购', sellList),
     );
+    const hint = uiText('shop-hint', '');
+    const shiftKey = document.createElement('kbd');
+    shiftKey.textContent = 'Shift';
+    hint.append(shiftKey, ` 按住点击，或点亮「一次 5 个」，单笔最多交易 ${BULK_COUNT} 件`);
     this.element.append(
       header,
       body,
-      uiText('shop-hint', `按住 Shift 点击，最多交易 ${BULK_COUNT} 件`),
+      hint,
     );
     this.saleDialog.className = 'discard-dialog';
     this.saleDialog.setAttribute('aria-label', '确认出售强化装备');
@@ -192,6 +202,7 @@ export class ShopPanel {
   setInventory(items: Inventory, slots?: BagSlots): void {
     this.slots = slots;
     this.items = items;
+    this.wallet.textContent = String(items.gold ?? 0);
     if (this.pendingSale) {
       const stack = slots?.[this.pendingSale.index];
       if (stack?.item !== this.pendingSale.item || (stack.enhance ?? 0) !== this.pendingSale.enhance)

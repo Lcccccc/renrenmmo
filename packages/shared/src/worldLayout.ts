@@ -1,6 +1,7 @@
 import { MAP_SIZE, VALLEY_V12_SIZE } from './constants';
+import { MONSTER_APRON_BANDS, MONSTER_FIELD_BANDS } from './monsters';
 import type { Faction, Village } from './villages';
-import type { RegularMonsterKind } from './monsters';
+import type { MonsterQuadrantId, RegularMonsterKind } from './monsters';
 import type { Bridge, CellRect, GameMap } from './map';
 import type { Point } from './pathfinding';
 
@@ -68,16 +69,22 @@ const DISCOVERY_PLANS = [
 ] as const;
 export interface Discovery extends Point { name: string; biome: Biome }
 
-/** 只投影布局锚点和地貌轮廓。以中轴对称取整，避免半格时两岸相差一格。 */
-function buildValleyLayout(size: number) {
+/** 只投影布局锚点和地貌轮廓。以中轴对称取整，避免半格时两岸相差一格。
+ * capital 为当前标准地图：两脉并城到河谷中央归桥城；旧布局仍供迁移与旧图重建使用。
+ */
+function buildValleyLayout(size: number, capital = true) {
   const center = size / 2, scale = size / VALLEY_V12_SIZE;
   const length = (d: number) => Math.sign(d) * Math.round(Math.abs(d) * scale);
   const axis = (n: number) => center + length(n - VALLEY_V12_SIZE / 2);
   const point = (x: number, z: number) => ({ x: axis(x), z: axis(z) });
-  const homes = { stonewatch: axis(352), tidebound: axis(672) };
+  const homes = capital
+    ? { stonewatch: Math.floor(center), tidebound: Math.floor(center) }
+    : { stonewatch: axis(352), tidebound: axis(672) };
   const half = length(128);
   const starters: readonly (CellRect & { faction: Faction })[] = (['stonewatch', 'tidebound'] as const)
-    .map(faction => ({ faction, x: homes[faction] - half, z: center - half, w: half * 2, d: half * 2 }));
+    .map(faction => capital
+      ? { faction, x: center - half, z: center - half, w: half * 2, d: half * 2 }
+      : { faction, x: homes[faction] - half, z: center - half, w: half * 2, d: half * 2 });
   return {
     center, scale, length, axis, point, homes, starters,
     crossings: BRIDGE_PLANS.map(b => ({ ...b, row: axis(b.row) })),
@@ -90,20 +97,71 @@ function buildValleyLayout(size: number) {
   };
 }
 
-const current = buildValleyLayout(MAP_SIZE);
-const previous = buildValleyLayout(VALLEY_V12_SIZE);
-export function valleyLayout(size: number) {
-  if (size === MAP_SIZE) return current;
+const current = buildValleyLayout(MAP_SIZE, true);
+const legacy = buildValleyLayout(MAP_SIZE, false);
+const previous = buildValleyLayout(VALLEY_V12_SIZE, false);
+export function valleyLayout(size: number, legacyHomes = false) {
+  if (size === MAP_SIZE) return legacyHomes ? legacy : current;
   if (size === VALLEY_V12_SIZE) return previous;
   throw new Error('未知的七桥河谷尺寸 ' + size);
 }
 export const { crossings: CROSSINGS, homes: HOME_X, starters: STARTER_REGIONS, mountains: MOUNTAINS,
   passes: PASS_OFFSETS, lakes: LAKES, ponds: PONDS, exploration: EXPLORATION } = current;
 
+/** 归桥城四道城门外的练级道：1–9 级沿四门均分，每段 90°。 */
+export const MONSTER_GATES = [
+  { id: 'north', name: '望河道', angle: -Math.PI / 2 },
+  { id: 'east', name: '晨渡道', angle: 0 },
+  { id: 'south', name: '迎炬道', angle: Math.PI / 2 },
+  { id: 'west', name: '石溪道', angle: Math.PI },
+] as const;
+export type MonsterGateId = typeof MONSTER_GATES[number]['id'];
+/** 11–20 级四片田野，与四个远角边地同向。 */
+export const MONSTER_QUADRANTS = [
+  { id: 'ne', name: '东北遗迹', angle: -Math.PI / 4 },
+  { id: 'se', name: '东南裂隙', angle: Math.PI / 4 },
+  { id: 'sw', name: '西南草甸', angle: Math.PI * 3 / 4 },
+  { id: 'nw', name: '西北林间', angle: -Math.PI * 3 / 4 },
+] as const;
+
+/** 每个方向 90°，边界归给顺时针下一段。 */
+function sectorIndex(dx: number, dz: number): 0 | 1 | 2 | 3 {
+  const angle = Math.atan2(dz, dx);
+  if (angle >= -Math.PI / 4 && angle < Math.PI / 4) return 0;
+  if (angle >= Math.PI / 4 && angle < Math.PI * 3 / 4) return 1;
+  if (angle >= -Math.PI * 3 / 4 && angle < -Math.PI / 4) return 3;
+  return 2;
+}
+export function monsterGate(x: number, z: number, home: Point): MonsterGateId {
+  return (['east', 'south', 'west', 'north'] as const)[sectorIndex(x - home.x, z - home.z)];
+}
+export function monsterQuadrant(x: number, z: number, home: Point): MonsterQuadrantId {
+  return (['ne', 'se', 'sw', 'nw'] as const)[sectorIndex(x - home.x, z - home.z)];
+}
+export function sectorCenter(home: Point, angle: number, radius: number): Point {
+  return { x: home.x + Math.cos(angle) * radius, z: home.z + Math.sin(angle) * radius };
+}
+
 /** 世界地图图例和怪物规划共同使用的搜索中心。 */
 export function habitatCenter(home: Village, kind: RegularMonsterKind, level: number): Point {
   const east = home.faction === 'tidebound', sign = east ? 1 : -1;
   const { axis, length } = current;
+  if (home.name === '归桥城') {
+    // 归桥城向外一圈圈升级：1–9 级沿四道城门外的练级道，11–20 级分在城外四片田野，21 级后走向四角边地。
+    if (level >= 21) return { x: east ? 665 : 59, z: level <= 25 ? 90 : 648 };
+    if (level <= 9) {
+      const gate = kind === 'slime' ? 'east' : kind === 'mushroom' ? 'south' : 'north';
+      const band = kind === 'slime' ? MONSTER_APRON_BANDS.slime
+        : kind === 'mushroom' ? MONSTER_APRON_BANDS.mushroom : MONSTER_APRON_BANDS.wolf;
+      return sectorCenter(home, MONSTER_GATES.find(g => g.id === gate)!.angle, (band[0] + band[1]) / 2);
+    }
+    const placement = ({
+      bull: ['nw', MONSTER_FIELD_BANDS.bull], ghost: ['ne', MONSTER_FIELD_BANDS.ghost],
+      skullGhost: ['sw', MONSTER_FIELD_BANDS.skullGhost], demon: ['se', MONSTER_FIELD_BANDS.demon],
+    } as const)[kind as 'bull' | 'ghost' | 'skullGhost' | 'demon'] ?? ['nw', MONSTER_FIELD_BANDS.bull];
+    return sectorCenter(home, MONSTER_QUADRANTS.find(q => q.id === placement[0])!.angle,
+      (placement[1][0] + placement[1][1]) / 2);
+  }
   const nearby = (dx: number, z: number) => ({ x: home.x + sign * length(dx), z: axis(z) });
   if (level >= 21) return { x: east ? 665 : 59, z: level <= 25 ? 90 : 648 };
   if (kind === 'wolf') return nearby(43, 447);

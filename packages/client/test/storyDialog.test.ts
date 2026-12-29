@@ -25,7 +25,7 @@ describe('剧情回顾的解锁范围', () => {
     const lines = storyReview(state, faction, 4);
     expect(lines).toContain(chapter.briefing[faction][0]);
     expect(lines).not.toContain(chapter.briefing[other][0]);
-    expect(lines.join('')).not.toMatch(/遗迹|旧哨站/);
+    expect(lines.join('')).not.toContain(chapter.debrief[faction][0]);
     state.storyChapter++;
     expect(storyReview(state, faction, 4)).toContain(chapter.debrief[faction][0]);
   });
@@ -33,7 +33,7 @@ describe('剧情回顾的解锁范围', () => {
   it('旧通关角色能回顾全部章节，回顾不改变状态', () => {
     const state = questSnapshot(readQuestState({ storyChapter: 8 }, 20), 2), original = structuredClone(state);
     for (let chapter = 0; chapter < 8; chapter++) expect(storyReview(state, 'stonewatch', chapter).length).toBeGreaterThan(1);
-    expect(storyReview(state, 'stonewatch', 7).join()).toContain('封印的守护者');
+    expect(storyReview(state, 'stonewatch', 7).join()).toContain('归桥城');
     expect(state).toEqual(original);
   });
 });

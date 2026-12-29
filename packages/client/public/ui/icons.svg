@@ -1,18 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg">
+  <!-- 统一彩色徽章图标：32 网格，深棕描边 + 暖金属高光，技能按职业区分主色（战士琥珀、圣骑士金白、法师紫蓝、游侠翠绿）。 -->
   <symbol id="lock" viewBox="0 0 32 32">
-    <path d="M9 15V10a7 7 0 0 1 14 0v5" stroke="currentColor" stroke-width="3.5" fill="none"/>
-    <rect x="4" y="13" width="24" height="16" rx="3" fill="currentColor"/>
-    <path d="M16 20v4" stroke="#22271f" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="16" cy="19.5" r="2.6" fill="#22271f"/>
+    <linearGradient id="i-lock-body" x2="0" y2="1"><stop stop-color="#f0cd86"/><stop offset=".55" stop-color="#bf8d43"/><stop offset="1" stop-color="#7d5322"/></linearGradient>
+    <path d="M10.6 14.4V10a5.4 5.4 0 0 1 10.8 0v4.4" fill="none" stroke="#34261a" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M10.6 14.4V10a5.4 5.4 0 0 1 10.8 0v4.4" fill="none" stroke="#d3dcd6" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="5.6" y="13.6" width="20.8" height="15" rx="3" fill="url(#i-lock-body)" stroke="#3a2811" stroke-width="1.6"/>
+    <path d="M7.8 15.8h16.4" stroke="#fff0c4" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/>
+    <circle cx="16" cy="19.8" r="2.3" fill="#3a2811"/>
+    <path d="M16 21.6v3.8" stroke="#3a2811" stroke-width="2.2" stroke-linecap="round"/>
   </symbol>
   <symbol id="chat" viewBox="0 0 32 32">
-    <path d="M4 5h24v17H15l-8 6v-6H4z" fill="currentColor" stroke="#443522" stroke-linejoin="round"/>
-    <path d="M9 11h14M9 16h10" fill="none" stroke="#53442e" stroke-width="2" stroke-linecap="round"/>
+    <linearGradient id="i-chat-paper" x2="0" y2="1"><stop stop-color="#fdf0cc"/><stop offset="1" stop-color="#d9b77b"/></linearGradient>
+    <path d="M6 4.5h20a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-8.2L11 26.8v-5.3H6a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3Z" fill="url(#i-chat-paper)" stroke="#4a3118" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M8.6 10.2h14.8M8.6 14.6h9.6" fill="none" stroke="#82603a" stroke-width="1.9" stroke-linecap="round"/>
   </symbol>
   <symbol id="settings" viewBox="0 0 32 32">
-    <path fill="currentColor" fill-rule="evenodd" stroke="#493c29" stroke-linejoin="round"
-      d="M13 2h6l.8 4 2 .9 3.4-2.1 4 4-2.1 3.4.9 2 3 .8v4l-3 .8-.9 2 2.1 3.4-4 4-3.4-2.1-2 .9-.8 3h-6l-.8-3-2-.9-3.4 2.1-4-4 2.1-3.4-.9-2-3-.8v-4l3-.8.9-2-2.1-3.4 4-4 3.4 2.1 2-.9z M22 16a6 6 0 1 0-12 0 6 6 0 0 0 12 0z"/>
-    <circle cx="16" cy="16" r="8" fill="none" stroke="#f7dfa4" stroke-width="1.2"/>
+    <linearGradient id="i-set-metal" x2="0" y2="1"><stop stop-color="#ffe6a6"/><stop offset=".5" stop-color="#c89a4c"/><stop offset="1" stop-color="#7a5221"/></linearGradient>
+    <path d="M13 2h6l.8 4 2 .9 3.4-2.1 4 4-2.1 3.4.9 2 3 .8v4l-3 .8-.9 2 2.1 3.4-4 4-3.4-2.1-2 .9-.8 3h-6l-.8-3-2-.9-3.4 2.1-4-4 2.1-3.4-.9-2-3-.8v-4l3-.8.9-2-2.1-3.4 4-4 3.4 2.1 2-.9z" fill="url(#i-set-metal)" stroke="#3d2a12" stroke-width="1.6" stroke-linejoin="round"/>
+    <circle cx="16" cy="16" r="6.4" fill="#2c2114" stroke="#f5d48c" stroke-width="1.3"/>
+    <circle cx="16" cy="16" r="3" fill="#15110c"/>
   </symbol>
   <symbol id="crest" viewBox="0 0 64 64">
     <linearGradient id="crest-metal" x2="0" y2="1">
@@ -67,101 +73,171 @@
     <rect x="13" y="5" width="6" height="8" rx="3" fill="#fff0bf" stroke="#423420" stroke-width="2"/>
   </symbol>
   <symbol id="sword" viewBox="0 0 32 32">
-    <linearGradient id="steel" x2="1" y2="1">
-      <stop stop-color="#f3f4d8"/><stop offset=".5" stop-color="#c6d1c9"/><stop offset="1" stop-color="#738994"/>
-    </linearGradient>
-    <path d="m23.8 3 5.3.3-.5 5.4-12.7 13.4-5-5.1z" fill="url(#steel)" stroke="#485757" stroke-width="1.35"/>
-    <path d="M27.6 4.5 14.5 19" stroke="#f8ffe6" stroke-width="1.25"/>
-    <path d="m9.2 14.9 8.2 8.3-2.6 2.6-8.3-8.2z" fill="url(#coin)" stroke="#674820" stroke-width="1.3"/>
-    <path d="m8.4 20.7 3 3-5.5 5.6-3.2.2.1-3.2z" fill="#9b6440" stroke="#4c3021" stroke-width="1.35"/>
+    <defs>
+      <linearGradient id="i-sword-blade" x2="1" y2="1">
+        <stop stop-color="#fbffe9"/><stop offset=".48" stop-color="#c8d5d2"/><stop offset="1" stop-color="#6f8793"/>
+      </linearGradient>
+      <linearGradient id="i-sword-gold" x2="0" y2="1">
+        <stop stop-color="#ffe6a0"/><stop offset=".55" stop-color="#cf9b45"/><stop offset="1" stop-color="#8a5d24"/>
+      </linearGradient>
+    </defs>
+    <g transform="rotate(45 16 16)">
+      <path d="M16 1.6 19.2 4.8V18.8H12.8V4.8Z" fill="url(#i-sword-blade)" stroke="#2c3a40" stroke-width="1.3" stroke-linejoin="round"/>
+      <path d="M16 3.2v14.2" stroke="#fbfff2" stroke-opacity=".9" stroke-width="1.1"/>
+      <path d="M8.8 18.9h14.4a1.4 1.4 0 0 1 0 2.8H8.8a1.4 1.4 0 0 1 0-2.8Z" fill="url(#i-sword-gold)" stroke="#49300f" stroke-width="1.2"/>
+      <rect x="14.3" y="21.6" width="3.4" height="6" rx=".8" fill="#7d4a2a" stroke="#3a2113" stroke-width="1.2"/>
+      <path d="M14.6 23.5h2.8M14.6 25.4h2.8" stroke="#d9a25e" stroke-width=".9"/>
+      <circle cx="16" cy="29.2" r="2.1" fill="url(#i-sword-gold)" stroke="#49300f" stroke-width="1.2"/>
+    </g>
   </symbol>
   <symbol id="charged-strike" viewBox="0 0 32 32">
-    <linearGradient id="strike-gold" x2="0" y2="1">
-      <stop stop-color="#d77a23"/><stop offset=".56" stop-color="#ffbf36"/><stop offset="1" stop-color="#fff5af"/>
-    </linearGradient>
-    <path d="M16 26 4 30l5-5-8-3 9-1-7-10 11 9h4l11-9-7 10 9 1-8 3 5 5z" fill="#f28423" stroke="#753619" stroke-width="1.3" stroke-linejoin="round"/>
-    <path d="M12 8h8v10l-4 7-4-7z" fill="url(#strike-gold)" stroke="#ffdc75" stroke-width="1.4"/>
-    <path d="M16 9v15l-3-7V9z" fill="#fff8c8"/>
-    <path d="M14 2h4v5l6-2-1 4-7 2-7-2-1-4 6 2z" fill="#ffc14b" stroke="#6a3519" stroke-width="1.5" stroke-linejoin="round"/>
-    <path d="m16 5 2 3-2 2-2-2z" fill="#fff7bd"/>
-    <path d="m16 16 2 6 6-5-3 6 10-1-12 4-3 5-3-5-12-4 10 1-3-6 6 5z" fill="#ffe36b"/>
-    <path d="m16 19 1.6 4.2L24 24l-6.4 1.2L16 30l-1.6-4.8L8 24l6.4-.8z" fill="#fffdeb"/>
+    <defs>
+      <linearGradient id="i-cs-steel" x2="0" y2="1">
+        <stop stop-color="#f7f9ee"/><stop offset=".5" stop-color="#bccacb"/><stop offset="1" stop-color="#677e89"/>
+      </linearGradient>
+      <linearGradient id="i-cs-gold" x2="0" y2="1">
+        <stop stop-color="#ffe6a0"/><stop offset=".6" stop-color="#cb9641"/><stop offset="1" stop-color="#855823"/>
+      </linearGradient>
+    </defs>
+    <g fill="none" stroke="#ffc44f" stroke-width="2.1" stroke-linecap="round">
+      <path d="M23.6 25.2 25.6 23M27.4 27.6l2.4-.6M25.8 29.6l.2 1.4"/>
+    </g>
+    <circle cx="23" cy="27.4" r="3" fill="#fff1b4" opacity=".85"/>
+    <g transform="rotate(-45 16 16)">
+      <rect x="8.4" y="2.2" width="15.2" height="8.8" rx="1.8" fill="url(#i-cs-steel)" stroke="#26343a" stroke-width="1.5"/>
+      <path d="M8.6 5.5h14.8M17.2 2.6v7.8" stroke="#b8863a" stroke-width="1.4" fill="none"/>
+      <rect x="14.2" y="10.6" width="3.6" height="16" rx="1.4" fill="#9a6036" stroke="#3a2113" stroke-width="1.3"/>
+      <path d="M14.6 14.2h2.8M14.6 20h2.8" stroke="#e0aa62" stroke-width="1"/>
+      <circle cx="16" cy="28" r="2.3" fill="url(#i-cs-gold)" stroke="#49300f" stroke-width="1.2"/>
+    </g>
   </symbol>
   <symbol id="armor-break" viewBox="0 0 32 32">
-    <path d="m9 3 7 5 7-5 4 4 3 7-5 3-2 12H9L7 17l-5-3 3-7z" fill="#352c28" stroke="#e1af72" stroke-width="1.5" stroke-linejoin="round"/>
-    <path d="m9.5 5.5 5.3 4-1.6 5.4 3 3.1-3 3.7 1.1 5H10L8.4 15.4 4.8 13l2-5z" fill="#d9b77f" stroke="#604333" stroke-width="1.1" stroke-linejoin="round"/>
-    <path d="m22.5 5.5-5.3 4 1.6 5.4-2.1 3.1 2.2 3.7-1.2 5H22l1.6-11.3 3.6-2.4-2-5z" fill="#918b7a" stroke="#493d35" stroke-width="1.1" stroke-linejoin="round"/>
-    <path d="m16 9-2 6 3 3-3 4 1 6" fill="none" stroke="#382821" stroke-width="2" stroke-linecap="round" stroke-linejoin="bevel"/>
-    <path d="m2 23 5-2-2 5zm25-3 4 2-5 2z" fill="#f0b268" stroke="#694334" stroke-width="1" stroke-linejoin="round"/>
+    <defs>
+      <linearGradient id="i-ab-steel" x2="0" y2="1">
+        <stop stop-color="#eef2e8"/><stop offset=".55" stop-color="#a6b6b9"/><stop offset="1" stop-color="#5c6f7a"/>
+      </linearGradient>
+    </defs>
+    <path d="M16 3 5 6.6v9.6C5 22.6 16 28.8 16 28.8s11-6.2 11-15.6V6.6Z" fill="url(#i-ab-steel)" stroke="#26343a" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M16 3l11 3.6v9.6c0 9.4-11 15.6-11 15.6Z" fill="#1c2830" opacity=".35"/>
+    <path d="M16.4 5.8 12.2 12l5 3.2-4.6 5.2 3.2 2.6-1.6 4" fill="none" stroke="#ffb347" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M16.4 5.8 12.2 12l5 3.2-4.6 5.2 3.2 2.6-1.6 4" fill="none" stroke="#fff2b0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="m3.6 21.4 4-1.6-1 4zM28.4 21.4l-4-1.6 1 4z" fill="#d7dfd9" stroke="#33424a" stroke-width="1" stroke-linejoin="round"/>
   </symbol>
   <symbol id="fist" viewBox="0 0 32 32">
-    <path d="m10 27-5-9a4 4 0 0 1 2-5l3-1V6a2.5 2.5 0 0 1 5 0v4-5a2.5 2.5 0 0 1 5 0v5-3a2.5 2.5 0 0 1 5 0v5-1a2.5 2.5 0 0 1 5 0v8l-5 8z" fill="#bb9471" stroke="#432d26" stroke-width="1.7"/>
-    <path d="M9.5 19 15 12h4M15 10h10M10 25h15v4H10z" fill="none" stroke="#624334" stroke-width="2" stroke-linecap="round"/>
+    <linearGradient id="i-fist-skin" x2="0" y2="1">
+      <stop stop-color="#d8b78f"/><stop offset=".6" stop-color="#a87e5e"/><stop offset="1" stop-color="#7a543c"/>
+    </linearGradient>
+    <path d="m10 27-5-9a4 4 0 0 1 2-5l3-1V6a2.5 2.5 0 0 1 5 0v4-5a2.5 2.5 0 0 1 5 0v5-3a2.5 2.5 0 0 1 5 0v5-1a2.5 2.5 0 0 1 5 0v8l-5 8z" fill="url(#i-fist-skin)" stroke="#432d26" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M9.5 19 15 12h4M15 10h10M10 25h15v4H10z" fill="none" stroke="#624334" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
   </symbol>
   <symbol id="battle-fury" viewBox="0 0 32 32">
-    <linearGradient id="fury-fire" x2="0" y2="1">
-      <stop stop-color="#ffaf34"/><stop offset=".45" stop-color="#ff4822"/><stop offset="1" stop-color="#a01018"/>
-    </linearGradient>
-    <path d="M16 30C6 29 0 21 3 12l5 5C6 11 14 8 15 1q6 4 5 11l4-5q3 5 1 10l5-5c1 10-4 16-14 18Z" fill="url(#fury-fire)" stroke="#ff663b" stroke-width="1.3" stroke-linejoin="round"/>
-    <path d="M16 28q-9-2-9-11l5 3q-1-6 5-12l2 11 6-4q-1 9-9 13Z" fill="#ffbd40"/>
-    <g stroke="#612318" stroke-width="1.5" stroke-linejoin="round">
-      <path d="m20 24-16-15-2-7 7 2 15 16z" fill="#ffdf9d"/>
-      <path d="M12 24 28 9l2-7-7 2L8 20z" fill="#fff1d2"/>
-      <path d="m16 23 7-7 2 2-2 3 6 5-3 3-5-6-3 2zM16 23l-7-7-2 2 2 3-6 5 3 3 5-6 3 2z" fill="#ffac36"/>
+    <defs>
+      <linearGradient id="i-fury-fire" x2="0" y2="1">
+        <stop stop-color="#ffd25e"/><stop offset=".45" stop-color="#f58225"/><stop offset="1" stop-color="#bf2f18"/>
+      </linearGradient>
+    </defs>
+    <path d="M16 30C9.6 30 5.6 26 5.6 20.6c0-3 1.6-5.3 3.6-7.4.3 2 1 3.2 2.3 4-.3-4.4 1.6-8.6 5.3-11.7.5 3.4 2 5.3 3.8 7.2 1.6 1.7 3 3.5 3 6.4 0 5.6-3.6 10.9-7.6 10.9Z" fill="url(#i-fury-fire)" stroke="#5e1c10" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M16 28.2c-3.3 0-5.6-2.3-5.6-5.3 0-1.8.9-3.1 2-4.3.6-.7 1.2-1.5 1.6-2.6 2 1.6 4.8 3.6 4.8 6.6 0 3-1 5.6-2.8 5.6Z" fill="#ffe98a" opacity=".95"/>
+    <path d="M16 7 18.4 10v8.6h-4.8V10Z" fill="#fffbe6" stroke="#6b2a12" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M11.4 18.6h9.2v2.2h-9.2z" fill="#f3c05c" stroke="#5e2c12" stroke-width="1"/>
+    <path d="M14.8 20.8h2.4v4.4h-2.4z" fill="#6d3a1e" stroke="#3a1c0e" stroke-width="1"/>
+    <g fill="none" stroke="#ffd35c" stroke-width="2" stroke-linecap="round">
+      <path d="M5.8 5.4 8 7.8M26.2 5.4 24 7.8"/>
     </g>
-    <path d="m4 4 8 9 1-2zm24 0L9 20l2 2z" fill="#fff"/>
   </symbol>
   <symbol id="fire-bolt" viewBox="0 0 32 32">
-    <radialGradient id="bolt-core" cx=".6" cy=".4" r=".6">
-      <stop offset=".22" stop-color="#fffee0"/><stop offset=".58" stop-color="#ffe35d"/><stop offset="1" stop-color="#ff7722"/>
-    </radialGradient>
-    <path d="M30 11c0 10-10 10-17 17l2-5-13 7 7-13-5 2C11 11 11 2 21 2a9 9 0 0 1 9 9Z" fill="#ec431b" stroke="#8e3119" stroke-width="1.4" stroke-linejoin="round"/>
-    <path d="M26 17 12 25l5-7-12 9 9-13-6 3L16 6z" fill="#ff9d22"/>
-    <path d="M21 14 8 24l10-14z" fill="#ffe768"/>
-    <circle cx="21" cy="11" r="7.4" fill="url(#bolt-core)" stroke="#ffbb42" stroke-width="1.4"/>
-    <path d="m7 10 4-7 1 3zm14 15 8-5-3 4z" fill="#ffb735"/>
+    <defs>
+      <linearGradient id="i-fb-flame" x2="1" y2="1">
+        <stop stop-color="#ffe36d"/><stop offset=".45" stop-color="#ff8f25"/><stop offset="1" stop-color="#c2321a"/>
+      </linearGradient>
+      <radialGradient id="i-fb-core" cx=".42" cy=".38" r=".62">
+        <stop stop-color="#fffee2"/><stop offset=".55" stop-color="#ffe35d"/><stop offset="1" stop-color="#ff8a26"/>
+      </radialGradient>
+    </defs>
+    <path d="M28 12.8c0 8.6-8.4 9-14.6 15.2l1.6-4.4-11 6 6-11-4.4 1.6C9.6 12 9.6 4 18.4 4A9.6 9.6 0 0 1 28 12.8Z" fill="url(#i-fb-flame)" stroke="#7a2410" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M24.4 17.6 13 24l4.2-5.8-9.8 7.4 7.2-10.4-4.8 2.4 6.8-9.4z" fill="#ffb23c" opacity=".95"/>
+    <circle cx="20" cy="11.6" r="6.6" fill="url(#i-fb-core)"/>
+    <path d="M16.4 9.2c1.2-1.6 3.2-2.4 5.2-2" fill="none" stroke="#fffbe0" stroke-opacity=".75" stroke-width="1.3" stroke-linecap="round"/>
   </symbol>
   <symbol id="guard" viewBox="0 0 32 32">
-    <linearGradient id="guard-enamel" x2="0" y2="1">
-      <stop stop-color="#328fdb"/><stop offset="1" stop-color="#102f69"/>
-    </linearGradient>
-    <path d="M16 2q6 5 13 4l-2 12Q25 25 16 30 7 25 5 18L3 6q7 1 13-4Z" fill="#173c64" stroke="#8bdcff" stroke-width="2" stroke-linejoin="round"/>
-    <path d="M16 5q5 4 10 4l-2 9q-2 5-8 9-6-4-8-9L6 9q5 0 10-4Z" fill="url(#guard-enamel)" stroke="#50bafb" stroke-width="1.3"/>
-    <path d="M16 6v20q-6-4-8-9L7 10q5-1 9-4Z" fill="#55ceff" opacity=".38"/>
-    <path d="M16 7.5 18 11l-1 4 5-5-.6 4.5-4 3.4L16 24l-1.4-6.1-4-3.4L10 10l5 5-1-4Z" fill="#efffff"/>
+    <defs>
+      <linearGradient id="i-guard-enamel" x2="0" y2="1">
+        <stop stop-color="#62c0ee"/><stop offset=".55" stop-color="#2c6fb4"/><stop offset="1" stop-color="#143a70"/>
+      </linearGradient>
+    </defs>
+    <path d="M16 2.5c3.6 2.4 7 3.4 11.5 3.6l-1.6 11.2c-1 5.2-4.6 8.6-9.9 12-5.3-3.4-8.9-6.8-9.9-12L4.5 6.1C9 5.9 12.4 4.9 16 2.5Z" fill="#1c344d" stroke="#d3a24d" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M16 5.4c3 2 6 2.9 9.7 3.1l-1.3 8.6c-.8 4.2-3.8 7-8.4 9.9-4.6-2.9-7.6-5.7-8.4-9.9L6.3 8.5c3.7-.2 6.7-1.1 9.7-3.1Z" fill="url(#i-guard-enamel)" stroke="#7fd6ea" stroke-width="1.2"/>
+    <path d="M16 6v20.4c-4.3-2.8-7.1-5.5-7.9-9.5L6.8 9.2c3.4-.2 6.2-1 9.2-2.8Z" fill="#9fe9ff" opacity=".28"/>
+    <path d="m11.6 16.4 4.4-5 4.4 5" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M16 12v10" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
   </symbol>
   <symbol id="repel" viewBox="0 0 32 32">
-    <path d="M24 2q13 14 0 28 7-14 0-28Z" fill="#ffbd56"/>
-    <path d="M20 5q11 11 0 22 5-11 0-22Z" fill="#fff0b5"/>
-    <g stroke="#573820" stroke-width="1.6" stroke-linejoin="round">
-      <path d="m2 16 6-6 5-2h5q2 0 2 2l1 8-3 6H9l-7-3z" fill="#e9bc80"/>
-      <path d="m5 13 5-6 7-1 1 4-6 2-3 4" fill="#ffe2a8"/>
-      <path d="m12 12 8-1m-8 5 9-1m-9 5 8-1" fill="none" stroke-linecap="round"/>
-      <path d="m2 13 5-1 1 12-5 1z" fill="#b46037"/>
+    <circle cx="16" cy="16" r="3.8" fill="#fff2b4" stroke="#8a3c12" stroke-width="1.4"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M10 9.5a9 9 0 0 0 0 13M22 9.5a9 9 0 0 1 0 13" stroke="#7a3a10" stroke-width="4.4"/>
+      <path d="M10 9.5a9 9 0 0 0 0 13M22 9.5a9 9 0 0 1 0 13" stroke="#ffd05e" stroke-width="2.6"/>
+      <path d="M5.2 5.4a15.8 15.8 0 0 0 0 21.2M26.8 5.4a15.8 15.8 0 0 1 0 21.2" stroke="#e8952f" stroke-width="2.2" opacity=".92"/>
     </g>
-    <path d="m13 8 3-.5m1 6 2-.3m-2 4.3 2-.3" stroke="#fff3d0" stroke-width="1.5" stroke-linecap="round"/>
   </symbol>
   <symbol id="sound" viewBox="0 0 32 32">
-    <path fill="currentColor" d="M4 12h6l8-6v20l-8-6H4z"/>
-    <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M21 11c3 2.4 3 7.6 0 10m3-13c5.1 4.4 5.1 11.6 0 16"/>
+    <linearGradient id="i-snd-brass" x2="0" y2="1">
+      <stop stop-color="#ffe6a0"/><stop offset=".55" stop-color="#cf9b45"/><stop offset="1" stop-color="#875a23"/>
+    </linearGradient>
+    <path d="M4 11.6h5.6l7.4-5.8v20.4l-7.4-5.8H4z" fill="url(#i-snd-brass)" stroke="#3a2811" stroke-width="1.5" stroke-linejoin="round"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M21.2 11.4c2.8 2.6 2.8 6.6 0 9.2M25 7.8c4.6 4.8 4.6 11.6 0 16.4" stroke="#ffd98a" stroke-width="2.2"/>
+    </g>
   </symbol>
   <symbol id="target" viewBox="0 0 32 32">
-    <circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="2"/>
-    <circle cx="16" cy="16" r="5" fill="none" stroke="currentColor" stroke-width="2"/>
-    <path d="M16 2v6M16 24v6M2 16h6M24 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="16" cy="16" r="1.6" fill="currentColor"/>
+    <defs>
+      <linearGradient id="i-target-horn" x2="1" y2="0">
+        <stop stop-color="#b54a2a"/><stop offset=".55" stop-color="#e2873c"/><stop offset="1" stop-color="#ffd27a"/>
+      </linearGradient>
+    </defs>
+    <path d="M9 19.4h4v6.2a2 2 0 0 1-4 0z" fill="#7d3b24" stroke="#3c1a10" stroke-width="1.4"/>
+    <path d="M3.5 12.4h6.5L21.5 6v20L10 19.6H3.5Z" fill="url(#i-target-horn)" stroke="#4a2513" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M6.2 14.4h2v3.2h-2zM11.2 11.4 15 9.4v13.2l-3.8-2z" fill="#fff0c0" opacity=".38"/>
+    <ellipse cx="21.5" cy="16" rx="2.3" ry="10.4" fill="#ffe9a8" stroke="#4a2513" stroke-width="1.5"/>
+    <ellipse cx="21.5" cy="16" rx="1" ry="7.6" fill="#a45c2c" opacity=".55"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M25.8 10.6c2 3.2 2 7.6 0 10.8" stroke="#ffc66a" stroke-width="2.4"/>
+      <path d="M29.2 7.8c3.2 5 3.2 11.4 0 16.4" stroke="#ef5c33" stroke-width="2.4"/>
+    </g>
   </symbol>
   <symbol id="mute" viewBox="0 0 32 32">
-    <path fill="currentColor" d="M4 12h6l8-6v20l-8-6H4z"/>
-    <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="m22 12 7 8m0-8-7 8"/>
+    <linearGradient id="i-mute-brass" x2="0" y2="1">
+      <stop stop-color="#ffe6a0"/><stop offset=".55" stop-color="#cf9b45"/><stop offset="1" stop-color="#875a23"/>
+    </linearGradient>
+    <path d="M4 11.6h5.6l7.4-5.8v20.4l-7.4-5.8H4z" fill="url(#i-mute-brass)" stroke="#3a2811" stroke-width="1.5" stroke-linejoin="round"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="m21.4 11.6 8 8.8M29.4 11.6l-8 8.8" stroke="#3a1a12" stroke-width="4"/>
+      <path d="m21.4 11.6 8 8.8M29.4 11.6l-8 8.8" stroke="#ff9a80" stroke-width="2.2"/>
+    </g>
   </symbol>
   <symbol id="shop" viewBox="0 0 32 32">
-    <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M16 4v23M7 8h18m-16 0-5 9h10zm14 0-5 9h10z"/>
-    <path fill="currentColor" d="M4 17h10c0 3-2 5-5 5s-5-2-5-5m14 0h10c0 3-2 5-5 5s-5-2-5-5M10 27h12v2H10z"/>
+    <defs>
+      <linearGradient id="i-shop-gold" x2="0" y2="1">
+        <stop stop-color="#ffe3a0"/><stop offset=".55" stop-color="#c99745"/><stop offset="1" stop-color="#815522"/>
+      </linearGradient>
+    </defs>
+    <path d="M10.6 29h10.8l-1.8-3.6h-7.2Z" fill="url(#i-shop-gold)" stroke="#4a3013" stroke-width="1.4" stroke-linejoin="round"/>
+    <rect x="14.8" y="6.2" width="2.4" height="19.4" fill="url(#i-shop-gold)" stroke="#4a3013" stroke-width="1.3"/>
+    <circle cx="16" cy="4.6" r="2.2" fill="url(#i-shop-gold)" stroke="#4a3013" stroke-width="1.3"/>
+    <path d="M4.8 9.6h22.4" stroke="#4a3013" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M4.8 9.6h22.4" stroke="#efc878" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M5.8 10.2 2.4 16.6M5.8 10.2l3.4 6.4M26.2 10.2l-3.4 6.4M26.2 10.2l3.4 6.4" fill="none" stroke="#c79a4c" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M1.2 16.6h9.2a4.6 4.6 0 0 1-9.2 0Z" fill="url(#i-shop-gold)" stroke="#4a3013" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M21.6 16.6h9.2a4.6 4.6 0 0 1-9.2 0Z" fill="url(#i-shop-gold)" stroke="#4a3013" stroke-width="1.4" stroke-linejoin="round"/>
   </symbol>
   <symbol id="skull" viewBox="0 0 32 32">
-    <path d="M16 4C8 4 5 9 5 16c0 3.6 2 6.7 6 7.2l.9 4.8h8.2l.9-4.8c4-.5 6-3.6 6-7.2C27 9 24 4 16 4z" fill="currentColor"/>
-    <path d="M9 14c2-2 5.4-.7 5.1 2-.3 2.9-5.7 3.1-5.7.2zm14 0c-2-2-5.4-.7-5.1 2 .3 2.9 5.7 3.1 5.7.2zM16 18l1.3 3h-2.6z" fill="#211e1b"/>
+    <linearGradient id="i-skull-bone" x2="0" y2="1">
+      <stop stop-color="#fff7dd"/><stop offset=".6" stop-color="#d8c8a2"/><stop offset="1" stop-color="#96825e"/>
+    </linearGradient>
+    <path d="M16 3.5c-7.3 0-11 4.6-11 10.4 0 3.6 1.8 6.4 5 7.4V25a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-3.7c3.2-1 5-3.8 5-7.4C27 8.1 23.3 3.5 16 3.5Z" fill="url(#i-skull-bone)" stroke="#3c2d1c" stroke-width="1.6" stroke-linejoin="round"/>
+    <ellipse cx="11.6" cy="14.6" rx="2.9" ry="3.4" fill="#2a1d12"/>
+    <ellipse cx="20.4" cy="14.6" rx="2.9" ry="3.4" fill="#2a1d12"/>
+    <path d="m16 18.2 1.5 3.2h-3z" fill="#2a1d12"/>
+    <path d="M12.6 24.6v3M16 24.6v3M19.4 24.6v3" stroke="#3c2d1c" stroke-width="1.3" stroke-linecap="round"/>
   </symbol>
   <symbol id="close" viewBox="0 0 24 24">
     <path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"/>
@@ -181,39 +257,274 @@
 <symbol id="offHand" viewBox="0 0 32 32"><path d="M5 7 Q11 7 16 3 Q21 7 27 7 L26 16 Q25 23 16 29 Q7 23 6 16 Z M16 9 L16 23 M10 13 L22 13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/></symbol>
 <symbol id="legs" viewBox="0 0 32 32"><path d="M8 5 L24 5 L23 16 L24 27 L18 27 L16 15 L14 27 L8 27 L9 16 Z M9 9 L23 9" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/></symbol>
 <symbol id="feet" viewBox="0 0 32 32"><path d="M10 5 L23 5 L22 17 L24 22 Q28 22 28 27 L5 27 L5 23 L12 18 Z M10 9 L22 9 M6 24 L24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="daily" viewBox="0 0 32 32">
+    <linearGradient id="i-daily-paper" x2="0" y2="1"><stop stop-color="#fdf0cd"/><stop offset="1" stop-color="#d6b57c"/></linearGradient>
+    <linearGradient id="i-daily-gold" x2="0" y2="1"><stop stop-color="#ffe6a6"/><stop offset=".55" stop-color="#c08c3a"/><stop offset="1" stop-color="#7c5420"/></linearGradient>
+    <rect x="5" y="7" width="22" height="20.5" rx="2.6" fill="url(#i-daily-paper)" stroke="#3a2811" stroke-width="1.6"/>
+    <path d="M5.4 12.4h21.2v-2.7a2.7 2.7 0 0 0-2.7-2.7H8.1a2.7 2.7 0 0 0-2.7 2.7z" fill="url(#i-daily-gold)" stroke="#3a2811" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M10.5 4.4v4.4M21.5 4.4v4.4" stroke="#3a2811" stroke-width="2.1" stroke-linecap="round"/>
+    <path d="M9.6 17h4.2M9.6 21h4.2M17.6 17h4.8M17.6 21h4.8" fill="none" stroke="#8a6438" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="23.4" cy="22.6" r="4.6" fill="#a63a2c" stroke="#f2c76d" stroke-width="1.3"/>
+    <path d="m21.4 22.6 1.4 1.4 2.6-2.8" fill="none" stroke="#ffe9b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="guide" viewBox="0 0 32 32">
+    <linearGradient id="i-guide-paper" x2="0" y2="1"><stop stop-color="#fdf0cd"/><stop offset="1" stop-color="#d6b57c"/></linearGradient>
+    <path d="M4 7.5c4-1.8 8-1.8 12 .4 4-2.2 8-2.2 12-.4v17c-4-1.8-8-1.8-12 .4-4-2.2-8-2.2-12-.4Z" fill="url(#i-guide-paper)" stroke="#3a2811" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M16 7.9v17" stroke="#8a6438" stroke-width="1.5"/>
+    <path d="M7.5 12.2c2.2-.6 4.2-.5 6 .3M7.5 16c2.2-.6 4.2-.5 6 .3M18.5 12.5c1.8-.8 3.8-.9 6-.3M18.5 16.3c1.8-.8 3.8-.9 6-.3" fill="none" stroke="#7a5a33" stroke-width="1.4" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="info" viewBox="0 0 32 32">
+    <linearGradient id="i-info-gold" x2="0" y2="1"><stop stop-color="#ffe6a6"/><stop offset=".55" stop-color="#c08c3a"/><stop offset="1" stop-color="#7c5420"/></linearGradient>
+    <circle cx="16" cy="16" r="13" fill="#2c2214" stroke="#d9b060" stroke-width="2"/>
+    <circle cx="16" cy="16" r="9.8" fill="url(#i-info-gold)" stroke="#6b4718" stroke-width="1.2"/>
+    <circle cx="16" cy="10.1" r="1.9" fill="#3a2811"/>
+    <path d="M14.4 13.8h3.4v7.8h-3.4z" fill="#3a2811"/>
+    <path d="M12.8 21.4h6.4" stroke="#3a2811" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
   <symbol id="dodge" viewBox="0 0 32 32">
-    <path d="M5 17a11 11 0 0 1 19-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="m21 6 4 4-5.5 2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="11" cy="13" r="2.7" fill="currentColor"/>
-    <path d="m13.5 16 5 1 4.5 5-3.5 2-4-3-4 2-2.5-2.5z" fill="currentColor"/>
-    <path d="M6 23a11 11 0 0 0 17 2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M5.6 23C4 14.6 8.6 7 16.4 6.4c4.6-.4 8.6 2 10.4 5.8" stroke="#6b310e" stroke-width="4.8"/>
+      <path d="M5.6 23C4 14.6 8.6 7 16.4 6.4c4.6-.4 8.6 2 10.4 5.8" stroke="#ffd05e" stroke-width="3"/>
+      <path d="M9 22.8c1.6 2.2 4 3.4 6.8 3.4 4.4 0 7.4-2.6 8.4-6.2" stroke="#e7a940" stroke-width="2.4" stroke-dasharray="2.4 3.2"/>
+    </g>
+    <path d="M29.2 14.6 27.6 9.2 23.6 12.8Z" fill="#ffd66e" stroke="#6b310e" stroke-width="1.1" stroke-linejoin="round"/>
   </symbol>
   <symbol id="jump" viewBox="0 0 32 32">
-    <linearGradient id="jump-gold" gradientUnits="userSpaceOnUse" x1="9" y1="24" x2="18" y2="6">
-      <stop stop-color="#e2c383"/><stop offset="1" stop-color="#fff3be"/>
-    </linearGradient>
-    <circle cx="14" cy="5" r="3.2" fill="#fff3be"/>
-    <path fill="url(#jump-gold)" d="M12 9.6h4.4l4-2.7 2.2-5a1.6 1.6 0 0 1 3 1.2L23.3 9.1q-.25.65-.8 1
-      L17.6 13.5l-.8 1.9 2.7-1q2.2-.7 2.2 1.7l.15 4.4a1.7 1.7 0 0 1-3.4.2l-.3-2.3-5.1 2
-      L9.65 24.2q-.6.7-1.4.6L2.7 24a1.8 1.8 0 0 1 .4-3.6l4.5.45 2.4-3.7 1.6-4.3-3.2.6-3 3.3
-      a1.6 1.6 0 0 1-2.4-2.1l3.4-4q.5-.6 1.3-.65Z"/>
-    <path fill="#ffb444" d="M4 30Q22 27 26.3 16l-3.2.2L29 9l2.25 9-2.4-1Q24 31 4 30Z"/>
-    <path fill="#ffe28f" d="M23.1 16.2 29 9l-1.45 6.9Z"/>
+    <defs>
+      <linearGradient id="i-jump-gold" x2="0" y2="1"><stop stop-color="#ffecb2"/><stop offset="1" stop-color="#d39b45"/></linearGradient>
+    </defs>
+    <path d="M4.4 25.4C7.4 13.8 16 6.4 27 13.8" fill="none" stroke="#6b310e" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M4.4 25.4C7.4 13.8 16 6.4 27 13.8" fill="none" stroke="url(#i-jump-gold)" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M29.6 15.6 24.6 15.6 27.8 11Z" fill="#ffd66e" stroke="#6b310e" stroke-width="1.1" stroke-linejoin="round"/>
+    <circle cx="13.4" cy="10.2" r="2.6" fill="#ffe3a3" stroke="#4a2a12" stroke-width="1.3"/>
+    <g fill="none" stroke="#ffd88e" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14.4 13.4 17.6 16.6" stroke-width="3"/>
+      <path d="M15 14.2 19.2 11.4M15 14.8 11 16.6"/>
+      <path d="M17.6 16.6 14.4 20.6 10.6 21.2M17.6 16.6 21.4 18.4 23.4 22.6"/>
+    </g>
   </symbol>
-<symbol id="frost-spell" viewBox="0 0 32 32"><g fill="none" stroke="#83dfff" stroke-width="2" stroke-linecap="round"><path d="M16 3v26M5 9l22 14M5 23L27 9M11 6l5 4 5-4M11 26l5-4 5 4M4 14l6-2-1-6M28 18l-6 2 1 6M4 18l6 2-1 6M28 14l-6-2 1-6"/></g></symbol>
-<symbol id="arcane-shield" viewBox="0 0 32 32"><path d="M16 3L4 8v9c0 6 12 12 12 12s12-6 12-12V8Z" fill="#352951" stroke="#c8a7ff" stroke-width="2"/><path d="m16 9 4 7-4 7-4-7Z" fill="#e2d6ff"/></symbol>
-<symbol id="arcane-burst" viewBox="0 0 32 32"><g stroke="#c6a0ff" stroke-width="2" fill="none"><circle cx="16" cy="16" r="11"/><path d="m16 2 4 10 10 4-10 4-4 10-4-10-10-4 10-4Z"/></g><circle cx="16" cy="16" r="4" fill="#eadcff"/></symbol>  <symbol id="whirlwind" viewBox="0 0 32 32"><path fill="#ff9856" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M3 15C5 3 28 3 28 13S7 24 8 15Q9 9 21 13Q10 14 14 17C23 19 25 11 18 10C7 8 8 23 28 21Q12 29 3 15ZM13 25L19 25L15 30Z"/></symbol>
-  <symbol id="shieldBash" viewBox="0 0 32 32"><path fill="#f5bd54" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M4 7L14 3L21 6V16L12 28Q3 20 4 7ZM11 9V20L16 14V9ZM21 12L29 7L26 13L31 16L24 17L25 23L20 19Z"/></symbol>
-  <symbol id="holyGuard" viewBox="0 0 32 32"><path fill="#f7ce74" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M4 8L16 3L28 8Q27 23 16 29Q5 23 4 8ZM14 8V12H9V16H14V23H18V16H23V12H18V8Z"/></symbol>
-  <symbol id="holyShock" viewBox="0 0 32 32"><path fill="#ffd159" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M18 1L8 17H15L12 29L25 11H18ZM2 10L9 12L5 6ZM23 6L29 2L27 9ZM5 20L1 27L10 21ZM23 18L30 24L21 22Z"/></symbol>
-  <symbol id="pledge" viewBox="0 0 32 32"><path fill="#fff5a0" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M16 24L5 13C0 5 11 1 16 9C22 1 32 5 27 13ZM1 17Q9 26 16 26Q24 26 31 17L28 25L16 30L4 25Z"/></symbol>
-  <symbol id="bastion" viewBox="0 0 32 32"><path fill="#fabb64" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M3 7H8V12H13V5H19V12H24V7H29L27 28H20V22Q16 15 12 22V28H5Z"/></symbol>
-  <symbol id="manaFlow" viewBox="0 0 32 32"><path fill="#86cfff" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M16 2Q1 20 16 23Q30 21 16 2ZM5 9Q-1 24 16 27L13 30Q-2 28 5 9ZM27 24Q33 9 22 5L24 2Q35 8 27 24Z"/></symbol>
-  <symbol id="starfall" viewBox="0 0 32 32"><path fill="#c09aff" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M25 2L15 17L30 8L22 17L27 20L19 22L16 30L13 23L4 25L10 18L7 12L14 14ZM10 3L3 14L4 8ZM29 22L23 30L24 25Z"/></symbol>
-  <symbol id="powerShot" viewBox="0 0 32 32"><path fill="#85e7ab" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M2 5Q18 6 26 29Q14 14 2 5ZM4 27L21 10L17 7L30 2L26 15L23 12L6 29Z"/></symbol>
-  <symbol id="mark" viewBox="0 0 32 32"><path fill="#85e7ab" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M15 1H17V7H15ZM15 25H17V31H15ZM1 15H7V17H1ZM25 15H31V17H25ZM16 5A11 11 0 1 1 15.9 5ZM16 8A8 8 0 1 0 16.1 8ZM16 11L20 16L16 21L12 16Z"/></symbol>
-  <symbol id="backstep" viewBox="0 0 32 32"><path fill="#85e7ab" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M13 5L1 16L13 27V21L7 16L13 11ZM24 5L12 16L24 27V21L18 16L24 11ZM28 6H31V26H28Z"/></symbol>
-  <symbol id="multiShot" viewBox="0 0 32 32"><path fill="#85e7ab" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M14 27L14 10H10L16 2L22 10H18V27ZM11 28L4 16L1 18L2 8L11 13L7 14L13 26ZM21 28L28 16L31 18L30 8L21 13L25 14L19 26Z"/></symbol>
-  <symbol id="flurry" viewBox="0 0 32 32"><path fill="#85e7ab" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M1 9H17V5L29 11L17 15V12H1ZM1 20H20V17L31 22L20 28V24H1ZM4 15H12V17H4Z"/></symbol>
-  <symbol id="arrowRain" viewBox="0 0 32 32"><path fill="#85e7ab" stroke="#fff3c7" stroke-width=".65" stroke-linejoin="round" fill-rule="evenodd" d="M10 1L5 16H2L3 25L11 19L8 18L13 2ZM20 6L14 22H11L12 31L20 25L17 24L23 7ZM28 1L22 15H19L20 24L28 18L25 17L31 2Z"/></symbol>
+  <symbol id="frost-spell" viewBox="0 0 32 32">
+    <g fill="none" stroke-linecap="round">
+      <path d="M16 3.4v25.2M5.2 9.6l21.6 12.8M5.2 22.4 26.8 9.6" stroke="#1d5b8c" stroke-width="4.4"/>
+      <path d="M16 3.4v25.2M5.2 9.6l21.6 12.8M5.2 22.4 26.8 9.6" stroke="#c9f4ff" stroke-width="2.2"/>
+      <path d="m11.4 6.4 4.6 3.2 4.6-3.2M11.4 25.6l4.6-3.2 4.6 3.2" stroke="#1d5b8c" stroke-width="3.4"/>
+      <path d="m11.4 6.4 4.6 3.2 4.6-3.2M11.4 25.6l4.6-3.2 4.6 3.2" stroke="#c9f4ff" stroke-width="1.8"/>
+    </g>
+    <circle cx="16" cy="16" r="4.3" fill="#f2ffff" stroke="#2b86c0" stroke-width="1.5"/>
+    <circle cx="16" cy="16" r="1.5" fill="#8fe2ff"/>
+  </symbol>
+  <symbol id="arcane-shield" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-as-violet" x2="0" y2="1">
+        <stop stop-color="#9a6cf0"/><stop offset=".6" stop-color="#5f36b8"/><stop offset="1" stop-color="#371d7c"/>
+      </linearGradient>
+    </defs>
+    <path d="M16 2.8 4.2 7.6v9.2c0 6.6 11.8 12.4 11.8 12.4s11.8-5.8 11.8-12.4V7.6Z" fill="#2c1c55" stroke="#c8a2ff" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M16 5.6 6.8 9.4v7.4c0 5.2 9.2 9.8 9.2 9.8s9.2-4.6 9.2-9.8V9.4Z" fill="url(#i-as-violet)" stroke="#8f66e0" stroke-width="1.2"/>
+    <path d="M16 5.6 6.8 9.4v7.4c0 5.2 9.2 9.8 9.2 9.8Z" fill="#e6d4ff" opacity=".22"/>
+    <path d="m16 8.6 4 6.4-4 7-4-7z" fill="#f2e6ff" stroke="#4a2b96" stroke-width="1"/>
+    <circle cx="16" cy="15.2" r="1.4" fill="#7b4fd6"/>
+  </symbol>
+  <symbol id="arcane-burst" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-arb-violet" x2="0" y2="1">
+        <stop stop-color="#e3ccff"/><stop offset=".5" stop-color="#a172f0"/><stop offset="1" stop-color="#5d34b5"/>
+      </linearGradient>
+    </defs>
+    <circle cx="16" cy="16" r="12.4" fill="none" stroke="#b58cff" stroke-width="1.5" opacity=".5"/>
+    <path d="M16 1.5 19.6 12.4 30.5 16 19.6 19.6 16 30.5 12.4 19.6 1.5 16 12.4 12.4Z" fill="url(#i-arb-violet)" stroke="#3c2379" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M16 8.4 18.8 13.2 23.6 16 18.8 18.8 16 23.6 13.2 18.8 8.4 16 13.2 13.2Z" fill="#f6edff" opacity=".92"/>
+    <circle cx="16" cy="16" r="2.2" fill="#fff" opacity=".9"/>
+    <g fill="#d7b8ff">
+      <circle cx="28.4" cy="6.2" r="1.4"/>
+      <circle cx="4.6" cy="25" r="1.2"/>
+      <circle cx="26.4" cy="26.6" r="1.1"/>
+    </g>
+  </symbol>
+  <symbol id="whirlwind" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-ww-steel" x2="0" y2="1">
+        <stop stop-color="#f8faee"/><stop offset=".55" stop-color="#b7c7cb"/><stop offset="1" stop-color="#667c88"/>
+      </linearGradient>
+    </defs>
+    <circle cx="16" cy="16" r="12.4" fill="none" stroke="#f29a2e" stroke-width="1.9" stroke-dasharray="13 5.6" stroke-linecap="round"/>
+    <g fill="url(#i-ww-steel)" stroke="#26343a" stroke-width="1.4" stroke-linejoin="round">
+      <path d="M16 16c1.8-5.4 7-8 12-6.2-1.4 4.8-5 8.2-9.8 8.8z"/>
+      <path d="M16 16c1.8-5.4 7-8 12-6.2-1.4 4.8-5 8.2-9.8 8.8z" transform="rotate(120 16 16)"/>
+      <path d="M16 16c1.8-5.4 7-8 12-6.2-1.4 4.8-5 8.2-9.8 8.8z" transform="rotate(240 16 16)"/>
+    </g>
+    <circle cx="16" cy="16" r="3.1" fill="#f2c873" stroke="#4a3013" stroke-width="1.4"/>
+    <circle cx="16" cy="16" r="1.1" fill="#fff3c8"/>
+  </symbol>
+  <symbol id="shieldBash" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-sb-gold" x2="0" y2="1">
+        <stop stop-color="#f9dc92"/><stop offset=".55" stop-color="#d3a04b"/><stop offset="1" stop-color="#956428"/>
+      </linearGradient>
+    </defs>
+    <path d="M1.6 13.4h5.2M1.2 18.2h6M2.6 23h4.4" stroke="#e7b25a" stroke-width="2" stroke-linecap="round" fill="none"/>
+    <g transform="rotate(-10 16 16)">
+      <path d="M8.2 4.6h15.6l2.4 4v6.2c0 6.4-8 10.8-10.2 11.9-2.2-1.1-10.2-5.5-10.2-11.9V8.6Z" fill="url(#i-sb-gold)" stroke="#4a3012" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M16 8.6v11M11.2 12.6h9.6" stroke="#5c3c14" stroke-width="2.4" stroke-linecap="round"/>
+    </g>
+    <path d="m27 10.6 1 2.8 2.8 1-2.8 1-1 2.8-1-2.8-2.8-1 2.8-1z" fill="#fff3b8" stroke="#8a4a16" stroke-width=".9" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="holyGuard" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-hg-gold" x2="0" y2="1">
+        <stop stop-color="#fff0bc"/><stop offset=".5" stop-color="#eebf5c"/><stop offset="1" stop-color="#b2802e"/>
+      </linearGradient>
+    </defs>
+    <g stroke="#ffe17e" stroke-width="2" stroke-linecap="round" fill="none">
+      <path d="M16 1.6v2.6M4.4 5.6l1.9 1.9M27.6 5.6l-1.9 1.9M1.6 16.4h2.8M27.6 16.4h2.8"/>
+    </g>
+    <path d="M16 4.6c3 1.8 6.2 2.6 10.2 2.7l-1 9.8c-.9 4.6-4.2 7.6-9.2 10.6-5-3-8.3-6-9.2-10.6l-1-9.8c4-.1 7.2-.9 10.2-2.7Z" fill="url(#i-hg-gold)" stroke="#7a4e16" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M16 7.2c2.4 1.4 4.8 2 7.8 2.2l-.8 7c-.7 3.4-3.2 5.7-7 7.9-3.8-2.2-6.3-4.5-7-7.9l-.8-7c3-.2 5.4-.8 7.8-2.2Z" fill="#fff6cf" opacity=".55"/>
+    <path d="M14.4 10.4h3.2v3.8h4v3h-4v4.6h-3.2v-4.6h-4v-3h4z" fill="#fffbe8" stroke="#a86a1a" stroke-width="1"/>
+  </symbol>
+  <symbol id="holyShock" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-hs-bolt" x2="0" y2="1">
+        <stop stop-color="#fffce0"/><stop offset=".45" stop-color="#ffd35a"/><stop offset="1" stop-color="#e6922a"/>
+      </linearGradient>
+    </defs>
+    <circle cx="16" cy="16" r="11.4" fill="#ffe17a" opacity=".22"/>
+    <path d="M18.8 2.4 7.8 16.8h6.6l-2.2 12.8 12.6-15.8h-7z" fill="url(#i-hs-bolt)" stroke="#7a4c12" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M13.6 15.4h3.8l-1 5.6z" fill="#fffbe0" opacity=".8"/>
+    <g stroke="#ffd766" stroke-width="2" stroke-linecap="round" fill="none">
+      <path d="M4.6 7.4 7.4 9M27.4 6.4l-2.6 1.8M3 20.8l3-.6M29 20.2l-3-.8"/>
+    </g>
+  </symbol>
+  <symbol id="pledge" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-pl-heart" x2="0" y2="1">
+        <stop stop-color="#ffcf7a"/><stop offset=".5" stop-color="#f08a3e"/><stop offset="1" stop-color="#c2402c"/>
+      </linearGradient>
+    </defs>
+    <path d="M16 28.6C7.4 23.6 3.2 19 3.2 13 3.2 8.6 6.2 5.6 10 5.6c2.4 0 4.6 1.2 6 3.4 1.4-2.2 3.6-3.4 6-3.4 3.8 0 6.8 3 6.8 7.4 0 6-4.2 10.6-12.8 15.6Z" fill="url(#i-pl-heart)" stroke="#6b2a14" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M16 24.8c-6-3.4-8.8-6.6-8.8-10.8 0-2.8 1.8-4.8 4.2-4.8 1.8 0 3.4 1 4.6 2.8 1.2-1.8 2.8-2.8 4.6-2.8 2.4 0 4.2 2 4.2 4.8 0 4.2-2.8 7.4-8.8 10.8Z" fill="#ffe8a6" opacity=".55"/>
+    <path d="M9.2 4.2c2-1.6 4.6-2.4 6.8-2.4s4.8.8 6.8 2.4" fill="none" stroke="#ffe19a" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="bastion" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-ba-stone" x2="0" y2="1">
+        <stop stop-color="#fbe2a2"/><stop offset=".55" stop-color="#dbb15f"/><stop offset="1" stop-color="#a2762f"/>
+      </linearGradient>
+    </defs>
+    <g stroke="#ffe17e" stroke-width="1.9" stroke-linecap="round" fill="none">
+      <path d="M16 1.4v3M8.4 2.6l.9 3M23.6 2.6l-.9 3"/>
+    </g>
+    <path d="M4 28.4V12.6h4V8.2h5v4.4h6V8.2h5v4.4h4v15.8Z" fill="url(#i-ba-stone)" stroke="#4a3214" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M5.8 14.4h20.4" stroke="#fff0bf" stroke-opacity=".5" stroke-width="1.2"/>
+    <path d="M12.4 28.4v-5.8a3.6 3.6 0 0 1 7.2 0v5.8Z" fill="#4a3214"/>
+    <path d="M8 18.6h3M21 18.6h3M8 23h2.6M21.4 23h2.6" stroke="#7a5a26" stroke-width="1.2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="manaFlow" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-mf-cry" x2="0" y2="1">
+        <stop stop-color="#eafaff"/><stop offset=".45" stop-color="#78d0f5"/><stop offset="1" stop-color="#2a6fb4"/>
+      </linearGradient>
+    </defs>
+    <path d="m16 7.4 5.4 7.8L16 24.6l-5.4-9.4z" fill="url(#i-mf-cry)" stroke="#143a63" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M16 10.4l3 5-3 6.4z" fill="#f2fcff" opacity=".55"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M4.8 19.8C3 13.6 6.4 7.8 12.4 5.6" stroke="#1c4f7c" stroke-width="4.2"/>
+      <path d="M4.8 19.8C3 13.6 6.4 7.8 12.4 5.6" stroke="#9be4ff" stroke-width="2.2"/>
+      <path d="M27.2 19.8C29 13.6 25.6 7.8 19.6 5.6" stroke="#1c4f7c" stroke-width="4.2"/>
+      <path d="M27.2 19.8C29 13.6 25.6 7.8 19.6 5.6" stroke="#9be4ff" stroke-width="2.2"/>
+    </g>
+    <path d="M15.3 6.5 9.1 7.3 10.7 2.3Z" fill="#c8f2ff" stroke="#143a63" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M16.7 6.5 22.9 7.3 21.3 2.3Z" fill="#c8f2ff" stroke="#143a63" stroke-width="1" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="starfall" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-sf-streak" x1="1" y1="0" x2="0" y2="1">
+        <stop stop-color="#f0dcff"/><stop offset="1" stop-color="#7a4bd0" stop-opacity=".15"/>
+      </linearGradient>
+      <linearGradient id="i-sf-star" x1="0" y1="0" x2="1" y2="1">
+        <stop stop-color="#fff6ff"/><stop offset=".55" stop-color="#d3a8ff"/><stop offset="1" stop-color="#8c5ae0"/>
+      </linearGradient>
+    </defs>
+    <g fill="none" stroke="url(#i-sf-streak)" stroke-width="2.4" stroke-linecap="round">
+      <path d="M22.4 8.6 6.6 24.4M25 12.6 11 26.6M18.4 5.4 4.4 19.4"/>
+    </g>
+    <path d="M22.6 2.6l2.3 5.4 5.7 1.4-5.7 1.4-2.3 5.4-2.3-5.4-5.7-1.4 5.7-1.4z" fill="url(#i-sf-star)" stroke="#4a2a8a" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M7 6.4l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z" fill="#d6b4ff" stroke="#4a2a8a" stroke-width=".7" stroke-linejoin="round"/>
+    <path d="M11.4 21.6l.8 1.8 1.8.8-1.8.8-.8 1.8-.8-1.8-1.8-.8 1.8-.8z" fill="#c39bff"/>
+  </symbol>
+  <symbol id="powerShot" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-ps-green" x2="0" y2="1">
+        <stop stop-color="#e8fdb6"/><stop offset=".5" stop-color="#9ce264"/><stop offset="1" stop-color="#3f8f3f"/>
+      </linearGradient>
+    </defs>
+    <g transform="rotate(45 16 16)">
+      <path d="M9.4 13v11M22.6 13v11" fill="none" stroke="#8fdc63" stroke-width="2" stroke-linecap="round" opacity=".9"/>
+      <rect x="15" y="11" width="2" height="17" fill="#f3e2b0" stroke="#3c2a14" stroke-width="1"/>
+      <path d="M16 2.4 22.4 11.2h-4.6v3h-3.6v-3H9.6Z" fill="url(#i-ps-green)" stroke="#1f4a22" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M13.4 23.4 10 24.2l1 4.2 2.4-1.4zM18.6 23.4l3.4.8-1 4.2-2.4-1.4z" fill="#ffe28a" stroke="#4a3210" stroke-width="1.1" stroke-linejoin="round"/>
+    </g>
+  </symbol>
+  <symbol id="mark" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-mk-green" x2="0" y2="1">
+        <stop stop-color="#d9fa9c"/><stop offset="1" stop-color="#59a94a"/>
+      </linearGradient>
+    </defs>
+    <g fill="none" stroke-linecap="round">
+      <circle cx="16" cy="16" r="10" stroke="#163f20" stroke-width="4.4"/>
+      <path d="M16 1.4v5.2M16 25.4v5.2M1.4 16h5.2M25.4 16h5.2" stroke="#163f20" stroke-width="4.4"/>
+      <circle cx="16" cy="16" r="10" stroke="url(#i-mk-green)" stroke-width="2.6"/>
+      <path d="M16 1.4v5.2M16 25.4v5.2M1.4 16h5.2M25.4 16h5.2" stroke="#b9f083" stroke-width="2.4"/>
+    </g>
+    <path d="m16 9.8 3.8 6.2-3.8 6.2-3.8-6.2z" fill="#d7fa9f" stroke="#1f4a22" stroke-width="1.2" stroke-linejoin="round"/>
+    <circle cx="16" cy="16" r="1.6" fill="#3f8f3f"/>
+  </symbol>
+  <symbol id="backstep" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-bs-green" x2="0" y2="1">
+        <stop stop-color="#d9fa9c"/><stop offset="1" stop-color="#58a849"/>
+      </linearGradient>
+    </defs>
+    <path d="M14.8 5.4 3.4 16l11.4 10.6v-6L9 16l6.2-4.6z" fill="url(#i-bs-green)" stroke="#1f4a22" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M26 5.4 14.6 16 26 26.6v-6L19.6 16 26 11.4z" fill="#b8ef80" stroke="#1f4a22" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M29.4 7.6c1.6 5.4 1.6 11.4 0 16.8" fill="none" stroke="#e7f9c4" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2 3"/>
+  </symbol>
+  <symbol id="multiShot" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-ms-green" x2="0" y2="1">
+        <stop stop-color="#e8fdb6"/><stop offset=".5" stop-color="#9ce264"/><stop offset="1" stop-color="#3f8f3f"/>
+      </linearGradient>
+    </defs>
+    <g transform="rotate(-32 16 29)"><path d="M14.4 28V15h-2.6L16 7.4 20.2 15h-2.6v13Z" fill="#8fd45c" stroke="#1f4a22" stroke-width="1.2" stroke-linejoin="round"/></g>
+    <g transform="rotate(32 16 29)"><path d="M14.4 28V15h-2.6L16 7.4 20.2 15h-2.6v13Z" fill="#8fd45c" stroke="#1f4a22" stroke-width="1.2" stroke-linejoin="round"/></g>
+    <path d="M13.8 28.4V14.6h-3.2L16 5.6 21.4 14.6h-3.2v13.8Z" fill="url(#i-ms-green)" stroke="#1f4a22" stroke-width="1.4" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="flurry" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-fl-green" x2="1" y2="0">
+        <stop stop-color="#e8fdb6"/><stop offset="1" stop-color="#5cae4c"/>
+      </linearGradient>
+    </defs>
+    <g stroke="#1f4a22" stroke-width="1.1" stroke-linejoin="round">
+      <path transform="translate(0 6.4)" d="M2.5-1.6h16l3.4-2.4 4.8 4-4.8 4-3.4-2.4h-16z" fill="#8fd45c"/>
+      <path transform="translate(3 16)" d="M2.5-1.6h16l3.4-2.4 4.8 4-4.8 4-3.4-2.4h-16z" fill="url(#i-fl-green)"/>
+      <path transform="translate(0 25.6)" d="M2.5-1.6h16l3.4-2.4 4.8 4-4.8 4-3.4-2.4h-16z" fill="#8fd45c"/>
+    </g>
+  </symbol>
+  <symbol id="arrowRain" viewBox="0 0 32 32">
+    <defs>
+      <linearGradient id="i-ar-green" x2="0" y2="1">
+        <stop stop-color="#e8fdb6"/><stop offset=".55" stop-color="#96dc62"/><stop offset="1" stop-color="#3f8f3f"/>
+      </linearGradient>
+    </defs>
+    <g fill="url(#i-ar-green)" stroke="#1f4a22" stroke-width="1.2" stroke-linejoin="round">
+      <path transform="translate(21 5) rotate(-135) scale(.9)" d="M-1.8 9h3.6V-2h3.4L0-11l-5.2 9h3.4z"/>
+      <path transform="translate(9.4 5) rotate(-135) scale(.72)" d="M-1.8 9h3.6V-2h3.4L0-11l-5.2 9h3.4z"/>
+      <path transform="translate(26.6 14.4) rotate(-135) scale(.72)" d="M-1.8 9h3.6V-2h3.4L0-11l-5.2 9h3.4z"/>
+    </g>
+    <g fill="none" stroke="#d7f7b0" stroke-width="1.8" stroke-linecap="round">
+      <path d="M4 27.6h4M7.5 24.6l3 2M11.6 29.2h3"/>
+    </g>
+  </symbol>
 </svg>

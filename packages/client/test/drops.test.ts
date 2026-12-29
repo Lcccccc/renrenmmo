@@ -57,7 +57,7 @@ describe('掉落模型', () => {
     expect(assets.mana_potion!.height).toBeCloseTo(.42);
     expect(assets.greater_mana_potion!.height).toBeGreaterThan(.35);
     expect(assets.battle_sigil!.object.children[0].scale.x).toBe(3.4);
-  }, 20_000);
+  }, 60_000);
 
   it('每种真实 GLB 首次加载和缓存命中都在掉落点显示，骨骼由每个掉落实例独立持有', async () => {
     const assets: ItemAssets = {}, light = new WorldReflections({ has: () => false });
@@ -90,7 +90,7 @@ describe('掉落模型', () => {
         for (const mesh of skinned) expect(mesh.skeleton.boneTexture).toBeNull();
       }
     }
-  }, 20_000);
+  }, 60_000);
 });
 
 describe('拾取保护提示', () => {

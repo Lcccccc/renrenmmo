@@ -4,12 +4,14 @@ import type { BagSlots } from './bag';
 import { ITEM_IDS, ITEMS } from './items';
 import type { Inventory, ItemId } from './items';
 import type { Point } from './pathfinding';
-import { villagePosition } from './villages';
+import { capitalServicePoint, villagePosition } from './villages';
+import { CAPITAL_CITY } from './capital';
 import type { Faction } from './villages';
 
 /** 商人站的位置。只和地图大小有关，客户端和服务器算出来的一样。 */
 export function merchantPosition(mapSize: number, faction: Faction = 'stonewatch'): Point {
   const center = villagePosition(mapSize, faction);
+  if (capitalServicePoint(mapSize)) return { ...CAPITAL_CITY.servicePoints.merchant };
   return { x: center.x + (faction === 'tidebound' ? -MERCHANT_OFFSET_X : MERCHANT_OFFSET_X), z: center.z + MERCHANT_OFFSET_Z };
 }
 

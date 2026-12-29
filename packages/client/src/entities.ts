@@ -5,17 +5,17 @@ import type { MilitaryBadge } from '@mmo/shared';
 import type { MageCast, MageSpell } from '@mmo/shared';
 import * as THREE from 'three';
 import cues from './assets/audio/cues.json';
-import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WorldLabel } from './worldLabels';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
   MONSTERS, MINING_MS, MOVE_SPEED, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES, PISTOL_RELOAD_MS,
-  JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, JUMP_REPLY_GRACE_MS, SKILLS,
+  JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, JUMP_REPLY_GRACE_MS, SKILLS, MOUNT_MODELS, TITLE_NAMES,
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, Appearance, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
-  ItemId, MonsterKind, Point, SkillHitFx, WeaponKind,
+  ActiveEffect, Appearance, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction, MountId,
+  ItemId, MonsterKind, Point, SkillHitFx, TitleId, WeaponKind,
 } from '@mmo/shared';
 import { isBowShot, mountBowRelease, ProfessionPose } from './professionPose';
 import { BowDraw } from './bowEffects';
@@ -398,6 +398,30 @@ const BODY_ROUGHNESS: Readonly<Record<string, number>> = {
 let capsuleGeometry: THREE.CapsuleGeometry | undefined;
 let noseGeometry: THREE.BoxGeometry | undefined;
 
+const mountSources = new Map<string, Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null>>();
+let mountLoader: GLTFLoader | undefined;
+/** 骑手相对坐骑的高度与前后位置，和岁焰瑞牛的鞍座对齐。 */
+const RIDE_SEAT_Y = 0.64;
+const RIDE_SEAT_Z = -0.16;
+
+/** 坐骑模型只加载一次，各角色骑乘时克隆独立骨架；空结果不缓存，下次骑乘可重试。 */
+function loadMountSource(id: MountId) {
+  const url = `${import.meta.env.BASE_URL}${MOUNT_MODELS[id].replace(/^\//, '')}`;
+  let loading = mountSources.get(url);
+  if (!loading) {
+    mountLoader ??= new GLTFLoader();
+    loading = mountLoader.loadAsync(url)
+      .then(gltf => ({ scene: gltf.scene, animations: gltf.animations }))
+      .catch((err: unknown) => {
+        console.warn('载入坐骑模型失败', url, err);
+        mountSources.delete(url);
+        return null;
+      });
+    mountSources.set(url, loading);
+  }
+  return loading;
+}
+
 /**
  * 一个角色在场景里的样子：模型、动画、头顶的名字和血条。
  * 自己、其他玩家和怪物都用它，区别只在外观（见 Look）。
@@ -407,10 +431,17 @@ export class EntityView {
   portrait: AvatarModel;
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
-  get headY(): number { return this.root.position.y + this.height; }
+  get headY(): number { return this.root.position.y + this.height + (this.mountId ? 1.1 : 0); }
   private readonly label: WorldLabel;
   private readonly labelName: Text;
   private militaryLabel?: HTMLSpanElement;
+  private titleBadge?: HTMLElement;
+  private readonly mountGroup = new THREE.Group();
+  private mountId: MountId | null = null;
+  private mountMixer?: THREE.AnimationMixer;
+  private mountIdle?: THREE.AnimationAction;
+  private mountRun?: THREE.AnimationAction;
+  private mountLoadToken = 0;
   private readonly baseName: string;
   private level: number;
   private speech?: SpeechBubble;
@@ -427,7 +458,7 @@ export class EntityView {
   }
 
   sampleFeet(now: number, emit: Stamp): void {
-    if (!this.player || !this.model || this.dead || this.disposed || now < this.displacedUntil) return;
+    if (!this.player || !this.model || this.dead || this.disposed || this.mountId || now < this.displacedUntil) return;
     this.contacts ??= new FootContacts(this.model, THREE.MathUtils.clamp(this.height / 1.81, .8, 1.15));
     const pose = this.combatPose?.skill;
     const gait = pose === 'jump' ? 'jump' : this.moving && !pose ? 'run' : 'still';
@@ -661,6 +692,8 @@ export class EntityView {
       if (this.speech?.active) this.speech.align(projectedSpeaker.setFromMatrixPosition(this.label.matrixWorld).project(camera).x);
     };
     this.root.add(this.label);
+    this.mountGroup.visible = false;
+    this.root.add(this.mountGroup);
     this.setHp(info.hp);
 
     this.appearance = info.appearance ?? defaultAppearance(look.model);
@@ -966,6 +999,7 @@ export class EntityView {
       this.root.add(model);
       this.model = model;
       this.shadowDirty = true;
+      this.applyMountPose();
       this.mountedAppearance = this.appearance;
       this.installHair(outfit);
       this.weaponSocket = model.getObjectByName(WEAPON_NODE) ?? null;
@@ -1251,6 +1285,146 @@ export class EntityView {
     this.militaryLabel?.remove();
     this.militaryLabel = badge && rankLabel(badge);
     if (this.militaryLabel) this.labelName.before(this.militaryLabel);
+  }
+
+  /** 头顶称号：元旦限定的金色书法字用图片，河谷铭者等文字称号用徽章。 */
+  setTitle(title?: TitleId | null): void {
+    this.titleBadge?.remove();
+    this.titleBadge = undefined;
+    if (!title || !this.player) return;
+    const badge = document.createElement('span');
+    badge.className = `name-title-badge name-title-${title}`;
+    badge.title = TITLE_NAMES[title];
+    if (title === 'newyear') {
+      const img = document.createElement('img');
+      img.src = `${import.meta.env.BASE_URL}ui/newyear-title.png`;
+      img.alt = TITLE_NAMES[title];
+      img.draggable = false;
+      badge.append(img);
+    } else {
+      badge.textContent = TITLE_NAMES[title];
+    }
+    this.labelName.before(badge);
+    this.titleBadge = badge;
+  }
+
+  /** 上下坐骑：加载瑞牛模型并让角色抬到鞍座；下马恢复模型位置。 */
+  setMount(mount?: MountId | null): void {
+    const next = mount ?? null;
+    if (next === this.mountId) {
+      this.mountGroup.visible = !!next;
+      if (next) this.applyMountPose();
+      return;
+    }
+    this.mountId = next;
+    const token = ++this.mountLoadToken;
+    this.mountMixer?.stopAllAction();
+    this.mountMixer = undefined;
+    this.mountIdle = undefined;
+    this.mountRun = undefined;
+    this.mountGroup.clear();
+    this.mountGroup.position.y = 0;
+    this.mountGroup.visible = !!next;
+    this.applyMountPose();
+    if (!next) return;
+    void loadMountSource(next).then(source => {
+      if (token !== this.mountLoadToken || this.disposed || !this.mountId || !source) return;
+      const instance = cloneSkinned(source.scene);
+      instance.traverse(obj => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        obj.frustumCulled = false;
+      });
+      this.mountGroup.add(instance);
+      const mixer = new THREE.AnimationMixer(instance);
+      this.mountMixer = mixer;
+      const clips = source.animations;
+      const pick = (names: string[]) => clips.find(clip => names.some(name => clip.name.toLowerCase().includes(name)));
+      const idle = pick(['idle']) ?? clips[0];
+      const run = pick(['gallop', 'move', 'run', 'walk']) ?? idle;
+      if (idle) { this.mountIdle = mixer.clipAction(idle); this.mountIdle.play(); }
+      if (run && run !== idle) {
+        this.mountRun = mixer.clipAction(run);
+        this.mountRun.setEffectiveWeight(0);
+        this.mountRun.play();
+      }
+    });
+  }
+
+  private applyMountPose(bob = 0, lean = 0): void {
+    if (!this.model) return;
+    if (this.mountId) {
+      this.model.position.set(0, RIDE_SEAT_Y + bob, RIDE_SEAT_Z);
+      this.model.rotation.x = lean;
+    } else {
+      this.model.position.set(0, 0, 0);
+      this.model.rotation.x = 0;
+    }
+    this.shadowDirty = true;
+  }
+
+  /** 骑乘待机与奔跑：驱动坐骑的待机/奔跑混合，并让骑手随鞍座轻微起伏和前倾。 */
+  private updateMountGait(dt: number): void {
+    if (!this.mountMixer) return;
+    this.mountMixer.update(dt);
+    let weight = 0;
+    if (this.mountRun && this.mountIdle) {
+      const targetRun = this.moving && !this.dead ? 1 : 0;
+      const current = this.mountRun.getEffectiveWeight();
+      weight = current + (targetRun - current) * Math.min(1, dt * 8);
+      this.mountRun.setEffectiveWeight(weight);
+      this.mountIdle.setEffectiveWeight(1 - weight);
+    }
+    if (!this.mountId || !this.model) return;
+    const phase = (action: THREE.AnimationAction | undefined): number => {
+      if (!action) return 0;
+      const duration = action.getClip().duration || 1;
+      return action.time / duration * Math.PI * 2;
+    };
+    const idlePhase = phase(this.mountIdle);
+    const gallopPhase = phase(this.mountRun);
+    const idleBob = 0.008 * (0.5 - 0.5 * Math.cos(idlePhase));
+    const gallopBob = 0.052 * (0.5 - 0.5 * Math.cos(gallopPhase));
+    const bob = idleBob * (1 - weight) + gallopBob * weight;
+    const lean = weight * (0.05 + 0.018 * Math.sin(gallopPhase));
+    this.mountGroup.position.y = bob;
+    this.applyMountPose(bob, lean);
+  }
+
+  /** 骑乘时弯腿坐在鞍上：动画更新后覆盖大腿、小腿、脚与放松时的上身，避免把站姿或跑步留在鞍面。 */
+  private applyRidePose(): void {
+    if (!this.model || !this.mountId || !this.player || this.dead || !this.mixer) return;
+    const model = this.model;
+    const modelQ = model.getWorldQuaternion(new THREE.Quaternion());
+    const lateral = new THREE.Vector3(1, 0, 0).applyQuaternion(modelQ);
+    const rollAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(modelQ);
+    const rotate = (name: string, swing: number, spread: number): void => {
+      const bone = model.getObjectByName(name);
+      if (!bone?.parent) return;
+      const parentQ = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+      const boneQ = bone.getWorldQuaternion(new THREE.Quaternion());
+      const delta = new THREE.Quaternion().setFromAxisAngle(lateral, swing)
+        .multiply(new THREE.Quaternion().setFromAxisAngle(rollAxis, spread));
+      bone.quaternion.copy(parentQ.invert().multiply(delta.multiply(boneQ)));
+    };
+    rotate('thigh_l', -1.1, 0.2);
+    rotate('thigh_r', -1.1, -0.2);
+    rotate('calf_l', 1.58, 0);
+    rotate('calf_r', 1.58, 0);
+    rotate('foot_l', 0.26, 0);
+    rotate('foot_r', 0.26, 0);
+    const calm = !this.punching && !this.combatPose && !this.magePose && this.reloadDeadline === null &&
+      !this.drinkBottle?.visible && !this.bowDraw && this.talkLeft === 0;
+    if (calm) {
+      // 双手自然垂在鞍桥前，躯干微微前倾，看起来是“骑”而不是站在鞍上。
+      rotate('spine_01', 0.06, 0);
+      rotate('spine_02', 0.035, 0);
+      rotate('upperarm_l', -0.46, 0.12);
+      rotate('upperarm_r', -0.46, -0.12);
+      rotate('lowerarm_l', -0.55, 0);
+      rotate('lowerarm_r', -0.55, 0);
+    }
   }
 
   setLevel(level: number): void {
@@ -1694,8 +1868,9 @@ export class EntityView {
     this.contactTime = pair?.contact;
     this.punch = pair?.full ?? moves[index];
     this.punchUpper = pair?.upper ?? upper[index] ?? null;
+    const upperActive = !!this.punchUpper && (this.moving || !!this.mountId);
     if (this.current === this.punch || this.overlay === this.punchUpper && this.overlay) {
-      (this.moving && this.punchUpper ? this.punchUpper : this.punch).reset().play();
+      (upperActive ? this.punchUpper! : this.punch).reset().play();
     }
     else this.refreshAction();
     if (armed) {
@@ -1750,8 +1925,9 @@ export class EntityView {
     this.punchUpper = this.pistolShotsUpper[index] ?? null;
     this.punch.setEffectiveTimeScale(Math.max(1, this.punch.getClip().duration / (interval / 1000 * .9)));
     this.punchUpper?.setEffectiveTimeScale(Math.max(1, this.punchUpper.getClip().duration / (interval / 1000 * .9)));
+    const upperActive = !!this.punchUpper && (this.moving || !!this.mountId);
     if (this.current === this.punch || this.overlay === this.punchUpper && this.overlay) {
-      (this.moving && this.punchUpper ? this.punchUpper : this.punch).reset().play();
+      (upperActive ? this.punchUpper! : this.punch).reset().play();
     }
     else this.refreshAction();
     // 命中是即时结算；枪口第一帧就对准射击方向，避免刚选中身后目标时弹道横穿身体。
@@ -1996,6 +2172,7 @@ export class EntityView {
       this.outfitDirty = false;
     }
     this.enchantEffect?.update(dt);
+    if (this.mountMixer) this.updateMountGait(dt);
     if (this.magePose && (this.dead || performance.now() >= this.mageDeadline || this.combatPose)) {
       this.magePose = null; this.refreshAction();
     }
@@ -2042,7 +2219,7 @@ export class EntityView {
     // 从头顶沿屏幕向上留空。标签挂在角色身上，要抵消角色转身，否则俯视时血条会转到身体前面。
     inverseFacing.copy(this.root.quaternion).invert();
     this.label.position.copy(screenUp).multiplyScalar(LABEL_GAP).applyQuaternion(inverseFacing);
-    this.label.position.y += this.height;
+    this.label.position.y += this.height + (this.mountId ? 1.1 : 0);
     if (this.flashLeft > 0) {
       this.flashLeft = Math.max(0, this.flashLeft - dt);
       const strength = this.flashLeft / FLASH_SECONDS;
@@ -2056,7 +2233,7 @@ export class EntityView {
       this.talkLeft = Math.max(0, this.talkLeft - dt);
       if (this.talkLeft === 0) this.refreshAction();
     }
-    const canVaryIdle = !this.resting && !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
+    const canVaryIdle = !this.resting && !this.dead && !this.moving && !this.mountId && !this.punching && !this.transient && this.talkLeft === 0 &&
       this.guardLeft <= 0 && this.weaponKind !== 'pistol' && !this.heldMotions && !this.magePose && this.reloadDeadline === null;
     if (canVaryIdle) {
       this.idleElapsed += dt;
@@ -2106,6 +2283,13 @@ export class EntityView {
 
   dispose(): void {
     this.disposed = true;
+    this.mountLoadToken++;
+    this.mountMixer?.stopAllAction();
+    this.mountMixer = undefined;
+    this.mountIdle = undefined;
+    this.mountRun = undefined;
+    this.mountGroup.removeFromParent();
+    this.mountGroup.clear();
     this.stopModelLoad?.();
     this.stopModelLoad = undefined;
     this.pendingOutfit = null;
@@ -2244,15 +2428,18 @@ export class EntityView {
     const run = this.runDirection === 'backward' ? this.runBackward ?? this.run :
       this.runDirection === 'left' ? this.runLeft ?? this.run : this.runDirection === 'right' ? this.runRight ?? this.run :
         this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : forward;
+    // 骑在鞍上时不再播放走路、跑步这类全身位移动作；挥剑与装填只叠加上身片段。
+    const mounted = !!this.mountId && this.player && !this.dead;
+    const movingOnFoot = this.moving && !mounted;
     const mageClip = this.magePose === 'double' ? 'Spell_Double_Idle_Loop' : 'Spell_Simple_Shoot';
     const casting = this.magePose && now < this.mageDeadline;
     const staff = casting && motions?.style === 'staff' ? motions.actions.get(
       this.magePose === 'double' ? 'Staff_Burst' : this.magePose === 'bolt' ? 'Staff_Fireball_Release' :
         this.magePose === 'recover' ? 'Staff_Recover' : 'Staff_Shield') : undefined;
     const mageAction = casting ? staff?.full ?? this.mageActions.get(mageClip) : undefined;
-    // 直线前跑直接使用完整持杖动作。转向、侧移和移动施法保留分层播放。
-    const staffRun = this.runDirection === 'forward' && !this.runningTurn ? motions?.run : undefined;
-    const carryRun = this.moving ? melee?.carry(run, this.combatStance ? 'double' : 'single', this.weaponKind) : null;
+    // 直线前跑直接使用完整持杖动作。转向、侧移和移动施法保留分层播放；骑乘不播地面步态。
+    const staffRun = movingOnFoot && this.runDirection === 'forward' && !this.runningTurn ? motions?.run : undefined;
+    const carryRun = movingOnFoot ? melee?.carry(run, this.combatStance ? 'double' : 'single', this.weaponKind) : null;
     const sittingDown = this.sittingDown && !!this.restEnter;
     let rest = sittingDown ? this.restEnter : this.restLoop;
     if (this.resting && axe) rest = axe.carry(rest) ?? rest;
@@ -2260,10 +2447,15 @@ export class EntityView {
       this.transient = axe?.carry(this.restExit) ?? this.restExit;
     const upper = mageAction ? staff?.upper ?? this.mageUpper.get(mageClip) ?? null :
       reloading ? this.pistolReloadUpper : this.punching ? this.punchUpper : staffRun || carryRun ? null : motions?.idle.upper ?? null;
-    let nextOverlay = !this.dead && !pose && this.moving && run && this.lowerRuns.has(run) ? upper : null;
-    let next = this.dead ? this.death : pose ? pose : nextOverlay ? this.lowerRuns.get(run!)! :
-      mageAction ? mageAction : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
-      this.moving ? (this.walking && this.walk ? this.walk : carryRun ?? staffRun ?? run) :
+    const movingOverlay = !this.dead && !pose && movingOnFoot && run && this.lowerRuns.has(run) ? upper : null;
+    const mountedOverlay = mounted && !pose && !mageAction && upper && (this.punching || reloading) ? upper : null;
+    let nextOverlay = mounted ? mountedOverlay : movingOverlay;
+    let next = this.dead ? this.death : pose ? pose :
+      nextOverlay ? (mounted ? standing : this.lowerRuns.get(run!)!) :
+      mageAction ? mageAction : reloading && (!mounted || !this.pistolReloadUpper) ? this.pistolReload :
+      this.punching && (!mounted || !this.punchUpper) ? this.punch :
+      this.transient ? this.transient :
+      movingOnFoot ? (this.walking && this.walk ? this.walk : carryRun ?? staffRun ?? run) :
       this.resting && rest ? rest : this.talkLeft > 0 && this.talk ? this.talk : standing;
     // 进出待机小动作只交叉淡化上半身。双腿始终沿用同一条站姿时间轴。
     if (this.bagIdle && next && (next === this.idle || this.idleVariants.includes(next))) {
@@ -2358,6 +2550,7 @@ export class EntityView {
     this.stridePose?.restore();
     this.shieldPose?.restore();
     this.mixer?.update(dt);
+    this.applyRidePose();
     if (this.stridePose) {
       // 90° 换向与两段跑步片段的交叉淡化同步，停止时回到原始站姿。
       const limit = Math.PI / 2 * dt / FADE_SECONDS;

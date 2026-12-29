@@ -2,31 +2,35 @@ import { describe, expect, it } from 'vitest';
 import {
   buyProblem,
   canEquip,
+  CAPITAL_CITY,
   CLIENT_SHOP_RANGE,
+  generateMap,
+  insideCapitalCity,
+  isWalkable,
   ITEM_IDS,
   ITEMS,
   MAP_SIZE,
   MAX_TRADE_COUNT,
   maxBuy,
-  merchantPosition, villagePosition,
+  merchantPosition,
   nearMerchant,
-  SAFE_ZONE_RADIUS,
+  Pathfinder,
   sellProblem,
   SHOP_GOODS,
   SHOP_RANGE,
-  SPAWN_CLEAR_RADIUS,
 } from '../src';
 
 const POTION = ITEMS.potion.buyPrice as number;
 const SWORD = ITEMS.sword.buyPrice as number;
 
 describe('商人的位置', () => {
-  it('在安全区里，他周围能买卖的范围都在出生点的空地里，不会有墙', () => {
+  it('在归桥城的河市商栈屋里，从城心和主街能走到商人身边', () => {
     const m = merchantPosition(MAP_SIZE);
-    const home = villagePosition(MAP_SIZE, 'stonewatch');
-    const fromCenter = Math.hypot(m.x - home.x, m.z - home.z);
-    expect(fromCenter).toBeLessThan(SAFE_ZONE_RADIUS);
-    expect(fromCenter + SHOP_RANGE).toBeLessThan(SPAWN_CLEAR_RADIUS);
+    const map = generateMap(MAP_SIZE);
+    expect(m).toEqual(CAPITAL_CITY.servicePoints.merchant);
+    expect(insideCapitalCity(m.x, m.z)).toBe(true);
+    expect(isWalkable(map, m.x, m.z)).toBe(true);
+    expect(new Pathfinder(map).findPath(CAPITAL_CITY.center.x + .5, CAPITAL_CITY.center.z + .5, m.x, m.z)).not.toBeNull();
   });
 
   it('客户端打开商店的距离比服务器认可的距离小', () => {

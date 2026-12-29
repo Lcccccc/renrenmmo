@@ -43,7 +43,7 @@ const endpoint = socketEndpoint(server, peer => {
   }
   const id = ++next;
   peers.set(id, peer);
-  enqueue({ event: 'open', id });
+  enqueue({ event: 'open', id, transport: peer.transport });
   return {
     message(msg, receivedAt) {
       if (outstanding >= MAX_INPUTS) {

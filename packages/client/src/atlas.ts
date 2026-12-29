@@ -1,4 +1,4 @@
-import { SAFE_ZONE_RADIUS, Terrain, villagePositions } from '@mmo/shared';
+import { CAPITAL_CITY, CAPITAL_NAME, SAFE_ZONE_RADIUS, serviceVillages, Terrain } from '@mmo/shared';
 import type { GameMap, Obstacle } from '@mmo/shared';
 
 const TERRAIN_COLORS: Record<Terrain, string> = {
@@ -45,13 +45,16 @@ export function paintAtlas(ctx: CanvasRenderingContext2D | OffscreenCanvasRender
     }
   }
   for (const o of map.obstacles) {
-    ctx.fillStyle = OBSTACLE_COLORS[o.kind];
+    ctx.fillStyle = o.kind === 'wall' && o.cityWall ? '#c8c1ad' : OBSTACLE_COLORS[o.kind];
     ctx.fillRect(o.x, o.z, o.w, o.d);
   }
 
-  for (const village of villagePositions(map.size)) {
+  for (const village of serviceVillages(map.size)) {
     ctx.beginPath();
-    ctx.arc(village.x, village.z, SAFE_ZONE_RADIUS, 0, Math.PI * 2);
+    if (village.name === CAPITAL_NAME) {
+      const { outer } = CAPITAL_CITY;
+      ctx.rect(outer.x, outer.z, outer.w, outer.d);
+    } else ctx.arc(village.x, village.z, SAFE_ZONE_RADIUS, 0, Math.PI * 2);
     ctx.fillStyle = '#62cfa32c';
     ctx.strokeStyle = '#9cdac69e';
     ctx.lineWidth = 0.55;

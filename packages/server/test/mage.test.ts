@@ -240,7 +240,7 @@ describe('法师的权威战斗与资源', () => {
     const p = world['players'].get(id)!, m = world['monstersById'].get(monster)!;
     m.contributions.set(id, { damage: 10, lastAt: 0 });
     world['kill'](m, p, 100);
-    const weapon = [...world['drops'].values()].find(drop => drop.item === 'mage_staff_1');
+    const weapon = [...world['drops'].values()].find(drop => drop.item === 'mage_staff_2');
     expect(weapon?.reservedFor).toEqual({ characterId: 7, until: 10_100 });
   });
   it.each(['已断线', '贡献过期'] as const)('%s的法师不能触发普通怪专属武器掉落', state => {

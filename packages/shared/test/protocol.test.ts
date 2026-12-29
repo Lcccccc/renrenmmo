@@ -87,6 +87,27 @@ describe('protocol', () => {
     expect(decodeClientMsg(JSON.stringify({ ...join, entryId, mapVersion: undefined }))).toBeNull();
   });
 
+  it('人机验证回复校验编号与选项，验证消息可往返', () => {
+    expect(decodeClientMsg(encode({ t: 'ping', c: 5, webdriver: true }))).toEqual({ t: 'ping', c: 5, webdriver: true });
+    expect(decodeClientMsg(JSON.stringify({ t: 'ping', c: 5, webdriver: false }))).toEqual({ t: 'ping', c: 5, webdriver: false });
+    expect(decodeClientMsg(JSON.stringify({ t: 'ping', c: 5, webdriver: 'yes' }))).toBeNull();
+    expect(decodeClientMsg(encode({ t: 'ping', c: 5, human: true }))).toEqual({ t: 'ping', c: 5, human: true });
+    expect(decodeClientMsg(JSON.stringify({ t: 'ping', c: 5, webdriver: false, human: false })))
+      .toEqual({ t: 'ping', c: 5, webdriver: false, human: false });
+    expect(decodeClientMsg(JSON.stringify({ t: 'ping', c: 5, human: 1 }))).toBeNull();
+    expect(decodeClientMsg(encode({ t: 'verifyReply', id: 2, picks: [3, 1, 4, 2] })))
+      .toEqual({ t: 'verifyReply', id: 2, picks: [3, 1, 4, 2] });
+    for (const bad of [
+      { id: 0, picks: [1] }, { id: 1.5, picks: [1] }, { id: 1, picks: [] },
+      { id: 1, picks: [0] }, { id: 1, picks: [1, 2, 3, 4, 5, 6, 7, 8, 9] },
+      { id: 1, picks: ['1'] }, { id: 1, picks: [1], extra: true },
+    ]) {
+      expect(decodeClientMsg(JSON.stringify({ t: 'verifyReply', ...bad }))).toBeNull();
+    }
+    const verify = { t: 'verify' as const, id: 3, prompt: 'asc' as const, items: [{ id: 1, label: '23' }, { id: 2, label: '47' }] };
+    expect(decodeServerMsg(encode(verify))).toEqual(verify);
+  });
+
   it('合法的客户端消息能往返编解码', () => {
     const join = { t: 'join', token: 'abc123', mapVersion: MAP_LAYOUT_VERSION } as const;
     expect(decodeClientMsg(encode(join))).toEqual(join);

@@ -3,11 +3,12 @@ import { bridgeCenter, valleyLayout, VILLAGE_ROAD_OFFSET } from './worldLayout';
 import type { Crossing, Discovery } from './worldLayout';
 import { paintGeography, scatterNature } from './geography';
 import { placeForestry } from './forestry';
-import { placeMines, placeStorySites, placeWorldSites, placeDiscoveries } from './worldObjects';
+import { placeMines, placePortals, placeStorySites, placeWorldSites, placeDiscoveries } from './worldObjects';
 import type { WorldSites } from './worldObjects';
 import { LEGACY_MAP_SIZE, MAP_SIZE, VALLEY_V12_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
-import { villagePositions } from './villages';
+import { legacyVillagePositions, villagePositions } from './villages';
+import { CAPITAL_CITY, insideCapitalCity } from './capital';
 import houseCatalog from './houseCatalog.json';
 
 export const Terrain = {
@@ -44,6 +45,9 @@ export interface HouseObstacle extends CellRect {
 export interface SceneryObstacle extends CellRect {
   kind: 'tree' | 'rock' | 'wall' | 'fence' | 'stall';
   h: number;
+  /** 归桥城主城墙、角楼和门侧塔由专门的城墙模型渲染，不再画成普通残墙。 */
+  cityWall?: boolean;
+  cityPart?: 'wall' | 'tower' | 'lantern' | 'firstFlame';
 }
 export type Obstacle = HouseObstacle | SceneryObstacle;
 
@@ -324,23 +328,38 @@ function generateLegacyMap(seed: number, size: number): GameMap {
 
 /** 迁移 027 的目标和 035 的来源必须是同一张原始 724 格地图。 */
 export function generateValley14(seed: number): GameMap {
-  return generateExpandedMap(seed, MAP_SIZE, false);
+  return generateExpandedMap(seed, MAP_SIZE, false, false);
+}
+
+/** 迁移 035 的目标仍是布局 16 的东西双村，随后由 037 归桥城迁移统一搬入中央主城。 */
+export function generateValley16(seed: number): GameMap {
+  return generateExpandedMap(seed, MAP_SIZE, true, false);
 }
 
 /** 标准世界以两村和七个渡口为锚点，小地图仍走原有生成器。 */
-function generateExpandedMap(seed: number, size: number, island = size === MAP_SIZE): GameMap {
-  const { center: mid, scale, axis, length, point, crossings, mountains, passes, starters } = valleyLayout(size);
+function generateExpandedMap(seed: number, size: number, island = size === MAP_SIZE, capital = island): GameMap {
+  const layout = valleyLayout(size, !capital);
+  const { center: mid, scale, axis, length, point, crossings, mountains, passes, starters } = layout;
   const ground = emptyMap(size, seed);
   const { terrain, blocked } = ground;
   const reserved = new Uint8Array(size * size);
   const riverCenters = new Uint16Array(size);
   const obstacles: Obstacle[] = [];
-  const villages = villagePositions(size);
+  const villages = capital ? villagePositions(size) : legacyVillagePositions(size);
+  const oldHomes = legacyVillagePositions(size);
   const outposts = [point(320, 820), point(800, 820)];
   const forest = point(272, 440), meadow = point(284, 596);
   // 中桥集结区、沿河路和两侧遗址整体保留，缩短外围道路，避免道路切掉遗迹墙体。
   const oldPost = { x: mid - 64, z: mid - 24 }, ruins = { x: mid + 64, z: mid - 24 };
-  const landmarks: Landmark[] = [
+  const landmarks: Landmark[] = capital ? [
+    { x: Math.floor(mid), z: Math.floor(mid), kind: 'village', name: '归桥城' },
+    { ...ruins, kind: 'ruins', name: '东岸遗迹' },
+    { ...oldHomes[0], kind: 'ruins', name: '石溪遗境' },
+    { ...oldHomes[1], kind: 'ruins', name: '晨渡遗境' },
+    { ...forest, kind: 'forest', name: '松影林' }, { ...meadow, kind: 'meadow', name: '南风草甸' },
+    { ...oldPost, kind: 'outpost', name: '西岸旧哨站' },
+    { ...outposts[0], kind: 'outpost', name: '西境哨站' }, { ...outposts[1], kind: 'outpost', name: '东境哨站' },
+  ] : [
     ...villages.map(v => ({ ...v, kind: 'village' as const })),
     { ...forest, kind: 'forest', name: '松影林' }, { ...meadow, kind: 'meadow', name: '南风草甸' },
     { ...ruins, kind: 'ruins', name: '东岸遗迹' }, { ...oldPost, kind: 'outpost', name: '西岸旧哨站' },
@@ -385,15 +404,28 @@ function generateExpandedMap(seed: number, size: number, island = size === MAP_S
   });
   const centerOf = (id: Crossing['id']) => bridgeCenter(bridges.find(b => b.id === id)!);
   const road = (radius: number, ...points: Point[]) => paintRoad(terrain, reserved, size, radius, points);
-  for (const v of villages) {
-    paintEllipse(terrain, size, v.x, v.z, 23, 22, Terrain.Village);
-    paintEllipse(reserved, size, v.x, v.z, 24, 23, 1);
+  if (capital) {
+    // 归桥城坐落在旧中桥填平后的中央高台上：先铺一整块石板城址，留出城墙、塔楼和门外裙边。
+    paintRect(terrain, size, CAPITAL_CITY.ground, Terrain.Village);
+    paintRect(blocked, size, CAPITAL_CITY.ground, 0);
+    paintRect(reserved, size, CAPITAL_CITY.ground, 1);
+    for (const site of oldHomes) {
+      paintEllipse(terrain, size, site.x, site.z, 18, 16, Terrain.Stone);
+      paintEllipse(blocked, size, site.x, site.z, 18, 16, 0);
+      paintEllipse(reserved, size, site.x, site.z, 22, 20, 1);
+    }
+  } else {
+    for (const v of villages) {
+      paintEllipse(terrain, size, v.x, v.z, 23, 22, Terrain.Village);
+      paintEllipse(reserved, size, v.x, v.z, 24, 23, 1);
+    }
   }
   paintEllipse(terrain, size, ruins.x, ruins.z, 17, 15, Terrain.Stone);
-  for (const p of [oldPost, ruins, ...outposts]) paintEllipse(reserved, size, p.x, p.z, 22, 22, 1);
-  road(3.49, ...villages.map(v => ({ x: v.x, z: mid + .5 })));
+  for (const p of [oldPost, ruins, ...(oldHomes), ...outposts]) paintEllipse(reserved, size, p.x, p.z, 22, 22, 1);
+  road(3.49, ...(capital ? oldHomes : villages).map(v => ({ x: v.x, z: mid + .5 })));
   for (const sign of [-1, 1]) {
-    const village = villages[sign < 0 ? 0 : 1];
+    // 东西两岸主路沿用旧村所在的两岸位置，不能因为并城后两村同址而把主路都折回城心。
+    const village = oldHomes[sign < 0 ? 0 : 1];
     const bank = mid + sign * 44, northSouth = village.x - sign * VILLAGE_ROAD_OFFSET;
     const at = (z: number, x = northSouth) => ({ x, z: axis(z) + .5 });
     const outer = (z: number, offset: number) => at(z, mid + sign * length(offset));
@@ -428,6 +460,11 @@ function generateExpandedMap(seed: number, size: number, island = size === MAP_S
     road(1.45, at(240), outer(240, 232), outer(225, 348), outer(176, 411));
     road(1.45, at(112), outer(75, 232), outer(75, 420));
   }
+  if (capital) {
+    // 重新打通归桥城南北中轴：北门直通北一桥，南门直通南一桥，东西主街穿城而过。
+    road(2.35, { x: mid, z: mid }, { x: mid, z: centerOf('north1').z });
+    road(2.35, { x: mid, z: mid }, { x: mid, z: centerOf('south1').z });
+  }
   // 每组山脉两处贯通山口，山脚小径连接南北两端。
   for (const m of mountains) {
     const north = m.z < mid;
@@ -438,30 +475,68 @@ function generateExpandedMap(seed: number, size: number, island = size === MAP_S
     }
     road(1.45, ...passes.map(offset => ({ x: m.x + offset, z: end })));
   }
+  if (capital) {
+    // 最后再压一遍主城石板地面，避免十字主街和南北轴把城内切成黄色土路。
+    paintRect(terrain, size, CAPITAL_CITY.ground, Terrain.Village);
+    paintRect(blocked, size, CAPITAL_CITY.ground, 0);
+    paintRect(reserved, size, CAPITAL_CITY.ground, 1);
+  }
   const { biomes, elevation } = paintGeography(ground, reserved, riverCenters);
   const place = (o: Obstacle) => {
     paintRect(blocked, size, o, 1);
     obstacles.push(o);
   };
-  const centers = { stonewatch: villages[0], tidebound: villages[1], outpost_west: outposts[0], outpost_east: outposts[1] };
+  const centers = capital
+    ? { stonewatch: CAPITAL_CITY.center, tidebound: CAPITAL_CITY.center,
+        outpost_west: outposts[0], outpost_east: outposts[1] }
+    : { stonewatch: villages[0], tidebound: villages[1], outpost_west: outposts[0], outpost_east: outposts[1] };
+  const cityHouses = CAPITAL_CITY.houses as Record<string, Point>;
   for (const { zone, dx, dz, id, ...design } of HOUSE_DESIGNS) {
     const v = centers[zone];
-    place({ kind: 'house', houseId: id, ...design, x: v.x + dx, z: v.z + dz });
+    const at = capital ? cityHouses[id] : undefined;
+    place({ kind: 'house', houseId: id, ...design, x: at ? at.x : v.x + dx, z: at ? at.z : v.z + dz });
   }
-  const [west, east] = villages;
-  for (const [v, dx, dz, w, d] of [[west, 10, -14, 4, 3], [west, 15, -9, 3, 3],
-    [east, -16, 10, 4, 3], [east, 7, 16, 3, 3]] as const)
-    place({ kind: 'stall', x: v.x + dx, z: v.z + dz, w, d, h: 2.3 });
-  for (const v of villages) {
-    const side = v === west ? 1 : -1;
-    for (const dz of [-16, 15]) place({ kind: 'fence', x: v.x + side * 20, z: v.z + dz, w: 1, d: 5, h: .95 });
+  const west = centers.stonewatch, east = centers.tidebound;
+  if (capital) {
+    for (const segment of CAPITAL_CITY.wallSegments) place({
+      kind: 'wall', ...segment, h: CAPITAL_CITY.wallHeight, cityWall: true, cityPart: 'wall',
+    });
+    for (const tower of CAPITAL_CITY.towers) place({
+      kind: 'wall', ...tower, h: CAPITAL_CITY.towerHeight, cityWall: true, cityPart: 'tower',
+    });
+    for (const lantern of CAPITAL_CITY.lanterns) place({
+      kind: 'wall', x: Math.floor(lantern.x), z: Math.floor(lantern.z), w: 1, d: 1, h: 2.5,
+      cityWall: true, cityPart: 'lantern',
+    });
+    place({
+      kind: 'wall', ...CAPITAL_CITY.firstFlame, h: 2.8,
+      cityWall: true, cityPart: 'firstFlame',
+    });
+    // 六座市集摊位分布在商铺之间的街口，铁匠炉则安在铁匠铺屋里。
+    for (const [x, z, w, d, h] of [
+      [326, 343, 3, 3, 2.3], [331, 349, 3, 3, 2.1],
+      [377, 343, 3, 3, 2.2], [392, 349, 3, 3, 2.2],
+      [341, 374, 3, 3, 2.1], [374, 374, 3, 3, 2.2],
+    ] as const) place({ kind: 'stall', x, z, w, d, h });
+    for (const [x, z, w, d] of [[325, 369, 7, 1], [390, 370, 7, 1]] as const)
+      place({ kind: 'fence', x, z, w, d, h: .95 });
+  } else {
+    for (const [v, dx, dz, w, d] of [[west, 10, -14, 4, 3], [west, 15, -9, 3, 3],
+      [east, -16, 10, 4, 3], [east, 7, 16, 3, 3]] as const)
+      place({ kind: 'stall', x: v.x + dx, z: v.z + dz, w, d, h: 2.3 });
+    for (const v of [west, east]) {
+      const side = v === west ? 1 : -1;
+      for (const dz of [-16, 15]) place({ kind: 'fence', x: v.x + side * 20, z: v.z + dz, w: 1, d: 5, h: .95 });
+    }
   }
   for (const dz of [-5, 4]) place({ kind: 'wall', x: oldPost.x - 4, z: oldPost.z + dz, w: 8, d: 2, h: 2.4 });
-  placeRuins(ruins, o => {
+  const placeRuinsOnRoad = (site: Point) => placeRuins(site, o => {
     for (let z = o.z; z < o.z + o.d; z++) for (let x = o.x; x < o.x + o.w; x++)
       if (terrain[z * size + x] === Terrain.Road) return;
     place(o);
   });
+  placeRuinsOnRoad(ruins);
+  if (capital) for (const site of oldHomes) placeRuinsOnRoad(site);
   const expansion: MapExpansion = { starters, riverCenters, riverSpans, biomes, elevation,
     relic: centerOf('north2'), dragon: centerOf('south3'), outposts, discoveries: [] };
   const map = { ...ground, obstacles, bridges, landmarks, expansion };
@@ -477,8 +552,14 @@ function generateExpandedMap(seed: number, size: number, island = size === MAP_S
   scatterNature(ground, reserved, biomes, obstacles);
   keepLandConnected(blocked, size, west.z * size + west.x, obstacles);
   carveHouses(blocked, size, obstacles);
+  // carveHouses 会清空整栋房屋的阻挡，屋内的铁砧要重新占回自己那一格。
+  for (const object of sites.objects)
+    if (object.kind === 'forge' && insideCapitalCity(object.x, object.z))
+      blocked[Math.floor(object.z) * size + Math.floor(object.x)] = 1;
   sites.story = placeStorySites({ ...map, sites });
   if (size === MAP_SIZE) {
+    // 传送阵只属于当前标准布局；迁移用的旧布局地图要保持原有摘要不变。
+    if (capital) placePortals(map, sites, discoveries);
     placeMines(map,sites,discoveries);
     if (island) placeForestry(map,sites,discoveries);
   }

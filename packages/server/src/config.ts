@@ -21,6 +21,8 @@ export interface Config {
   gatewaySharedPort: boolean;
   gatewayEarlyAck: boolean;
   saveConcurrency: number;
+  /** 行为反脚本与人机验证。压测服可用 ANTI_CHEAT=off 关闭。 */
+  antiCheat: boolean;
   databaseUrl: string;
   redisUrl: string;
 }
@@ -58,6 +60,7 @@ export function loadConfig(): Config {
     syncWorkerViews: integer('SYNC_WORKER_VIEWS', 0, 0, 1) === 1,
     gatewayPort, gatewaySharedPort, gatewayEarlyAck,
     saveConcurrency: integer('SAVE_CONCURRENCY', 4, 1, 8),
+    antiCheat: (process.env.ANTI_CHEAT ?? '').toLowerCase() !== 'off',
     databaseUrl: required('DATABASE_URL'),
     redisUrl: required('REDIS_URL'),
   };

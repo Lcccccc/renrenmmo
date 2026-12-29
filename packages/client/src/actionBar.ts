@@ -200,7 +200,7 @@ export class ActionBar {
     });
   }
   assignItem(id: ActionBinding & { kind: 'item' }): void { this.pending = id; this.openEditor(0, true); }
-  private openEditor(index = 0, keepPending = false): void {
+  openEditor(index = 0, keepPending = false): void {
     if (!keepPending) this.pending = undefined;
     this.selected = index; this.renderEditor();
     if (!this.editor.open) this.editor.showModal();

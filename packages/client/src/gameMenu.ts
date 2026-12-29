@@ -1,5 +1,5 @@
-import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, MODEL_NAMES, PVP_DISCONNECT_MS, SKIN_TONES, skinToneFor, VILLAGE_NAMES } from '@mmo/shared';
-import type { CharacterProfile } from '@mmo/shared';
+import { AVATAR_HAIRSTYLES, BODY_TYPE_NAMES, FACTION_NAMES, FRAME_NAMES, MODEL_NAMES, MOUNT_NAMES, PVP_DISCONNECT_MS, SKIN_TONES, TITLE_NAMES, skinToneFor, VILLAGE_NAMES } from '@mmo/shared';
+import type { CharacterProfile, FrameId, MountId, TitleId } from '@mmo/shared';
 import type { CameraRig } from './camera';
 import { DEFAULT_SETTINGS, VOLUME_KEYS, VOLUME_LABELS } from './settings';
 import type { ControlMode, GameSettings, HudScale, QualityMode, SpaceAction } from './settings';
@@ -9,7 +9,16 @@ import { PasswordForm } from './passwordForm';
 
 const CAMERA_STEP = 5;
 const ZOOM_STEP_METRES = 2;
-type MenuPage = 'account' | 'system' | 'about' | 'confirm' | 'password';
+type MenuPage = 'account' | 'system' | 'guide' | 'about' | 'confirm' | 'password';
+
+export interface MenuStyleSummary {
+  frame: FrameId | null;
+  title: TitleId | null;
+  frames: readonly FrameId[];
+  titles: readonly TitleId[];
+  mount: MountId | null;
+  mounts: readonly MountId[];
+}
 
 export class GameMenu {
   private camera: CameraRig | null = null;
@@ -21,9 +30,19 @@ export class GameMenu {
   onClose?: () => void;
   onLogout?: () => void;
   onEditAppearance?: () => void;
+  onEditActions?: () => void;
+  onSelectFrame?: (on: boolean) => void;
+  onSelectTitle?: (title: TitleId | null) => void;
+  onMount?: (on: boolean) => void;
   onChange?: (change: Partial<GameSettings>) => void;
   readonly password: PasswordForm;
+  private readonly styleRoot: HTMLElement;
+  private readonly frameOverlay: HTMLElement;
+  private readonly titlePreview: HTMLElement;
+  private styleState: MenuStyleSummary = { frame: null, title: null, frames: [], titles: [], mount: null, mounts: [] };
+  private styleNote: HTMLElement | null = null;
   private readonly sfxEnabled: HTMLInputElement;
+  private readonly soundToggle: HTMLButtonElement;
   private readonly musicEnabled: HTMLInputElement;
   private readonly volumes: ((settings: GameSettings) => void)[];
   private readonly showStats: HTMLInputElement;
@@ -37,11 +56,22 @@ export class GameMenu {
 
   constructor(readonly element: HTMLDialogElement) {
     this.password = new PasswordForm(element.querySelector<HTMLFormElement>('#password-form')!);
+    this.styleRoot = element.querySelector('#menu-style')!;
+    this.frameOverlay = element.querySelector('#menu-portrait-frame')!;
+    this.titlePreview = element.querySelector('#menu-title-preview')!;
+    this.renderStyle();
     element.addEventListener('close', () => { if (!element.open) this.password.reset(); });
     element.querySelector('#menu-title')!.prepend(uiIcon('settings'));
     const close = element.querySelector<HTMLButtonElement>('.panel-close')!;
     close.append(uiIcon('close'));
     close.onclick = () => this.onClose?.();
+    this.soundToggle = element.querySelector<HTMLButtonElement>('#menu-sound-toggle')!;
+    this.soundToggle.append(
+      uiIcon('sound', 'menu-sound-on'),
+      uiIcon('mute', 'menu-sound-off'),
+      document.createTextNode('音效'),
+    );
+    this.soundToggle.onclick = () => this.onChange?.({ sfxEnabled: !this.sfxEnabled.checked });
     element.addEventListener('cancel', (ev) => {
       ev.preventDefault();
       this.onClose?.();
@@ -59,6 +89,8 @@ export class GameMenu {
       else if (ev.key === 'End') next = tabs.length - 1;
       else if (ev.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
       else if (ev.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (ev.key === 'ArrowUp') next = (current - 1 + tabs.length) % tabs.length;
+      else if (ev.key === 'ArrowDown') next = (current + 1) % tabs.length;
       else return;
       ev.preventDefault();
       tabs[next].click();
@@ -74,6 +106,7 @@ export class GameMenu {
     };
     this.button('#menu-logout').onclick = () => this.onLogout?.();
     this.button('#menu-appearance').onclick = () => this.onEditAppearance?.();
+    this.button('#menu-action-bar').onclick = () => this.onEditActions?.();
     this.button('#menu-change-password').onclick = () => {
       this.page('password');
       this.password.focus();
@@ -187,6 +220,103 @@ export class GameMenu {
     setPortraitImage(this.element.querySelector<HTMLElement>('.unit-portrait')!, image);
   }
 
+  setStyle(style: MenuStyleSummary | null): void {
+    this.styleState = style
+      ? { frame: style.frame, title: style.title, frames: [...style.frames], titles: [...style.titles], mount: style.mount, mounts: [...style.mounts] }
+      : { frame: null, title: null, frames: [], titles: [], mount: null, mounts: [] };
+    this.renderStyle();
+  }
+
+  /** 菜单里尝试骑乘失败（如战斗中）时在列表下方给出原因，成功切换外观后自动清除。 */
+  setStyleNote(text: string | null): void {
+    if (!this.styleNote) return;
+    this.styleNote.textContent = text ?? '';
+    this.styleNote.hidden = !text;
+  }
+
+  private renderStyle(): void {
+    const { frame, title, frames, titles, mount, mounts } = this.styleState;
+    this.frameOverlay.hidden = frame !== 'newyear';
+    this.titlePreview.className = 'menu-title-preview';
+    this.titlePreview.replaceChildren();
+    if (title === 'newyear') {
+      const img = document.createElement('img');
+      img.src = `${import.meta.env.BASE_URL}ui/newyear-title.png`;
+      img.alt = TITLE_NAMES.newyear;
+      img.draggable = false;
+      this.titlePreview.append(img);
+      this.titlePreview.classList.add('newyear');
+      this.titlePreview.hidden = false;
+    } else if (title === 'river') {
+      this.titlePreview.textContent = TITLE_NAMES.river;
+      this.titlePreview.classList.add('river');
+      this.titlePreview.hidden = false;
+    } else this.titlePreview.hidden = true;
+
+    const fragment = document.createDocumentFragment();
+    const head = document.createElement('div');
+    head.className = 'menu-style-head';
+    const heading = document.createElement('strong');
+    heading.textContent = '头像框、称号与坐骑';
+    const hint = document.createElement('span');
+    hint.textContent = '在「岁启新元」活动兑换，活动结束后仍可在这里佩戴或骑乘';
+    head.append(heading, hint);
+    fragment.append(head);
+    const list = document.createElement('div');
+    list.className = 'menu-style-list';
+    for (const id of Object.keys(FRAME_NAMES) as FrameId[]) {
+      const owned = frames.includes(id), equipped = frame === id;
+      list.append(this.styleRow('头像框', FRAME_NAMES[id], equipped, owned, equipped ? '卸下' : '佩戴',
+        equipped ? `卸下头像框 ${FRAME_NAMES[id]}` : `佩戴头像框 ${FRAME_NAMES[id]}`,
+        () => this.onSelectFrame?.(!equipped)));
+    }
+    for (const id of Object.keys(TITLE_NAMES) as TitleId[]) {
+      const owned = titles.includes(id), equipped = title === id;
+      list.append(this.styleRow('称号', TITLE_NAMES[id], equipped, owned, equipped ? '卸下' : '佩戴',
+        equipped ? `卸下称号 ${TITLE_NAMES[id]}` : `佩戴称号 ${TITLE_NAMES[id]}`,
+        () => this.onSelectTitle?.(equipped ? null : id)));
+    }
+    for (const id of Object.keys(MOUNT_NAMES) as MountId[]) {
+      const owned = mounts.includes(id), riding = mount === id;
+      list.append(this.styleRow('坐骑', MOUNT_NAMES[id], riding, owned, riding ? '下马' : '骑乘',
+        riding ? `解除骑乘 ${MOUNT_NAMES[id]}` : `骑乘 ${MOUNT_NAMES[id]}`,
+        () => this.onMount?.(!riding), '骑乘中'));
+    }
+    fragment.append(list);
+    const note = document.createElement('p');
+    note.className = 'menu-style-note';
+    note.setAttribute('role', 'status');
+    note.hidden = true;
+    this.styleNote = note;
+    fragment.append(note);
+    this.styleRoot.replaceChildren(fragment);
+  }
+
+  private styleRow(kind: string, name: string, equipped: boolean, owned: boolean, action: string, label: string, onClick: () => void, equippedLabel = '佩戴中'): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'menu-style-row';
+    const kindEl = document.createElement('span');
+    kindEl.className = 'menu-style-kind';
+    kindEl.textContent = kind;
+    const nameEl = document.createElement('strong');
+    nameEl.className = 'menu-style-name';
+    nameEl.textContent = name;
+    const state = document.createElement('span');
+    state.className = `menu-style-state${equipped ? ' equipped' : owned ? '' : ' locked'}`;
+    state.textContent = equipped ? equippedLabel : owned ? '已解锁' : '未解锁';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'menu-action menu-style-toggle';
+    button.textContent = owned ? action : '未解锁';
+    button.disabled = !owned;
+    if (owned) {
+      button.setAttribute('aria-label', label);
+      button.onclick = onClick;
+    }
+    row.append(kindEl, nameEl, state, button);
+    return row;
+  }
+
   setAppearanceAvailability(available: boolean, note: string): void {
     const button = this.button('#menu-appearance');
     if (button.disabled === available) button.disabled = !available;
@@ -196,6 +326,10 @@ export class GameMenu {
 
   setSettings(settings: GameSettings): void {
     this.sfxEnabled.checked = settings.sfxEnabled;
+    this.soundToggle.classList.toggle('off', !settings.sfxEnabled);
+    this.soundToggle.setAttribute('aria-pressed', String(settings.sfxEnabled));
+    this.soundToggle.title = settings.sfxEnabled ? '关闭音效' : '开启音效';
+    this.soundToggle.setAttribute('aria-label', settings.sfxEnabled ? '关闭音效' : '开启音效');
     this.musicEnabled.checked = settings.musicEnabled;
     for (const update of this.volumes) update(settings);
     this.showStats.checked = settings.showStats;
@@ -220,6 +354,7 @@ export class GameMenu {
   hide(): void {
     // close 事件异步派发；离开面板的当下就移除密码，避免残留到下一帧。
     this.password.reset();
+    this.setStyleNote(null);
     this.element.close();
   }
 

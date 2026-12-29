@@ -1,4 +1,5 @@
 import { DayClock } from './dayClock';
+import { HumanInputTracker } from './humanInput';
 import { MonsterClock, SnapshotClock } from './interpolation';
 import { VALLEY_DAY_MS, CHAT_VERSION, CLOSE_CLIENT_TIMEOUT, CLOSE_MAP_MISMATCH, decodeServerPacket,
   decodeSnapshot, encode, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION, WS_PATH } from '@mmo/shared';
@@ -42,8 +43,14 @@ export class Net {
   private probeAt?: number;
   private foreground = true;
   private pingsSent = 0;
+  private readonly humanInput = new HumanInputTracker();
+  private humanWatched = false;
 
   connect(token: string, entryId?: string, reconnect = false): void {
+    if (!this.humanWatched && typeof window !== 'undefined') {
+      this.humanWatched = true;
+      this.humanInput.watch(window);
+    }
     // 始终连同源地址：开发时由 Vite 代理到游戏服务器，上线时由反向代理转发。
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
     if (this.ws) this.close();
@@ -186,7 +193,9 @@ export class Net {
       return;
     }
     if (now - this.lastPong >= SILENT_MS) this.probeAt ??= now;
-    this.send({ t: 'ping', c: now });
+    this.send(navigator.webdriver === true
+      ? { t: 'ping', c: now, webdriver: true, human: this.humanInput.recent(now) }
+      : { t: 'ping', c: now, human: this.humanInput.recent(now) });
     this.pingsSent++;
     const interval = this.pingsSent < FAST_PINGS ? FAST_PING_MS : PING_MS;
     const delay = this.probeAt === undefined ? interval : Math.min(interval, this.probeAt + PROBE_MS - now);

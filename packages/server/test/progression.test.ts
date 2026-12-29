@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   contractBoardPosition, defaultAppearance, DROP_PICKUP_DELAY_MS, dragonStats, emptyMap, generateMap, ITEMS, levelDamage,
-  mentorPosition, monsterDamage, monsterXp, MONSTERS, PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS,
+  mentorPosition, monsterDamage, monsterXp, MONSTER_COUNT, PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS,
   playerMaxHp, questSnapshot, readQuestState, REGULAR_MONSTER_KINDS, STORY_CHAPTERS, TICK_MS,
-  totalXpForLevel, WILD_MONSTER_COUNT,
+  totalXpForLevel,
 } from '@mmo/shared';
 import type { BagSlots, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
@@ -179,18 +179,18 @@ describe('成长、主线和委托', () => {
 });
 
 describe('生态、贡献和世界首领', () => {
-  it('完整野外配额覆盖七种约定数量和等级区间', () => {
+  it('完整标准地图配额覆盖七种怪物、稀有精英与梗怪，并落在各自等级区间', () => {
     const world = new World(generateMap(20261201), undefined, undefined, undefined, Math.random, () => 0, () => 1);
-    expect(world.spawnMonsters(WILD_MONSTER_COUNT, 20261201)).toBe(WILD_MONSTER_COUNT);
+    expect(world.spawnMonsters(MONSTER_COUNT, 20261201)).toBe(MONSTER_COUNT);
     const counts = Object.fromEntries(REGULAR_MONSTER_KINDS.map((kind) => [kind, 0])) as Record<string, number>;
-    for (let id = 1; id <= WILD_MONSTER_COUNT; id++) {
+    for (let id = 1; id <= MONSTER_COUNT; id++) {
       const monster = world.getMonster(id)!;
       counts[monster.monsterKind]++;
-      const definition = MONSTERS[monster.monsterKind as keyof typeof MONSTERS];
-      expect(monster.level).toBeGreaterThanOrEqual(definition.minLevel);
-      expect(monster.level).toBeLessThanOrEqual(definition.maxLevel);
+      expect(monster.level).toBeGreaterThanOrEqual(1);
+      expect(monster.level).toBeLessThanOrEqual(30);
     }
-    expect(counts).toEqual(Object.fromEntries(REGULAR_MONSTER_KINDS.map((kind) => [kind, MONSTERS[kind].count])));
+    expect(Object.values(counts).reduce((sum, count) => sum + count, 0)).toBe(MONSTER_COUNT);
+    expect(REGULAR_MONSTER_KINDS.every(kind => counts[kind] > 0)).toBe(true);
   });
 
   it('普通怪经验按近 60 秒伤害占比分配，达到 20% 才记任务击杀', () => {

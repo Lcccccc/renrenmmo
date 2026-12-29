@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLIENT_MOVE_DISTANCE, CLIENT_QUEST_INTERACTION_RANGE, emptyMap, FACTIONS, generateMap, isValidMoveTarget,
-  isWalkable, mentorPosition, Pathfinder, villagePositions, bridgeById, bridgeCenter,
+  isWalkable, legacyVillagePositions, mentorPosition, Pathfinder, serviceVillages, bridgeById, bridgeCenter,
 } from '@mmo/shared';
 import type { GameMap, Point } from '@mmo/shared';
 import { LocalPlayer } from '../src/localPlayer';
@@ -53,9 +53,9 @@ describe('任务分段导航', () => {
     expect(s.pathfinder.lineOfSight(s.local.x, s.local.z, target.x, target.z)).toBe(true);
   });
 
-  it.each(FACTIONS)('%s 能从另一岸导航回本村导师', faction => {
+  it.each(FACTIONS)('%s 能从本岸旧村遗境导航回归桥城导师', faction => {
     const map = generateMap(20261127), target = mentorPosition(map.size, faction);
-    const s = setup(map, mentorPosition(map.size, faction === 'stonewatch' ? 'tidebound' : 'stonewatch'));
+    const s = setup(map, legacyVillagePositions(map.size).find(village => village.faction === faction)!);
     expect(s.navigation.start(s.local, target, s.move)).toBe('moving'); s.finish();
     expect(s.orders.length).toBeGreaterThan(1);
     expect(Math.hypot(s.local.x - target.x, s.local.z - target.z)).toBeLessThan(CLIENT_QUEST_INTERACTION_RANGE);
@@ -98,8 +98,8 @@ describe('任务分段导航', () => {
   it('大地图存在贯穿全图的阻挡时不会跨墙续路', () => {
     const map = generateMap(20261127);
     for (let z = 0; z < map.size; z++) map.blocked[z * map.size + map.size / 2] = 1;
-    const s = setup(map, mentorPosition(map.size, 'stonewatch'));
-    expect(s.navigation.start(s.local, mentorPosition(map.size, 'tidebound'), s.move)).toBe('unreachable');
+    const s = setup(map, { x: 200.5, z: 200.5 });
+    expect(s.navigation.start(s.local, { x: 520.5, z: 200.5 }, s.move)).toBe('unreachable');
     expect(s.navigation.active).toBe(false);
     expect(s.move).not.toHaveBeenCalled();
   });
@@ -108,7 +108,7 @@ describe('任务分段导航', () => {
     const map = generateMap(20261127), finder = new Pathfinder(map);
     for (const id of ['middle', 'north2'] as const) {
       const target = bridgeCenter(bridgeById(map, id)!);
-      const distances = villagePositions(map.size).map(village => {
+      const distances = serviceVillages(map.size).map(village => {
         const path = bridgeRoute(map, finder, village, target)!;
         expect(path[0]).toMatchObject({ x: village.x, z: village.z });
         expect(path.at(-1)).toEqual(target);
@@ -123,10 +123,10 @@ describe('任务分段导航', () => {
     }
   });
 
-  it('两村到中桥、北二桥与铁心洲的实际分段指令均合法，实走距离相差不超过 5%', () => {
+  it('归桥城到北二桥与铁心洲的实际分段指令均合法', () => {
     const map = generateMap(20261127);
-    for (const target of [map.expansion!.relic, bridgeCenter(bridgeById(map, 'middle')!), map.sites!.objects.find(o => o.mine === 'core')!.at]) {
-      const distances = villagePositions(map.size).map(village => {
+    for (const target of [map.expansion!.relic, map.sites!.objects.find(o => o.mine === 'core')!.at]) {
+      const distances = serviceVillages(map.size).map(village => {
         const start = { x: village.x + .5, z: village.z + .5 };
         const s = setup(map, start);
         if (target === map.expansion!.relic) {
@@ -134,7 +134,7 @@ describe('任务分段导航', () => {
         }
         expect(s.navigation.start(s.local, target, s.move)).toBe('moving');
         s.finish();
-        expect(s.orders.length).toBeGreaterThan(target === map.expansion!.relic ? 5 : 1);
+        expect(s.orders.length).toBeGreaterThan(Math.hypot(start.x - target.x, start.z - target.z) > CLIENT_MOVE_DISTANCE ? 1 : 0);
         expect(Math.hypot(s.local.x - target.x, s.local.z - target.z)).toBeLessThan(CLIENT_QUEST_INTERACTION_RANGE);
         return s.steps.reduce((d, p, i) => {
           const prev = i ? s.steps[i - 1] : start;

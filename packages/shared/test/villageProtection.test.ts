@@ -36,3 +36,23 @@ describe.each(FACTIONS)('%s 的村庄庇护', faction => {
     expect(villagePvpProblem(villages, invader, defender)).toBe('protectedTarget');
   });
 });
+
+describe('归桥城城约', () => {
+  const villages = villagePositions(724);
+  const at = (x: number, z: number, faction: Faction = 'stonewatch') => ({ x, z, faction });
+
+  it('两脉共用中央主城，任何人在城内都不能被击杀', () => {
+    expect(villages.map(v => [v.name, v.x, v.z, v.faction])).toEqual([
+      ['归桥城', 362, 362, 'stonewatch'], ['归桥城', 362, 362, 'tidebound'],
+    ]);
+    expect(protectedVillage(villages, at(362.5, 362.5, 'stonewatch'))?.name).toBe('归桥城');
+    expect(protectedVillage(villages, at(370, 355, 'tidebound'))?.name).toBe('归桥城');
+    expect(villagePvpProblem(villages, at(362.5, 362.5), at(370, 355, 'tidebound'))).toBe('protectedTarget');
+    expect(villagePvpProblem(villages, at(360, 360, 'tidebound'), at(365, 366))).toBe('protectedTarget');
+  });
+
+  it('守方在主城不能攻击城外玩家，城外双方可交战', () => {
+    expect(villagePvpProblem(villages, at(362.5, 362.5), at(500, 362, 'tidebound'))).toBe('protectedBorder');
+    expect(villagePvpProblem(villages, at(500, 362), at(510, 362, 'tidebound'))).toBeNull();
+  });
+});

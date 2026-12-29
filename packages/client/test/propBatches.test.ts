@@ -56,7 +56,7 @@ function setup(failOnce?: string) {
   });
   const load = () => Reflect.apply(Reflect.get(view, 'load'), view, []);
   const clear = () => Reflect.apply(Reflect.get(view, 'clearBatches'), view, []);
-  return { view, load, clear, images, retry, decorations, batches, targets: view.targets, lantern, bounds: view.sceneryBounds };
+  return { view, load, clear, images, retry, decorations, batches, targets: view.targets, lantern, bounds: view.sceneryBounds, map };
 }
 
 function indices(root: THREE.Object3D): number {
@@ -86,11 +86,11 @@ describe('真实场景道具合批', () => {
   });
 
   it('同名贴图内容一致，合批保留三角形、原始顶点色和所有营地的小摆件', async () => {
-    const { load, clear, images, decorations, batches, retry, targets, lantern, bounds } = setup();
+    const { load, clear, images, decorations, batches, retry, targets, lantern, bounds, map } = setup();
     await load();
     expect(retry.hidden).toBe(true);
-    expect(lantern).toHaveBeenCalledTimes(2);
-    for (const [,model] of lantern.mock.calls) expect(model.getObjectByName('Lantern_Wall')).toBeDefined();
+    // 并城后铁匠搬进商铺屋内，不再在室外摊位挂灯。
+    expect(lantern).not.toHaveBeenCalled();
     // 16 棵树、4 个木墩和两处矿区物资各有独立的裁剪范围。
     expect(bounds.size).toBe(22);
     for (const box of bounds.values()) expect(box.isEmpty()).toBe(false);
@@ -101,14 +101,16 @@ describe('真实场景道具合批', () => {
     expect(targets.filter(t=>t.block)).toHaveLength(4);
     expect(images.size).toBe(13);
     for (const [name, digests] of images) expect(digests.size, name).toBe(1);
-    expect(decorations).toHaveLength(2 * 9 + 2 * 10 + 4 * 7 + 24 * 4 + 20);
+    const stalls = map.obstacles.filter(o => o.kind === 'stall').length;
+    const forges = map.sites!.objects.filter(o => o.kind === 'forge').length;
+    expect(decorations).toHaveLength(map.sites!.props!.length + stalls * 9 + forges * 2);
     expect(batches.reduce((sum, m) => sum + indices(m), 0))
       .toBe(decorations.reduce((sum, d) => sum + indices(d.root), 0));
     expect(decorations.every(d => !d.root.visible && !d.root.parent)).toBe(true);
     // 每村一组纹理、一个木牌批次，另有一组书页。四处营地、二十四处野外景点各一组，铁心洲两组。
-    expect(batches.length).toBeLessThanOrEqual(35);
+    expect(batches.length).toBeLessThanOrEqual(43);
     const trims = batches.filter(b => b.geometry.hasAttribute('propLayer'));
-    expect(trims).toHaveLength(32);
+    expect(trims).toHaveLength(35);
     const sizes = trims.map(m => {
       const color = m.geometry.getAttribute('color');
       expect(color.itemSize).toBe(4);
@@ -116,7 +118,7 @@ describe('真实场景道具合批', () => {
       expect(color.array).toBeInstanceOf(Uint8Array);
       return new Set(m.geometry.getAttribute('propLayer').array).size;
     });
-    expect([...sizes].sort()).toEqual([...Array(30).fill(2), 4, 4]);
+    expect([...sizes].sort()).toEqual([...Array(30).fill(2), ...Array(5).fill(4)]);
     const shaders = trims.map(({ material }, i) => {
       const m = material as THREE.MeshStandardMaterial;
       const shader = { uniforms: {} as Record<string, { value: THREE.Texture }>, vertexShader: '',
@@ -150,7 +152,7 @@ describe('真实场景道具合批', () => {
     const { load, clear, batches, retry, lantern, bounds } = setup('camp.glb');
     await load();
     expect(retry.hidden).toBe(false);
-    expect(batches).toHaveLength(5);
+    expect(batches).toHaveLength(13);
     const old = [...batches];
     let frames = 0;
     vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
@@ -164,15 +166,18 @@ describe('真实场景道具合批', () => {
     expect(frames).toBeGreaterThan(1);
     expect(retry.hidden).toBe(true);
     expect(old.every(b => !b.parent)).toBe(true);
-    expect(batches).toHaveLength(35);
-    expect(lantern).toHaveBeenCalledTimes(2);
+    expect(batches).toHaveLength(43);
+    expect(lantern).not.toHaveBeenCalled();
     expect(bounds.size).toBe(22);
     clear();
   });
 
   it('集市只预热木牌和有顶点色的摊位，繁忙时有等待上限，补包前保留林木和旧批次', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { view, load, clear, decorations, batches, targets, retry } = setup('smith.glb');
+    const { view, load, clear, decorations, batches, targets, retry, map } = setup('smith.glb');
+    const stalls = map.obstacles.filter(o => o.kind === 'stall').length;
+    const forges = map.sites!.objects.filter(o => o.kind === 'forge').length;
+    const mapDecorations = map.sites!.props!.length + stalls * 9 + forges * 2;
     let time = 0, frames = 0;
     const waiting = vi.fn(() => true);
     const queueBeforeShow = vi.fn((_key: string, _mesh: THREE.Mesh) => waiting);
@@ -204,8 +209,8 @@ describe('真实场景道具合批', () => {
     expect(targets.map(t => t.tree ?? t.block).filter(Boolean)).toEqual(forest);
     expect(queueBeforeShow).toHaveBeenCalledTimes(2);
     expect(placed.size).toBeGreaterThan(2);
-    expect(batches).toHaveLength(35);
-    expect(decorations).toHaveLength(182);
+    expect(batches).toHaveLength(43);
+    expect(decorations).toHaveLength(mapDecorations);
     expect(decorations.every(d => !d.root.parent)).toBe(true);
     clear();
   });

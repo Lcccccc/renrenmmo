@@ -1,5 +1,5 @@
 import { plantPatch } from './ecology';
-import { Biome, merchantPosition, mentorPosition, mulberry32, Terrain, villagePositions, warehousePosition } from '@mmo/shared';
+import { Biome, merchantPosition, mentorPosition, mulberry32, serviceVillages, Terrain, warehousePosition } from '@mmo/shared';
 import type { GameMap, Point } from '@mmo/shared';
 import type { Scenery } from './scenery';
 
@@ -15,7 +15,7 @@ export function reservedGround(map: GameMap): ReadonlySet<number> {
   }
   function around({ x, z }: Point, r: number) { reserve({ x: x-r, z: z-r, w: 2*r, d: 2*r }); }
   for (const item of map.obstacles) if (item.kind === 'house' || item.kind === 'stall') reserve(item);
-  for (const { faction } of villagePositions(map.size)) {
+  for (const { faction } of serviceVillages(map.size)) {
     around(merchantPosition(map.size, faction), 1.5);
     around(warehousePosition(map.size, faction), 1.5);
     around(mentorPosition(map.size, faction), 1);

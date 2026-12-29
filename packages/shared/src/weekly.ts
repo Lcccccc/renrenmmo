@@ -4,7 +4,8 @@ import type { RegularMonsterKind } from './monsters';
 import type { Point } from './pathfinding';
 import { MAX_LEVEL, xpForNextLevel } from './progression';
 import type { Faction } from './villages';
-import { villagePosition } from './villages';
+import { capitalServicePoint, villagePosition } from './villages';
+import { CAPITAL_CITY } from './capital';
 
 /**
  * 每周悬赏：每周一 0 点（UTC+8）生成 6 条固定任务，全部可接、一趟打完、一趟交完。
@@ -41,6 +42,9 @@ export const WEEKLY_FREE_REFRESHES = 2;
 export const WEEKLY_REFRESH_COSTS = [60, 120, 240] as const;
 export const WEEKLY_CLEAR_MERIT = 20;
 export const WEEKLY_CLEAR_EMBER = 1;
+/** 周常追加奖励：交付 3 单开宝箱，6 单全清后可再领当周大礼。 */
+export const WEEKLY_BONUS_THRESHOLDS = [3, 6] as const;
+export type WeeklyBonusThreshold = (typeof WEEKLY_BONUS_THRESHOLDS)[number];
 
 export const WEEKLY_KINDS = [
   'hunt', 'patrol', 'chest', 'skill', 'collect', 'supply', 'contract', 'elite', 'expedition', 'dragon',
@@ -107,6 +111,8 @@ export interface WeeklyState {
   delivered: number[];
   refreshes: number;
   clearClaimed: boolean;
+  /** 已领取的交付数追加奖励（3 单、6 单），跨周清空。 */
+  bonusClaimed: WeeklyBonusThreshold[];
 }
 
 export interface WeeklySnapshot extends WeeklyState {
@@ -350,7 +356,7 @@ export function createWeeklyState(level: number, now = Date.now()): WeeklyState 
     week: weekKey(now),
     revisions: Array.from({ length: WEEKLY_SLOTS }, () => 0),
     levels: Array.from({ length: WEEKLY_SLOTS }, () => lv),
-    accepted: [], carried: [], abandoned: [], delivered: [], refreshes: 0, clearClaimed: false,
+    accepted: [], carried: [], abandoned: [], delivered: [], refreshes: 0, clearClaimed: false, bonusClaimed: [],
   };
 }
 
@@ -430,9 +436,13 @@ function parseWeeklyState(input: Partial<WeeklyState>): WeeklyState | null {
   if (accepted.length + abandoned.length + delivered.length > WEEKLY_SLOTS) return null;
   const refreshes = safeInt(input.refreshes, 0, WEEKLY_FREE_REFRESHES + WEEKLY_REFRESH_COSTS.length, -1);
   if (refreshes < 0) return null;
+  const bonusClaimed = Array.isArray(input.bonusClaimed)
+    ? WEEKLY_BONUS_THRESHOLDS.filter((threshold) => input.bonusClaimed!.includes(threshold) && delivered.length >= threshold)
+    : [];
   return {
     week: input.week, revisions, levels, accepted, carried, abandoned, delivered, refreshes,
     clearClaimed: input.clearClaimed === true && delivered.length === WEEKLY_SLOTS,
+    bonusClaimed,
   };
 }
 
@@ -445,7 +455,7 @@ function rollover(state: WeeklyState, level: number, week: string): WeeklyState 
     week,
     revisions: state.revisions.map((revision) => Math.min(MAX_WEEKLY_REVISION, revision + 1)),
     levels: Array.from({ length: WEEKLY_SLOTS }, () => lv),
-    accepted: [], carried, abandoned: [], delivered: [], refreshes: 0, clearClaimed: false,
+    accepted: [], carried, abandoned: [], delivered: [], refreshes: 0, clearClaimed: false, bonusClaimed: [],
   };
 }
 
@@ -491,11 +501,14 @@ export function weeklySnapshot(state: WeeklyState, characterId: number, level = 
     delivered: [...state.delivered],
     refreshes: state.refreshes,
     clearClaimed: state.clearClaimed,
+    bonusClaimed: [...state.bonusClaimed],
     offers,
   };
 }
 
 export function bountyOfficerPosition(size: number, faction: Faction): Point {
   const home = villagePosition(size, faction);
-  return { x: home.x + (faction === 'stonewatch' ? -6.5 : 6.5), z: home.z + 5.5 };
+  if (capitalServicePoint(size)) return { ...CAPITAL_CITY.servicePoints.bountyOfficer };
+  return { x: home.x + (faction === 'stonewatch' ? -6.5 : 6.5), z: home.z + 8.8 };
 }
+

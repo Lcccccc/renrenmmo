@@ -56,6 +56,9 @@ export function info(e: Entity, viewer?: Player): EntityInfo {
     if (e.mageCast) out.mageCast = e.mageCast;
     if (e.relicId) out.relicUntil = e.relicUntil;
     if (e.publishedHonor) out.honor = e.publishedHonor;
+    if (e.mount) out.mount = e.mount;
+    if (e.quests.meta.frame) out.frame = e.quests.meta.frame;
+    if (e.quests.meta.title) out.title = e.quests.meta.title;
     if (e.military) out.military = e.military;
     if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;
     if (e.targetId) out.combatTargetId = e.targetId;

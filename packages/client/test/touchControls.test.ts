@@ -83,7 +83,9 @@ describe.skipIf(!chromium)('手机横屏多点触摸', () => {
       await page.locator('.touch-interact').tap();
       expect(await read()).toEqual(['interact']);
       await page.locator('.touch-more').tap();
-      await page.locator('.action-edit').tap();
+      await page.locator('.hud-menu').tap();
+      await page.locator('#menu-system-tab').tap();
+      await page.locator('#menu-action-bar').tap();
       expect(await page.locator('.action-editor-slot').count()).toBe(10);
     } finally { await page.close(); }
   }, 15_000);
@@ -163,7 +165,9 @@ describe.skipIf(!chromium)('手机横屏多点触摸', () => {
       await page.locator('.touch-jump').tap();
       expect(await read()).toEqual(['jump', 'dodge', 'dodge', 'jump']);
       await page.locator('.touch-more').tap();
-      await page.locator('.action-edit').tap();
+      await page.locator('.hud-menu').tap();
+      await page.locator('#menu-system-tab').tap();
+      await page.locator('#menu-action-bar').tap();
       await page.keyboard.press('Escape');
       expect(await page.locator('.touch-page').textContent()).toBe('2/2');
       await handle.evaluate((hud: Hud) => hud.enterPlayer({name: '小法', level: 30, classId: 'mage'}, 'male'));

@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { decodeClientMsg, WS_PATH } from '@mmo/shared';
+import { readTransport, type TransportInfo } from './antiCheat';
 import { createConnection, type WireStats } from './connection';
 import type { Connection } from './entity';
 import type { WorldProfile } from './metrics';
@@ -9,6 +10,8 @@ import { DisconnectLog, serverCloseReason, SocketPolicy } from './socketPolicy';
 export interface Peer {
   readonly open: boolean;
   readonly conn: Connection;
+  /** 握手时读取的客户端特征，供反脚本判断是否来自浏览器客户端。 */
+  readonly transport?: TransportInfo;
   close(code: number, reason: string): void;
 }
 
@@ -30,7 +33,7 @@ export function socketEndpoint(server: Server, accept: (peer: SocketPeer) => Rec
   const log = new DisconnectLog();
   const reports = setInterval(() => log.flush(), 5000);
   wss.once('close', () => { clearInterval(reports); log.flush(); });
-  wss.on('connection', (ws, { socket }) => {
+  wss.on('connection', (ws, req) => {
     const policy = new SocketPolicy();
     policies.set(ws, policy);
     ws.on('error', () => { policy.cause ??= 'socket_error'; ws.terminate(); });
@@ -38,7 +41,8 @@ export function socketEndpoint(server: Server, accept: (peer: SocketPeer) => Rec
     if (wss.clients.size > limit) { policy.cause = 'connection_limit'; ws.terminate(); return; }
     const receiver = accept({
       get open() { return ws.readyState === WebSocket.OPEN; },
-      conn: createConnection(ws, undefined, stats, true, socket, profile, () => { policy.cause = 'slow_client'; }),
+      conn: createConnection(ws, undefined, stats, true, req.socket, profile, () => { policy.cause = 'slow_client'; }),
+      transport: readTransport(req),
       close(code, reason) {
         policy.cause ??= serverCloseReason(code, reason);
         ws.close(code, reason);

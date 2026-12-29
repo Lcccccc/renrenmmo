@@ -200,6 +200,14 @@ backup_world=0
 backup_version=027
 profession_migration=packages/server/migrations/028_professions.sql
 ranger_migration=packages/server/migrations/029_ranger_weapons.sql
+platform_migration=packages/server/migrations/037_platforms.sql
+city_migration=packages/server/migrations/038_return_bridge_city.sql
+if [ -n "$rollback_target" ] && [ -f "$rollback_target/$city_migration" ] && [ ! -f "$release/$city_migration" ]; then
+  die "目标版本不能读取归桥城坐标，请一并还原数据库和发布版本。"
+fi
+if [ -n "$rollback_target" ] && [ -f "$rollback_target/$platform_migration" ] && [ ! -f "$release/$platform_migration" ]; then
+  die "目标版本没有平台与邮箱数据表，请一并还原数据库和发布版本。"
+fi
 armor_migration=packages/server/migrations/036_armor_parts.sql
 if [ -n "$rollback_target" ] && [ -f "$rollback_target/$armor_migration" ] && [ ! -f "$release/$armor_migration" ]; then
   die "目标版本不能保存肩部和腰带，请一并还原数据库和发布版本。"
@@ -225,7 +233,19 @@ fi
 if [ -n "$rollback_target" ] && [ -f "$rollback_target/$compact_migration" ] && [ ! -f "$release/$compact_migration" ]; then
   die "目标版本无法读取缩图后的坐标，请按地图恢复说明一起还原数据库和发布版本。"
 fi
-if [ -f "$release/$armor_migration" ] &&
+if [ -f "$release/$city_migration" ] &&
+   [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
+   [ ! -f "$rollback_target/$city_migration" ]; then
+  incompatible_migration="归桥城坐标"
+  backup_world=1
+  backup_version=038
+elif [ -f "$release/$platform_migration" ] &&
+   [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
+   [ ! -f "$rollback_target/$platform_migration" ]; then
+  incompatible_migration="平台与邮箱"
+  backup_world=1
+  backup_version=037
+elif [ -f "$release/$armor_migration" ] &&
    [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
    [ ! -f "$rollback_target/$armor_migration" ]; then
   incompatible_migration="肩部和腰带"

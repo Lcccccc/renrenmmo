@@ -4,8 +4,12 @@ import { Input } from '../src/input';
 import { VirtualJoystick } from '../src/virtualJoystick';
 
 export { Hud };
+export { GameMenu } from '../src/gameMenu';
 export { VillagePanel } from '../src/villagePanel';
 export { EnhancePanel } from '../src/enhancePanel';
+export { FestivalPanel } from '../src/festivalPanel';
+export { DailyPanel, dailyRewardReady } from '../src/dailyPanel';
+export { readQuestState, questSnapshot } from '@mmo/shared';
 
 /** 在真实画布和 HUD 上分发触点，仅替换世界与网络出口。 */
 export function mountTouch(hud: Hud) {

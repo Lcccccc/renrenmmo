@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CORE_VEIN_ID, generateMap, IRON_ISLE, isWalkable, Pathfinder, riverBank, Terrain, villagePositions } from '@mmo/shared';
+import { CAPITAL_CITY, CORE_VEIN_ID, generateMap, isWalkable, Pathfinder, riverBank, Terrain, villagePositions } from '@mmo/shared';
 import type { GameMap } from '@mmo/shared';
 import { bridgeRoute } from '../src/longRoute';
 import { channelAxes, riverDetails, wakeTexture } from '../src/isleSurface';
@@ -48,6 +48,9 @@ describe('铁心洲与分汊河谷', () => {
         }
         for (let x = a; x < b; x++) {
           const idx = z * map.size + x;
+          const city = x >= CAPITAL_CITY.ground.x && x < CAPITAL_CITY.ground.x + CAPITAL_CITY.ground.w
+            && z >= CAPITAL_CITY.ground.z && z < CAPITAL_CITY.ground.z + CAPITAL_CITY.ground.d;
+          if (city) continue;
           if (map.terrain[idx] === Terrain.Bridge ? !!map.blocked[idx] :
             map.terrain[idx] !== Terrain.Water || !map.blocked[idx]) invalid++;
         }
@@ -77,13 +80,25 @@ describe('铁心洲与分汊河谷', () => {
       });
       if (node.id === CORE_VEIN_ID) expect(Math.max(...lengths)/Math.min(...lengths)).toBeLessThanOrEqual(1.05);
     }
+    // 两座主桥同时封闭后，归桥城仍能经分汊两侧的侧桥登上铁心洲。
     for (const b of mouths.filter(b => b.span?.endsWith('Main'))) {
       for (let z=b.z; z<b.z+b.d; z++) map.blocked.fill(1,z*map.size+b.x,z*map.size+b.x+b.w);
-      const home = villagePositions(map.size)[b.span === 'westMain' ? 0 : 1];
-      for (const node of sites) {
-        const path = bridgeRoute(map, finder, home, node.at);
-        expect(path?.some(p => p.z === 45.5 && Math.abs(p.x-IRON_ISLE.x)<40),node.id).toBe(true);
-      }
+    }
+    const home = villagePositions(map.size)[0];
+    const sides = mouths.filter(span => span.span?.endsWith('Side'));
+    for (const node of sites) {
+      const path = bridgeRoute(map, finder, home, node.at);
+      const usesSide = path?.some((p, i) => {
+        if (!i) return false;
+        const q = path[i - 1];
+        const steps = Math.ceil(Math.hypot(p.x - q.x, p.z - q.z) * 2);
+        for (let s = 0; s <= steps; s++) {
+          const x = q.x + (p.x - q.x) * s / steps, z = q.z + (p.z - q.z) * s / steps;
+          if (sides.some(side => x >= side.x && x < side.x + side.w && z >= side.z && z < side.z + side.d)) return true;
+        }
+        return false;
+      });
+      expect(usesSide, node.id).toBe(true);
     }
   });
 

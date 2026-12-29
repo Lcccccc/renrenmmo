@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import type { GameMenu } from '../src/gameMenu';
 import { clientStyles } from './fontFixture';
 
-declare const HudUI: typeof import('../src/hud');
+declare const HudUI: typeof import('../src/hud') & { GameMenu: typeof import('../src/gameMenu').GameMenu };
 
 export async function setupHud(chromiumPath: string) {
   const { build } = await import('vite');
@@ -26,8 +25,8 @@ export async function setupHud(chromiumPath: string) {
     await page.addScriptTag({ content: code });
     const handle = await page.evaluateHandle(() => {
       const root = document.querySelector<HTMLElement>('#hud')!;
-      const menu: Pick<GameMenu, 'element' | 'setSettings'> = { element: document.querySelector('#game-menu')!, setSettings() {} };
-      const hud = new HudUI.Hud(root, document.querySelector('#banner')!, menu as GameMenu);
+      const menu = new HudUI.GameMenu(document.querySelector('#game-menu')!);
+      const hud = new HudUI.Hud(root, document.querySelector('#banner')!, menu);
       hud.show();
       return hud;
     });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAPITAL_CITY,
   villagePositions,
   emptyMap,
   generateMap,
@@ -57,11 +58,15 @@ describe('generateMap', () => {
     expect(generateMap(1).obstacles).not.toEqual(generateMap(2).obstacles);
   });
 
-  it('两个村庄的出生区域没有障碍物', () => {
+  it('归桥城出生区域除初火台外没有障碍物', () => {
     const map = generateMap(777);
+    const flame = CAPITAL_CITY.firstFlame;
     for (const { x, z } of villagePositions(map.size)) for (let dz = -10; dz <= 10; dz++) {
       for (let dx = -10; dx <= 10; dx++) {
-        if (Math.hypot(dx, dz) <= 10) expect(isWalkable(map, x + dx, z + dz)).toBe(true);
+        if (Math.hypot(dx, dz) > 10) continue;
+        const px = x + dx, pz = z + dz;
+        const landmark = px >= flame.x && px < flame.x + flame.w && pz >= flame.z && pz < flame.z + flame.d;
+        if (!landmark) expect(isWalkable(map, px, pz)).toBe(true);
       }
     }
   });

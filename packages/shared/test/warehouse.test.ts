@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { MAP_SIZE, Pathfinder, WAREHOUSE_RANGE, generateMap, isWalkable, villageAt, villagePositions, warehousePosition } from '../src';
+import {
+  CAPITAL_CITY, generateMap, insideCapitalCity, isWalkable, MAP_SIZE, Pathfinder,
+  serviceVillages, villageAt, villagePositions, warehousePosition,
+} from '../src';
 
-describe('安全区仓库管理员', () => {
-  it('两个村庄各有一个可走、且在安全区内的仓库位置', () => {
+describe('归桥城仓库管理员', () => {
+  it('并城后仓库管理员在仓廪屋里，城内可走并可到达', () => {
     const map = generateMap(MAP_SIZE);
-    const villages = villagePositions(MAP_SIZE);
-    expect(villages).toHaveLength(2);
-    for (const { faction } of villages) {
-      const at = warehousePosition(map.size, faction);
-      expect(villageAt(villages, at.x, at.z)?.faction).toBe(faction);
-      expect(isWalkable(map, at.x, at.z)).toBe(true);
-      expect(Math.hypot(at.x - villages.find(v => v.faction === faction)!.x,
-        at.z - villages.find(v => v.faction === faction)!.z)).toBeLessThan(WAREHOUSE_RANGE + 10);
-    }
+    const at = warehousePosition(map.size, 'stonewatch');
+    expect(serviceVillages(MAP_SIZE)).toHaveLength(1);
+    expect(at).toEqual(CAPITAL_CITY.servicePoints.warehouse);
+    expect(insideCapitalCity(at.x, at.z)).toBe(true);
+    expect(villageAt(villagePositions(MAP_SIZE), at.x, at.z)?.name).toBe('归桥城');
+    expect(isWalkable(map, at.x, at.z)).toBe(true);
+    expect(new Pathfinder(map).findPath(CAPITAL_CITY.center.x + .5, CAPITAL_CITY.center.z + .5, at.x, at.z)).not.toBeNull();
   });
   it('仓库和商人、导师、任务板分开站位，避免两个固定 NPC 重叠', () => {
     const map = generateMap(MAP_SIZE);

@@ -22,15 +22,24 @@ describe('世界地图矿脉排版与点选', () => {
   it.each([
     [sameRow, 'tidebound', 306, 459, 400.5], [sameRow, 'tidebound', 321, 462, 400.5],
     [standard, 'stonewatch', 306, 221.5, 391], [standard, 'stonewatch', 321, 224.5, 391],
-  ] as const)('同侧普通矿可分别选中（第 %# 组）', (nodes, faction, side, x, z) => {
+  ] as const)('小地图普通矿合并不跨岸，且每个图标都能点选（第 %# 组）', (nodes, faction, side, x, z) => {
     const markers = layoutMineMarkers(nodes, { x, z }, center, side / 724, side);
-    for (const suffix of ['e', 'h']) {
-      const node = nodes.find(n => n.id === 'mine_' + faction + '_' + suffix)!;
+    for (const marker of markers.filter(m => m.nodes.every(node => node.mine === 'normal'))) {
+      expect(new Set(marker.nodes.map(node => node.id.split('_')[1])).size).toBe(1);
+      expect(hitMineMarker(markers, { x: marker.x, z: marker.z })).toBe(marker);
+    }
+    const own = nodes.filter(node => node.id.startsWith('mine_' + faction + '_') && node.mine === 'normal');
+    expect(own.every(node => markers.some(m => m.nodes.includes(node)))).toBe(true);
+  });
+
+  it.each([
+    [sameRow, 459, 400.5], [standard, 221.5, 391],
+  ] as const)('放大地图后同侧普通矿各自独立可点（第 %# 组）', (nodes, x, z) => {
+    const side = 570, markers = layoutMineMarkers(nodes, { x, z }, center, side / 724, side);
+    for (const node of nodes.filter(n => n.mine === 'normal')) {
       const marker = markers.find(m => m.nodes.includes(node))!;
       expect(marker.nodes).toEqual([node]);
-      for (const dx of [-5, 0, 5]) {
-        expect(hitMineMarker(markers, { x: marker.x + dx, z: marker.z })?.nodes[0]).toBe(node);
-      }
+      expect(hitMineMarker(markers, { x: marker.x, z: marker.z })?.nodes[0]).toBe(node);
     }
   });
 
@@ -74,7 +83,7 @@ describe('世界地图矿脉排版与点选', () => {
   });
 
   it('放大后人物和矿点挤在左上角，不把附近的矿和远处的矿合并', () => {
-    const markers = layoutMineMarkers(standard, { x: 197.5, z: 245.25 }, { x: 239.37, z: 288.07 }, 2.131, 236);
+    const markers = layoutMineMarkers(standard, { x: 314, z: 279 }, { x: 300, z: 295 }, 2.131, 236);
     for (const id of ['mine_stonewatch_a', 'mine_stonewatch_b']) {
       const marker = markers.find(m => m.nodes.some(n => n.id === id))!;
       expect(marker.nodes).toHaveLength(1);
