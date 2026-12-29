@@ -870,6 +870,8 @@ node tools/models/build-portraits.mjs --chromium /path/to/chromium
 
 两款成年女性的掌指绕握持中心收小，平伸时从手腕到中指尖分别约 17.6 和 17.8 厘米。空手待机时手指自然垂下，装备主手或副手后恢复相应握姿。手套在装配时读取女体的 `gloveFit` 贴合掌指。法杖握姿另按杖柄半径适配，武器和盾牌沿用原挂点。
 
+标准女性、健壮女性和少女的护肩按实际穿戴的款式和衣层贴合。少女仍使用按材质选出的普通护肩，游侠单肩款保持在左侧。更换胸甲或手甲时，肩甲和束带会给已穿上的衣袖留出空间。详见[肩甲装配与检查](docs/CLIENT_RENDERING.md#女款肩甲装配)。
+
 身体从 `characters-v2/` 中的两款基础女体生成。修改时先在图鉴里更新 `scripts/armor/figure-sculpt.mjs` 的截面、`figure-detail.mjs` 的局部曲面、`figure-portrait.mjs` 的眼眉与睫毛、`figure-surface.mjs` 的贴图和 `fit-body.mjs` 的骨架与接地修正。生成身体贴图使用本仓库 `tools/models` 固定版本的 sharp。披肩发配方在图鉴 `scripts/long-hair.mjs`，按[试做和采用新发型](#试做和采用新发型)的流程独立重建。已具备大师版工作库时，可在图鉴运行 `npm run generate:armor -- --game "$GAME" --bodies-only` 独立重建核对，首次建库仍需整套原画。按下文同步后运行 `pnpm exec vitest run packages/client/test/femaleBody.test.ts packages/client/test/armorMotion.test.ts packages/client/test/armorCatalog.test.ts`。在选角中切换两种成年女性，检查待机和跑步，再在背包中混搭、卸下七个防具部位。
 
 先在图鉴按「男女职业装和军装」重建并核对独立工作库。默认使用相邻的 `renrenmmo-3dview`。若目录不同，另设 `MATERIAL_VIEWER` 指向图鉴根目录，`MATERIAL_ROOT` 仍指向只读基础库。以下命令从游戏根目录执行。

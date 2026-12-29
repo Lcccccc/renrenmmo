@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { AnimationClip, AnimationMixer, Object3D, Texture, Vector3 } from 'three';
+import { AnimationClip, AnimationMixer, Object3D, SkinnedMesh, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import { readCombatPack } from '../combatPack';
-import { fitArmorMotion, splitMotionClips } from '../src/armorMotion';
-import { fittedBodyFile } from '../src/equipmentModels';
+import { femaleShoulderFit, fitArmorMotion, splitMotionClips } from '../src/armorMotion';
+import { fittedBodyFile, wornModelRef } from '../src/equipmentModels';
+import { equipmentBindings, equipmentSkin } from '../src/skinnedEquipment';
 
 const loader = new GLTFLoader().register(parser => {
   parser.loadTextureImage = async () => new Texture();
@@ -97,5 +98,81 @@ describe('女款成年体型适配外部动作', () => {
         expect(count).toBeGreaterThan(0);
       });
     }
+  }
+});
+
+describe('女款护肩实装', () => {
+  for (const body of ['regular', 'superhero', 'teen'] as const) {
+    it(body + ' 的肩甲贴近肩峰，切换胸甲和护袖时不改共享文件或累积偏移', async () => {
+      const avatar = await parse(fromFile(fittedBodyFile('female', body) ?? 'characters-v2/human_female_teen.glb'));
+      const mixer = new AnimationMixer(avatar.scene);
+      mixer.clipAction(avatar.animations.find(c => c.name === 'Idle_Loop')!).play();
+      mixer.setTime(1);
+      avatar.scene.updateMatrixWorld(true);
+      const shoulders = ['l', 'r'].map(side =>
+        avatar.scene.getObjectByName('upperarm_' + side)!.getWorldPosition(new Vector3()));
+      for (const id of ['plate_shoulders_1', 'plate_shoulders_2', 'leather_shoulders_1',
+        'wolf_guard_shoulders', 'pioneer_shoulders'] as const) {
+        const { file, parts } = wornModelRef(id, 'female', body)!;
+        const source = await parse(fromFile(file));
+        source.scene.updateMatrixWorld(true);
+        const [binding] = equipmentBindings(avatar.scene, source.scene, parts)!;
+        const { original } = binding;
+        const cached = original.skeleton.boneInverses.map(m => m.clone());
+        const { geometry, skeleton } = equipmentSkin(binding);
+        const mesh = new SkinnedMesh(geometry, original.material);
+        mesh.name = original.name;
+        original.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+        mesh.bindMode = original.bindMode;
+        mesh.bind(skeleton, original.bindMatrix.clone());
+        const group = new Object3D().add(mesh);
+        group.updateMatrixWorld(true);
+        const point = new Vector3();
+        // 在真实的肩关节坐标下量两侧，游侠原件只有左肩。忽略共用顶点池里未引用的顶点。
+        function profile() {
+          const spans = shoulders.map(() => ({ radius: 0, top: -Infinity, bottom: Infinity }));
+          for (const i of new Set(geometry.index!.array)) {
+            mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
+            const side = point.distanceToSquared(shoulders[0]) < point.distanceToSquared(shoulders[1]) ? 0 : 1;
+            const offset = point.sub(shoulders[side]), span = spans[side];
+            span.radius = Math.max(span.radius, offset.length());
+            span.top = Math.max(span.top, offset.y);
+            span.bottom = Math.min(span.bottom, offset.y);
+          }
+          return spans;
+        }
+        const raw = profile();
+        const apply = femaleShoulderFit(group, body)!;
+        apply(false, false);
+        const solo = skeleton.boneInverses.map(m => m.clone());
+        const fitted = profile();
+        for (const [i, span] of fitted.entries()) {
+          if (id === 'leather_shoulders_1' && i === 1) {
+            expect(span.radius).toBe(0);
+            continue;
+          }
+          expect(span.radius, id).toBeLessThan(raw[i].radius - .015);
+          expect(span.top, id).toBeGreaterThan(.06);
+          expect(span.bottom, id).toBeLessThan(-.025);
+          if (id.startsWith('plate_') || id === 'leather_shoulders_1') {
+            expect(span.bottom, id).toBeGreaterThan(-.08);
+            expect(span.radius, id).toBeLessThan(body === 'teen' ? .11 : .135);
+          }
+        }
+        apply(true, false);
+        const chest = skeleton.boneInverses.map(m => m.clone());
+        expect(chest).not.toEqual(solo);
+        apply(false, true);
+        if (id === 'pioneer_shoulders' && body !== 'teen') {
+          const arm = skeleton.bones.findIndex(b => b.name === 'upperarm_l');
+          expect(chest[arm]).toEqual(solo[arm]);
+          expect(skeleton.boneInverses[arm]).not.toEqual(solo[arm]);
+        }
+        apply(true, true);
+        apply(false, false);
+        expect(skeleton.boneInverses).toEqual(solo);
+        expect(original.skeleton.boneInverses).toEqual(cached);
+      }
+    });
   }
 });

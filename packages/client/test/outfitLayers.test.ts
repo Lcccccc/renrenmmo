@@ -79,6 +79,42 @@ function bodyVisible(view: EntityView, layer: string) {
 async function settled() { await Promise.resolve(); await Promise.resolve(); }
 
 describe('基础身体与服务器装备的显示分层', () => {
+  it('共用银狼卫护肩的角色各自适配，补装胸甲和卸下袖甲时使用当前衣层', () => {
+    const f = fixture();
+    const arm = new THREE.Bone();
+    arm.name = 'upperarm_l';
+    f.body.scene.add(arm);
+    const source = f.gear('wolf_guard_shoulders').source;
+    const raw = source.model.scene.getObjectByName('Outfit_shoulders')!.children[0] as THREE.SkinnedMesh;
+    raw.name = 'WolfGuard_shoulders_0';
+    raw.skeleton.bones[0].name = arm.name;
+    const original = raw.skeleton.boneInverses[0].clone();
+    vi.mocked(f.assets.cachedEquipment).mockImplementation(id => id === 'wolf_guard_shoulders' ? source : f.gear(id).source);
+    const shoulders = 'wolf_guard_shoulders';
+    const radii: number[] = [];
+    for (const [model, body] of [['female', 'teen'], ['female', 'regular'], ['male', 'regular']] as const) {
+      const view = new EntityView({ id: 1, kind: 'player', name: '肩甲试穿', hp: 100, maxHp: 100,
+        appearance: { ...defaultAppearance(model), body } }, true, f.assets, {});
+      view.setEquipment({ shoulders });
+      const mount = view.root.getObjectByName(raw.name) as THREE.SkinnedMesh;
+      const inverse = mount.skeleton.boneInverses[0], single = inverse.clone();
+      radii.push(single.getMaxScaleOnAxis());
+      view.setEquipment({ shoulders, chest: 'plate_chest_1' });
+      const covered = inverse.clone();
+      expect(covered.equals(single)).toBe(model === 'male');
+      view.setEquipment({ shoulders, hands: 'plate_hands_1' });
+      expect(inverse).toEqual(covered);
+      view.setEquipment({ shoulders });
+      expect(view.root.getObjectByName(raw.name) === mount).toBe(true);
+      expect(inverse).toEqual(single);
+      view.dispose();
+      expect(raw.skeleton.boneInverses[0]).toEqual(original);
+    }
+    expect(radii[0]).toBeLessThan(radii[1]);
+    expect(radii[1]).toBeLessThan(radii[2]);
+    expect(radii[2]).toBe(original.getMaxScaleOnAxis());
+  });
+
   it('简化投影按矩阵槽位比较，站定和只缩小数量时无需上传', () => {
     const shadows = new CrowdShadows(), attr = shadows.mesh.instanceMatrix;
     const a = new THREE.Group(), b = new THREE.Group(), c = new THREE.Group();

@@ -26,7 +26,7 @@ import type { BodyLayer } from './equipmentModels';
 import { bestSetGlow, SetGlow } from './setVisuals';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { batchOutfit, outfitPart, type OutfitPart } from './outfitBatch';
-import { bagIdleClips, CLIP_IDLE, CLIP_IDLE_VARIANTS, fitArmorMotion, freeHandIdle, splitMotionClips } from './armorMotion';
+import { bagIdleClips, CLIP_IDLE, CLIP_IDLE_VARIANTS, femaleShoulderFit, fitArmorMotion, freeHandIdle, splitMotionClips } from './armorMotion';
 import { onArmorEviction, retainArmor } from './armorCache';
 import { loadModelSource } from './modelSources';
 import { SceneModelLoader } from './sceneModelLoader';
@@ -79,7 +79,14 @@ interface WornSource {
   covers: readonly BodyLayer[];
 }
 
-interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[]; batch?: OutfitPart[]; mantle?: WolfMantle; release?: () => void }
+interface WornLayer {
+  parts: THREE.Object3D[];
+  covers: readonly BodyLayer[];
+  batch?: OutfitPart[];
+  mantle?: WolfMantle;
+  fitShoulders?: (chest: boolean, sleeves: boolean) => void;
+  release?: () => void;
+}
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
@@ -1562,7 +1569,10 @@ export class EntityView {
     target.add(group);
     if (batch.length) this.outfitDirty = true;
     const mantle = item === 'wolf_guard_chest' ? WolfMantle.bind(group) : undefined;
-    return { parts: [group], covers: source.covers, batch, mantle, release:retainArmor(source.model.scene) };
+    const appearance = this.mountedAppearance;
+    const fitShoulders = item && ITEMS[item].slot === 'shoulders' && appearance?.model === 'female'
+      ? femaleShoulderFit(group, appearance.body) : undefined;
+    return { parts: [group], covers: source.covers, batch, mantle, fitShoulders, release:retainArmor(source.model.scene) };
   }
 
   private unbatchOutfit(): void {
@@ -1613,6 +1623,8 @@ export class EntityView {
     this.clearPlayerLod();
     const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
     for (const cover of this.npcOutfit?.covers ?? []) hidden.add(cover);
+    // 按已挂载的衣层留量，兼容护肩先到、胸甲或袖甲后到，以及只脱下其中一件。
+    this.worn.get('shoulders')?.fitShoulders?.(hidden.has('Shirt'), hidden.has('UpperSleeves'));
     for (const { material } of this.ownedMaterials) {
       if (!material.userData.entityOutfit && (material.name === 'Eyes' || material.name === 'Hair' ||
           (BASE_BODY_LAYERS as readonly string[]).includes(material.name))) {

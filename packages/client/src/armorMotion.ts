@@ -1,4 +1,4 @@
-import { AnimationClip, AnimationMixer, Euler, type KeyframeTrack, LoopOnce, Matrix3, Matrix4, Object3D, Quaternion, Vector3, VectorKeyframeTrack } from 'three';
+import { AnimationClip, AnimationMixer, Euler, type KeyframeTrack, LoopOnce, Matrix3, Matrix4, Object3D, Quaternion, type SkinnedMesh, Vector3, VectorKeyframeTrack } from 'three';
 
 export const CLIP_IDLE = 'Idle_Loop';
 export const CLIP_IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_Tired_Loop'] as const;
@@ -10,6 +10,91 @@ export function outfitInverse(bone: Object3D, source: Matrix4): Matrix4 {
   if (!Array.isArray(fit) || fit.length !== 4 || !fit.every(Number.isFinite) || fit[0] <= 0) return source.clone();
   const [scale, x, y, z] = fit;
   return new Matrix4().makeScale(scale, scale, scale).setPosition(x, y, z).multiply(source);
+}
+
+// 以各自的肩关节为轴。依次为缩放、骨骼局部偏移（毫米）、外倾角（Z）、绕臂转角（Y），角度用度数。
+// 上臂的 X 指向身体内侧、Y 沿手臂向下。左右骨架只有局部 X 轴和旋转方向需要镜像。
+type Seat = readonly [scale: number, x: number, y: number, z: number, tilt?: number, twist?: number];
+type ShoulderBody = 'regular' | 'superhero' | 'teen';
+type SeatPair = readonly [single: Seat, layered: Seat];
+
+// 以实际网格选择版型。少女穿职业装和军装时复用普通肩甲，链甲也会用到圆肩甲。
+const shoulderSeats: Record<string, Record<ShoulderBody, SeatPair>> = {
+  Female_Knight_Acc_Pauldrons_Round: {
+    regular:   [[.70, 18, -45, 0, 18], [.795, 18, -53, 1, 12]],
+    superhero: [[.73, 17, -46, 0, 18], [.805, 17, -53, 1, 12]],
+    teen:      [[.59, 13, -36, 0, 18], [.73, 1, -54, 5, 10]],
+  },
+  Female_Knight_Acc_Pauldrons_Spike: {
+    regular:   [[.715, 16, -40, 1, 17], [.81, 8, -49, 3, 11]],
+    superhero: [[.74, 15, -41, 1, 17], [.82, 7, -49, 3, 11]],
+    teen:      [[.60, 10, -35, 1, 17], [.75, 3, -52, 6, 11]],
+  },
+  Female_Ranger_Acc_Pauldrons: {
+    regular:   [[.79, 12, -41, 8, 24], [.90, 3, -49, 9, 20]],
+    superhero: [[.82, 7, -42, 8, 24], [.91, 2, -49, 9, 20]],
+    teen:      [[.66, 19, -29, 7, 22], [.89, 0, -51, 9, 24]],
+  },
+  // 银狼卫的圆徽与下方环甲是一体的。绕臂旋转使圆徽转向正面，避免平移时环甲偏离上臂。
+  WolfGuard_shoulders_0: {
+    regular:   [[.85, -19, -5, -2, -11, -16], [.86, -28, -5, 2, -13, -11]],
+    superhero: [[.88, -19, -5, -2, -11, -16], [.87, -28, -5, 2, -13, -11]],
+    teen:      [[.67, -14, -2, 0, -9, -7], [.85, -31, -6, -4, -14, -13]],
+  },
+};
+
+// 成年职业装和军装的上盖由锁骨主导，下札和束带跟随上臂。袖子替换上臂表面，须单独留量。
+const shoulderCaps: Record<Exclude<ShoulderBody, 'teen'>, SeatPair> = {
+  regular:   [[.79, -5, -17, -2], [.85, -5, -16, 1]],
+  superhero: [[.81, -5, -16, -1], [.86, -5, -15, 2]],
+};
+const shoulderBands: Record<Exclude<ShoulderBody, 'teen'>, SeatPair> = {
+  regular:   [[.75, 9, 13, -2], [.97, 4, 0, -1]],
+  superhero: [[.79, 8, 12, -2], [.98, 4, 0, -1]],
+};
+
+/** 在肩甲绑定到女体后调用。只改实例逆绑定矩阵，供游戏合批和图鉴共用。 */
+export function femaleShoulderFit(group: Object3D, body: ShoulderBody) {
+  const joints: { target: Matrix4; single: Matrix4; covered: Matrix4; band: boolean }[] = [];
+  for (const child of group.children) {
+    const mesh = child as SkinnedMesh;
+    if (!mesh.isSkinnedMesh) continue;
+    const adult = mesh.name === 'Outfit_shoulders' && body !== 'teen' ? body : undefined;
+    const arm = adult ? shoulderBands[adult] : shoulderSeats[mesh.name]?.[body];
+    if (!arm) continue;
+    const { bones, boneInverses } = mesh.skeleton;
+    for (const [i, bone] of bones.entries()) {
+      const match = /^(upperarm|clavicle)_([lr])$/.exec(bone.name);
+      if (!match) continue;
+      const collar = match[1] === 'clavicle', sign = match[2] === 'l' ? 1 : -1;
+      const seats = collar ? (adult && shoulderCaps[adult]) : arm;
+      if (!seats) continue;
+      const target = boneInverses[i], pivot = new Vector3();
+      if (collar) {
+        // 在服装的绑定姿势下将上臂原点转换到锁骨空间，避免穿戴时的动作被写进校正。
+        const joint = bones.findIndex(b => b.name === 'upperarm_' + match[2]);
+        if (joint < 0) continue;
+        pivot.setFromMatrixPosition(boneInverses[joint].clone().invert()).applyMatrix4(target);
+      }
+      const align = ([scale, x, y, z, tilt = 0, twist = 0]: Seat) => {
+        const rad = sign * Math.PI / 180;
+        const transform = new Matrix4().makeRotationZ(tilt * rad);
+        if (twist) transform.multiply(new Matrix4().makeRotationY(twist * rad));
+        transform.scale(new Vector3(scale, scale, scale));
+        const shift = new Vector3(sign * x, y, z).multiplyScalar(.001);
+        if (collar) shift.add(pivot).sub(pivot.clone().applyMatrix4(transform));
+        return transform.setPosition(shift).multiply(target);
+      };
+      joints.push({ target, single: align(seats[0]), covered: align(seats[1]), band: !!adult && !collar });
+    }
+  }
+  if (!joints.length) return;
+  return (chest: boolean, sleeves: boolean) => {
+    for (const { target, single, covered, band } of joints) {
+      // 保留合批骨架引用的矩阵对象，每次都从预计算值恢复，换装顺序不影响结果。
+      target.copy(sleeves || (chest && !band) ? covered : single);
+    }
+  };
 }
 
 interface MotionSource { scene: Object3D; animations: readonly AnimationClip[] }
