@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totalXpForLevel } from '@mmo/shared';
 import type { Hud } from '../src/hud';
@@ -556,6 +557,25 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
       }
     } finally { await page.close(); }
   }, 30_000);
+
+  it('窄窗口的背包、菜单、快捷栏和鼠标键各有独立图标，背包和齿轮保持清晰尺寸', async () => {
+    const { page } = await open(false);
+    try {
+      await page.setViewportSize({ width: 780, height: 580 });
+      const sprite = readFileSync(new URL('../public/ui/icons.svg', import.meta.url), 'utf8');
+      const icons = await page.evaluate((svg: string) => {
+        const symbols = new DOMParser().parseFromString(svg, 'image/svg+xml');
+        return ['.hud-bag', '.hud-menu', '.action-edit', '.mouse-edit'].map(selector => {
+          const icon = document.querySelector(selector + ' .ui-icon')!;
+          const id = icon.querySelector('use')!.getAttribute('href')!.split('#')[1];
+          return { name: symbols.getElementById(id)?.id, width: icon.getBoundingClientRect().width };
+        });
+      }, sprite);
+      expect(icons).toMatchObject([{ name: 'bag' }, { name: 'settings' }, { name: 'hotbar' }, { name: 'mouse' }]);
+      expect(icons[0].width).toBeGreaterThanOrEqual(15);
+      expect(icons[1].width).toBeGreaterThanOrEqual(15);
+    } finally { await page.close(); }
+  });
 
   it('电脑 WASD 模式能输入和发送消息，动作栏不遮挡聊天框', async () => {
     const { page, handle } = await open(false);

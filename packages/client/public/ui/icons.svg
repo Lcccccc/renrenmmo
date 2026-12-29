@@ -50,14 +50,21 @@
     <path d="M12 8h8" stroke="#fff0cd" stroke-width="1.4"/>
   </symbol>
   <symbol id="bag" viewBox="0 0 32 32">
-    <linearGradient id="bag-leather" x2="1" y2="1">
-      <stop stop-color="#d29a52"/><stop offset=".45" stop-color="#8b5430"/><stop offset="1" stop-color="#3f251c"/>
-    </linearGradient>
-    <path d="M11 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="#dcb977" stroke-width="2.3"/>
-    <path d="M7.5 9h17L28 26a2.5 2.5 0 0 1-2.5 2.5h-19A2.5 2.5 0 0 1 4 26z" fill="url(#bag-leather)" stroke="#2f1c14" stroke-width="1.6"/>
-    <path d="M7.5 9h17L23 16l-7 3-7-3z" fill="#ab763d" stroke="#563321" stroke-width="1.4"/>
-    <path d="M8 12h16M7.5 24h17" stroke="#e0a45a" stroke-opacity=".58" stroke-dasharray="1.8 1.3"/>
-    <path d="M13.7 15.8h4.6v7h-4.6z" fill="#e4b86b" stroke="#4d2e1a" stroke-width="1.3"/>
+    <path d="M11 8V6a5 4 0 0 1 10 0v2" fill="none" stroke="#ffe6a3" stroke-width="3"/>
+    <path d="M7 15H4q-3 0-3 3v8q0 2 3 2h24q3 0 3-2v-8q0-3-3-3h-3" fill="#e8a456"/>
+    <rect x="5" y="6" width="22" height="24" rx="4" fill="#a95526" stroke="#482713" stroke-width="2"/>
+    <path d="M5 11q0-5 5-5h12q5 0 5 5v2l-11 4-11-4z" fill="#ffcb73" stroke="#693818" stroke-width="1.5"/>
+    <rect x="9" y="20" width="14" height="7" rx="2" fill="#e99546" stroke="#ffdb8d" stroke-width="2"/>
+    <rect x="13" y="12" width="6" height="7" rx="1" fill="#fff0bf" stroke="#613116" stroke-width="2"/>
+  </symbol>
+  <symbol id="hotbar" viewBox="0 0 32 32">
+    <rect x="1" y="6" width="8" height="8" rx="1.5" fill="#ace5d1"/>
+    <path d="M12 6h8v8h-8zM23 6h8v8h-8zM1 18h8v8H1zM12 18h8v8h-8zM23 18h8v8h-8z" fill="currentColor"/>
+  </symbol>
+  <symbol id="mouse" viewBox="0 0 32 32">
+    <rect x="6" y="1" width="20" height="30" rx="10" fill="currentColor"/>
+    <path d="M16 1v13M6 14h20" fill="none" stroke="#423420" stroke-width="2.5"/>
+    <rect x="13" y="5" width="6" height="8" rx="3" fill="#fff0bf" stroke="#423420" stroke-width="2"/>
   </symbol>
   <symbol id="sword" viewBox="0 0 32 32">
     <linearGradient id="steel" x2="1" y2="1">

@@ -9,7 +9,10 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { materialBatch } from './material-store.mjs';
-import { armorIcons, packArmor } from './armor-pack.mjs';
+import master from './armor-master.cjs';
+import { armorIcons } from './armor-pack.mjs';
+
+const { packMaster, approvedIcons } = master;
 
 const { values: args } = parseArgs({options: {
   check:{type:'boolean'}, archive:{type:'string'}, key:{type:'string'}, blend:{type:'string'},
@@ -17,7 +20,7 @@ const { values: args } = parseArgs({options: {
 }});
 if (args.help) {
   console.log('使用 Blender 5.3.1。可设置 BLENDER_BIN 和 MATERIAL_VIEWER。');
-  console.log('核对归档  node tools/models/armor-from-blend.mjs --check --archive <防具3D目录> [--key CM2F]');
+  console.log('核对归档  node tools/models/armor-from-blend.mjs --check --archive <防具大师版目录> [--key CM2F]');
   console.log('试改导出  node tools/models/armor-from-blend.mjs --key CM2F --blend <单款工程> --output <新目录>');
   process.exit(0);
 }
@@ -25,10 +28,11 @@ const game = path.resolve(import.meta.dirname,'../..');
 const client = path.join(game,'packages/client/public');
 const viewer = path.resolve(process.env.MATERIAL_VIEWER || path.join(game,'../renrenmmo-3dview'));
 const lib = file => import(pathToFileURL(path.join(viewer,file)));
-const { keys, sha, readRegistry, inspectSource, readPlan, jsonOf } = await lib('scripts/armor/registry.mjs');
+const { keys, sha, readRegistry, readWorkshop, inspectSource, readPlan, jsonOf } = await lib('scripts/armor/registry.mjs');
 const { armorVariants, armorSlots, armorModel, armorIcon } = await lib('server/armor-files.js');
 const validator = createRequire(path.join(viewer,'package.json'))('gltf-validator');
 const reg = readRegistry(game);
+const workshop = readWorkshop(reg);
 const variant = k => k[3] === 'M' ? '男' : '女';
 const stem = p => p.key+'_'+p.name+'_'+variant(p.key);
 if (args.key !== undefined) assert(keys.includes(args.key),'无此版型 '+args.key);
@@ -64,29 +68,33 @@ async function validate(name,bytes) {
 async function convert(key, raw) {
   const plan = readPlan(key), code = key.slice(0,3), sex = armorVariants[key[3]];
   const spec = reg.sets.find(s=>s.code===code);
-  assert.deepEqual(inspectSource(key,raw,{legacy:!args.check}),{face:spec.face,hair:spec.hair});
+  assert.deepEqual(inspectSource(key,raw),{face:spec.face,hair:spec.hair});
   const original = reg.sources[key+'.glb'];
   const sourceHash = sha(raw);
   if (args.check) assert.equal(sourceHash,original,'单款工程与登记的制作源不同 '+key);
   const triangles = await validate(key,raw);
   const fit = {key,id:spec.id,parts:plan.parts,heavy:/[WK]/.test(key[1])};
-  const hd = await packArmor(raw,{...fit,runtime:false});
-  const data = await packArmor(raw,{...fit,runtime:true});
+  const hd = await packMaster(raw,fit,fs.readFileSync(path.join(temp,'relief.png')),0);
+  const data = await packMaster(raw,fit,fs.readFileSync(path.join(temp,'relief.png')));
   for (const bytes of [hd,data]) {
-    assert.equal(await validate(key,bytes),triangles);
+    const current = await validate(key,bytes);
+    if(bytes===hd) assert.equal(current,triangles);
+    else assert(current>0 && current<=triangles,'无效的减面结果 '+key);
     const doc = jsonOf(bytes);
     assert.equal(doc.skins.length,7);
     assert.deepEqual(doc.scenes[0].nodes.map(i=>doc.nodes[i].extras.item),armorSlots.map(k=>spec.items[k]));
   }
   assert(data.length<3*1024*1024,'游戏模型超过 3 MiB '+key);
   const model = 'models/armor-v1/'+armorModel(code,sex);
-  const icons = key[3]==='M' ? await armorIcons(data) : {};
+  const icons = key[3]==='M' ? (sourceHash===original ? approvedIcons(workshop,spec) : await armorIcons(data)) : {};
   if (key[3]==='M') assert.deepEqual(Object.keys(icons).sort(),[...armorSlots].sort());
   if (args.check) {
-    assert(fs.readFileSync(archived(plan,'GLB','.glb')).equals(hd),'归档试穿模型不一致 '+key);
+    assert(fs.readFileSync(archived(plan,'GLB/近景','.glb')).equals(hd),'归档近景模型不一致 '+key);
+    assert(fs.readFileSync(archived(plan,'GLB/游戏','.glb')).equals(data),'归档游戏模型不一致 '+key);
     assert(fs.readFileSync(path.join(client,model)).equals(data),'客户端模型不一致 '+key);
     for (const [slot,bytes] of Object.entries(icons)) {
       const icon = 'ui/'+armorIcon(code,slot);
+      assert(fs.readFileSync(path.join(archive,'装备图标',code,spec.items[slot]+'.webp')).equals(bytes),'归档图标不一致 '+icon);
       assert(fs.readFileSync(path.join(client,icon)).equals(bytes),'客户端图标不一致 '+icon);
     }
   } else {

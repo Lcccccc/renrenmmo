@@ -32,12 +32,12 @@ export class CharacterPreview {
   private closeUp = false;
   private frameScale = 1;
 
-  constructor({ inspectHead = false } = {}) {
+  constructor(private readonly options: { inspectHead?: boolean; bagPreview?: boolean } = {}) {
     this.surface.className = 'avatar-preview';
     this.status.className = 'avatar-preview-status';
     this.status.setAttribute('role', 'status');
     this.surface.append(this.status);
-    if (inspectHead) {
+    if (options.inspectHead) {
       const button = this.headButton = document.createElement('button');
       button.type = 'button';
       button.className = 'avatar-focus';
@@ -120,7 +120,7 @@ export class CharacterPreview {
       this.viewName = name;
       this.viewClass = classId;
       this.view = new EntityView(
-        { id: 0, kind: 'player', name, hp: 1, maxHp: 1, appearance, classId },
+        { id: 0, kind: 'player', name, hp: 1, maxHp: 1, appearance, classId, bagPreview: this.options.bagPreview },
         true,
         assets,
         items,

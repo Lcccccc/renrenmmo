@@ -200,7 +200,7 @@ it.each(['female_CW6', 'male_CM5', 'male_CK2', 'female_CM4'])('精修装 %s 合�
     const input = lodInput(parts[0].mesh.geometry)!;
     const reduced = (await simplifyPlayer(input))!;
     expect(reduced.length).toBeLessThan(input.indices.length);
-    const wide = id === 'female_CW6' || id === 'male_CM5';
+    const wide = originals.reduce((n, g) => n + g.attributes.position.count, 0) > 65535;
     expect(reduced).toBeInstanceOf(wide ? Uint32Array : Uint16Array);
     let offset = 0, index = 0;
     for (const [i, geometry] of originals.entries()) {
