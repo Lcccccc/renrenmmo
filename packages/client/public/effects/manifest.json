@@ -2,7 +2,7 @@
   "source": "https://kenney.nl/assets/particle-pack",
   "mirror": "https://github.com/Calinou/kenney-particle-pack",
   "license": "CC0-1.0",
-  "generatedSource": "image generation artwork, processed into 256x256 luminance masks for in-game range previews and ranger arrow beams",
+  "generatedSource": "image generation artwork, processed into 256x256 sprites for in-game range previews, ranger arrow beams, mage spell sigils and paladin/warrior class effects",
   "files": [
     {
       "name": "flame_01.png",
@@ -51,6 +51,46 @@
       "name": "range_circle.png",
       "origin": "generated",
       "sourceSha256": "e22a805f2fd19aa9c74182f8e76d507857de5d1a0f2684aa73e7ad1da0effbae"
+    },
+    {
+      "name": "mage_fire.png",
+      "origin": "generated",
+      "sourceSha256": "f26dba2e549812fc35f99a4362322d8d8f4e3297446d139538fadf77cf79532f"
+    },
+    {
+      "name": "mage_frost.png",
+      "origin": "generated",
+      "sourceSha256": "c91546573e2cdcd7fc45ae02214a8ad9758b6c9f2c12faa8cfc86929ab6dc88f"
+    },
+    {
+      "name": "mage_arcane.png",
+      "origin": "generated",
+      "sourceSha256": "87fcc1d9692742010771f08dfbe2bb23c8d92b787ea50fee5be5ce6fdcbebe2d"
+    },
+    {
+      "name": "mage_star.png",
+      "origin": "generated",
+      "sourceSha256": "fe62d7658042ffbacd28658b04fa2c79320fa32e2eea6e058d4ed3ead5436d3b"
+    },
+    {
+      "name": "paladin_sigil.png",
+      "origin": "generated",
+      "sourceSha256": "c584f74ec7001604e48e113ee2d01c4944f77f35974745ac20a4376e66eca9c0"
+    },
+    {
+      "name": "warrior_sigil.png",
+      "origin": "generated",
+      "sourceSha256": "54ba1407d623ead2b8bdffad00498259c895e29dd690a8013cde3b192f3caa3f"
+    },
+    {
+      "name": "frost_field.png",
+      "origin": "generated",
+      "sourceSha256": "936bba96fa60a297a7be35ed388a511723e5f0dbade423783ce272d28230295f"
+    },
+    {
+      "name": "fire_pillar.png",
+      "origin": "generated",
+      "sourceSha256": "96ade0fad24f464373b80c44d440571b70cffbbc3738be876e4296f45c88df77"
     }
   ]
 }

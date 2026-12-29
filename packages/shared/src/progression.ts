@@ -88,7 +88,7 @@ export function levelDamage(damage: number, level: number): number {
 export const CLASS_SKILLS = {
   adventurer: ['chargedStrike', 'battleShout', 'repel', 'warTaunt', 'charge', 'block', 'guard', 'counter', 'armorBreak', 'battleFury', 'whirlwind', 'shieldBash', 'rend'],
   knight: ['shieldBash', 'taunt', 'holyGuard', 'holyShock', 'pledge', 'bastion', 'blessing'],
-  mage: ['fireBolt', 'frostBolt', 'arcaneShield', 'manaFlow', 'arcaneBurst', 'starfall'],
+  mage: ['fireBolt', 'frostBolt', 'arcaneShield', 'manaFlow', 'arcaneBurst', 'starfall', 'frostStorm'],
   archer: ['powerShot', 'mark', 'backstep', 'multiShot', 'volleyShot', 'flurry', 'piercingShot', 'arrowRain', 'haste'],
 } as const satisfies Record<CharacterClass, readonly string[]>;
 export const SKILL_IDS = [...CLASS_SKILLS.adventurer.filter(id => id !== 'shieldBash'), ...CLASS_SKILLS.knight,
@@ -133,6 +133,7 @@ export const SKILLS: Readonly<Record<SkillId, SkillDefinition>> = {
   bastion: { name: '神圣壁垒', level: 18, cost: 1, cooldownMs: 60000, durationMs: 8000 },
   manaFlow: { name: '魔力回流', level: 5, cost: 0, manaCost: 0, cooldownMs: 35000, durationMs: 5000 },
   starfall: { name: '星辰陨落', level: 18, cost: 0, manaCost: 50, castMs: 1800, cooldownMs: 45000, durationMs: 0 },
+  frostStorm: { name: '寒霜风暴', level: 18, cost: 0, manaCost: 50, castMs: 1800, cooldownMs: 45000, durationMs: 0 },
   powerShot: { name: '强力射击', level: 2, cost: 0, focusCost: 15, cooldownMs: 5000, durationMs: 0 },
   mark: { name: '猎人印记', level: 5, cost: 0, cooldownMs: 18000, durationMs: 8000 },
   backstep: { name: '后跃', level: 5, cost: 0, cooldownMs: 12000, durationMs: 400 },
@@ -200,6 +201,7 @@ export const SKILL_DESCRIPTIONS: Record<SkillId, string> = {
   bastion: '自身与 8 米内队友获得最大生命 25% 的护盾，持续 8 秒。',
   manaFlow: '5 秒内累计恢复最大法力的 25%。',
   starfall: '消耗 50 法力，站定读条 1.8 秒，对落点周围 5 米内最多 6 人造成 250% 伤害。',
+  frostStorm: '消耗 50 法力，站定读条 1.8 秒，在落点召唤寒霜风暴，对 5 米内最多 6 名敌人造成 200% 法术伤害并减速 3 秒；巨龙免疫减速。',
   powerShot: '造成 150% 远程伤害；命中被眩晕或寒冷减速的目标时伤害提高 20%。',
   mark: '标记目标 8 秒，自己对其伤害提高 15%。只能标记一个目标。',
   backstep: '向后跃出最多 4 米，解除减速，不提供免伤。',

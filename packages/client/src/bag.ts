@@ -436,6 +436,8 @@ export class BagPanel {
       this.closeContextMenu();
       this.tooltip.hide();
       this.discardDialog.close();
+    } else {
+      this.talents.closeDialogs();
     }
     this.element.dataset.tab = id;
     this.talents.element.hidden = id !== 'talents';

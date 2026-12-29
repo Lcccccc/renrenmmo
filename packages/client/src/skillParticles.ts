@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-export const SKILL_TEXTURES = ['magic_02', 'circle_03', 'slash_02', 'light_01', 'flame_05', 'spark_04', 'ranger_shot'] as const;
+export const SKILL_TEXTURES = ['magic_02', 'circle_03', 'slash_02', 'light_01', 'flame_05', 'spark_04', 'ranger_shot',
+  'mage_fire', 'mage_frost', 'mage_arcane', 'mage_star', 'paladin_sigil', 'warrior_sigil', 'frost_field', 'fire_pillar'] as const;
 export const RANGE_TEXTURES = ['range_cone', 'range_line', 'range_circle'] as const;
 export type SkillTexture = typeof SKILL_TEXTURES[number] | typeof RANGE_TEXTURES[number];
 export type EffectTextureLoader = Pick<THREE.TextureLoader, 'load'>;

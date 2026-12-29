@@ -1,14 +1,14 @@
 import { ATTRIBUTE_KEYS, MILITARY_STYLES, MILITARY_STEEL_FILTER, CLASS_NAMES, ITEMS, isTwoHanded, attackDamage, attackProfile, canEquipClass, enhanceBonuses, PLAYER_ATTACK_DAMAGE } from '@mmo/shared';
-import type { CharacterClass, Faction, ItemId } from '@mmo/shared';
+import type { CharacterClass, Faction, ItemId, TalentIconId } from '@mmo/shared';
 import { equipmentIcon } from './equipmentIcons';
 import { weaponEnchantment } from './enchantments';
 import stonewatch from './assets/stonewatch.svg';
 import tidebound from './assets/tidebound.svg';
 
 type UiIcon = ItemId | import('@mmo/shared').SkillId
-  | 'fire-bolt' | 'frost-spell' | 'arcane-shield' | 'arcane-burst'
+  | 'fire-bolt' | 'frost-spell' | 'arcane-shield' | 'arcane-burst' | 'frost-storm'
   | 'charged-strike' | 'guard' | 'battle-fury' | 'dodge' | 'armor-break' | 'repel' | 'target' | 'jump'
-  | import('@mmo/shared').EquipSlot
+  | import('@mmo/shared').EquipSlot | TalentIconId
   | 'crest' | 'bag' | 'sound' | 'mute' | 'fist' | 'shop' | 'close' | 'skull' | 'settings' | 'chat' | 'lock' | 'rotate-left' | 'rotate-right';
 
 export const FACTION_CRESTS: Record<Faction, string> = { stonewatch, tidebound };

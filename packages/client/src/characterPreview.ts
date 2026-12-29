@@ -135,7 +135,7 @@ export class CharacterPreview {
 
   demonstrate(skill: import('@mmo/shared').SkillId): void {
     if (!this.view) return;
-    if (skill === 'fireBolt' || skill === 'starfall') this.view.releaseSpell(skill, 0, 2);
+    if (skill === 'fireBolt' || skill === 'starfall' || skill === 'frostStorm' || skill === 'frostBolt') this.view.releaseSpell(skill, 0, 2);
     else this.view.performTechnique(skill, 0, 2);
   }
 

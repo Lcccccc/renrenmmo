@@ -14,7 +14,7 @@ import {
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, Appearance, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
+  ActiveEffect, Appearance, AvatarModel, CharacterClass, CharacterKind, Equipment, EquipSlot, Faction,
   ItemId, MonsterKind, Point, SkillHitFx, WeaponKind,
 } from '@mmo/shared';
 import { isBowShot, mountBowRelease, ProfessionPose } from './professionPose';
@@ -419,6 +419,7 @@ export class EntityView {
   portrait: AvatarModel;
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
+  readonly classId?: CharacterClass;
   get headY(): number { return this.root.position.y + this.height; }
   private readonly label: WorldLabel;
   private readonly labelName: Text;
@@ -630,6 +631,7 @@ export class EntityView {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
     this.player = info.kind === 'player';
+    this.classId = info.classId;
     this.mage = info.kind === 'player' && info.classId === 'mage';
     this.remotePlayer = this.player && !isSelf;
     this.npc = isNpc;

@@ -7,7 +7,7 @@ import { TouchControls } from './touchControls';
 import { MouseSkillBar } from './mouseSkills';
 import type { MouseAction, MouseSlot } from './mouseSkills';
 import {
-  attackDamage, bagTotals, canEquip, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
+  attackDamage, bagTotals, canEquip, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP, SKILLS,
   totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
@@ -154,7 +154,7 @@ export class Hud {
     const cast = this.mageCast; if (!cast) return;
     const left = Math.max(0, cast.until - now);
     this.castFill.style.width = `${Math.min(100, Math.max(0, (now - cast.start) / (cast.until - cast.start) * 100))}%`;
-    updateText(this.castText, `${cast.skill === 'starfall' ? '星辰陨落' : '奥术爆破'} · ${(left / 1000).toFixed(1)}秒`);
+    updateText(this.castText, `${SKILLS[cast.skill].name} · ${(left / 1000).toFixed(1)}秒`);
   }
   readonly duel: DuelPanel;
   onDuel: ((msg: DuelRequest) => boolean) | null = null;

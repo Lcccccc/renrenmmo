@@ -20,11 +20,12 @@ describe.runIf(connectionString)('PostgreSQL 天赋存档', () => {
         profession_pending boolean NOT NULL);
         INSERT INTO characters VALUES (1,4100,'archer',false), (2,95700,'mage',true)`);
       await db.query(await readFile(new URL('../migrations/037_talents.sql', import.meta.url), 'utf8'));
+      await db.query(await readFile(new URL('../migrations/038_talent_routes.sql', import.meta.url), 'utf8'));
       const old = await db.query('SELECT * FROM characters ORDER BY id');
       expect(old.rows[0]).toMatchObject({ talent_spec: null, talent_investment: {}, talent_revision: 0 });
       for (const assignment of [
         "talent_spec='invalid'", "talent_spec='fire', talent_revision=1",
-        "talent_investment='{\"x\":1}'", "talent_revision=30",
+        "talent_investment='{\"x\":1}'", "talent_revision=1024",
         "talent_investment='[]'::jsonb",
       ]) {
         await db.query('SAVEPOINT attempt');
@@ -34,7 +35,8 @@ describe.runIf(connectionString)('PostgreSQL 天赋存档', () => {
       }
       // 待重塑角色不能提前写天赋；已选路线后必须同时有足够点数。
       await db.query("UPDATE characters SET xp=4100, class_id='adventurer' WHERE id=1");
-      await db.query("UPDATE characters SET talent_spec='protection', talent_investment='{\"prot_battle_shout\":1}', talent_revision=1 WHERE id=1");
+      await db.query("UPDATE characters SET talent_spec='protection', talent_investment='{\"prot_battle_shout\":1}', talent_revision=30 WHERE id=1");
+      await db.query("UPDATE characters SET talent_spec='vanguard', talent_investment='{\"vanguard_charge\":1}', talent_revision=31 WHERE id=1");
       await db.query('SAVEPOINT pending');
       await expect(db.query("UPDATE characters SET profession_pending=true WHERE id=2"))
         .rejects.toMatchObject({ code: '23514' });

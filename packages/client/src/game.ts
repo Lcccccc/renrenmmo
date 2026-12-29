@@ -6,7 +6,7 @@ import { SkillRangePreview } from './skillRangePreview';
 import type { BowImpact } from './bowEffects';
 import { isBowShot } from './professionPose';
 import { STAFF_FLIGHT_MS, STAFF_RELEASE_MS } from './weaponMotions';
-import { professionSpeed, frostSpeedFactor, firearmProblem, isRangerShot, SPARK_MAX_STACKS } from '@mmo/shared';
+import { professionSpeed, frostSpeedFactor, firearmProblem, isRangerShot, SPARK_MAX_STACKS, talentPointsForLevel } from '@mmo/shared';
 import type { MageCast, CharacterClass } from '@mmo/shared';
 import { RELIC, honorTitle, mentorPosition, CLIENT_QUEST_INTERACTION_RANGE } from '@mmo/shared';
 import { RelicView } from './relicView';
@@ -1007,7 +1007,7 @@ export class Game {
         if (msg.id === this.selfId) {
           if (msg.t === 'level') {
             this.sound.play('levelUp');
-            const gained = msg.level - this.hud.characterLevel;
+            const gained = talentPointsForLevel(msg.level) - talentPointsForLevel(this.hud.characterLevel);
             if (gained > 0 && !this.selfDead) this.hud.setBanner(`恭喜升至 ${msg.level} 级，获得 ${gained} 点天赋点。`);
           }
           this.setSelfMaxHp(msg.maxHp);
@@ -2114,7 +2114,7 @@ export class Game {
       this.rangePreview?.flash(skill, { x: this.selfView.root.position.x, z: this.selfView.root.position.z },
         aimDirection ?? { x: Math.sin(yaw), z: Math.cos(yaw) }, target, now);
     }
-    if ((skill === 'arcaneBurst' || skill === 'starfall') && sent) {
+    if ((skill === 'arcaneBurst' || skill === 'starfall' || skill === 'frostStorm') && sent) {
       this.castRequestedUntil = now + 1500;
       this.hud.touch?.cancelAttack();
       // 自动普攻无需续报。继续发送旧的按下会被服务端当成新攻击，打断刚开始的读条。

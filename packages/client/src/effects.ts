@@ -82,7 +82,10 @@ export class FloatingTexts {
 }
 
 interface Telegraph {
-  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  mesh: THREE.Mesh;
+  outline: THREE.LineLoop;
+  pulse?: THREE.Mesh;
+  pulseMat?: THREE.MeshBasicMaterial;
   resolvesAt: number;
   warningMs: number;
 }
@@ -98,24 +101,45 @@ export class BossTelegraphs {
     if (!cast) return;
     const geometry = cast.skill === 'slam' ? slamGeometry() : breathGeometry();
     const material = new THREE.MeshBasicMaterial({
-      color: cast.skill === 'slam' ? 0xff382a : 0xff8a32,
+      color: cast.skill === 'slam' ? 0xe32618 : 0xd92418,
       transparent: true,
-      opacity: .42,
+      opacity: .2,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(cast.x, .065, cast.z);
     mesh.rotation.y = cast.yaw;
+    // 危险预警统一用高对比赤红填充 + 亮橙描边，不再和圣骑士/战士的金色技能混淆。
+    const outline = new THREE.LineLoop(outlineGeometry(cast.skill), new THREE.LineBasicMaterial({
+      color: 0xff9c66, transparent: true, opacity: .9, depthWrite: false,
+    }));
+    outline.position.y = .014;
+    mesh.add(outline);
+    let pulse: THREE.Mesh | undefined, pulseMat: THREE.MeshBasicMaterial | undefined;
+    if (cast.skill === 'breath') {
+      pulseMat = new THREE.MeshBasicMaterial({
+        color: 0xff4a2a, transparent: true, opacity: .18, depthWrite: false, side: THREE.DoubleSide,
+      });
+      pulse = new THREE.Mesh(breathGeometry(), pulseMat);
+      pulse.position.y = .02;
+      mesh.add(pulse);
+    }
     this.scene.add(mesh);
-    this.active.set(id, { mesh, resolvesAt: cast.resolvesAt, warningMs: ANCIENT_DRAGON[cast.skill].warningMs });
+    this.active.set(id, { mesh, outline, pulse, pulseMat, resolvesAt: cast.resolvesAt, warningMs: ANCIENT_DRAGON[cast.skill].warningMs });
   }
 
   update(serverNow: number): void {
-    for (const { mesh, resolvesAt, warningMs } of this.active.values()) {
+    for (const { mesh, outline, pulse, pulseMat, resolvesAt, warningMs } of this.active.values()) {
       const left = Math.max(0, resolvesAt - serverNow);
-      mesh.material.opacity = .25 + .28 * (1 - Math.min(1, left / warningMs));
-      mesh.visible = Math.floor(left / 110) % 2 === 0 || left > 650;
+      const progress = 1 - Math.min(1, left / warningMs);
+      (mesh.material as THREE.MeshBasicMaterial).opacity = .15 + .15 * progress + .04 * Math.sin(serverNow / 85);
+      (outline.material as THREE.LineBasicMaterial).opacity = .58 + .34 * progress;
+      mesh.visible = Math.floor(left / 110) % 2 === 0 || left > 420;
+      if (pulse && pulseMat) {
+        pulse.scale.setScalar(.12 + .88 * progress);
+        pulseMat.opacity = .08 + .22 * (1 - progress);
+      }
     }
   }
 
@@ -123,14 +147,39 @@ export class BossTelegraphs {
     const telegraph = this.active.get(id);
     if (!telegraph) return;
     telegraph.mesh.removeFromParent();
+    telegraph.outline.geometry.dispose();
+    (telegraph.outline.material as THREE.LineBasicMaterial).dispose();
+    telegraph.pulse?.geometry.dispose();
+    telegraph.pulseMat?.dispose();
     telegraph.mesh.geometry.dispose();
-    telegraph.mesh.material.dispose();
+    (telegraph.mesh.material as THREE.Material).dispose();
     this.active.delete(id);
   }
 
   dispose(): void {
     for (const id of [...this.active.keys()]) this.remove(id);
   }
+}
+
+function outlineGeometry(skill: BossCast['skill']): THREE.BufferGeometry {
+  const points: number[] = [];
+  if (skill === 'slam') {
+    const radius = ANCIENT_DRAGON.slam.radius, segments = 64;
+    for (let i = 0; i < segments; i++) {
+      const angle = i / segments * Math.PI * 2;
+      points.push(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
+    }
+  } else {
+    const { range, halfAngle } = ANCIENT_DRAGON.breath, segments = 24;
+    points.push(0, 0, 0);
+    for (let i = 0; i <= segments; i++) {
+      const angle = -halfAngle + (i / segments) * halfAngle * 2;
+      points.push(Math.sin(angle) * range, 0, Math.cos(angle) * range);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  return geometry;
 }
 
 function slamGeometry(): THREE.RingGeometry {

@@ -8,7 +8,7 @@ export const CLASS_NAMES: Record<CharacterClass, string> = { adventurer: '战士
 export function isCharacterClass(value: unknown): value is CharacterClass {
   return typeof value === 'string' && CHARACTER_CLASSES.some(id => id === value);
 }
-export const MAGE_SPELLS = ['fireBolt', 'frostBolt', 'arcaneShield', 'arcaneBurst', 'manaFlow', 'starfall'] as const;
+export const MAGE_SPELLS = ['fireBolt', 'frostBolt', 'arcaneShield', 'arcaneBurst', 'manaFlow', 'starfall', 'frostStorm'] as const;
 export type MageSpell = typeof MAGE_SPELLS[number];
 export function isMageSpell(value: unknown): value is MageSpell {
   return typeof value === 'string' && (MAGE_SPELLS as readonly string[]).includes(value);
@@ -32,7 +32,7 @@ export function frostSpeedFactor(player: boolean, until: number | undefined, now
 }
 export interface MageCast {
   id: number;
-  skill: 'arcaneBurst' | 'starfall';
+  skill: 'arcaneBurst' | 'starfall' | 'frostStorm';
   start: number;
   until: number;
   center: { x: number; z: number };

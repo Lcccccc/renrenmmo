@@ -30,6 +30,7 @@ export const actionIcons = {
   bastion: 'bastion',
   manaFlow: 'manaFlow',
   starfall: 'starfall',
+  frostStorm: 'frost-storm',
   powerShot: 'powerShot',
   mark: 'mark',
   backstep: 'backstep',

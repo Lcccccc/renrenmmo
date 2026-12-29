@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  autoAttributesForLevel, combatStats, defaultAppearance, emptyMap, EMPTY_TALENT_STATE, REGEN_DELAY_MS, talentEffects, totalXpForLevel,
+  autoAttributesForLevel, combatStats, defaultAppearance, emptyMap, EMPTY_TALENT_STATE, REGEN_DELAY_MS, talentEffects, totalXpForLevel, TALENT_SPECS, TALENT_ROUTE_MAX_POINTS, talentPointsForLevel, learnTalentProblem,
 } from '@mmo/shared';
 import type { CharacterClass, Equipment, ServerMsg, TalentState } from '@mmo/shared';
 import { World, type WorldPersistence } from '../src/world';
@@ -28,17 +28,17 @@ const reset = (requestId: number, revision: number) =>
   ({ t: 'resetTalents' as const, requestId, revision });
 
 describe('职业天赋与自由加点', () => {
-  it('2 级起无需预选路线，可跨两条路线自由学习，主修按投入最多的路线自动归纳', () => {
+  it('2 级起无需预选路线，可跨四条路线自由学习，主修按投入最多的路线自动归纳', () => {
     const { world, id, messages, p } = setup('adventurer', 6);
     expect(messages).toContainEqual(expect.objectContaining({
-      t: 'talentState', classId: 'adventurer', spec: null, available: 5, learned: ['dodge', 'jump'],
+      t: 'talentState', classId: 'adventurer', spec: null, available: 6, learned: ['dodge', 'jump'],
     }));
 
     world.learnTalent(id, learn('prot_battle_shout', 1, 0), now);
     expect(p.learnedSkills.has('battleShout')).toBe(true);
     expect(p.talents).toMatchObject({ spec: 'protection', revision: 1, investment: { prot_battle_shout: 1 } });
     expect(messages).toContainEqual(expect.objectContaining({
-      t: 'talentState', requestId: 1, spec: 'protection', available: 4, revision: 1,
+      t: 'talentState', requestId: 1, spec: 'protection', available: 5, revision: 1,
     }));
 
     // 不锁定路线：防护投入 1 点后仍可直接学习狂暴路线的蓄力重击。
@@ -47,7 +47,7 @@ describe('职业天赋与自由加点', () => {
     expect(p.talents.investment).toEqual({ prot_battle_shout: 1, fury_charged_strike: 1 });
     expect(p.talents.spec).toBe('protection');
     expect(messages).toContainEqual(expect.objectContaining({
-      t: 'talentState', requestId: 2, available: 3, revision: 2,
+      t: 'talentState', requestId: 2, available: 4, revision: 2,
     }));
 
     // 再投入两点狂暴后主修自动切换。
@@ -77,7 +77,7 @@ describe('职业天赋与自由加点', () => {
     expect(p.learnedSkills.has('warTaunt')).toBe(false);
     expect(p.learnedSkills.has('dodge')).toBe(true);
     expect(messages).toContainEqual(expect.objectContaining({
-      t: 'talentState', requestId: 5, spec: null, available: 5, spent: 0, revision: 3,
+      t: 'talentState', requestId: 5, spec: null, available: 6, spent: 0, revision: 3,
     }));
   });
 
@@ -110,7 +110,7 @@ describe('职业天赋与自由加点', () => {
     expect(p.learnedSkills.has('battleShout')).toBe(true);
     expect(p.learnedSkills.has('chargedStrike')).toBe(false);
     expect(messages.find(m => m.t === 'talentState' && m.requestId === 1)).toMatchObject({
-      spec: 'protection', available: 0, spent: 11, revision: 1,
+      spec: 'protection', available: 0, spent: 15, revision: 1,
     });
 
     const second = setup('adventurer', 12);
@@ -140,6 +140,39 @@ describe('职业天赋与自由加点', () => {
     expect(frost.controlPct).toBeGreaterThan(hybrid.controlPct);
     expect(hybrid.controlPct).toBeGreaterThan(0);
     expect(fire.damagePct).toBeGreaterThan(0);
+  });
+
+  it('每个职业有 4 条 30 点路线，30 级共 40 点，高阶节点需要路线基础点数', () => {
+    for (const role of ['adventurer', 'knight', 'mage', 'archer'] as const) {
+      const specs = TALENT_SPECS[role];
+      expect(specs).toHaveLength(4);
+      for (const spec of specs) {
+        expect(spec.nodes.reduce((sum, node) => sum + node.maxRank, 0)).toBe(TALENT_ROUTE_MAX_POINTS);
+        expect(spec.milestones.map(m => m.points)).toEqual([10, 20, 30]);
+      }
+    }
+    expect(talentPointsForLevel(30)).toBe(40);
+    expect(talentPointsForLevel(1)).toBe(0);
+
+    const state = { spec: null, investment: { vanguard_charge: 1, vanguard_shield_bash: 1 }, revision: 0 };
+    expect(learnTalentProblem('adventurer', 30, state, 'vanguard_repel', 1)).toBe('需要在本路线先投入 8 点天赋。');
+    const ready = { spec: 'vanguard' as const, investment: {
+      vanguard_charge: 1, vanguard_march: 6, vanguard_shield_bash: 1,
+    }, revision: 0 };
+    expect(learnTalentProblem('adventurer', 30, ready, 'vanguard_repel', 1)).toBeUndefined();
+  });
+
+  it('路线里程碑按投入点数自动生效，主路线 30 点加副路线 10 点可同时触发', () => {
+    const effects = talentEffects('adventurer', {
+      investment: {
+        prot_battle_shout: 1, prot_iron_body: 5, prot_rend: 1, prot_war_taunt: 1, prot_charge: 1, prot_guard: 1,
+        vanguard_charge: 1, vanguard_march: 6, vanguard_shield_bash: 1, vanguard_iron_will: 2,
+      },
+    });
+    // 防护 10 点里程碑：力量 +1，护甲 +4%；先锋 10 点里程碑：力量 +1，控制时长 +4%。
+    expect(effects.attributes.strength).toBeGreaterThanOrEqual(10);
+    expect(effects.armorPct).toBeGreaterThanOrEqual(.29);
+    expect(effects.controlPct).toBeGreaterThanOrEqual(.04);
   });
 
   it('存档确认前不生效，确认后发回执与属性，重复请求号和过期版本被拒绝', () => {

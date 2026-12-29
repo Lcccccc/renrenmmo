@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { attributeAccuracy, attributeStats, autoAttributesForLevel, monsterHitPercent, sumAttributes, learnedSkills, talentEffects, talentAvailable, talentSpent, nodeRank, dominantTalentSpec, learnTalentProblem, autoLearnTalentState, EMPTY_TALENT_STATE } from '@mmo/shared';
+import { attributeAccuracy, attributeStats, autoAttributesForLevel, monsterHitPercent, sumAttributes, learnedSkills, talentEffects, talentAvailable, talentSpent, talentPointsForLevel, nodeRank, dominantTalentSpec, learnTalentProblem, autoLearnTalentState, EMPTY_TALENT_STATE } from '@mmo/shared';
 import type { TalentState, TalentStateMessage, AttributeAllocation } from '@mmo/shared';
 import { MilitaryService } from './militaryService';
 import type { Results } from './military';
@@ -2282,7 +2282,7 @@ export class World {
     if (p.mana < cost) return reject('mana');
     this.interactions.cancel(p); this.relics.cancel(p); this.cancelReload(p);
     this.stats.spellsStarted++;
-    if (skill === 'arcaneBurst' || skill === 'starfall') {
+    if (skill === 'arcaneBurst' || skill === 'starfall' || skill === 'frostStorm') {
       p.mageCast = { id: this.nextMageCastId++, skill, start: now, until: now + def.castMs!, center: { x: target!.x, z: target!.z }, cost };
       p.spellReadyAt = now + MAGE.globalCooldownMs;
       this.messages.broadcastNear(p.id, { t: 'castState', id: p.id, castId: p.mageCast.id, cast: p.mageCast });
@@ -2319,8 +2319,9 @@ export class World {
           const duel = target.kind === 'player' ? this.duels.pair(p.id, target.id, now) : undefined;
           const pvp = target.kind === 'player';
           const effects = talentEffects(p.classId, p.talents);
-          const multiplier = skill === 'fireBolt' ? MAGE.fireDamage : skill === 'frostBolt' ? MAGE.frostDamage : skill === 'starfall' ? 2.5 : MAGE.burstDamage;
-          let amount = levelDamage(p.stats.damage, p.level) * multiplier * (pvp ? skill === 'starfall' ? .75 : MAGE.pvpDamage : 1);
+          const multiplier = skill === 'fireBolt' ? MAGE.fireDamage : skill === 'frostBolt' ? MAGE.frostDamage
+            : skill === 'starfall' ? 2.5 : skill === 'frostStorm' ? 2 : MAGE.burstDamage;
+          let amount = levelDamage(p.stats.damage, p.level) * multiplier * (pvp ? skill === 'starfall' || skill === 'frostStorm' ? .75 : MAGE.pvpDamage : 1);
           const frost = p.profession.frostHit;
           const frostFire = skill === 'fireBolt' && frost?.target === target.id && frost.until > now;
           if (frostFire) amount *= 1.2;
@@ -2338,7 +2339,8 @@ export class World {
           if (critical && p.level >= 25 && !critRefund) { this.gainMana(p, 5); critRefund = true; }
           this.stats.spellHits++;
           landedHits.push({ target, amount: dealt, pvp });
-          if (!target.dead && skill === 'frostBolt' && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
+          if (!target.dead && (skill === 'frostBolt' || skill === 'frostStorm') &&
+            !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
             (!duel || this.duels.pair(p.id, target.id, now))) {
             target.frostUntil = now + (pvp ? MAGE.frostPlayerMs : MAGE.frostMonsterMs) * (1 + effects.controlPct);
             this.broadcastEffects(target, now);
@@ -2379,7 +2381,7 @@ export class World {
     if (!cast || now < cast.until) return;
     if (p.lootWrites || p.motion || p.moving || p.path || !isStaff(p.publishedEquipment) ||
       !this.pathfinder.lineOfSight(p.x, p.z, cast.center.x, cast.center.z)) { this.cancelCast(p.id, now); return; }
-    const radius = cast.skill === 'starfall' ? 5 : MAGE.burstRadius + (this.setActive(p, 'riftweaver', 4) ? SET_RIFT_RADIUS_BONUS : 0);
+    const radius = cast.skill === 'starfall' || cast.skill === 'frostStorm' ? 5 : MAGE.burstRadius + (this.setActive(p, 'riftweaver', 4) ? SET_RIFT_RADIUS_BONUS : 0);
     const targets: Character[] = [];
     for (const cell of this.aoi.neighbors(this.aoi.cellAt(cast.center.x, cast.center.z))) for (const id of this.aoi.idsIn(cell)) {
       const target = this.mageTarget(p, id, now);
@@ -2388,7 +2390,7 @@ export class World {
         this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) targets.push(target);
     }
     targets.sort((a, b) => Math.hypot(a.x - cast.center.x, a.z - cast.center.z) - Math.hypot(b.x - cast.center.x, b.z - cast.center.z) || a.id - b.id);
-    const selected = targets.slice(0, cast.skill === 'starfall' ? 6 : MAGE.burstTargets + (this.setActive(p, 'riftweaver', 4) ? SET_RIFT_TARGET_BONUS : 0));
+    const selected = targets.slice(0, cast.skill === 'starfall' || cast.skill === 'frostStorm' ? 6 : MAGE.burstTargets + (this.setActive(p, 'riftweaver', 4) ? SET_RIFT_TARGET_BONUS : 0));
     const pvp = selected.some(target => target.kind === 'player');
     const duel = selected.some(target => target.kind === 'player' && this.duels.pair(p.id, target.id, now));
     const cost = cast.cost ?? this.mageManaCost(p, cast.skill, now, pvp, duel);
@@ -2489,7 +2491,7 @@ export class World {
 
   private sendTalents(p: Player, requestId?: number): void {
     const spent = Object.values(p.talents.investment).reduce((sum, rank) => sum + (rank || 0), 0);
-    const maxPoints = Math.max(0, p.publishedLevel - 1);
+    const maxPoints = talentPointsForLevel(p.publishedLevel);
     const message: TalentStateMessage = {
       t: 'talentState', classId: p.classId, level: p.publishedLevel,
       spec: p.talents.spec, investment: { ...p.talents.investment },

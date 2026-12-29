@@ -9,13 +9,14 @@ export interface SkillActor {
   readonly height: number;
   readonly alive: boolean;
   readonly weaponKind: WeaponKind | undefined;
+  readonly classId?: import('@mmo/shared').CharacterClass;
   skillAnchor(out: THREE.Vector3): void;
 }
 
 type VisualEffectId = 'chargedStrike' | 'guard' | 'battleFury' | 'armorBreak' | 'armorBroken' | 'repel'
   | 'battleShout' | 'block' | 'charge' | 'counter';
 type BurstEffectId = VisualEffectId | 'rangerFinish' | 'rangerHit' | 'bleedHit'
-  | 'mageFireHit' | 'mageFrostHit' | 'mageArcaneHit' | 'mageFinish' | 'knightHit' | 'knightFinish';
+  | 'mageFireHit' | 'mageFrostHit' | 'mageArcaneHit' | 'mageFinish' | 'knightHit' | 'knightFinish' | 'warriorHit';
 
 interface ActorState {
   id: number;
@@ -48,16 +49,18 @@ interface Particle {
 
 const COLORS: Record<VisualEffectId, number> = {
   chargedStrike: 0xffcc52, guard: 0x58c6ff, battleFury: 0xff6928, armorBreak: 0xf9b15a, armorBroken: 0xd68a60, repel: 0xe9d7ab,
-  battleShout: 0xffd166, block: 0x7fd4ff, charge: 0xffb347, counter: 0xff6b6b,
+  battleShout: 0xff4b2e, block: 0x74cbff, charge: 0xff5a2a, counter: 0xff3044,
 };
 const RANGER_FINISH_COLOR = 0x7dffb2;
 const MAGE_FINISH_COLOR = 0xffd86b;
 const BLEED_COLOR = 0xd94b4b;
-const KNIGHT_FINISH_COLOR = 0xffcf5c;
+const KNIGHT_FINISH_COLOR = 0xffe36b;
+const KNIGHT_ACCENT = 0x8fe6ff;
+const WARRIOR_HIT_COLOR = 0xff8a4a;
 const BURST_COLORS: Partial<Record<BurstEffectId, number>> = {
   rangerFinish: RANGER_FINISH_COLOR, rangerHit: RANGER_FINISH_COLOR, bleedHit: BLEED_COLOR,
-  mageFireHit: 0xff8a3d, mageFrostHit: 0x8fe8ff, mageArcaneHit: 0xc08bff,
-  mageFinish: MAGE_FINISH_COLOR, knightHit: 0xffe08a, knightFinish: KNIGHT_FINISH_COLOR,
+  mageFireHit: 0xff9a3c, mageFrostHit: 0x8fe8ff, mageArcaneHit: 0xc08bff,
+  mageFinish: MAGE_FINISH_COLOR, knightHit: 0xffeaa8, knightFinish: KNIGHT_FINISH_COLOR, warriorHit: WARRIOR_HIT_COLOR,
 };
 function burstColor(skill: BurstEffectId): number {
   return BURST_COLORS[skill] ?? COLORS[skill as VisualEffectId];
@@ -165,7 +168,8 @@ export class SkillEffects {
     if (fx.spell === 'fireBolt' && fx.comboStep) this.burst(owner, target, 'mageFireHit', true, now, this.direction);
     else if (fx.spell === 'frostBolt') this.burst(owner, target, 'mageFrostHit', true, now, this.direction);
     else if (isRangerTechnique(fx.technique)) this.burst(owner, target, 'rangerHit', true, now, this.direction);
-    else if (isKnightTechnique(fx.technique)) this.burst(owner, target, 'knightHit', true, now, this.direction);
+    else if (isKnightTechnique(fx.technique)) this.burst(owner, target,
+      attacker?.classId === 'adventurer' && fx.technique === 'shieldBash' ? 'warriorHit' : 'knightHit', true, now, this.direction);
     if (fx.guarded) this.burst(to, target, 'guard', true, now, this.direction);
   }
 
@@ -195,7 +199,8 @@ export class SkillEffects {
     const burst = this.freeBursts.pop() ?? { direction: new THREE.Vector3() } as Burst;
     Object.assign(burst, { owner, actor, skill, hit, at: now, emitted: false, slash,
       duration: hit ? (skill === 'guard' || skill === 'block' || skill === 'battleShout' ? 240
-        : skill === 'rangerHit' || skill === 'knightHit' || skill === 'mageFireHit' || skill === 'mageFrostHit' || skill === 'mageArcaneHit' ? 300 : 420) : 480 });
+        : skill === 'rangerHit' || skill === 'knightHit' || skill === 'warriorHit' || skill === 'mageFireHit' ||
+          skill === 'mageFrostHit' || skill === 'mageArcaneHit' ? 340 : 420) : 480 });
     burst.direction.copy(direction);
     this.bursts.push(burst);
   }
@@ -299,15 +304,35 @@ export class SkillEffects {
   private aura(actor: SkillActor, skill: VisualEffectId, until: number, now: number, full: boolean): void {
     const time = now / 1000;
     const fade = Math.min(1, (until - now) / 250, Math.max(0, (now - until + (skill === 'armorBroken' ? ARMOR_BREAK_MS : SKILLS[skill].durationMs)) / 150));
-    const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' ? 7 : 4));
+    const pulse = .75 + .25 * Math.sin(time * (skill === 'battleFury' || skill === 'battleShout' ? 7 : 4));
     const color = COLORS[skill];
-    const shieldSkill = skill === 'guard' || skill === 'block' || skill === 'battleShout';
+    const shieldSkill = skill === 'guard' || skill === 'block';
     const layer = (skill === 'armorBroken' ? SKILL_IDS.length : SKILL_IDS.indexOf(skill));
     // 地面法阵标出水平位置，武器与身体上的光效跟随腾空的模型。
     this.point.copy(actor.root.position).setY(.055 + layer * .018);
-    const size = (shieldSkill ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
+    const size = (skill === 'battleShout' ? 2.3 : shieldSkill ? 1.95 : skill === 'battleFury' ? 1.55 : 1.2) * Math.max(.8, actor.height / 1.8);
+    if (skill === 'battleShout') {
+      // 战士：暗红战纹 + 橙红火焰，和圣骑士的黄金圣光区分。
+      this.batch.quad('warrior_sigil', this.point, size, size, 0xff9a70, fade * (full ? .7 : .28), -time * .7, true);
+      this.batch.quad('circle_03', this.point, size * .86, size * .86, 0xe83a20, fade * (full ? .55 : .24), time * .55, true);
+      if (full) {
+        actor.skillAnchor(this.anchor);
+        this.batch.quad('light_01', this.anchor, .6, .82, 0xff7a45, fade * pulse * .5, -time);
+        for (let i = 0; i < (this.low ? 2 : 6); i++) {
+          const phase = (time * .9 + i / 6) % 1;
+          const angle = i * 2.4 + time * .55;
+          this.point.copy(actor.root.position);
+          this.point.x += Math.sin(angle) * (.36 + phase * .2);
+          this.point.z += Math.cos(angle) * (.36 + phase * .2);
+          this.point.y += actor.height * (.16 + phase * .82);
+          this.particle('flame_05', this.point, .44 * (1 - phase * .4) + .3, .85 + phase * .35,
+            i % 2 ? 0xff5a2e : 0xffa347, fade * Math.sin(phase * Math.PI) * .7, Math.sin(angle) * .25);
+        }
+      }
+      return;
+    }
     this.batch.quad(shieldSkill && full ? 'magic_02' : 'circle_03', this.point, size, size, color,
-      fade * (full ? .55 : .28), time * (shieldSkill ? -.35 : .4), true);
+      fade * (full ? .4 : .24), time * (shieldSkill ? -.35 : .4), true);
     if (!full) return;
     if (skill === 'chargedStrike' || skill === 'armorBreak') {
       actor.skillAnchor(this.anchor);
@@ -328,8 +353,8 @@ export class SkillEffects {
         this.direction.set(Math.sin(angle), 0, Math.cos(angle));
         this.point.copy(actor.root.position).addScaledVector(this.direction, .48);
         this.point.y += actor.height * .52;
-        this.batch.quad('slash_02', this.point, actor.height * .95, actor.height * 1.15, color,
-          fade * (.4 + pulse * .2), i ? Math.PI : 0, false, this.direction);
+        this.batch.quad('slash_02', this.point, actor.height * .95, actor.height * 1.15, i ? 0xffe6a6 : color,
+          fade * (.3 + pulse * .15), i ? Math.PI : 0, false, this.direction);
       }
     } else if (skill === 'battleFury') {
       actor.skillAnchor(this.anchor);
@@ -362,22 +387,68 @@ export class SkillEffects {
     if (hit) {
       this.point.y += actor.height * .58;
       this.point.addScaledVector(direction, .25);
-      const elementHit = skill === 'mageFireHit' || skill === 'mageFrostHit' || skill === 'mageArcaneHit';
-      if (skill === 'armorBreak' || skill === 'repel' || skill === 'charge' || skill === 'counter' ||
-        skill === 'rangerFinish' || skill === 'rangerHit' || elementHit || skill === 'mageFinish' ||
-        skill === 'knightHit' || skill === 'knightFinish') {
-        const size = skill === 'knightFinish' ? 3.6 : skill === 'mageFinish' ? 3.2
-          : skill === 'rangerFinish' ? 2.8 : skill === 'repel' || skill === 'charge' ? 3.2
-          : elementHit || skill === 'knightHit' || skill === 'rangerHit' ? 2.1 : 2.5;
-        const slashes = skill === 'mageFinish' || skill === 'knightFinish' ? 3 : 2;
+      if (skill === 'mageFireHit' || skill === 'mageFrostHit' || skill === 'mageArcaneHit') {
+        const art = skill === 'mageFireHit' ? 'mage_fire' : skill === 'mageFrostHit' ? 'mage_frost' : 'mage_arcane';
+        const size = 2.1 + expand * 1.8;
+        this.batch.quad(art, this.point, size, size, 0xffc27a, fade * .82, t * 1.8);
+        this.batch.quad('light_01', this.point, 1.1 + expand * .8, 1.1 + expand * .8, 0xffd9a0, fade * .35);
+        const shardColor = skill === 'mageFireHit' ? 0xffb066 : skill === 'mageFrostHit' ? 0xbdefff : 0xd8b8ff;
+        for (let i = 0; i < (this.low ? 2 : 4); i++) {
+          const angle = i * 1.57 + t * 1.2;
+          this.point.copy(actor.root.position).addScaledVector(direction, .3);
+          this.point.x += Math.cos(angle) * (.35 + expand * .65);
+          this.point.y += actor.height * .55 + Math.sin(angle) * (.3 + expand * .5);
+          this.point.z += Math.sin(angle) * (.35 + expand * .65);
+          this.batch.quad(skill === 'mageFrostHit' ? 'spark_04' : 'light_01', this.point, .26, .5, shardColor, fade * .55, angle);
+        }
+        this.point.copy(actor.root.position); this.point.y = .15;
+        this.batch.quad('circle_03', this.point, 1.1 + expand * 2.8, 1.1 + expand * 2.8, color, fade * .55, 0, true);
+      } else if (skill === 'mageFinish') {
+        const size = 3.1 + expand * 1.2;
+        this.batch.quad('mage_star', this.point, size, size, 0xffd27a, fade * .82, t * 2.2);
+        this.batch.quad('mage_arcane', this.point, size * .92, size * .92, 0x9b7cff, fade * .5, -t * 2.4);
+        for (let i = 0; i < (this.low ? 1 : 2); i++) this.batch.quad('slash_02', this.point,
+          2.1 + expand, 2.3 + expand, i ? 0x9fdcff : 0xffcf70, fade * .55, i ? .65 : -.65, false, direction);
+        this.batch.quad('light_01', this.point, 1.1 + expand, 1.1 + expand, 0xffe6b8, fade * .4);
+        this.point.copy(actor.root.position); this.point.y = .15;
+        this.batch.quad('circle_03', this.point, 1.2 + expand * 3.6, 1.2 + expand * 3.6, 0xffcf70, fade * .55, 0, true);
+        this.batch.quad('mage_arcane', this.point, 1.6 + expand * 2.8, 1.6 + expand * 2.8, 0x9b7cff, fade * .45, t * 1.6, true);
+      } else if (skill === 'knightHit' || skill === 'knightFinish' || skill === 'warriorHit') {
+        const paladin = skill !== 'warriorHit';
+        const size = skill === 'knightFinish' ? 3.1 : 2.1;
+        const sigil = paladin ? 'paladin_sigil' : 'warrior_sigil';
+        this.batch.quad(sigil, this.point, size * (.62 + expand * .8), size * (.62 + expand * .8),
+          paladin ? 0xffcf78 : 0xff9a70, fade * .65, (paladin ? 1 : -1) * t * 2.2);
+        for (let i = 0; i < (this.low ? 1 : 2); i++) this.batch.quad('slash_02', this.point,
+          size * (.55 + expand * .5), size * (.66 + expand * .5),
+          paladin ? (i ? KNIGHT_ACCENT : 0xffe37a) : (i ? 0xffc49a : 0xff6a3a), fade * .6,
+          i ? .68 : -.68, false, direction);
+        this.batch.quad('light_01', this.point, (paladin ? 1.0 : .95) + expand * .7, (paladin ? 1.0 : .95) + expand * .7,
+          paladin ? 0xffe2a0 : 0xffc49a, fade * .35);
+        this.point.copy(actor.root.position); this.point.y = .15;
+        this.batch.quad('circle_03', this.point, 1 + expand * (paladin ? 3.2 : 2.8), 1 + expand * (paladin ? 3.2 : 2.8),
+          color, fade * .55, 0, true);
+        if (skill === 'knightFinish') {
+          this.batch.quad('paladin_sigil', this.point, 1.8 + expand * 2.8, 1.8 + expand * 2.8, 0xffcf78, fade * .5, -t * 1.8, true);
+          this.batch.quad('circle_03', this.point, 1.4 + expand * 3.4, 1.4 + expand * 3.4, KNIGHT_ACCENT, fade * .38, 0, true);
+        }
+      } else if (skill === 'armorBreak' || skill === 'repel' || skill === 'charge' || skill === 'counter' ||
+        skill === 'rangerFinish' || skill === 'rangerHit') {
+        const size = skill === 'rangerFinish' ? 2.8 : skill === 'repel' || skill === 'charge' ? 3.2
+          : skill === 'rangerHit' ? 2.1 : 2.5;
+        const slashes = skill === 'rangerFinish' ? 3 : 2;
         for (let i = 0; i < (this.low ? 1 : slashes); i++) this.batch.quad('slash_02', this.point,
           size * (.5 + expand), size * (.5 + expand), color, fade * .9, i === 0 ? -.65 : i === 1 ? .65 : 0, false, direction);
         this.batch.quad('light_01', this.point, 1.2 + expand, 1.2 + expand, 0xffedc5, fade * .7);
-        if (skill === 'mageFinish' || skill === 'knightFinish')
+        if (skill === 'rangerFinish')
           this.batch.quad('magic_02', this.point, size * (.55 + expand * .55), size * (.55 + expand * .55), color, fade * .78, t * 2.2);
         this.point.y = .15;
         this.batch.quad('circle_03', this.point, 1 + expand * 3.5, 1 + expand * 3.5, color, fade * .8, 0, true);
-      } else if (skill === 'guard' || skill === 'block' || skill === 'battleShout') {
+      } else if (skill === 'battleShout') {
+        this.batch.quad('circle_03', this.point, .5 + expand * 1.5, .5 + expand * 1.5, color, fade * .85, 0, true);
+        this.batch.quad('warrior_sigil', this.point, .5 + expand * 1.2, .5 + expand * 1.2, 0xffffff, fade * .75, t * 2);
+        this.batch.quad('light_01', this.point, .6 + expand, .6 + expand, 0xff9a66, fade * .8);
+      } else if (skill === 'guard' || skill === 'block') {
         this.batch.quad('magic_02', this.point, .65 + expand * .7, .65 + expand * .7, color, fade * .9, t);
         this.batch.quad('circle_03', this.point, .4 + expand, .4 + expand, color, fade * .7);
       } else {
@@ -386,16 +457,24 @@ export class SkillEffects {
         if (burst.slash) this.batch.quad('slash_02', this.point, 2.1, 2.1, 0xffeaa8, fade, -.65 + expand * .9);
       }
     } else {
-      this.point.y = .07;
+      this.point.copy(actor.root.position); this.point.y = .07;
       const size = skill === 'knightFinish' ? 1.9 + expand * 2.7 : .7 + expand * 1.9;
-      this.batch.quad('circle_03', this.point, size, size, color, fade * .85, 0, true);
-      if (skill === 'guard' || skill === 'block' || skill === 'battleShout')
-        this.batch.quad('magic_02', this.point, size * .85, size * .85, color, fade * .8, t, true);
-      if (skill === 'knightFinish')
-        this.batch.quad('magic_02', this.point, size * 1.12, size * 1.12, color, fade * .78, -t * 1.4, true);
-      this.point.y += actor.root.position.y + actor.height * (skill === 'battleFury' ? .4 + t * .35 : skill === 'knightFinish' ? .55 : .45);
-      this.batch.quad(skill === 'battleFury' ? 'flame_05' : 'light_01', this.point,
-        .7 + expand * .8, skill === 'battleFury' ? actor.height * (1 + t) : 1 + expand * .6, color, fade * .8);
+      if (skill === 'battleShout') {
+        this.batch.quad('warrior_sigil', this.point, 1.8 + expand * 1.1, 1.8 + expand * 1.1, 0xff9a70, fade * .75, -t * 3, true);
+        this.batch.quad('circle_03', this.point, 1.2 + expand * 1.8, 1.2 + expand * 1.8, 0xe83a20, fade * .55, 0, true);
+        this.point.y = .07 + actor.root.position.y + actor.height * (.35 + t * .35);
+        this.batch.quad('flame_05', this.point, .85 + expand * .7, actor.height * (.8 + t * .8), 0xff5a2e, fade * .62);
+        this.batch.quad('light_01', this.point, .75 + expand * .5, 1.2 + expand * .6, 0xff9a66, fade * .4);
+      } else {
+        this.batch.quad('circle_03', this.point, size, size, color, fade * .55, 0, true);
+        if (skill === 'guard' || skill === 'block')
+          this.batch.quad('magic_02', this.point, size * .85, size * .85, color, fade * .5, t, true);
+        if (skill === 'knightFinish')
+          this.batch.quad('paladin_sigil', this.point, size * 1.1, size * 1.1, 0xffcf78, fade * .55, -t * 1.4, true);
+        this.point.y += actor.root.position.y + actor.height * (skill === 'battleFury' ? .4 + t * .35 : skill === 'knightFinish' ? .55 : .45);
+        this.batch.quad(skill === 'battleFury' ? 'flame_05' : 'light_01', this.point,
+          .7 + expand * .8, skill === 'battleFury' ? actor.height * (1 + t) : 1 + expand * .6, color, fade * .35);
+      }
     }
   }
 

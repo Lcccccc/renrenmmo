@@ -17,6 +17,7 @@ export function skillRangePreview(skill: SkillId): SkillRangeShape | null {
     case 'arrowRain': return { kind: 'circle', radius: 4, color: 0x75efbd, centered: 'target' };
     case 'arcaneBurst': return { kind: 'circle', radius: MAGE.burstRadius, color: 0xbf96ff, centered: 'target' };
     case 'starfall': return { kind: 'circle', radius: 5, color: 0xb3a0ff, centered: 'target' };
+    case 'frostStorm': return { kind: 'circle', radius: 5, color: 0x8fdcff, centered: 'target' };
     case 'whirlwind': return { kind: 'circle', radius: 3, color: 0xff7636, centered: 'self' };
     case 'holyShock': return { kind: 'circle', radius: 4, color: 0xffdc85, centered: 'self' };
     case 'taunt':
